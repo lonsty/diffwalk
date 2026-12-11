@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -39,7 +40,16 @@ func main() {
 	model, _ = model.Update(tea.WindowSizeMsg{Width: w, Height: h})
 	for _, k := range args {
 		var cmd tea.Cmd
-		model, cmd = model.Update(keyMsg(k))
+		if strings.HasPrefix(k, "wheelup:") || strings.HasPrefix(k, "wheeldown:") ||
+			strings.HasPrefix(k, "click:") || strings.HasPrefix(k, "dclick:") {
+			model, cmd = model.Update(parseMouse(k))
+			if previewDouble {
+				previewDouble = false
+				model, cmd = model.Update(parseMouse(k))
+			}
+		} else {
+			model, cmd = model.Update(keyMsg(k))
+		}
 		// run commands synchronously so async diff loads show up
 		for cmd != nil {
 			msg := cmd()
@@ -55,6 +65,32 @@ func main() {
 	} else {
 		fmt.Println(out)
 	}
+}
+
+var previewDouble bool
+
+// parseMouse lets the preview drive clicks: "click:X,Y" (1-based screen cell),
+// "dclick:X,Y" for a second click on the same spot, "wheelup:Y".
+func parseMouse(s string) tea.MouseMsg {
+	verb, rest, _ := strings.Cut(s, ":")
+	if strings.HasPrefix(verb, "wheel") {
+		y, _ := strconv.Atoi(rest)
+		btn := tea.MouseButtonWheelUp
+		if verb == "wheeldown" {
+			btn = tea.MouseButtonWheelDown
+		}
+		return tea.MouseMsg{Action: tea.MouseActionPress, Button: btn, X: 1, Y: y}
+	}
+	x, y, _ := strings.Cut(rest, ",")
+	xi, _ := strconv.Atoi(x)
+	yi, _ := strconv.Atoi(y)
+	btn := tea.MouseButtonLeft
+	if verb == "dclick" {
+		// bubbletea has no double-click; the app infers it from timing, so
+		// two presses in a row are what the preview has to emit.
+		previewDouble = true
+	}
+	return tea.MouseMsg{Action: tea.MouseActionPress, Button: btn, X: xi, Y: yi}
 }
 
 func keyMsg(k string) tea.KeyMsg {

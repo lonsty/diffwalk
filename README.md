@@ -109,10 +109,10 @@ The layout follows the review loop: open a file, mark it, move on.
 | `↑` `↓` / `k` `j` | Move |
 | `Enter` / `l` / `→` | Open diff / expand directory |
 | `h` / `←` | Collapse directory / go to parent |
-| `Space` | Toggle reviewed |
-| `Tab` | Fold the current directory |
+| `Space` | Toggle reviewed (on a directory: fold it) |
+| `Tab` | Fold / unfold the current directory |
 | `Shift+↓` / `Shift+↑` | Expand all / collapse all |
-| `a` | Show generated files |
+| `a` | Include generated files |
 | `s` | Choose the source ref |
 | `t` | Choose the target ref |
 | `r` | Reload the change list |
@@ -125,7 +125,9 @@ The layout follows the review loop: open a file, mark it, move on.
 | Key | Action |
 |---|---|
 | `↑` `↓` / `k` `j` | Scroll one line |
-| `Space` / `Ctrl+D` / `PgDn` | Scroll half a page |
+| `Space` / `Ctrl+D` / `PgDn` | Scroll half a page down |
+| `Ctrl+U` / `PgUp` | Scroll half a page up |
+| `g` / `G` | Top / bottom |
 | `n` / `N` | Next / previous file |
 | `f` | Whole file vs changed hunks |
 | `Esc` / `h` / `←` | Back to the tree |
@@ -139,6 +141,9 @@ The layout follows the review loop: open a file, mark it, move on.
 - In the ref picker, clicking a branch loads its commits; double-clicking a
   commit picks it. `s` / `t` inside the picker jump to the other side.
 - Hold your terminal's bypass modifier (usually `Shift`) to select text normally.
+
+`?` opens this keymap on every page; it scrolls with the usual keys when the
+terminal is too short to show all of it, and `esc` closes it.
 
 Opening a diff marks the file reviewed.
 
@@ -170,12 +175,11 @@ and subject in aligned columns.
 - `↑↓` moves within a column, `tab` / `←` / `→` switch columns.
 - `/` starts a **fuzzy** search of the branch column: `rtw` matches
   `origin/feature/retro_review-workflow`. Matches are ranked by how early and
-  how tightly the characters line up. While searching, every printable
-  character goes into the query — `s`, `t` and `q` are not shortcuts then;
-  only control keys (arrows, tab, enter, backspace, `esc`) still act. `esc`
-  leaves search first and closes the picker on a second press. Typing outside
-  search mode is ignored, so a terminal that sends raw escape bytes as
-  keystrokes cannot corrupt the list.
+  how tightly the characters line up. While searching, printable characters go
+  into the query instead of triggering shortcuts, so a branch containing `s`
+  or `t` can be typed; only control keys still act. Typing outside search mode
+  is ignored, so a terminal that sends raw escape bytes as keystrokes cannot
+  corrupt the list.
 - `enter` on a branch moves focus to its commits; `enter` on a commit picks it.
 - The branch or commit matching the current side is drawn in the accent colour, and
   the checked-out branch carries `*` in a fixed two-column gutter.

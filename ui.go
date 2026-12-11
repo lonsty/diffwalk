@@ -192,6 +192,7 @@ func (p *pickerState) loadCommits() {
 	p.ccursor, p.coffset = 0, 0
 	vis := p.visibleBranches()
 	if p.bcursor < 0 || p.bcursor >= len(vis) {
+		p.branch = "" // the header must not keep naming the previous branch
 		return
 	}
 	it := vis[p.bcursor]
@@ -260,6 +261,7 @@ type model struct {
 
 	picker    pickerState
 	showHelp  bool
+	helpOff   int
 	clickRow  int // row index of last click, for double-click detection
 	clickCol  int // column of last click; left and right rows must not collide
 	lastClick int64
@@ -418,15 +420,11 @@ func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	}
 	if m.showHelp {
-		// any key closes help; q still quits outright
-		m.showHelp = false
-		if k == "q" {
-			return m, tea.Quit
-		}
-		return m, nil
+		return m.updateHelp(k)
 	}
 	if k == "?" {
 		m.showHelp = true
+		m.helpOff = 0
 		return m, nil
 	}
 
@@ -1282,19 +1280,6 @@ func isRemote(name string) bool {
 	return false
 }
 
-// isFilterChar reports whether a typed byte can be part of a branch name.
-// Punctuation used by terminal escape sequences is excluded so stray input
-// cannot corrupt the filter.
-func isFilterChar(b byte) bool {
-	switch {
-	case b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b >= '0' && b <= '9':
-		return true
-	case b == '/' || b == '_' || b == '-' || b == '.':
-		return true
-	}
-	return false
-}
-
 // currentSide is the ref this picker is editing, for highlighting.
 func (m model) currentSideRef() Ref {
 	if m.picker.editing == targetSource {
@@ -1340,6 +1325,13 @@ func (m model) viewPicker() string {
 	}
 
 	leftLines := make([]string, 0, bodyH)
+	if len(vis) == 0 {
+		msg := " no branches"
+		if p.filter != "" {
+			msg = " no match"
+		}
+		leftLines = append(leftLines, fill(fg(theme.Dim, msg), leftW))
+	}
 	for i := p.boffset; i < len(vis) && len(leftLines) < bodyH; i++ {
 		it := vis[i]
 		sel := i == p.bcursor
@@ -1446,44 +1438,92 @@ func (m model) viewPicker() string {
 
 // ---------- help ----------
 
-func (m model) viewHelp() string {
+// helpLines is the keymap, one section per page. It deliberately leaves out
+// the moves every terminal user already tries (arrows, esc, q); the point is
+// to name the keys that would not be guessed.
+func (m model) helpLines() []string {
 	row := func(k, d string) string {
-		return "   " + fg(theme.Accent, fill(k, 14)) + fg(theme.Body, d)
+		return "   " + fg(theme.Accent, fill(k, 15)) + fg(theme.Body, d)
 	}
-	sec := func(t string) string { return "\n " + badge(t) }
-
-	lines := []string{
+	sec := func(t string) string { return " " + badge(t) }
+	return []string{
 		sec("tree"),
-		row("↑↓ j k", "move"),
 		row("⏎ l →", "open diff / expand directory"),
 		row("h ←", "collapse / go to parent"),
-		row("space", "toggle reviewed"),
-		row("tab", "fold the current directory"),
-		row("a", "show generated files"),
-		row("s", "choose source ref"),
-		row("t", "choose target ref"),
+		row("space", "toggle reviewed (directory: fold)"),
+		row("tab", "fold / unfold directory"),
+		row("shift+↑ ↓", "collapse / expand all"),
+		row("g G", "first / last row"),
+		row("a", "include generated files"),
+		row("s t", "choose source / target ref"),
 		row("r", "reload change list"),
 		sec("ref picker"),
-		row("↑↓", "move"),
-		row("tab ← →", "switch column (branches ↔ commits)"),
-		row("/", "search branches (fuzzy)"),
-		row("typing", "any printable char goes into the query"),
-		row("esc", "leave search, then close"),
-		row("⏎", "on a branch: show its commits; on a commit: pick it"),
+		row("tab ← →", "switch column"),
+		row("⏎", "branch: show its commits / commit: pick it"),
+		row("/", "fuzzy search branches"),
+		row("s t", "switch to the other ref"),
+		row("esc", "close (leaves search first)"),
 		sec("diff"),
-		row("↑↓ / ctrl+d u", "scroll"),
+		row("space ctrl+d", "half page down"),
+		row("ctrl+u", "half page up"),
+		row("g G", "top / bottom"),
 		row("n N", "next / previous file"),
 		row("f", "whole file vs changed hunks"),
 		row("esc", "back to tree"),
-		sec("everywhere"),
-		row("?", "this help"),
-		row("q", "quit"),
+		sec("mouse"),
+		row("click", "select; click again to open or fold"),
+		row("wheel", "scroll the tree or the diff"),
+		row("header", "click a ref chip to pick that ref"),
+		row("shift+drag", "select text with the terminal"),
 	}
-	for len(lines) < m.bodyHeight() {
-		lines = append(lines, "")
+}
+
+// updateHelp scrolls the keymap. A keymap longer than the window is more
+// useful scrolled than silently cut off, which is what "any key closes" gave
+// on a 30-row terminal.
+func (m model) updateHelp(k string) (tea.Model, tea.Cmd) {
+	lines, bodyH := len(m.helpLines()), m.bodyHeight()
+	maxOff := max(0, lines-bodyH)
+	switch k {
+	case "esc", "q", "?":
+		m.showHelp = false
+	case "up", "k":
+		m.helpOff = max(0, m.helpOff-1)
+	case "down", "j":
+		m.helpOff = min(m.helpOff+1, maxOff)
+	case "pgdown", " ", "ctrl+d":
+		m.helpOff = min(m.helpOff+bodyH/2, maxOff)
+	case "pgup", "ctrl+u":
+		m.helpOff = max(0, m.helpOff-bodyH/2)
+	case "g", "home":
+		m.helpOff = 0
+	case "G", "end":
+		m.helpOff = maxOff
+	}
+	return m, nil
+}
+
+func (m model) viewHelp() string {
+	bodyH := m.bodyHeight()
+	lines := m.helpLines()
+	maxOff := max(0, len(lines)-bodyH)
+	off := clamp(m.helpOff, 0, maxOff)
+	end := min(off+bodyH, len(lines))
+
+	view := make([]string, 0, bodyH)
+	view = append(view, lines[off:end]...)
+	for len(view) < bodyH {
+		view = append(view, "")
+	}
+
+	hint := "esc close"
+	tail := ""
+	if len(lines) > bodyH {
+		hint = "↑↓ scroll  esc close"
+		tail = fmt.Sprintf("%d-%d/%d ", off+1, end, len(lines))
 	}
 	return m.scaffold(m.pageTitle("help"), m.headerChips(),
-		strings.Join(lines[:m.bodyHeight()], "\n"), "press any key to close", "")
+		strings.Join(view, "\n"), hint, tail)
 }
 
 func badge(s string) string { return fg(theme.Dim, "── "+s+" ") }
