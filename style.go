@@ -15,17 +15,17 @@ import (
 // 22 亮度），嵌套时才能叠出「选中行背景 + 彩色文件名」。
 
 const (
-	cAccent = "51"  // 青色：标题、光标
-	cDir    = "75"  // 蓝色：目录（eza 的约定）
-	cGreen  = "114" // 新增
-	cRed    = "203" // 删除
-	cYellow = "214" // 修改
-	cSeen   = "242" // 已看：整行压暗
-	cNoisy  = "239" // 自动生成文件
-	cGuide  = "237" // 树线
-	cDim    = "245" // 次要信息
-	cBody   = "252" // 正文
-	cSelBg  = "235" // 选中行背景（比树线暗一档，压暗的已读文字仍可读）
+	cAccent   = "51"  // 青色：标题、光标
+	cDir      = "75"  // 蓝色：目录（eza 的约定）
+	cGreen    = "114" // 新增
+	cRed      = "203" // 删除
+	cYellow   = "214" // 修改
+	cReviewed = "242" // 已看：整行压暗
+	cNoisy    = "239" // 自动生成文件
+	cGuide    = "237" // 树线
+	cDim      = "245" // 次要信息
+	cBody     = "252" // 正文
+	cSelBg    = "235" // 选中行背景（比树线暗一档，压暗的已读文字仍可读）
 )
 
 func fg(c, s string) string  { return "\033[38;5;" + c + "m" + s + "\033[39m" }
@@ -196,15 +196,15 @@ func (l *lineBuilder) padTo(target int) {
 	}
 }
 
-// rightAlign emits padding so that suffix lands flush against limit.
+// rightAlign places suffix flush against limit, jumping there if the gap
+// is wide. Returns whether the suffix was written.
 func (l *lineBuilder) rightAlign(suffix string, limit int) bool {
 	sw := widthOf(suffix)
 	pad := limit - l.w - sw
 	if pad < 0 {
 		return false
 	}
-	l.sb.WriteString(strings.Repeat(" ", pad))
-	l.w += pad
+	l.padTo(l.w + pad)
 	l.add(suffix)
 	return true
 }

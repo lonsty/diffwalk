@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // FileEntry one changed file
@@ -19,7 +20,7 @@ type FileEntry struct {
 	IsDeleted bool
 	IsBinary  bool
 	IsNoisy   bool // generated / low-signal file
-	Seen      bool // viewed during this run
+	Reviewed  bool // viewed during this run
 }
 
 // TreeNode one row of the file tree
@@ -32,17 +33,17 @@ type TreeNode struct {
 	File     *FileEntry // nil when IsDir
 
 	// filled by annotate(); keeps View() free of tree walks
-	Files int
-	Seen  int
+	Files    int
+	Reviewed int
 }
 
 // ---------- git: changed files ----------
 
 // listChanged returns the files changed against base
-func listChanged(base string) ([]FileEntry, error) {
+func listChanged(base, head string) ([]FileEntry, error) {
 	args := []string{"diff", "--numstat", "--no-renames"}
 	if base != "" {
-		mb, err := mergeBase(base)
+		mb, err := mergeBase(base, head)
 		if err != nil {
 			return nil, err
 		}
@@ -61,7 +62,7 @@ func listChanged(base string) ([]FileEntry, error) {
 	// files that exist now but not at the base → status A
 	addedSet := map[string]bool{}
 	if base != "" {
-		if mb, err := mergeBase(base); err == nil {
+		if mb, err := mergeBase(base, head); err == nil {
 			if names, err := gitOut("diff", "--name-status", "--no-renames", mb, "--diff-filter=A"); err == nil {
 				for _, l := range strings.Split(names, "\n") {
 					if p := strings.SplitN(l, "\t", 2); len(p) == 2 {
@@ -116,15 +117,22 @@ func listChanged(base string) ([]FileEntry, error) {
 	return list, nil
 }
 
-// mergeBase resolves the fork point of base and HEAD
-func mergeBase(base string) (string, error) {
-	if out, err := gitOut("merge-base", base, "HEAD"); err == nil && out != "" {
+// mergeBase resolves the fork point of two refs. `to` empty means HEAD.
+// Without it, comparing against a branch that has moved would also show
+// every commit that branch gained since the fork — not just our changes.
+func mergeBase(from, to string) (string, error) {
+	if to == "" {
+		to = "HEAD"
+	}
+	if out, err := gitOut("merge-base", from, to); err == nil && out != "" {
 		return out, nil
 	}
-	if out, err := gitOut("rev-parse", "--verify", base); err == nil && out != "" {
+	// no common ancestor (unrelated histories, or a raw commit that is an
+	// ancestor of itself): fall back to the ref itself
+	if out, err := gitOut("rev-parse", "--verify", from); err == nil && out != "" {
 		return out, nil
 	}
-	return "", fmt.Errorf("unknown base %q", base)
+	return "", fmt.Errorf("unknown ref %q", from)
 }
 
 // autoBase picks a base when none was given
@@ -156,9 +164,36 @@ func gitTracked(path string) bool {
 	return err == nil
 }
 
-func gitOut(args ...string) (string, error) {
+// repoRoot is resolved once at startup. Every git call runs inside it so
+// that repo-relative paths in our output stay valid no matter which
+// subdirectory diff-tui was launched from.
+var (
+	repoRoot string
+	rootOnce sync.Once
+)
+
+func rootDir() string {
+	rootOnce.Do(func() {
+		out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+		if err != nil {
+			return
+		}
+		repoRoot = strings.TrimRight(string(out), "\n")
+	})
+	return repoRoot
+}
+
+// gitCmd builds a git command that always runs from the repo root.
+func gitCmd(args ...string) *exec.Cmd {
 	cmd := exec.Command("git", args...)
-	out, err := cmd.Output()
+	if r := rootDir(); r != "" {
+		cmd.Dir = r
+	}
+	return cmd
+}
+
+func gitOut(args ...string) (string, error) {
+	out, err := gitCmd(args...).Output()
 	return strings.TrimRight(string(out), "\n"), err
 }
 
@@ -322,21 +357,21 @@ func sortTree(n *TreeNode) {
 	}
 }
 
-// annotate fills Files/Seen for every directory in one post-order pass,
+// annotate fills Files/Reviewed for every directory in one post-order pass,
 // so View() never has to walk the tree
-func annotate(ns []*TreeNode) (files, seen int) {
+func annotate(ns []*TreeNode) (files, reviewed int) {
 	for _, n := range ns {
 		if !n.IsDir {
 			files++
-			if n.File != nil && n.File.Seen {
-				seen++
+			if n.File != nil && n.File.Reviewed {
+				reviewed++
 			}
 			continue
 		}
 		f, s := annotate(n.Children)
-		n.Files, n.Seen = f, s
+		n.Files, n.Reviewed = f, s
 		files += f
-		seen += s
+		reviewed += s
 	}
 	return
 }
@@ -365,9 +400,9 @@ func visibleRows(nodes []*TreeNode, depth int, more []bool, out *[]row) {
 
 // ---------- git: diff ----------
 
-// fileDiff returns the diff of one file against base.
+// fileDiff returns the diff of one file between two refs.
 // full=true expands the context to the whole file (IDE-style "show file").
-func fileDiff(base, path string, full bool) (string, error) {
+func fileDiff(from, to, path string, full bool) (string, error) {
 	ctx := []string{"--unified=3"}
 	if full {
 		// larger than any real file; git clamps to the file length
@@ -375,8 +410,8 @@ func fileDiff(base, path string, full bool) (string, error) {
 	}
 	args := []string{"diff", "--no-color"}
 	args = append(args, ctx...)
-	if base != "" {
-		mb, err := mergeBase(base)
+	if from != "" {
+		mb, err := mergeBase(from, to)
 		if err != nil {
 			return "", err
 		}
@@ -391,15 +426,22 @@ func fileDiff(base, path string, full bool) (string, error) {
 		a := []string{"diff", "--no-color", "--no-index"}
 		a = append(a, ctx...)
 		a = append(a, "/dev/null", path)
-		out, _ := exec.Command("git", a...).Output()
+		out, _ := gitCmd(a...).Output()
 		return string(out), nil
 	}
 
-	out, err := exec.Command("git", args...).Output()
+	out, err := gitCmd(args...).Output()
 	return string(out), err
 }
 
+// fileExists reports whether a repo-relative path exists. It must be joined
+// with the repo root: from a subdirectory, checking the bare relative path
+// looks at the wrong file, and every deleted file then appears to still exist.
 func fileExists(p string) bool {
-	_, err := os.Stat(p)
+	full := p
+	if r := rootDir(); r != "" {
+		full = filepath.Join(r, p)
+	}
+	_, err := os.Stat(full)
 	return err == nil
 }

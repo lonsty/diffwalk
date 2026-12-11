@@ -17,30 +17,54 @@ const (
 	pagePicker
 )
 
-// ---------- baseline picker ----------
+// ---------- ref picker ----------
 
-type pickerStage int
+// Which end of the comparison the picker is editing.
+type pickTarget int
 
 const (
-	pickBranch pickerStage = iota
-	pickCommit
+	targetSource pickTarget = iota
+	targetHead
+)
+
+// Which list is on screen.
+type pickStage int
+
+const (
+	stageTargets pickStage = iota // choose source or target, then a ref
+	stageRefs                     // choose a branch
+	stageCommits                  // choose a commit on that branch
 )
 
 type pickerState struct {
-	active   bool
-	stage    pickerStage
+	stage    pickStage
+	editing  pickTarget
 	branches []branchEntry
 	commits  []commitEntry
 	branch   string
 	cursor   int
 	offset   int
+	// stageTargets rows
+	rows []pickRow
+}
+
+type pickRow struct {
+	label string
+	value string
+	note  string
 }
 
 func (p *pickerState) count() int {
-	if p.stage == pickBranch {
+	switch p.stage {
+	case stageRefs:
+		if p.editing == targetHead {
+			return len(p.branches) + 1 // +1 for "working tree"
+		}
 		return len(p.branches)
+	case stageCommits:
+		return len(p.commits) + 1 // +1 for "use branch tip"
 	}
-	return len(p.commits) + 1 // +1 for the "use branch tip" row
+	return len(p.rows)
 }
 
 // ---------- async diff ----------
@@ -55,7 +79,8 @@ type diffLoadedMsg struct {
 }
 
 type model struct {
-	base    string
+	base    string // source: what we diff from
+	head    string // target: what we diff to ("" = working tree / HEAD)
 	files   []FileEntry
 	tree    []*TreeNode
 	rows    []row
@@ -90,20 +115,20 @@ func newModel(base string) (model, error) {
 	return m, nil
 }
 
-// reload re-reads the change list for the current base, keeping seen marks
+// reload re-reads the change list for the current refs, keeping review marks
 func (m *model) reload() error {
-	files, err := listChanged(m.base)
+	files, err := listChanged(m.base, m.head)
 	if err != nil {
 		return err
 	}
-	seen := map[string]bool{}
+	reviewed := map[string]bool{}
 	for _, f := range m.files {
-		if f.Seen {
-			seen[f.Path] = true
+		if f.Reviewed {
+			reviewed[f.Path] = true
 		}
 	}
 	for i := range files {
-		files[i].Seen = seen[files[i].Path]
+		files[i].Reviewed = reviewed[files[i].Path]
 	}
 	m.files = files
 	m.rebuild()
@@ -267,14 +292,14 @@ func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 			cur.Expanded = !cur.Expanded
 			m.refreshRows()
 		} else if cur.File != nil {
-			cur.File.Seen = !cur.File.Seen
-			m.syncSeen()
+			cur.File.Reviewed = !cur.File.Reviewed
+			m.syncReviewed()
 		}
 
 	case "s":
 		if cur != nil && !cur.IsDir && cur.File != nil {
-			cur.File.Seen = true
-			m.syncSeen()
+			cur.File.Reviewed = true
+			m.syncReviewed()
 			m.nextFile()
 		}
 	case "a":
@@ -282,7 +307,7 @@ func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 		m.rebuild()
 
 	case "b":
-		m.picker = pickerState{active: true, stage: pickBranch, branches: listBranches()}
+		m.picker = newPicker(m.base, m.head)
 		m.cur = pagePicker
 	}
 	return m, nil
@@ -322,9 +347,9 @@ func (m *model) expandAll(v bool) {
 	m.refreshRows()
 }
 
-// syncSeen writes tree-side marks back to m.files (the tree holds a copy)
+// syncReviewed writes tree-side marks back to m.files (the tree holds a copy)
 // and refreshes the per-directory counters
-func (m *model) syncSeen() {
+func (m *model) syncReviewed() {
 	idx := map[string]int{}
 	for i := range m.files {
 		idx[m.files[i].Path] = i
@@ -338,7 +363,7 @@ func (m *model) syncSeen() {
 			}
 			if n.File != nil {
 				if i, ok := idx[n.File.Path]; ok {
-					m.files[i].Seen = n.File.Seen
+					m.files[i].Reviewed = n.File.Reviewed
 				}
 			}
 		}
@@ -358,20 +383,55 @@ func (m *model) nextFile() {
 
 // ---------- picker page ----------
 
+// newPicker opens on the source/target chooser, showing what each side is now.
+func newPicker(source, head string) pickerState {
+	p := pickerState{stage: stageTargets}
+	headLabel := head
+	if headLabel == "" {
+		headLabel = "working tree"
+	}
+	p.rows = []pickRow{
+		{label: "Source", value: source, note: "diff from this"},
+		{label: "Target", value: headLabel, note: "diff to this"},
+	}
+	return p
+}
+
+// finishPick closes the picker and reloads the change list
+func (m model) finishPick() (tea.Model, tea.Cmd) {
+	m.cur = pageTree
+	m.cursor = 0
+	if err := m.reload(); err != nil {
+		m.diffErr = err.Error()
+	}
+	return m, nil
+}
+
+func (p pickerState) current() string {
+	if p.stage == stageTargets {
+		return p.rows[p.cursor].value
+	}
+	if p.stage == stageCommits && p.cursor > 0 {
+		return p.commits[p.cursor-1].Short
+	}
+	return p.branch
+}
+
 func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 	p := &m.picker
 	switch k {
 	case "esc":
-		if p.stage == pickCommit {
-			p.stage = pickBranch
-			p.cursor, p.offset = 0, 0
-			return m, nil
+		switch p.stage {
+		case stageCommits:
+			p.stage = stageRefs
+		case stageRefs:
+			p.stage = stageTargets
+		default:
+			m.cur = pageTree
 		}
-		p.active = false
-		m.cur = pageTree
+		p.cursor, p.offset = 0, 0
 		return m, nil
 	case "q":
-		p.active = false
 		m.cur = pageTree
 		return m, nil
 	case "up", "k":
@@ -391,26 +451,46 @@ func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 		if p.count() == 0 {
 			return m, nil
 		}
-		if p.stage == pickBranch {
-			p.branch = p.branches[p.cursor].Name
-			p.commits = listCommits(p.branch, 60)
-			p.stage = pickCommit
+		switch p.stage {
+		case stageTargets:
+			p.editing = targetSource
+			if p.cursor == 1 {
+				p.editing = targetHead
+			}
+			p.branches = listBranches()
+			p.stage = stageRefs
 			p.cursor, p.offset = 0, 0
 			return m, nil
+
+		case stageRefs:
+			// target list starts with "working tree", which is the default
+			if p.editing == targetHead {
+				if p.cursor == 0 {
+					m.head = ""
+					return m.finishPick()
+				}
+				p.branch = p.branches[p.cursor-1].Name
+			} else {
+				p.branch = p.branches[p.cursor].Name
+			}
+			p.commits = listCommits(p.branch, 60)
+			p.stage = stageCommits
+			p.cursor, p.offset = 0, 0
+			return m, nil
+
+		case stageCommits:
+			// row 0 is the branch tip; the rest pin a specific commit
+			val := p.branch
+			if p.cursor > 0 {
+				val = p.commits[p.cursor-1].Short
+			}
+			if p.editing == targetSource {
+				m.base = val
+			} else {
+				m.head = val
+			}
+			return m.finishPick()
 		}
-		// commit stage: row 0 is the branch tip
-		target := p.branch
-		if p.cursor > 0 {
-			target = p.commits[p.cursor-1].Short
-		}
-		m.base = target
-		p.active = false
-		m.cur = pageTree
-		if err := m.reload(); err != nil {
-			m.diffErr = err.Error()
-		}
-		m.cursor = 0
-		return m, nil
 	}
 	return m, nil
 }
@@ -418,7 +498,7 @@ func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 // ---------- diff page ----------
 
 // openDiff switches to the diff page and starts an async load.
-// Marking seen is immediate so the tree reflects it on return.
+// Marking reviewed is immediate so the tree reflects it on return.
 func (m *model) openDiff(n *TreeNode) tea.Cmd {
 	m.cur = pageDiff
 	m.diffPath = n.Path
@@ -427,9 +507,9 @@ func (m *model) openDiff(n *TreeNode) tea.Cmd {
 	m.diffRaw, m.diffErr = "", ""
 	m.diffLines = nil
 	m.diffLoading = true
-	if n.File != nil && !n.File.Seen {
-		n.File.Seen = true
-		m.syncSeen()
+	if n.File != nil && !n.File.Reviewed {
+		n.File.Reviewed = true
+		m.syncReviewed()
 	}
 	return m.loadCmd(n.Path)
 }
@@ -438,10 +518,10 @@ func (m *model) loadCmd(path string) tea.Cmd {
 	full := m.diffFull
 	m.diffGen++
 	gen := m.diffGen
-	base := m.base
+	base, head := m.base, m.head
 	width := m.diffWidth()
 	return func() tea.Msg {
-		raw, err := fileDiff(base, path, full)
+		raw, err := fileDiff(base, head, path, full)
 		if err != nil {
 			return diffLoadedMsg{path: path, full: full, gen: gen, err: err}
 		}
@@ -511,16 +591,16 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 		m.diffXOff = max(0, m.diffXOff-8)
 	case "s", "n", "J":
 		if m.diffFile != nil {
-			m.diffFile.Seen = true
-			m.syncSeen()
+			m.diffFile.Reviewed = true
+			m.syncReviewed()
 		}
 		return m, m.gotoAdjacentFile(1)
 	case "N", "K":
 		return m, m.gotoAdjacentFile(-1)
 	case "u":
 		if m.diffFile != nil {
-			m.diffFile.Seen = false
-			m.syncSeen()
+			m.diffFile.Reviewed = false
+			m.syncReviewed()
 		}
 	case "f":
 		m.diffFull = !m.diffFull
@@ -647,21 +727,23 @@ func (m model) viewTree() string {
 		lines = append(lines, "")
 	}
 
-	files, seen, noisy := m.counts()
+	files, reviewed, noisy := m.counts()
 	left := " " + bold(fg(cAccent, "diff-tui")) +
-		fg(cDim, fmt.Sprintf("   %d files · %d seen", files, seen))
+		fg(cDim, fmt.Sprintf("   %d files · %d reviewed", files, reviewed))
 	if m.showAll && noisy > 0 {
 		left += fg(cDim, fmt.Sprintf(" (%d generated)", noisy))
 	}
-	right := ""
-	if m.base != "" {
-		right = fg(cDim, "base "+m.base+" ")
-	}
+	right := fg(cDim, " "+m.refLabel()+" ")
 
-	hint := "↑↓ move  ⏎ open  ←→ fold  space mark  s next  a all  b base  esc quit"
+	hint := "↑↓ move  ⏎ open  ←→ fold  space mark  s next  a all  b source/target  esc quit"
+	// Position plus the visible range, so scrolling doesn't need a scrollbar
+	// column: the bar would change on every row during a scroll and defeat
+	// the renderer's line reuse.
 	pos := ""
 	if len(m.rows) > 0 {
-		pos = fg(cDim, fmt.Sprintf(" %d/%d ", m.cursor+1, len(m.rows)))
+		bodyEnd := min(start+bodyH, len(m.rows))
+		pos = fg(cDim, fmt.Sprintf(" %d/%d · rows %d-%d ",
+			m.cursor+1, len(m.rows), start+1, bodyEnd))
 	}
 
 	return m.bar(left, right) + "\n" +
@@ -671,7 +753,7 @@ func (m model) viewTree() string {
 		m.bar(fg(cDim, " "+hint), pos)
 }
 
-func (m model) counts() (files, seen, noisy int) {
+func (m model) counts() (files, reviewed, noisy int) {
 	for _, f := range m.files {
 		if f.IsNoisy {
 			noisy++
@@ -680,8 +762,8 @@ func (m model) counts() (files, seen, noisy int) {
 			}
 		}
 		files++
-		if f.Seen {
-			seen++
+		if f.Reviewed {
+			reviewed++
 		}
 	}
 	return
@@ -719,45 +801,45 @@ func (m model) renderRow(r row, selected bool, width int) string {
 				icon = "▾"
 			}
 		}
-		// a directory whose files are all seen dims with them
-		allSeen := n.Files > 0 && n.Seen == n.Files
+		// a directory whose files are all reviewed dims with them
+		allReviewed := n.Files > 0 && n.Reviewed == n.Files
 		dirColor := cDir
-		if allSeen {
-			dirColor = cSeen
+		if allReviewed {
+			dirColor = cReviewed
 		}
 		b.add(fg(dirColor, icon))
 		b.add(" ")
-		if allSeen {
+		if allReviewed {
 			b.add(fg(dirColor, n.Name))
 		} else {
 			b.add(bold(fg(dirColor, n.Name)))
 		}
 		b.add(fg(cDim, "/"))
 
-		// right: total when untouched, seen/total while in progress
+		// right: total when untouched, reviewed/total while in progress
 		if n.Files > 0 {
 			label := itoa(n.Files)
 			color := cGuide
 			switch {
-			case allSeen:
+			case allReviewed:
 				label = fmt.Sprintf("%d/%d", n.Files, n.Files)
-				color = cSeen
-			case n.Seen > 0:
-				label = fmt.Sprintf("%d/%d", n.Seen, n.Files)
+				color = cReviewed
+			case n.Reviewed > 0:
+				label = fmt.Sprintf("%d/%d", n.Reviewed, n.Files)
 				color = cAccent
 			}
 			b.rightAlign(fg(color, label), width-1)
 		}
 	} else {
 		f := n.File
-		// seen and generated files share one dim tone; state is the colour
-		dimmed := f.Seen || f.IsNoisy
+		// reviewed and generated files share one dim tone; state is the colour
+		dimmed := f.Reviewed || f.IsNoisy
 		nameColor, iconColor := cBody, cBody
 		if dimmed {
-			if f.IsNoisy && !f.Seen {
+			if f.IsNoisy && !f.Reviewed {
 				nameColor, iconColor = cNoisy, cNoisy
 			} else {
-				nameColor, iconColor = cSeen, cSeen
+				nameColor, iconColor = cReviewed, cReviewed
 			}
 		}
 		b.add(fg(iconColor, iconFor(f.Path)))
@@ -779,21 +861,25 @@ func (m model) renderRow(r row, selected bool, width int) string {
 		}
 		b.add(fg(nameColor, n.Name))
 
-		if stat, _ := statOf(f); stat != "" {
+		if stat, sw := statOf(f); stat != "" {
 			if dimmed {
 				stat = faint(stripANSI(stat))
 			}
 			b.rightAlign(stat, width-1)
+			_ = sw
 		}
 	}
 
-	b.padTo(width)
+	// Every row renders to exactly the terminal width whether selected or not.
+	// bubbletea diffs frames line by line; a row whose width depended on
+	// selection would change when the cursor left it and force a repaint of
+	// the whole viewport.
 	line := b.String()
-	if b.Width() > width {
-		line = clip(line, width)
+	if pad := width - b.Width(); pad > 0 {
+		line += strings.Repeat(" ", pad)
 	}
 	if selected {
-		return bgc(cSelBg, line)
+		line = bgc(cSelBg, line)
 	}
 	return line
 }
@@ -862,10 +948,8 @@ func (m model) viewDiff() string {
 	}
 
 	right := ""
-	if m.diffFile != nil {
-		if s, _ := statOf(m.diffFile); s != "" {
-			right = s + " "
-		}
+	if s, _ := statOf(m.diffFile); s != "" {
+		right = s + " "
 	}
 
 	tail := fg(cDim, " "+fmt.Sprintf("%d/%d ", min(m.diffOff+1, len(m.diffLines)), len(m.diffLines)))
@@ -904,20 +988,38 @@ func (m model) viewPicker() string {
 	for i := p.offset; i < count && len(lines) < bodyH; i++ {
 		selected := i == p.cursor
 		var line string
-		if p.stage == pickBranch {
-			b := p.branches[i]
+		switch p.stage {
+		case stageTargets:
+			r := p.rows[i]
+			line = fg(cDim, " ") + fg(cAccent, fill(r.label+" ", 8)) +
+				fg(cBody, fill(clip(r.value, w-30), w-30)) + fg(cDim, r.note)
+
+		case stageRefs:
+			if p.editing == targetHead && i == 0 {
+				line = fg(cDim, "   ") + fg(cAccent, "working tree") +
+					fg(cDim, "  (default: uncommitted changes only)")
+				break
+			}
+			idx := i
+			if p.editing == targetHead {
+				idx--
+			}
+			b := p.branches[idx]
 			mark := " "
 			if b.Current {
 				mark = "*"
 			}
 			line = fg(cDim, " "+mark+" ") + fg(cBody, fill(clip(b.Name, w-30), w-30)) +
 				fg(cDim, b.When)
-		} else if i == 0 {
-			line = fg(cDim, "   ") + fg(cAccent, "use tip of "+p.branch)
-		} else {
-			c := p.commits[i-1]
-			line = fg(cDim, "   "+c.Short+"  ") +
-				fg(cBody, clip(c.Subject, w-32)) + fg(cDim, "  "+c.When)
+
+		case stageCommits:
+			if i == 0 {
+				line = fg(cDim, "   ") + fg(cAccent, "use tip of "+p.branch)
+			} else {
+				c := p.commits[i-1]
+				line = fg(cDim, "   "+c.Short+"  ") +
+					fg(cBody, clip(c.Subject, w-32)) + fg(cDim, "  "+c.When)
+			}
 		}
 		line = fill(clip(line, w), w)
 		if selected {
@@ -929,16 +1031,29 @@ func (m model) viewPicker() string {
 		lines = append(lines, "")
 	}
 
-	title := " select base "
-	if p.stage == pickCommit {
-		title = " select commit on " + p.branch + " "
+	title := " set source or target "
+	switch p.stage {
+	case stageRefs:
+		which := "source"
+		if p.editing == targetHead {
+			which = "target"
+		}
+		title = " " + which + ": branch "
+	case stageCommits:
+		title = " " + p.branch + ": commit "
 	}
+
+	head := m.head
+	if head == "" {
+		head = "working tree"
+	}
+	cur := fg(cDim, "source "+m.base+"  →  target "+head+" ")
+
 	left := " " + bold(fg(cAccent, "diff-tui")) + fg(cDim, " › ") + fg(cBody, title)
-	right := fg(cDim, "current: "+m.base+" ")
 
 	hint := "↑↓ move  ⏎ pick  esc back"
 
-	return m.bar(left, right) + "\n" +
+	return m.bar(left, cur) + "\n" +
 		m.rule() + "\n" +
 		strings.Join(lines, "\n") + "\n" +
 		m.rule() + "\n" +
@@ -946,6 +1061,18 @@ func (m model) viewPicker() string {
 }
 
 // ---------- helpers ----------
+
+// refLabel renders the comparison as "source → target".
+func (m model) refLabel() string {
+	target := m.head
+	if target == "" {
+		target = "working tree"
+	}
+	if m.base == "" {
+		return "→ " + target
+	}
+	return m.base + " → " + target
+}
 
 func itoa(n int) string { return fmt.Sprint(n) }
 

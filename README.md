@@ -9,7 +9,7 @@ reviewing what an agent changed.
 three things:
 
 1. **Tree structure** — when changes are spread across directories, a flat list hides the shape
-2. **Seen state** — get interrupted halfway and you have no idea where you stopped
+2. **Review state** — get interrupted halfway and you have no idea where you stopped
 3. **Noise suppression** — `go.sum` and `*_test.go` drown out the real changes
 
 diff-tui adds those three.
@@ -41,7 +41,7 @@ terminal**, which removes all the alignment and width-squeezing problems of a sp
 ### Tree page
 
 ```
- diff-tui   15 files · 6 seen                                   base origin/master
+ diff-tui   15 files · 6 reviewed                    origin/master → working tree
 ──────────────────────────────────────────────────────────────────────────────────
  cmd/                                                                        1/1
  └─  M main.go                                                           +24 -20
@@ -57,11 +57,11 @@ terminal**, which removes all the alignment and width-squeezing problems of a sp
     └─  A db/renewal.go                                                   +391
 ```
 
-- **Directory names** in bold blue, with `seen/total` on the right: untouched directories
+- **Directory names** in bold blue, with `reviewed/total` on the right: untouched directories
   show just the total, partially reviewed show `2/5` in cyan, fully reviewed show `5/5`
   and dim out along with their files
 - **Status letters**: `A` green (added) · `M` yellow (modified) · `D` red (deleted)
-- **Seen files dim to grey** — state is carried by colour only, with no marker character,
+- **Reviewed files dim to grey** — state is carried by colour only, with no marker character,
   so nothing shifts out of alignment
 - **Grey files**: generated files (hidden by default)
 
@@ -75,7 +75,7 @@ terminal**, which removes all the alignment and width-squeezing problems of a sp
     ⋮  2 │// new comment
 ...
 ──────────────────────────────────────────────────────────────────────────────────
- ↑↓ scroll  f whole file/hunks  n/N file  l/H pan  u unseen  ← back        61/188
+ ↑↓ scroll  f whole file/hunks  n/N file  l/H pan  u unreviewed  ← back    61/188
 ```
 
 Above 150 columns delta switches to a side-by-side layout. File and hunk headers are
@@ -96,10 +96,10 @@ in its surroundings.
 | `←` / `h` | Collapse directory / jump to parent |
 | `Tab` | Toggle the current directory |
 | `Shift+↓` / `Shift+↑` | Expand all / collapse all |
-| `Space` | Directory: fold; file: toggle seen |
-| `s` | Mark seen, go to next file |
+| `Space` | Directory: fold; file: toggle reviewed |
+| `s` | Mark reviewed, go to next file |
 | `a` | Show/hide generated files |
-| `b` | Choose a base branch and commit |
+| `b` | Choose source and target refs |
 | `g` / `G` | First / last row |
 | `Esc` / `q` | Quit |
 
@@ -112,22 +112,29 @@ in its surroundings.
 | `f` | Toggle whole file / changed hunks |
 | `n` / `N` | Next / previous file (without returning to the tree) |
 | `l` / `H` | Pan right 4 columns / back 8 (for long lines) |
-| `s` | Mark seen and go to next file |
-| `u` | Mark unseen |
+| `s` | Mark reviewed and go to next file |
+| `u` | Mark unreviewed |
 | `Esc` / `q` / `←` | Back to tree |
 
-Opening a diff marks the file seen.
+Opening a diff marks the file reviewed.
 
-**Base picker**
+**Ref picker** — press `b`
 
-| Key | Action |
-|---|---|
-| `b` | Open the picker (branch list, newest first) |
-| `Enter` | On a branch: show its commits. On a commit: use it as the base |
-| `Esc` | Back one stage, then out |
+Three stages: pick which side to edit, then a branch, then a commit.
 
-The first row of the commit list is always **use tip of `<branch>`**, so you can select a
-branch without pinning a commit.
+```
+ diff-tui ›  set source or target        source main  →  target working tree
+ Source  main                                              diff from this
+ Target  working tree                                      diff to this
+```
+
+- **Source** is what changes are measured from. **Target** defaults to the working
+  tree, i.e. uncommitted changes only.
+- The target branch list starts with an explicit **working tree** row, so the default
+  stays one keypress away.
+- Choosing a commit on either side pins that exact commit. Choosing "use tip of
+  `<branch>`" keeps the branch moving with the files on disk.
+- The header always shows `source → target`, so the current comparison is never a guess.
 
 ## Generated-file rules
 
@@ -140,11 +147,20 @@ Hidden by default; `a` shows them, dimmed:
 
 Edit `noisySuffixes` / `noisyNames` in `main.go`.
 
-## Base resolution
+## Ref resolution
 
-Same as `gd`: command-line argument → `origin/main` → `origin/master` → `origin/HEAD` →
-upstream branch → local `main`/`master` → root commit. Works in repositories with no
-remote.
+The default source follows the same chain as `gd`: command-line argument →
+`origin/main` → `origin/master` → `origin/HEAD` → upstream branch → local `main`/`master`
+→ root commit. Works in repositories with no remote. The target defaults to the working
+tree.
+
+Both ends diff against their fork point (`merge-base`), not the branch tip, so a source
+branch that has gained commits upstream does not pollute the view.
+
+## Running from a subdirectory
+
+All git calls are executed at the repository root and paths are repo-relative, so
+launching from `internal/logic` works the same as from the top level.
 
 ## Where it fits
 
@@ -153,24 +169,38 @@ remote.
 | `gda` | Multi-repo overview | Which repo has activity |
 | `gd --stat` | File list | A quick scan |
 | `gdv` | Everything, paged | Read it all, few files |
-| **`diff-tui`** | **Tree + seen state + noise filtering** | **Review file by file, many changes** |
+| **`diff-tui`** | **Tree + review state + noise filtering** | **Review file by file, many changes** |
 
 ## Performance notes
 
-Fast key repeat used to feel laggy. Two causes, both fixed:
+Lag had several distinct causes, found by measuring bytes written per keystroke rather
+than guessing:
 
-- Bubbletea coalesces key repeats into one multi-rune message (`"jjj"`), which matched no
-  key case and was silently dropped. Such messages are now split and replayed.
-- Rendering measured each row's width repeatedly with `ansi.StringWidth`, which runs a
-  grapheme-cluster pass over the whole accumulated line. Width is now accumulated
-  incrementally as the row is built.
+- **Key repeat was dropped.** Bubbletea coalesces repeats into one multi-rune message
+  (`"jjj"`), which matched no key case and was silently discarded. Such messages are now
+  split and replayed.
+- **Repeated width measurement.** Each row measured itself with `ansi.StringWidth`, a
+  full grapheme-cluster pass over the accumulated line, once per right-aligned column.
+  Width is now accumulated incrementally while the row is built.
+- **Rows were not width-stable.** Unselected rows stopped at their last glyph while the
+  selected row was padded to the terminal width. When the cursor moved, the row it left
+  changed shape, which invalidated the renderer's line-by-line frame diff and forced a
+  full repaint of the viewport on every keystroke. Every row now renders to the same
+  width, selected or not — this was the dominant cost.
+- **No scrollbar column.** A bar whose glyph depends on scroll position changes every
+  row during a scroll, which again defeats line reuse. The viewport range is shown in
+  the footer instead.
 
 Diff loading is asynchronous, so switching files never blocks input.
 
+Measured on a 300-file change set: keystrokes write ~730 bytes instead of ~12.6 KB while
+scrolling, and mean scroll latency dropped from ~400 ms to ~5 ms.
+
 ## Known limitations
 
-- **Seen state does not persist** across runs
+- **Review state does not persist** across runs
 - **No binary handling** — marked `bin`, git's message shown on the diff page
+- **No in-app search** in the diff pane
 - Requires Go 1.27+ to build; the binary is ~5 MB
 
 ## Development
@@ -187,7 +217,7 @@ binary. `DT_RAW=1` escapes ANSI sequences for inspection.
 
 ## Possible next steps
 
-- Persist seen state to `.git/diff-tui-seen`
+- Persist review state to `.git/diff-tui-reviewed`
 - Search inside the diff pane
 - Sort by change size
 - Pair `*_test.go` with the source file it covers
