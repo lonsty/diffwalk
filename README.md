@@ -41,10 +41,11 @@ terminal**, which removes all the alignment and width-squeezing problems of a sp
 ### Tree page
 
 ```
- diff-tui   15 files · 6 reviewed                    origin/master → working tree
+ diff-tui   15 files · 6 reviewed        ‹origin/master@f381757› → ‹feat@9ed9dc8›
 ──────────────────────────────────────────────────────────────────────────────────
- cmd/                                                                        1/1
- └─  M main.go                                                           +24 -20
+ scheduler
+ ├─  cmd/                                                                    1/1
+ │  └─  M main.go                                                         +24 -20
  internal/                                                                   1/8
  ├─  logic/                                                                  1/7
  │  ├─  converter/                                                           0/1
@@ -96,8 +97,7 @@ The layout follows the review loop: open a file, mark it, move on.
 | `↑` `↓` / `k` `j` | Move |
 | `Enter` / `l` / `→` | Open diff / expand directory |
 | `h` / `←` | Collapse directory / go to parent |
-| `Space` | Mark reviewed and jump to the next file |
-| `x` | Toggle reviewed |
+| `Space` | Toggle reviewed |
 | `Tab` | Fold the current directory |
 | `Shift+↓` / `Shift+↑` | Expand all / collapse all |
 | `a` | Show generated files |
@@ -116,44 +116,47 @@ The layout follows the review loop: open a file, mark it, move on.
 | `Space` / `Ctrl+D` / `PgDn` | Scroll half a page |
 | `n` / `N` | Next / previous file |
 | `f` | Whole file vs changed hunks |
-| `x` | Toggle reviewed |
 | `Esc` / `h` / `←` | Back to the tree |
 
 **Mouse**
 
-- Click a row to select it; click it again (double click) to open the diff or fold
-  the directory.
+- Click a row to select it; click it again to open the diff or fold the directory.
 - Wheel scrolls the tree and the diff.
-- Click the underlined `‹source›` / `‹target›` chips in the header to pick that ref.
-- In the ref picker: wheel moves, clicking the selected row commits it.
-
-Mouse mode is enabled at startup. Hold your terminal's bypass modifier (usually
-`Shift`) to select text normally.
+- Click a header chip to pick that ref.
+- In the ref picker, clicking a branch loads its commits and clicking a commit
+  column row selects it.
+- Hold your terminal's bypass modifier (usually `Shift`) to select text normally.
 
 Opening a diff marks the file reviewed.
 
 ## Choosing refs
 
-`b`-style nested menus are gone. `s` and `t` each open one flat list:
+`s` and `t` open the source and target pickers. Both are two columns: branches on
+the left, the selected branch's commits on the right.
 
 ```
- diff-tui ›  choose target                                            ‹main› → ‹feat@ba28e5d›
- tree  working tree                                                            feat@ba28e5d
- *br   feat                                                              ba28e5d  39 minutes ago
-  br   main                                                              8d78654  71 minutes ago
-  cmt  ba28e5d  300 files                                                39 minutes ago
-  cmt  48fa440  mid                                                      50 minutes ago
+ diff-tui ›  choose target        ‹origin/master@f381757› → ‹feature/x@9ed9dc8›
+ branches                              │ commits  feature/x
+  working tree                         │ 9ed9dc8  fix renewal fallback
+  master                               │ 25ca29b  upgrade core
+ *feature/x                            │ 098b5bc  resend alert template
+  origin/feature/y                     │ 651911a  emergency keywords
 ```
 
+- The picker opens on the branch that side currently points at, so `enter` on
+  the same row is a no-op.
+- `↑↓` moves within a column, `tab` / `←` / `→` switch columns.
+- Typing filters the branch column by prefix; `backspace` edits the filter.
+- `enter` on a branch moves focus to its commits; `enter` on a commit picks it.
+- The branch or commit matching the current side is drawn in the accent colour, and
+  the checked-out branch carries a `*`.
 - **Working tree** appears only for the target: diffing *to* uncommitted state is
-  meaningful, diffing *from* it is not. It shows the branch and HEAD commit it applies to.
-- Branches show their tip hash; commits show their own hash and subject.
-- Typing filters by prefix (`backspace` edits the filter).
-- The default view is unchanged: the target is the working tree, i.e. uncommitted
-  changes against the source.
+  meaningful, diffing *from* it is not.
 
-The header always shows both ends as clickable chips, so the current comparison is
-never a guess.
+The header shows both ends as chips. Every chip shows `name@commit` — branches
+and commits are directly comparable, and the name and hash are coloured
+separately. Clicking a chip opens that side's picker, and the chip being edited
+is boxed while the picker is open.
 
 ## Generated-file rules
 

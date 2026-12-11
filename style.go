@@ -25,7 +25,8 @@ const (
 	cGuide    = "237" // 树线
 	cDim      = "245" // 次要信息
 	cBody     = "252" // 正文
-	cSelBg    = "235" // 选中行背景（比树线暗一档，压暗的已读文字仍可读）
+	cSelBg    = "235" // 选中行背景
+	cDimBg    = "234" // 非焦点栏的选中行背景（比树线暗一档，压暗的已读文字仍可读）
 )
 
 func fg(c, s string) string     { return "\033[38;5;" + c + "m" + s + "\033[39m" }
@@ -57,6 +58,14 @@ const (
 	iconDocker   = ""  // nf-seti-docker
 	iconMake     = ""  // nf-seti-makefile
 	iconGit      = "2" // nf-md-git
+	iconBranch   = ""  // nf-fa-code_fork
+	iconCommit   = ""  // nf-oct-git_commit
+	iconTree     = ""  // nf-fa-tree
+	iconPlus     = ""  // nf-fa-plus
+	iconPencil   = ""  // nf-fa-pencil
+	iconTrash    = ""  // nf-fa-trash
+	iconDot      = ""  // nf-fa-circle
+	iconCheck    = ""  // nf-fa-check
 )
 
 var iconByExt = map[string]string{
@@ -208,6 +217,20 @@ func (l *lineBuilder) rightAlign(suffix string, limit int) bool {
 	l.padTo(l.w + pad)
 	l.add(suffix)
 	return true
+}
+
+// statusGlyph returns the icon for a change status, falling back to letters.
+func statusGlyph(st byte) string {
+	if !useIcons {
+		return string(st)
+	}
+	switch st {
+	case 'A':
+		return iconPlus
+	case 'D':
+		return iconTrash
+	}
+	return iconPencil
 }
 
 // statusOf 返回状态字母：A 新增 / D 删除 / M 修改

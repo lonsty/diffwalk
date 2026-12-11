@@ -305,6 +305,24 @@ func headLabel() string {
 	return name
 }
 
+// projectName is the repository directory name, used as the tree root label.
+func projectName() string {
+	r := rootDir()
+	if r == "" {
+		return "diff-tui"
+	}
+	return filepath.Base(r)
+}
+
+// headBranchName is the checked-out branch, or "" when detached.
+func headBranchName() string {
+	n, err := gitOut("rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil || n == "HEAD" {
+		return ""
+	}
+	return n
+}
+
 // headShort is the abbreviated hash of HEAD, or "" when unavailable.
 func headShort() string {
 	if s, err := gitOut("rev-parse", "--short", "HEAD"); err == nil {
@@ -320,13 +338,15 @@ func refDisplay(ref string) string {
 	if ref == "" {
 		return headLabel()
 	}
-	if isHexHash(ref) && len(ref) > 12 {
-		if short, err := gitOut("rev-parse", "--short", ref); err == nil && short != "" {
-			return short
-		}
-		return ref[:12]
+	short, err := gitOut("rev-parse", "--short", ref)
+	if err != nil || short == "" {
+		return ref
 	}
-	return ref
+	if isHexHash(ref) {
+		return short
+	}
+	// Both ends show "name@hash" so the two sides are directly comparable.
+	return ref + "@" + short
 }
 
 func isHexHash(s string) bool {
