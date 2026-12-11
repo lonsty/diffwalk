@@ -11,14 +11,28 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// Offline preview for tuning. Not part of the shipped binary:
+// Offline preview for tuning and screenshots. Not part of the shipped binary:
 //
 //	go run -tags preview . <w> <h> <key>...
 //
 // Keys: enter/esc/tab/space/up/down/left/right/home/end/pgup/pgdown,
 // ctrl+d/ctrl+u, shift+up/shift+down/shift+tab; anything else is literal.
-// Set DT_RAW=1 to escape ANSI sequences for inspection.
+// Mouse: click:X,Y / dclick:X,Y / wheelup:Y / wheeldown:Y, where X and Y are
+// 1-based screen cells.
+//
+//	DW_RAW=1     escape ANSI sequences instead of printing them
+//	DW_BASE=ref  source ref to preview (default: auto-detected)
+//
+// It also refuses to run outside a work tree, like the real binary.
 func main() {
+	if rootDir() == "" {
+		fmt.Println("not inside a git work tree")
+		os.Exit(1)
+	}
+	if _, err := gitOut("rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
+		fmt.Println("this repository has no commits yet")
+		os.Exit(1)
+	}
 	args := os.Args[1:]
 	w, h := 100, 30
 	if len(args) >= 2 {
@@ -27,7 +41,7 @@ func main() {
 		args = args[2:]
 	}
 	loadRemotes()
-	base := os.Getenv("DT_BASE")
+	base := os.Getenv("DW_BASE")
 	if base == "" {
 		base = autoBase()
 	}
@@ -60,7 +74,7 @@ func main() {
 		}
 	}
 	out := model.View()
-	if os.Getenv("DT_RAW") == "1" {
+	if os.Getenv("DW_RAW") == "1" {
 		fmt.Println(strings.ReplaceAll(out, "\033", "\\e"))
 	} else {
 		fmt.Println(out)

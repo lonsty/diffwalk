@@ -221,7 +221,7 @@ func gitTracked(path string) bool {
 
 // repoRoot is resolved once at startup. Every git call runs inside it so
 // that repo-relative paths in our output stay valid no matter which
-// subdirectory diff-tui was launched from.
+// subdirectory diffwalk was launched from.
 var (
 	repoRoot string
 	rootOnce sync.Once
@@ -244,15 +244,27 @@ func gitCmd(args ...string) *exec.Cmd {
 	if r := rootDir(); r != "" {
 		cmd.Dir = r
 	}
-	// Paths come back as UTF-8 instead of the é¡¹ octal escapes
+	// Paths come back as UTF-8 instead of the octal escapes
 	// git uses by default for non-ASCII names.
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_COUNT=1",
 		"GIT_CONFIG_KEY_0=core.quotepath", "GIT_CONFIG_VALUE_0=false")
 	return cmd
 }
 
+// gitOut keeps stdout clean for parsing while surfacing git's own message on
+// failure. Without this, callers only see "exit status 128", which says nothing
+// about what actually went wrong.
 func gitOut(args ...string) (string, error) {
-	out, err := gitCmd(args...).Output()
+	cmd := gitCmd(args...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return strings.TrimRight(string(out), "\n"),
+				fmt.Errorf("%s", strings.TrimPrefix(msg, "fatal: "))
+		}
+	}
 	return strings.TrimRight(string(out), "\n"), err
 }
 
@@ -264,7 +276,6 @@ type branchEntry struct {
 	Short   string // tip commit, abbreviated
 	When    string
 	Current bool
-	Local   bool
 }
 
 // listBranches returns local and remote branches, newest first.
@@ -294,7 +305,6 @@ func listBranches() []branchEntry {
 			}
 			res = append(res, branchEntry{
 				Name: name, Short: f[1], When: f[2], Current: f[3] == "*",
-				Local: scope == "refs/heads",
 			})
 		}
 		return res
@@ -340,26 +350,6 @@ func listCommits(ref string, n int) []commitEntry {
 	return res
 }
 
-// headLabel returns what the working-tree target should be called:
-// the branch checked out plus its abbreviated commit.
-func headLabel() string {
-	name, err := gitOut("rev-parse", "--abbrev-ref", "HEAD")
-	if err != nil || name == "" {
-		return "working tree"
-	}
-	if name == "HEAD" { // detached
-		if short, err := gitOut("rev-parse", "--short", "HEAD"); err == nil && short != "" {
-			return "detached @" + short
-		}
-		return "detached HEAD"
-	}
-	short, _ := gitOut("rev-parse", "--short", "HEAD")
-	if short != "" {
-		return name + "@" + short
-	}
-	return name
-}
-
 // remotes is cached at startup; the picker uses it to tell a remote prefix
 // from a branch name that happens to contain a slash.
 var remotes []string
@@ -381,7 +371,7 @@ func loadRemotes() {
 func projectName() string {
 	r := rootDir()
 	if r == "" {
-		return "diff-tui"
+		return "diffwalk"
 	}
 	return filepath.Base(r)
 }
@@ -401,36 +391,6 @@ func headShort() string {
 		return s
 	}
 	return ""
-}
-
-// refDisplay is the header label for one end of the comparison. Hashing a
-// full hash down to a prefix of our own choosing would disagree with git's
-// abbreviation, so short hashes are resolved by git itself.
-func refDisplay(ref string) string {
-	if ref == "" {
-		return headLabel()
-	}
-	short, err := gitOut("rev-parse", "--short", ref)
-	if err != nil || short == "" {
-		return ref
-	}
-	if isHexHash(ref) {
-		return short
-	}
-	// Both ends show "name@hash" so the two sides are directly comparable.
-	return ref + "@" + short
-}
-
-func isHexHash(s string) bool {
-	if len(s) < 7 || len(s) > 40 {
-		return false
-	}
-	for _, c := range s {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
-			return false
-		}
-	}
-	return true
 }
 
 // ---------- noisy files ----------

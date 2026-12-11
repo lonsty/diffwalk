@@ -926,7 +926,7 @@ func (m model) rule() string { return fg(theme.Rule, strings.Repeat("─", m.wid
 // pageTitle is the left half of every page's title bar. Segments are joined
 // with one separator so the pages share a rhythm: app › page › detail.
 func (m model) pageTitle(segs ...string) string {
-	title := " " + bold(fg(theme.Accent, "diff-tui"))
+	title := " " + bold(fg(theme.Accent, "diffwalk"))
 	for _, seg := range segs {
 		if seg == "" {
 			continue
@@ -1578,13 +1578,15 @@ func (m model) helpLines() []string {
 		row("tab ← →", "switch column"),
 		row("⏎", "branch: show its commits / commit: pick it"),
 		row("/", "fuzzy search branches"),
+		row("g G", "first / last row"),
 		row("s t", "switch to the other ref"),
 		row("esc", "close (leaves search first)"),
 		sec("diff"),
 		row("space ctrl+d", "half page down"),
 		row("ctrl+u", "half page up"),
 		row("g G", "top / bottom"),
-		row("n N", "next / previous file"),
+		row("n J", "next file"),
+		row("N K", "previous file"),
 		row("f", "whole file vs changed hunks"),
 		row("esc", "back to tree"),
 		sec("mouse"),

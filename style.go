@@ -12,7 +12,7 @@ import (
 //
 // Colours live in one place so a different theme is a different value, not an
 // edit scattered across every render function. Values are ANSI 256-colour
-// indices; DIFF_TUI_THEME selects light or dark.
+// indices; DIFFWALK_THEME selects light or dark.
 
 type Theme struct {
 	Name string
@@ -32,10 +32,9 @@ type Theme struct {
 	Reviewed string // dimmed rows that are done
 	Noisy    string // generated files
 
-	SelBg   string // selected row background
-	UnfocBg string // selected-but-unfocused background
-	Chip    string // ref chip name colour
-	Hash    string // commit hashes
+	SelBg string // selected row background
+	Chip  string // ref chip name colour
+	Hash  string // commit hashes
 }
 
 var themes = map[string]Theme{
@@ -54,7 +53,6 @@ var themes = map[string]Theme{
 		Reviewed: "242",
 		Noisy:    "239",
 		SelBg:    "235",
-		UnfocBg:  "234",
 		Chip:     "51",
 		Hash:     "214",
 	},
@@ -73,7 +71,6 @@ var themes = map[string]Theme{
 		Reviewed: "245",
 		Noisy:    "248",
 		SelBg:    "254",
-		UnfocBg:  "253",
 		Chip:     "25",
 		Hash:     "130",
 	},
@@ -82,7 +79,7 @@ var themes = map[string]Theme{
 var theme = themes["dark"]
 
 func init() {
-	switch strings.ToLower(os.Getenv("DIFF_TUI_THEME")) {
+	switch strings.ToLower(os.Getenv("DIFFWALK_THEME")) {
 	case "light":
 		theme = themes["light"]
 	case "", "dark":
@@ -121,7 +118,7 @@ var iconByName = map[string]string{
 	".gitattributes": "2", "go.mod": "", "go.sum": "",
 }
 
-var useIcons = os.Getenv("DIFF_TUI_ICONS") != "0"
+var useIcons = os.Getenv("DIFFWALK_ICONS") != "0"
 
 func iconFor(path string) string {
 	if !useIcons {

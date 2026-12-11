@@ -7,7 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// syntheticModel 造一个不依赖 git 的模型，用来隔离渲染开销
+// syntheticModel builds a git-free model so the benchmark measures rendering only.
 func syntheticModel(nFiles int) model {
 	files := make([]FileEntry, 0, nFiles)
 	for i := 0; i < nFiles; i++ {

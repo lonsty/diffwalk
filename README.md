@@ -1,306 +1,361 @@
-# diff-tui
+# diffwalk
 
-A terminal change reviewer. **Tree-based file navigation + full-page diffs**, built for
-reviewing what an agent changed.
+Review every change in a repository the way an IDE's diff panel does: a file tree
+on the left shows the shape and the size of the change set, and one file at a
+time opens as a full-page diff on the right. Written for reviewing what an agent
+changed, where the change set is large and the reviewer gets interrupted.
 
-## Why
+It runs in the terminal, works over SSH, and diffs against any two refs — not
+just the last commit.
 
-`gdv` dumps every file at once; `gdf` makes you pick from a numbered list. Both miss
-three things:
+## What it does that `git diff` does not
 
-1. **Tree structure** — when changes are spread across directories, a flat list hides the shape
-2. **Review state** — get interrupted halfway and you have no idea where you stopped
-3. **Noise suppression** — `go.sum` and `*_test.go` drown out the real changes
+`git diff` prints everything at once. That is fine for three files and unusable
+for three hundred: there is no sense of scope, no record of what you have
+already read, and generated files drown out the real changes.
 
-diff-tui adds those three.
+diffwalk adds three things:
+
+1. **A tree.** Changes grouped by directory, with per-directory counters, so the
+   scope of the change set is visible before you read a single line.
+2. **Review state.** A file is marked as soon as you open it, and `Space` marks
+   or unmarks it directly. The tree dims what is done and shows `2/5` on
+   directories in progress. Marks last for the session: if you step away
+   mid-review, the tree still shows where you stopped.
+3. **Noise suppression.** Lock files, generated code and `*_test.go` are hidden
+   by default and can be shown with one key.
 
 ## Install
 
+Requires Go 1.27 or newer.
+
 ```bash
-cd ~/workspace/git/mine/diff-tui
-go build -o ~/.local/bin/diff-tui .
+go install github.com/eilianxiao/diffwalk@latest
 ```
 
-Requires `git` and `delta` (delta renders the diff; without it you get raw unified diff).
+Or from a clone:
 
-Nerd Font optional. Without one, `DIFF_TUI_ICONS=0` falls back to plain text.
-Theme: `DIFF_TUI_THEME=light` for a light background (default is `dark`).
+```bash
+git clone https://github.com/eilianxiao/diffwalk
+cd diffwalk
+go build -o ~/.local/bin/diffwalk .
+```
+
+Runtime requirements:
+
+| Dependency | Why | Without it |
+|---|---|---|
+| `git` | every read comes from git | does not run |
+| [`delta`](https://github.com/dandavison/delta) | colours and side-by-side layout | raw unified diff is shown |
+| a Nerd Font | file-type icons | set `DIFFWALK_ICONS=0` |
+
+### Configuration
+
+All configuration is by environment variable.
+
+| Variable | Values | Default | Meaning |
+|---|---|---|---|
+| `DIFFWALK_BASE` | any ref | auto-detected | initial source ref |
+| `DIFFWALK_THEME` | `dark`, `light` | `dark` | colour theme |
+| `DIFFWALK_ICONS` | `0`, `1` | `1` | `0` turns off Nerd Font icons |
 
 ## Usage
 
 ```bash
-cd core
-diff-tui                 # auto-pick the source ref
-diff-tui origin/master   # explicit source ref
+diffwalk                  # auto-pick the source ref, target is the working tree
+diffwalk origin/master    # explicit source ref
+diffwalk HEAD~5           # a commit works too
+diffwalk --help           # usage and the environment variables
+diffwalk --version
 ```
 
-## Screens
+Run it from anywhere inside the repository. Every git call is made at the
+repository root and paths are root-relative, so starting in a subdirectory
+shows the same list as starting at the top.
 
-Four pages, all built by the same `scaffold()`: **title bar, rule, body, rule,
-footer**. The body is clamped to exactly `bodyHeight()` lines, so the lower rule
-and footer sit at the same screen row on every page — switching pages never jumps.
+### Choosing what to compare
 
-| Page | Title bar |
-|---|---|
-| tree | `diff-tui › tree › 15 files · 6 reviewed` |
-| diff | `diff-tui › diff › M path/to/file › changed hunks` |
-| refs | `diff-tui › refs › source ref` |
-| help | `diff-tui › help` |
+The source and target are shown as two chips in the top right of every screen:
+`‹origin/master@f381757› → ‹feature/x@9ed9dc8›`. Both chips are clickable, and
+`s` / `t` open the same pickers.
 
-Every page carries the same ref chips on the right, so the current comparison is
-visible no matter where you are.
+The source defaults to, in order: `origin/main`, `origin/master`, `origin/HEAD`,
+the current branch's upstream, then a local `main` or `master`. Repositories
+with no remote fall through to the local branches, so a plain `git init` works.
+The target defaults to the **working tree**, meaning uncommitted changes on
+HEAD.
 
-### Tree page
+Both ends are compared at their **fork point** (`git merge-base`), not at the
+branch tips. A source branch that has moved ahead does not show up as changes
+you made.
+
+### Reviewing
+
+The loop is: open a file, read it, go to the next one.
 
 ```
- diff-tui › tree › 15 files · 6 reviewed  ‹origin/master@f381757› → ‹feat@9ed9dc8›
-──────────────────────────────────────────────────────────────────────────────────
+ diffwalk › tree › 8 files · 1 reviewed             ‹master@65aae64› → ‹feature/renewal@f60522a›
+────────────────────────────────────────────────────────────────────────────────────────
  scheduler/
- ├─  cmd/                                                                    1/1
- │  └─  M main.go                                                         +24 -20
- internal/                                                                   1/8
- ├─  logic/                                                                  1/7
- │  ├─  converter/                                                           0/1
- │  │  └─  D batch_renew.go                                                      D
- │  ├─  M batch_field_mapper.go                                            +5 -5
- │  ├─  M keyword.go                                                      +76 -1
- │  └─  A renewal_scan.go                                                  +261
- └─  repo/                                                                   2/3
-    ├─  M rpc/keyword.go                                                 +36 -27
-    └─  A db/renewal.go                                                   +391
+ ├─  cmd/                                                                           1
+ │  └─  M main.go                                                              +1 -11
+ ├─  internal/                                                                    1/6
+ │  ├─  logic/                                                                    1/4
+ │  │  ├─  converter/                                                               1
+ │  │  │  └─  D batch_renew.go                                                       D
+ │  │  ├─  M batch_field_mapper.go                                             +9 -2
+ │  │  ├─  M keyword.go                                                        +7 -2
+ │  │  └─  A renewal_scan.go                                                       +13
+ │  └─  repo/                                                                       2
+ │     ├─  rpc/                                                                     1
+ │     │  └─  M keyword.go                                                     +6 -2
+ │     └─  A db_renewal.go                                                         +5
+ └─  A go.mod                                                                     +3
+────────────────────────────────────────────────────────────────────────────────────────
+ ↑↓ move  ⏎ open  space toggle reviewed  s source  t target  ? help     7/14 · rows 1-14
 ```
 
-- **Directory names** in bold blue, with `reviewed/total` on the right: untouched directories
-  show just the total, partially reviewed show `2/5` in cyan, fully reviewed show `5/5`
-  and dim out along with their files
-- **Status letters**: `A` green (added) · `M` yellow (modified) · `D` red (deleted)
-- **Reviewed files dim to grey** — state is carried by colour only, with no marker character,
-  so nothing shifts out of alignment
-- **Grey files**: generated files (hidden by default)
+- **Status letters**: `A` added (green), `M` modified (yellow), `D` deleted (red).
+- **Directories** show `reviewed/total` on the right when a review is in
+  progress, just the total before it starts, and dim out completely when done.
+- **Reviewed files** dim to grey. The state is the colour, with no marker
+  character, so nothing shifts out of alignment.
+- **Hidden generated files** do not appear at all; `a` includes them, dimmed.
 
-### Diff page
+Opening a file marks it reviewed. The diff page is a full screen; `n` / `N`
+move to the next and previous file without going back to the tree.
 
 ```
- diff-tui › M internal/logic/batch_field_mapper.go  [changed hunks]             +5 -5
-──────────────────────────────────────────────────────────────────────────────────
-  1 ⋮  1 │package logic
-  2 ⋮    │// old comment
-    ⋮  2 │// new comment
-...
-──────────────────────────────────────────────────────────────────────────────────
- ↑↓ scroll  n/N file  f whole file/hunks  x reviewed  ← back          61/188
+ diffwalk › diff › M internal/logic/batch_field_mapper.go › changed hunks
+────────────────────────────────────────────────────────────────────────
+   1 ⋮    │package x
+     ⋮  1 │package logic
+   2 ⋮  2 │
+   3 ⋮    │func Placeholder() {}
+     ⋮  3 │// mapBatchFields converts the wire form into the domain form.
+     ⋮  4 │func mapBatchFields(in map[string]string) map[string]string {
+     ⋮  5 │        out := make(map[string]string, len(in))
+     ⋮  6 │        for k, v := range in {
+     ⋮  7 │                out[k] = v
+     ⋮  8 │        }
+     ⋮  9 │        return out
+     ⋮ 10 │}
+────────────────────────────────────────────────────────────────────────
+ ↑↓ scroll  n/N file  f whole file/hunks  ← back                    +9 -2   1/13
 ```
 
-Above 150 columns delta switches to a side-by-side layout. File and hunk headers are
-omitted — the title bar already has the path.
-
-Press `f` to switch between **changed hunks only** (3 lines of context) and the
-**whole file** (IDE-style full context). Useful when you need to see how an edit sits
-in its surroundings.
+`f` switches between **changed hunks only** (three lines of context) and the
+**whole file**, which shows how an edit sits in its surroundings. At 150
+columns or wider, delta switches to a side-by-side layout automatically.
 
 ## Keys
-
-The layout follows the review loop: open a file, mark it, move on.
 
 **Tree**
 
 | Key | Action |
 |---|---|
 | `↑` `↓` / `k` `j` | Move |
-| `Enter` / `l` / `→` | Open diff / expand directory |
-| `h` / `←` | Collapse directory / go to parent |
+| `Enter` / `l` / `→` | Open the diff, or expand a directory |
+| `h` / `←` | Collapse the directory, or go to its parent |
 | `Space` | Toggle reviewed (on a directory: fold it) |
-| `Tab` | Fold / unfold the current directory |
+| `Tab` | Fold or unfold the current directory |
 | `Shift+↓` / `Shift+↑` | Expand all / collapse all |
-| `a` | Include generated files |
-| `s` | Choose the source ref |
-| `t` | Choose the target ref |
-| `r` | Reload the change list |
 | `g` / `G` | First / last row |
+| `a` | Include generated files |
+| `s` / `t` | Choose the source / target ref |
+| `r` | Reload the change list |
 | `?` | Help |
-| `q` | Quit |
+| `q` / `Esc` | Quit, or leave the current page |
 
 **Diff**
 
 | Key | Action |
 |---|---|
 | `↑` `↓` / `k` `j` | Scroll one line |
-| `Space` / `Ctrl+D` / `PgDn` | Scroll half a page down |
-| `Ctrl+U` / `PgUp` | Scroll half a page up |
+| `Space` / `Ctrl+D` / `PgDn` | Half a page down |
+| `Ctrl+U` / `PgUp` | Half a page up |
 | `g` / `G` | Top / bottom |
-| `n` / `N` | Next / previous file |
+| `n` / `J` | Next file |
+| `N` / `K` | Previous file |
 | `f` | Whole file vs changed hunks |
-| `Esc` / `h` / `←` | Back to the tree |
+| `Esc` / `q` / `h` / `←` | Back to the tree |
+
+**Ref picker**
+
+| Key | Action |
+|---|---|
+| `↑` `↓` / `k` `j` | Move within the focused column |
+| `g` / `G` | First / last row |
+| `Tab` / `←` / `→` / `h` / `l` | Switch column |
+| `/` | Fuzzy-search the branch column |
+| `Enter` | On a branch: show its commits. On a commit: choose it |
+| `s` / `t` | Switch to editing the other ref |
+| `q` | Same as `Esc` |
+| `Esc` | Leave the search, then close the picker |
+| `Backspace` | Delete the last character of the query |
 
 **Mouse**
 
-- Click a row to select it; click it again to open the diff or fold the directory.
-- Wheel scrolls the tree and the diff.
-- Click a header chip to pick that ref. The chips are on every page, so this
-  works from the tree, the diff, the ref picker and the help screen.
-- In the ref picker, clicking a branch loads its commits; double-clicking a
-  commit picks it. `s` / `t` inside the picker jump to the other side.
-- Hold your terminal's bypass modifier (usually `Shift`) to select text normally.
+- Click a row to select it; click it again to open the diff or fold the
+  directory.
+- The wheel scrolls the tree, the diff and the picker.
+- Click a ref chip in the header to pick that ref. The chips are on every page,
+  so this works from the tree, the diff, the picker and the help screen.
+- In the picker, click a branch to load its commits; double-click a commit to
+  choose it.
+- Hold your terminal's bypass modifier (usually `Shift`) to select text.
 
-`?` opens this keymap on every page; it scrolls with the usual keys when the
-terminal is too short to show all of it, and `esc` closes it.
+The help screen (`?`) shows the same keymap, scrolls when the terminal is too
+short for it, and closes with `Esc`.
 
-An empty pane always says why: `no changes` when nothing differs, `only generated
-files changed (N hidden)` when the filter is what hides the list (press `a`), and
-`git failed: …` when the change list could not be read. An empty file's diff page
-says `no changes in this file` rather than showing nothing.
+## The ref picker
 
-Opening a diff marks the file reviewed.
-
-## Choosing refs
-
-`s` and `t` open the source and target pickers. Both are two columns: branches on
-the left, the selected branch's commits on the right.
+`s` and `t` open the source and target pickers. Both have the same shape: the
+branches on the left, the commits of the selected branch on the right.
 
 ```
- diff-tui › refs › target ref              ‹origin/master@f381757› → ‹feature/x@9ed9dc8›
- branches                              │ commits  in feature/x
-  working tree                         │ 9ed9dc8  alice  3 days ago   fix renewal fallback
-  master                               │ 25ca29b  bob    8 days ago   upgrade core
- *feature/x                            │ 098b5bc  bob    8 days ago   resend alert
-  origin/feature/y                     │ 651911a  bob    8 days ago   emergency keywords
+ diffwalk › refs › source ref                     ‹master@65aae64› → ‹feature/renewal@f60522a›
+ branches                                │  commits  in master
+   feature/renewal                       │  * 65aae64  Alice Chen  3 weeks ago  initial import
+ * master                                │
 ```
 
-Remote prefixes are drawn italic and faint, so `origin/x` reads as a remote
-branch rather than a local one with an odd name. Remote branches are listed even
-when a local branch shares the short name: `master` and `origin/master` are
-different intentions. Commits show hash, author, time
-and subject in aligned columns.
-
-- Each side remembers its **branch and commit together**, so a commit reachable
+- The value the side currently points at is marked `*`, in whichever column it
+  lives — a branch, a commit, or the working-tree row. A side that names only a
+  branch points at that branch's tip, so the top commit row carries the mark.
+- The checked-out branch is marked `●`, so `*` never means two things.
+- Remote prefixes (`origin/`) are drawn italic and faint. Remote branches are
+  listed even when a local branch has the same short name, because `master` and
+  `origin/master` are different intentions.
+- Each side remembers its **branch and commit together**. A commit reachable
   from several branches reopens on the branch you chose it from, with the cursor
-  sitting on that commit.
-- The picker opens on that branch, or with the focus already in the commit
-  column on that commit when the side is a specific commit.
-- `↑↓` moves within a column, `tab` / `←` / `→` switch columns.
-- `/` starts a **fuzzy** search of the branch column: `rtw` matches
-  `origin/feature/retro_review-workflow`. Matches are ranked by how early and
-  how tightly the characters line up. While searching, printable characters go
-  into the query instead of triggering shortcuts, so a branch containing `s`
-  or `t` can be typed; only control keys still act. Typing outside search mode
-  is ignored, so a terminal that sends raw escape bytes as keystrokes cannot
-  corrupt the list.
-- `enter` on a branch moves focus to its commits; `enter` on a commit picks it.
-- The value the current side actually points at is marked `*` in a fixed
-  two-column gutter, in whichever column it lives: the branch, the commit, or
-  the **working tree** row. A side that names only a branch points at that
-  branch's tip, so the top commit row is the marked one. The checked-out branch
-  is marked `●` instead, so the two facts never share a glyph.
-- The target's default, **working tree**, is the first row of the *commit* column,
-  not a branch: it is a state, not a ref. Picking it returns the target to the
-  default (uncommitted changes on HEAD).
+  already on that commit.
+- **Working tree** is the first row of the commit column, not a branch: it is a
+  state, not a ref. Choosing it returns that side to the default.
+- `/` fuzzy-searches the branches: `rtw` finds
+  `origin/feature/retro_review-workflow`. Matches are ranked by how early and how
+  tightly the characters line up. While searching, printable characters go into
+  the query instead of triggering shortcuts, so a branch name containing `s` or
+  `t` can still be typed; only control keys act as commands.
 
-The header shows both ends as chips. Every chip shows `name@commit` — branches
-and commits are directly comparable, and the name and hash are coloured
-separately. Clicking a chip opens that side's picker, and the chip being edited
-is boxed while the picker is open.
+Every chip in the header reads `name@commit`, so the two ends are directly
+comparable. The name and the hash are coloured separately.
 
-## Look and feel
+## Generated files
 
-All three pages — tree, diff, ref picker — share one frame: a title bar, a rule,
-the body, a rule, and a footer. `scaffold()` builds it, so the chrome cannot
-drift page to page; only the body differs, and only the title bar changes its
-right-hand side (the ref chips).
-
-Change status is shown with `A` / `M` / `D` letters rather than icons: the
-letter is unambiguous at a glance, whereas a pencil glyph is not. Icons are used
-only for file types, where the glyph carries information the filename does not.
-
-Colours come from a `Theme` value in `style.go`: `DIFF_TUI_THEME=light` selects
-the light variant. Nothing in the render code names a colour directly.
-
-## Generated-file rules
-
-Hidden by default; `a` shows them, dimmed:
+Hidden by default, shown dimmed with `a`.
 
 | Rule | Examples |
 |---|---|
-| Exact name | `go.sum`, `package-lock.json`, `yarn.lock`, `uv.lock`, `Cargo.lock` |
+| Exact name | `go.sum`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `uv.lock`, `Cargo.lock` |
 | Suffix | `.sum`, `.lock`, `_test.go`, `.pb.go`, `.gen.go`, `.min.js`, `.min.css` |
 
-Edit `noisySuffixes` / `noisyNames` in `main.go`.
+The lists live in `noisyNames` and `noisySuffixes` in `main.go`.
 
-## Ref resolution
+## Design
 
-The default source follows the same chain as `gd`: command-line argument →
-`origin/main` → `origin/master` → `origin/HEAD` → upstream branch → local `main`/`master`
-→ root commit. Works in repositories with no remote. The target defaults to the working
-tree.
+### One frame for every page
 
-Both ends diff against their fork point (`merge-base`), not the branch tip, so a source
-branch that has gained commits upstream does not pollute the view.
+There are four pages — tree, diff, ref picker, help — and all of them are built
+by the same `scaffold()`: title bar, rule, body, rule, footer. The body is
+forced to exactly `bodyHeight()` lines, so the lower rule and footer land on the
+same screen row on every page. Switching pages never makes the frame jump.
 
-## Running from a subdirectory
+Only the body differs between pages. The right side of the title bar always
+carries the two ref chips.
 
-All git calls are executed at the repository root and paths are repo-relative, so
-launching from `internal/logic` works the same as from the top level.
+### Status is letters, icons are file types
 
-## Where it fits
+Change status is `A` / `M` / `D`. A letter is unambiguous at a glance, while a
+pencil glyph has to be learned. Icons are used only for file types, where the
+glyph carries information the filename does not. With `DIFFWALK_ICONS=0` the
+file icons become plain triangles and nothing else changes.
 
-| Command | Shape | Use |
-|---|---|---|
-| `gda` | Multi-repo overview | Which repo has activity |
-| `gd --stat` | File list | A quick scan |
-| `gdv` | Everything, paged | Read it all, few files |
-| **`diff-tui`** | **Tree + review state + noise filtering** | **Review file by file, many changes** |
+### Colours live in one place
 
-## Performance notes
+Themes are `Theme` values in `style.go`. No render function names a colour
+directly, so `DIFFWALK_THEME=light` is a complete alternative rather than a set
+of edits spread across the code.
 
-Lag had several distinct causes, found by measuring bytes written per keystroke rather
-than guessing:
+### Non-ASCII paths
 
-- **Key repeat was dropped.** Bubbletea coalesces repeats into one multi-rune message
-  (`"jjj"`), which matched no key case and was silently discarded. Such messages are now
-  split and replayed.
-- **Repeated width measurement.** Each row measured itself with `ansi.StringWidth`, a
-  full grapheme-cluster pass over the accumulated line, once per right-aligned column.
+Git is invoked with `core.quotepath=false` for each child process, so CJK and
+other non-ASCII paths appear as themselves instead of as `go\351\241\271....md`.
+This does not touch your git config; it is set in the environment of the git
+processes diffwalk starts.
+
+### Performance
+
+The renderer only matters if it keeps up with key repeat. Getting there took
+four separate fixes, each found by measuring bytes written per keystroke rather
+than by guessing:
+
+- **Key repeat was being dropped.** Bubbletea coalesces rapid repeats into one
+  message carrying several runes (`"jjj"`), which matched no key case and was
+  silently discarded. Such messages are now split and replayed.
+- **Rows were not width-stable.** Unselected rows ended at their last glyph
+  while the selected row was padded to the full width. When the cursor moved,
+  the row it left changed shape, which invalidated the renderer's line-by-line
+  frame diff and forced a full repaint of the viewport. Every row now renders to
+  the same width whether selected or not; this was the largest win.
+- **Width was measured repeatedly.** Each right-aligned column called
+  `ansi.StringWidth`, a full grapheme-cluster pass over the accumulated line.
   Width is now accumulated incrementally while the row is built.
-- **Rows were not width-stable.** Unselected rows stopped at their last glyph while the
-  selected row was padded to the terminal width. When the cursor moved, the row it left
-  changed shape, which invalidated the renderer's line-by-line frame diff and forced a
-  full repaint of the viewport on every keystroke. Every row now renders to the same
-  width, selected or not — this was the dominant cost.
-- **No scrollbar column.** A bar whose glyph depends on scroll position changes every
-  row during a scroll, which again defeats line reuse. The viewport range is shown in
-  the footer instead.
+- **A scrollbar would rewrite every row.** A bar whose glyph depends on the
+  scroll position changes on every row during a scroll, which defeats line
+  reuse, so the visible row range goes in the footer instead.
 
-Diff loading is asynchronous, so switching files never blocks input.
+Diff rendering runs asynchronously in a `tea.Cmd`, so switching files never
+blocks input. On a 300-file change set, a keystroke writes roughly 730 bytes
+instead of 12.6 KB, and mean scroll latency is about 5 ms rather than 400 ms.
 
-Measured on a 300-file change set: keystrokes write ~730 bytes instead of ~12.6 KB while
-scrolling, and mean scroll latency dropped from ~400 ms to ~5 ms.
+## Limitations
 
-## Text encoding
-
-Git is invoked with `core.quotepath=false`, so CJK and other non-ASCII paths
-appear as themselves rather than as `rules/go\351\241\271....md`.
-
-## Known limitations
-
-- **Review state does not persist** across runs
-- **No binary handling** — marked `bin`, git's message shown on the diff page
-- **No in-app search** in the diff pane
-- Requires Go 1.27+ to build; the binary is ~5 MB
+- **Review state does not persist** across runs. Marks live for the session.
+- **No jumping to a line or symbol** — this is a reviewer, not an editor.
+- **No in-app search** inside the diff page; use the terminal's scrollback
+  search.
+- Binary files are marked `bin` and the diff page shows git's own message.
+- Requires `delta` for a readable diff; without it the raw unified diff is shown.
 
 ## Development
 
 ```bash
-go build -o ~/.local/bin/diff-tui .          # release build
-go run -tags preview . 110 30 down enter     # render one screen offscreen
-go run -tags preview . 110 30 down enter esc # ...then back on the tree page
-go test -bench . -benchtime 300x             # render benchmarks
+go build -o ~/.local/bin/diffwalk .            # build
+go test ./...                                   # unit tests
+go test -bench . -benchtime 300x                # render benchmarks
+go vet ./... && gofmt -l .                      # what CI checks
 ```
 
-`dev_preview.go` only compiles under the `preview` tag, so it is not in the shipped
-binary. `DT_RAW=1` escapes ANSI sequences for inspection.
+`dev_preview.go` renders one screen offscreen, without a terminal. It sits
+behind the `preview` build tag, so it is not in the shipped binary.
 
-## Possible next steps
+`go run` uses the current directory for both the module and the repository, so
+to preview another repository build the tag once and run the binary from there:
 
-- Persist review state to `.git/diff-tui-reviewed`
-- Search inside the diff pane
-- Sort by change size
-- Pair `*_test.go` with the source file it covers
+```bash
+go build -tags preview -o /tmp/dwprev .
+
+# inside any repository
+cd /path/to/repo
+/tmp/dwprev 110 30                      # tree
+/tmp/dwprev 110 30 down enter           # move to row 2 and open it
+/tmp/dwprev 110 30 t / f e a            # open the picker and search "fea"
+/tmp/dwprev 110 30 dclick:6,4           # double-click the 4th row
+```
+
+| Argument | Meaning |
+|---|---|
+| `<w> <h>` | terminal size in cells (default `100 30`) |
+| `click:X,Y`, `dclick:X,Y` | click at a 1-based screen cell |
+| `wheelup:Y`, `wheeldown:Y` | wheel at a row |
+| anything else | sent as a key; `enter`, `esc`, `tab`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`, `shift+up`, `shift+down`, `shift+tab`, `ctrl+d`, `ctrl+u` are named, everything else is literal |
+
+| Variable | Meaning |
+|---|---|
+| `DW_RAW=1` | escape ANSI sequences so the output is readable |
+| `DW_BASE` | source ref to preview (default: the same auto-detection as the real run) |
+
+## License
+
+MIT — see [LICENSE](LICENSE).

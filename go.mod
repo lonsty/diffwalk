@@ -1,6 +1,6 @@
-module git.woa.com/eilianxiao/diff-tui
+module github.com/eilianxiao/diffwalk
 
-go 1.27.4
+go 1.27
 
 require (
 	github.com/charmbracelet/bubbletea v1.3.11
