@@ -93,6 +93,62 @@ func iconFor(path string) string {
 // vw 可见宽度（剥 ANSI，CJK 按 2 计，Nerd Font 图标按 1 计）
 func vw(s string) int { return ansi.StringWidth(s) }
 
+// widthOf is the hot-path width measure used by lineBuilder.
+//
+// ansi.StringWidth runs a full grapheme-cluster (uniseg) pass over the
+// input, which is the bulk of render time. Here the inputs are short
+// fragments we generate ourselves: ASCII text, our own SGR escapes, and
+// Nerd Font PUA glyphs (all width 1). That makes a single pass enough.
+func widthOf(s string) int {
+	n := 0
+	inEsc := false
+	for _, r := range s {
+		if inEsc {
+			if r == 'm' {
+				inEsc = false
+			}
+			continue
+		}
+		switch {
+		case r == 0x1b:
+			inEsc = true
+		case r < 0x20:
+			// control char, no width
+		case r < 0x7f:
+			n++
+		case r >= 0xE000 && r <= 0xF8FF:
+			n++ // private use area: Nerd Font icons render single width
+		case isWide(r):
+			n += 2
+		default:
+			n++
+		}
+	}
+	return n
+}
+
+// isWide reports East Asian Wide/Fullwidth for the ranges we may print.
+func isWide(r rune) bool {
+	switch {
+	case r >= 0x1100 && r <= 0x115F, // Hangul Jamo
+		r >= 0x2E80 && r <= 0x303E, // CJK radicals, punctuation
+		r >= 0x3041 && r <= 0x33FF, // Hiragana..CJK compatibility
+		r >= 0x3400 && r <= 0x4DBF, // CJK ext A
+		r >= 0x4E00 && r <= 0x9FFF, // CJK unified
+		r >= 0xA000 && r <= 0xA4CF, // Yi
+		r >= 0xAC00 && r <= 0xD7A3, // Hangul syllables
+		r >= 0xF900 && r <= 0xFAFF, // CJK compatibility ideographs
+		r >= 0xFE30 && r <= 0xFE6F, // CJK compatibility forms
+		r >= 0xFF00 && r <= 0xFF60, // Fullwidth forms
+		r >= 0xFFE0 && r <= 0xFFE6,
+		r >= 0x1F300 && r <= 0x1F64F, // emoji
+		r >= 0x1F900 && r <= 0x1F9FF,
+		r >= 0x20000 && r <= 0x3FFFD: // CJK ext B+
+		return true
+	}
+	return false
+}
+
 // fill 右侧补空格到指定宽度
 func fill(s string, width int) string {
 	if w := vw(s); w < width {
@@ -110,6 +166,47 @@ func clip(s string, width int) string {
 		return s
 	}
 	return ansi.Truncate(s, width, "…")
+}
+
+// lineBuilder accumulates a row while tracking its display width.
+//
+// Calling ansi.StringWidth on the whole accumulated string repeated for
+// every right-aligned column is what made fast cursor movement laggy:
+// it re-parses all the ANSI written so far on each call. Width is
+// additive, so measure only the segment being appended.
+type lineBuilder struct {
+	sb strings.Builder
+	w  int
+}
+
+func (l *lineBuilder) add(s string) {
+	l.sb.WriteString(s)
+	l.w += widthOf(s)
+}
+
+func (l *lineBuilder) String() string { return l.sb.String() }
+func (l *lineBuilder) Width() int     { return l.w }
+
+// padTo emits spaces so the line's visible width becomes target.
+// Does nothing when the line is already at or past target.
+func (l *lineBuilder) padTo(target int) {
+	if d := target - l.w; d > 0 {
+		l.sb.WriteString(strings.Repeat(" ", d))
+		l.w += d
+	}
+}
+
+// rightAlign emits padding so that suffix lands flush against limit.
+func (l *lineBuilder) rightAlign(suffix string, limit int) bool {
+	sw := widthOf(suffix)
+	pad := limit - l.w - sw
+	if pad < 0 {
+		return false
+	}
+	l.sb.WriteString(strings.Repeat(" ", pad))
+	l.w += pad
+	l.add(suffix)
+	return true
 }
 
 // statusOf 返回状态字母：A 新增 / D 删除 / M 修改

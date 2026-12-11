@@ -10,13 +10,13 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// 开发用离屏预览，不进正式二进制：
+// Offline preview for tuning. Not part of the shipped binary:
 //
 //	go run -tags preview . <w> <h> <key>...
 //
-// key 支持 enter/esc/tab/space/up/down/left/right/home/end/pgup/pgdown/
-// ctrl+d/ctrl+u、shift+up/shift+down/shift+tab，其余按字面 rune。
-// DT_RAW=1 时把 ESC 打成 \e，便于检查颜色序列。
+// Keys: enter/esc/tab/space/up/down/left/right/home/end/pgup/pgdown,
+// ctrl+d/ctrl+u, shift+up/shift+down/shift+tab; anything else is literal.
+// Set DT_RAW=1 to escape ANSI sequences for inspection.
 func main() {
 	args := os.Args[1:]
 	w, h := 100, 30
@@ -37,7 +37,16 @@ func main() {
 	model := tea.Model(mm)
 	model, _ = model.Update(tea.WindowSizeMsg{Width: w, Height: h})
 	for _, k := range args {
-		model, _ = model.Update(keyMsg(k))
+		var cmd tea.Cmd
+		model, cmd = model.Update(keyMsg(k))
+		// run commands synchronously so async diff loads show up
+		for cmd != nil {
+			msg := cmd()
+			if msg == nil {
+				break
+			}
+			model, cmd = model.Update(msg)
+		}
 	}
 	out := model.View()
 	if os.Getenv("DT_RAW") == "1" {

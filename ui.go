@@ -14,7 +14,45 @@ type page int
 const (
 	pageTree page = iota
 	pageDiff
+	pagePicker
 )
+
+// ---------- baseline picker ----------
+
+type pickerStage int
+
+const (
+	pickBranch pickerStage = iota
+	pickCommit
+)
+
+type pickerState struct {
+	active   bool
+	stage    pickerStage
+	branches []branchEntry
+	commits  []commitEntry
+	branch   string
+	cursor   int
+	offset   int
+}
+
+func (p *pickerState) count() int {
+	if p.stage == pickBranch {
+		return len(p.branches)
+	}
+	return len(p.commits) + 1 // +1 for the "use branch tip" row
+}
+
+// ---------- async diff ----------
+
+type diffLoadedMsg struct {
+	path string
+	full bool
+	gen  int
+	raw  string
+	text []string
+	err  error
+}
 
 type model struct {
 	base    string
@@ -27,29 +65,52 @@ type model struct {
 	height  int
 	showAll bool
 
-	// diff 页
-	cur      page
-	diffPath string
-	diffFile *FileEntry
-	diffText string
-	diffRaw  string
-	diffOff  int
-	diffXOff int
+	// diff page
+	cur         page
+	diffPath    string
+	diffFile    *FileEntry
+	diffRaw     string
+	diffLines   []string
+	diffOff     int
+	diffXOff    int
+	diffFull    bool // whole file vs changed hunks only
+	diffLoading bool
+	diffErr     string
+	diffGen     int // guards against stale async results
 
-	quit bool
+	picker pickerState
+	quit   bool
 }
 
 func newModel(base string) (model, error) {
-	files, err := listChanged(base)
-	if err != nil {
+	m := model{base: base}
+	if err := m.reload(); err != nil {
 		return model{}, err
 	}
-	m := model{base: base, files: files}
-	m.rebuild()
 	return m, nil
 }
 
-// rebuild 按 showAll 过滤后重建树与可见行
+// reload re-reads the change list for the current base, keeping seen marks
+func (m *model) reload() error {
+	files, err := listChanged(m.base)
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, f := range m.files {
+		if f.Seen {
+			seen[f.Path] = true
+		}
+	}
+	for i := range files {
+		files[i].Seen = seen[files[i].Path]
+	}
+	m.files = files
+	m.rebuild()
+	return nil
+}
+
+// rebuild filters by showAll, then rebuilds the tree and its annotations
 func (m *model) rebuild() {
 	visible := make([]FileEntry, 0, len(m.files))
 	for _, f := range m.files {
@@ -59,18 +120,14 @@ func (m *model) rebuild() {
 		visible = append(visible, f)
 	}
 	m.tree = buildTree(visible)
+	annotate(m.tree)
 	m.refreshRows()
 }
 
 func (m *model) refreshRows() {
-	m.rows = nil
+	m.rows = m.rows[:0]
 	visibleRows(m.tree, 0, nil, &m.rows)
-	if m.cursor >= len(m.rows) {
-		m.cursor = max(0, len(m.rows)-1)
-	}
-	if m.cursor < 0 {
-		m.cursor = 0
-	}
+	m.cursor = clamp(m.cursor, 0, max(0, len(m.rows)-1))
 }
 
 func (m model) Init() tea.Cmd { return nil }
@@ -79,36 +136,76 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		if m.cur == pageDiff {
-			m.refreshDiff()
+		if m.cur == pageDiff && m.diffRaw != "" {
+			return m, m.rerenderCmd()
 		}
 		return m, nil
 
+	case diffLoadedMsg:
+		if msg.gen != m.diffGen {
+			return m, nil // superseded by a newer request
+		}
+		m.diffLoading = false
+		if msg.err != nil {
+			m.diffErr = msg.err.Error()
+			m.diffLines = []string{"diff failed: " + msg.err.Error()}
+			return m, nil
+		}
+		m.diffErr = ""
+		m.diffRaw = msg.raw
+		m.diffLines = msg.text
+		return m, nil
+
 	case tea.KeyMsg:
-		k := msg.String()
-		if k == "ctrl+c" {
-			return m, tea.Quit
-		}
-		if m.cur == pageDiff {
-			// diff 页：esc/q/← 都回列表（和懒猫、tig 一致）
-			switch k {
-			case "esc", "q", "left", "h":
-				m.closeDiff()
-				return m, nil
+		// Fast key repeat arrives batched as one multi-rune KeyMsg whose
+		// String() is "jjj", which matches no case and gets dropped.
+		// Split it so every press is applied.
+		if msg.Type == tea.KeyRunes && len(msg.Runes) > 1 {
+			var tm tea.Model = m
+			var cmd tea.Cmd
+			for _, r := range msg.Runes {
+				one := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}
+				var c tea.Cmd
+				tm, c = tm.Update(one) // assign, don't shadow
+				if c != nil {
+					cmd = c // keep the last command (diff load / quit)
+				}
+				if mm, ok := tm.(model); ok && mm.quit {
+					break
+				}
 			}
-			return m.updateDiff(k)
+			return tm, cmd
 		}
-		// 列表页：esc/q 退出
-		switch k {
-		case "esc", "q":
-			return m, tea.Quit
-		}
-		return m.updateTree(k)
+		return m.handleKey(msg.String())
 	}
 	return m, nil
 }
 
-// ---------- 树页 ----------
+func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
+	if k == "ctrl+c" {
+		return m, tea.Quit
+	}
+
+	switch m.cur {
+	case pagePicker:
+		return m.updatePicker(k)
+	case pageDiff:
+		switch k {
+		case "esc", "q", "left", "h":
+			m.closeDiff()
+			return m, nil
+		}
+		return m.updateDiff(k)
+	}
+
+	switch k {
+	case "esc", "q":
+		return m, tea.Quit
+	}
+	return m.updateTree(k)
+}
+
+// ---------- tree page ----------
 
 func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 	cur := m.currentNode()
@@ -138,8 +235,7 @@ func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 				m.cursor++
 			}
 		} else {
-			m.openDiff(cur)
-			m.cur = pageDiff
+			return m, m.openDiff(cur)
 		}
 
 	case "left", "h":
@@ -184,6 +280,10 @@ func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 	case "a":
 		m.showAll = !m.showAll
 		m.rebuild()
+
+	case "b":
+		m.picker = pickerState{active: true, stage: pickBranch, branches: listBranches()}
+		m.cur = pagePicker
 	}
 	return m, nil
 }
@@ -222,8 +322,8 @@ func (m *model) expandAll(v bool) {
 	m.refreshRows()
 }
 
-// syncSeen 树的 File 指针指向 visible 切片，需要写回 m.files，
-// 否则切换 showAll 重建树后已读状态会丢
+// syncSeen writes tree-side marks back to m.files (the tree holds a copy)
+// and refreshes the per-directory counters
 func (m *model) syncSeen() {
 	idx := map[string]int{}
 	for i := range m.files {
@@ -244,6 +344,7 @@ func (m *model) syncSeen() {
 		}
 	}
 	w(m.tree)
+	annotate(m.tree)
 }
 
 func (m *model) nextFile() {
@@ -255,53 +356,143 @@ func (m *model) nextFile() {
 	}
 }
 
-// ---------- diff 页 ----------
+// ---------- picker page ----------
 
-func (m *model) openDiff(n *TreeNode) {
-	raw, err := fileDiff(m.base, n.Path)
-	if err != nil {
-		m.diffPath = n.Path
-		m.diffFile = n.File
-		m.diffRaw = ""
-		m.diffText = "读取 diff 失败: " + err.Error()
-		return
+func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
+	p := &m.picker
+	switch k {
+	case "esc":
+		if p.stage == pickCommit {
+			p.stage = pickBranch
+			p.cursor, p.offset = 0, 0
+			return m, nil
+		}
+		p.active = false
+		m.cur = pageTree
+		return m, nil
+	case "q":
+		p.active = false
+		m.cur = pageTree
+		return m, nil
+	case "up", "k":
+		if p.cursor > 0 {
+			p.cursor--
+		}
+	case "down", "j":
+		if p.cursor < p.count()-1 {
+			p.cursor++
+		}
+	case "g", "home":
+		p.cursor = 0
+	case "G", "end":
+		p.cursor = max(0, p.count()-1)
+
+	case "enter", "right", "l":
+		if p.count() == 0 {
+			return m, nil
+		}
+		if p.stage == pickBranch {
+			p.branch = p.branches[p.cursor].Name
+			p.commits = listCommits(p.branch, 60)
+			p.stage = pickCommit
+			p.cursor, p.offset = 0, 0
+			return m, nil
+		}
+		// commit stage: row 0 is the branch tip
+		target := p.branch
+		if p.cursor > 0 {
+			target = p.commits[p.cursor-1].Short
+		}
+		m.base = target
+		p.active = false
+		m.cur = pageTree
+		if err := m.reload(); err != nil {
+			m.diffErr = err.Error()
+		}
+		m.cursor = 0
+		return m, nil
 	}
+	return m, nil
+}
+
+// ---------- diff page ----------
+
+// openDiff switches to the diff page and starts an async load.
+// Marking seen is immediate so the tree reflects it on return.
+func (m *model) openDiff(n *TreeNode) tea.Cmd {
+	m.cur = pageDiff
 	m.diffPath = n.Path
 	m.diffFile = n.File
-	m.diffRaw = raw
-	m.diffOff = 0
-	m.diffXOff = 0
+	m.diffOff, m.diffXOff = 0, 0
+	m.diffRaw, m.diffErr = "", ""
+	m.diffLines = nil
+	m.diffLoading = true
 	if n.File != nil && !n.File.Seen {
 		n.File.Seen = true
 		m.syncSeen()
 	}
-	m.refreshDiff()
+	return m.loadCmd(n.Path)
 }
 
-func (m *model) refreshDiff() {
-	width := m.width - 1
-	if width < 40 {
-		width = 40
+func (m *model) loadCmd(path string) tea.Cmd {
+	full := m.diffFull
+	m.diffGen++
+	gen := m.diffGen
+	base := m.base
+	width := m.diffWidth()
+	return func() tea.Msg {
+		raw, err := fileDiff(base, path, full)
+		if err != nil {
+			return diffLoadedMsg{path: path, full: full, gen: gen, err: err}
+		}
+		return diffLoadedMsg{
+			path: path, full: full, gen: gen, raw: raw,
+			text: strings.Split(renderWithDelta(raw, width), "\n"),
+		}
 	}
-	m.diffText = renderWithDelta(m.diffRaw, width)
-	m.diffOff = clamp(m.diffOff, 0, max(0, len(m.diffLines())-1))
+}
+
+// rerenderCmd re-renders the cached raw diff (after resize or mode toggle)
+func (m *model) rerenderCmd() tea.Cmd {
+	raw := m.diffRaw
+	m.diffGen++
+	gen := m.diffGen
+	path := m.diffPath
+	full := m.diffFull
+	width := m.diffWidth()
+	m.diffLoading = true
+	return func() tea.Msg {
+		return diffLoadedMsg{
+			path: path, full: full, gen: gen, raw: raw,
+			text: strings.Split(renderWithDelta(raw, width), "\n"),
+		}
+	}
+}
+
+func (m model) diffWidth() int {
+	w := m.width - 1
+	if w < 40 {
+		w = 40
+	}
+	return w
 }
 
 func (m *model) closeDiff() {
 	m.cur = pageTree
-	m.diffText, m.diffRaw = "", ""
+	m.diffRaw, m.diffErr, m.diffLoading = "", "", false
+	m.diffLines = nil
 	m.diffOff, m.diffXOff = 0, 0
 	m.diffPath, m.diffFile = "", nil
 }
 
-func (m model) diffLines() []string { return strings.Split(m.diffText, "\n") }
+func (m *model) scrollDiff(n int) {
+	top := max(0, len(m.diffLines)-m.bodyHeight())
+	m.diffOff = clamp(m.diffOff+n, 0, top)
+}
 
 func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 	bodyH := m.bodyHeight()
 	switch k {
-	case "left", "h":
-		m.closeDiff()
-		return m, nil
 	case "down", "j":
 		m.scrollDiff(1)
 	case "up", "k":
@@ -313,7 +504,7 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 	case "g", "home":
 		m.diffOff = 0
 	case "G", "end":
-		m.diffOff = max(0, len(m.diffLines())-bodyH)
+		m.diffOff = max(0, len(m.diffLines)-bodyH)
 	case "l", "right":
 		m.diffXOff += 4
 	case "H":
@@ -323,27 +514,26 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 			m.diffFile.Seen = true
 			m.syncSeen()
 		}
-		m.gotoAdjacentFile(1)
+		return m, m.gotoAdjacentFile(1)
 	case "N", "K":
-		m.gotoAdjacentFile(-1)
+		return m, m.gotoAdjacentFile(-1)
 	case "u":
 		if m.diffFile != nil {
 			m.diffFile.Seen = false
 			m.syncSeen()
 		}
+	case "f":
+		m.diffFull = !m.diffFull
+		m.diffOff = 0
+		return m, m.loadCmd(m.diffPath)
 	}
 	return m, nil
 }
 
-func (m *model) scrollDiff(n int) {
-	top := max(0, len(m.diffLines())-m.bodyHeight())
-	m.diffOff = clamp(m.diffOff+n, 0, top)
-}
-
-// gotoAdjacentFile 跳到改动清单里的上/下一个文件
-func (m *model) gotoAdjacentFile(dir int) {
+// gotoAdjacentFile jumps to the next/previous file in the visible list
+func (m *model) gotoAdjacentFile(dir int) tea.Cmd {
 	if m.diffPath == "" {
-		return
+		return nil
 	}
 	var list []*TreeNode
 	var positions []int
@@ -361,22 +551,22 @@ func (m *model) gotoAdjacentFile(dir int) {
 		}
 	}
 	if idx < 0 {
-		return
+		return nil
 	}
 	nx := idx + dir
 	if nx < 0 || nx >= len(list) {
-		return
+		return nil
 	}
 	m.cursor = positions[nx]
-	m.openDiff(list[nx])
+	return m.openDiff(list[nx])
 }
 
 func renderWithDelta(diff string, width int) string {
 	if strings.TrimSpace(diff) == "" {
-		return "(无内容)"
+		return "(no changes)"
 	}
 	args := []string{"--paging=never", "--width", fmt.Sprint(width),
-		// 文件头/行号头在 TUI 里是噪音：标题栏已经显示了路径
+		// file and hunk headers are noise here: the title bar has the path
 		"--file-style=omit", "--hunk-header-style=omit",
 		"--file-decoration-style=omit", "--hunk-header-decoration-style=omit",
 		"--line-numbers", "--line-fill-method=ansi",
@@ -393,11 +583,11 @@ func renderWithDelta(diff string, width int) string {
 	return strings.TrimRight(string(out), "\n")
 }
 
-// ---------- 渲染 ----------
+// ---------- layout ----------
 
 const (
-	hdrH  = 2 // 标题 + 分隔线
-	footH = 2 // 分隔线 + 页脚
+	hdrH  = 2 // title + rule
+	footH = 2 // rule + footer
 )
 
 func (m model) bodyHeight() int {
@@ -413,15 +603,18 @@ func (m model) View() string {
 		return ""
 	}
 	if m.width == 0 {
-		return "加载中…"
+		return "loading…"
 	}
-	if m.cur == pageDiff {
+	switch m.cur {
+	case pageDiff:
 		return m.viewDiff()
+	case pagePicker:
+		return m.viewPicker()
 	}
 	return m.viewTree()
 }
 
-// bar 拼一行：left 靠左，right 靠右，中间补空格
+// bar lays out left and right text on one line
 func (m model) bar(left, right string) string {
 	w := m.width
 	rw := vw(right)
@@ -430,6 +623,8 @@ func (m model) bar(left, right string) string {
 }
 
 func (m model) rule() string { return fg(cGuide, strings.Repeat("─", m.width)) }
+
+// ---------- tree view ----------
 
 func (m model) viewTree() string {
 	bodyH := m.bodyHeight()
@@ -454,16 +649,16 @@ func (m model) viewTree() string {
 
 	files, seen, noisy := m.counts()
 	left := " " + bold(fg(cAccent, "diff-tui")) +
-		fg(cDim, fmt.Sprintf("   %d 个文件 · 已看 %d", files, seen))
+		fg(cDim, fmt.Sprintf("   %d files · %d seen", files, seen))
 	if m.showAll && noisy > 0 {
-		left += fg(cDim, fmt.Sprintf("（含 %d 个自动生成）", noisy))
+		left += fg(cDim, fmt.Sprintf(" (%d generated)", noisy))
 	}
 	right := ""
 	if m.base != "" {
-		right = fg(cDim, "基线 "+m.base+" ")
+		right = fg(cDim, "base "+m.base+" ")
 	}
 
-	hint := "↑↓ 移动  ⏎ 打开  ←→ 折叠  space 标记已看  s 下一个  a 全部  esc 退出"
+	hint := "↑↓ move  ⏎ open  ←→ fold  space mark  s next  a all  b base  esc quit"
 	pos := ""
 	if len(m.rows) > 0 {
 		pos = fg(cDim, fmt.Sprintf(" %d/%d ", m.cursor+1, len(m.rows)))
@@ -492,24 +687,23 @@ func (m model) counts() (files, seen, noisy int) {
 	return
 }
 
-// renderRow 渲染树的一行
+// renderRow draws one tree line
 func (m model) renderRow(r row, selected bool, width int) string {
-	var b strings.Builder
+	var b lineBuilder
 
-	// 树线：每行固定占 depth+1 列。前 depth 列是祖先的通行竖线，
-	// 最后一列是自己的分叉（├─ / └─）
+	// tree rails: depth columns of ancestry, then this row's branch
 	if r.depth > 0 {
 		for i := 0; i < r.depth-1; i++ {
 			if r.more[i] {
-				b.WriteString(fg(cGuide, "│  "))
+				b.add(fg(cGuide, "│  "))
 			} else {
-				b.WriteString("   ")
+				b.add("   ")
 			}
 		}
 		if r.last {
-			b.WriteString(fg(cGuide, "└─ "))
+			b.add(fg(cGuide, "└─ "))
 		} else {
-			b.WriteString(fg(cGuide, "├─ "))
+			b.add(fg(cGuide, "├─ "))
 		}
 	}
 
@@ -525,45 +719,40 @@ func (m model) renderRow(r row, selected bool, width int) string {
 				icon = "▾"
 			}
 		}
-		// 目录下所有文件都看过了 → 整个目录压暗，和已读文件保持一致
-		allSeen, total, seenInDir := dirProgress(n)
+		// a directory whose files are all seen dims with them
+		allSeen := n.Files > 0 && n.Seen == n.Files
 		dirColor := cDir
-		if allSeen && total > 0 {
+		if allSeen {
 			dirColor = cSeen
 		}
-		b.WriteString(fg(dirColor, icon))
-		b.WriteString(" ")
-		if allSeen && total > 0 {
-			b.WriteString(fg(dirColor, n.Name))
+		b.add(fg(dirColor, icon))
+		b.add(" ")
+		if allSeen {
+			b.add(fg(dirColor, n.Name))
 		} else {
-			b.WriteString(bold(fg(dirColor, n.Name)))
+			b.add(bold(fg(dirColor, n.Name)))
 		}
-		b.WriteString(fg(cDim, "/"))
+		b.add(fg(cDim, "/"))
 
-		// 右侧进度：没读过的只显示总数，读了一部分显示 2/5，读完压暗 5/5
-		if total > 0 {
-			label := itoa(total)
+		// right: total when untouched, seen/total while in progress
+		if n.Files > 0 {
+			label := itoa(n.Files)
 			color := cGuide
 			switch {
 			case allSeen:
-				label = fmt.Sprintf("%d/%d", total, total)
+				label = fmt.Sprintf("%d/%d", n.Files, n.Files)
 				color = cSeen
-			case seenInDir > 0:
-				label = fmt.Sprintf("%d/%d", seenInDir, total)
+			case n.Seen > 0:
+				label = fmt.Sprintf("%d/%d", n.Seen, n.Files)
 				color = cAccent
 			}
-			pad := width - 1 - vw(b.String()) - vw(label)
-			if pad > 0 {
-				b.WriteString(strings.Repeat(" ", pad))
-				b.WriteString(fg(color, label))
-			}
+			b.rightAlign(fg(color, label), width-1)
 		}
 	} else {
 		f := n.File
-		// 已读：整行压暗（用颜色而不是标记，避免对齐问题）
+		// seen and generated files share one dim tone; state is the colour
 		dimmed := f.Seen || f.IsNoisy
-		nameColor := cBody
-		iconColor := cBody
+		nameColor, iconColor := cBody, cBody
 		if dimmed {
 			if f.IsNoisy && !f.Seen {
 				nameColor, iconColor = cNoisy, cNoisy
@@ -571,15 +760,14 @@ func (m model) renderRow(r row, selected bool, width int) string {
 				nameColor, iconColor = cSeen, cSeen
 			}
 		}
-		b.WriteString(fg(iconColor, iconFor(f.Path)))
-		b.WriteString(" ")
+		b.add(fg(iconColor, iconFor(f.Path)))
+		b.add(" ")
 
-		// 状态字母：A/M/D。已读/噪音文件一并压暗
 		st := statusOf(f)
 		if dimmed {
-			b.WriteString(fg(iconColor, string(st)+" "))
+			b.add(fg(iconColor, string(st)+" "))
 		} else {
-			b.WriteString(fg(statusColor(f), string(st)+" "))
+			b.add(fg(statusColor(f), string(st)+" "))
 		}
 		if !dimmed {
 			switch st {
@@ -589,48 +777,28 @@ func (m model) renderRow(r row, selected bool, width int) string {
 				nameColor = cRed
 			}
 		}
-		b.WriteString(fg(nameColor, n.Name))
+		b.add(fg(nameColor, n.Name))
 
-		if stat, sw := statOf(f); stat != "" {
+		if stat, _ := statOf(f); stat != "" {
 			if dimmed {
 				stat = faint(stripANSI(stat))
 			}
-			pad := width - 1 - vw(b.String()) - sw
-			if pad > 0 {
-				b.WriteString(strings.Repeat(" ", pad))
-				b.WriteString(stat)
-			}
+			b.rightAlign(stat, width-1)
 		}
 	}
 
-	line := fill(clip(b.String(), width), width)
+	b.padTo(width)
+	line := b.String()
+	if b.Width() > width {
+		line = clip(line, width)
+	}
 	if selected {
 		return bgc(cSelBg, line)
 	}
 	return line
 }
 
-// dirProgress 统计目录下（递归）文件总数与是否全部已读
-func dirProgress(n *TreeNode) (allSeen bool, total, seen int) {
-	var walk func(*TreeNode)
-	walk = func(d *TreeNode) {
-		for _, ch := range d.Children {
-			if ch.IsDir {
-				walk(ch)
-				continue
-			}
-			total++
-			if ch.File != nil && ch.File.Seen {
-				seen++
-			}
-		}
-	}
-	walk(n)
-	allSeen = total > 0 && seen == total
-	return
-}
-
-// statOf 返回（带色统计, 可见宽度）
+// statOf returns (coloured stat, visible width)
 func statOf(f *FileEntry) (string, int) {
 	if f.IsBinary {
 		return fg(cDim, "bin"), 3
@@ -660,16 +828,17 @@ func statOf(f *FileEntry) (string, int) {
 	return strings.Join(parts, ""), plain
 }
 
+// ---------- diff view ----------
+
 func (m model) viewDiff() string {
 	bodyH := m.bodyHeight()
 	w := m.width
 
-	lines := m.diffLines()
-	m.diffOff = clamp(m.diffOff, 0, max(0, len(lines)-1))
-	end := min(len(lines), m.diffOff+bodyH)
+	m.diffOff = clamp(m.diffOff, 0, max(0, len(m.diffLines)-1))
+	end := min(len(m.diffLines), m.diffOff+bodyH)
 	view := make([]string, 0, bodyH)
 	for i := m.diffOff; i < end; i++ {
-		ln := lines[i]
+		ln := m.diffLines[i]
 		if m.diffXOff > 0 {
 			ln = ansi.Cut(ln, m.diffXOff, m.diffXOff+w)
 		}
@@ -686,6 +855,11 @@ func (m model) viewDiff() string {
 	} else {
 		left += fg(cBody, m.diffPath)
 	}
+	if m.diffFull {
+		left += fg(cAccent, "  [whole file]")
+	} else {
+		left += fg(cDim, "  [changed hunks]")
+	}
 
 	right := ""
 	if m.diffFile != nil {
@@ -694,16 +868,15 @@ func (m model) viewDiff() string {
 		}
 	}
 
-	pct := 0
-	if len(lines) > bodyH {
-		pct = (m.diffOff * 100) / max(1, len(lines)-bodyH)
+	tail := fg(cDim, " "+fmt.Sprintf("%d/%d ", min(m.diffOff+1, len(m.diffLines)), len(m.diffLines)))
+	if m.diffLoading {
+		tail = fg(cAccent, " rendering… ") + tail
 	}
-	tail := fg(cDim, fmt.Sprintf(" %d%%  %d/%d ", pct, min(m.diffOff+1, len(lines)), len(lines)))
 	if m.diffXOff > 0 {
 		tail = fg(cAccent, fmt.Sprintf(" →%d ", m.diffXOff)) + tail
 	}
 
-	hint := "↑↓ 翻页  n/N 下/上一个  l/H 平移  u 标记未读  ← 返回"
+	hint := "↑↓ scroll  f whole file/hunks  n/N file  l/H pan  u unseen  ← back"
 
 	return m.bar(left, right) + "\n" +
 		m.rule() + "\n" +
@@ -712,7 +885,67 @@ func (m model) viewDiff() string {
 		m.bar(fg(cDim, " "+hint), tail)
 }
 
-// ---------- 工具 ----------
+// ---------- picker view ----------
+
+func (m model) viewPicker() string {
+	bodyH := m.bodyHeight()
+	w := m.width
+	p := &m.picker
+
+	count := p.count()
+	if p.cursor < p.offset {
+		p.offset = p.cursor
+	}
+	if p.cursor >= p.offset+bodyH {
+		p.offset = p.cursor - bodyH + 1
+	}
+
+	lines := make([]string, 0, bodyH)
+	for i := p.offset; i < count && len(lines) < bodyH; i++ {
+		selected := i == p.cursor
+		var line string
+		if p.stage == pickBranch {
+			b := p.branches[i]
+			mark := " "
+			if b.Current {
+				mark = "*"
+			}
+			line = fg(cDim, " "+mark+" ") + fg(cBody, fill(clip(b.Name, w-30), w-30)) +
+				fg(cDim, b.When)
+		} else if i == 0 {
+			line = fg(cDim, "   ") + fg(cAccent, "use tip of "+p.branch)
+		} else {
+			c := p.commits[i-1]
+			line = fg(cDim, "   "+c.Short+"  ") +
+				fg(cBody, clip(c.Subject, w-32)) + fg(cDim, "  "+c.When)
+		}
+		line = fill(clip(line, w), w)
+		if selected {
+			line = bgc(cSelBg, line)
+		}
+		lines = append(lines, line)
+	}
+	for len(lines) < bodyH {
+		lines = append(lines, "")
+	}
+
+	title := " select base "
+	if p.stage == pickCommit {
+		title = " select commit on " + p.branch + " "
+	}
+	left := " " + bold(fg(cAccent, "diff-tui")) + fg(cDim, " › ") + fg(cBody, title)
+	right := fg(cDim, "current: "+m.base+" ")
+
+	hint := "↑↓ move  ⏎ pick  esc back"
+
+	return m.bar(left, right) + "\n" +
+		m.rule() + "\n" +
+		strings.Join(lines, "\n") + "\n" +
+		m.rule() + "\n" +
+		m.bar(fg(cDim, " "+hint), fg(cDim, fmt.Sprintf(" %d/%d ", p.cursor+1, max(1, count))))
+}
+
+// ---------- helpers ----------
 
 func itoa(n int) string { return fmt.Sprint(n) }
 
@@ -740,7 +973,7 @@ func max(a, b int) int {
 	return b
 }
 
-// stripANSI 去掉 ANSI 序列
+// stripANSI removes ANSI sequences
 func stripANSI(s string) string {
 	var b strings.Builder
 	inEsc := false

@@ -10,31 +10,35 @@ import (
 	"strings"
 )
 
-// FileEntry 一个改动文件
+// FileEntry one changed file
 type FileEntry struct {
-	Path      string // 仓库相对路径
+	Path      string // repo-relative path
 	Added     int
 	Deleted   int
 	IsNew     bool
 	IsDeleted bool
 	IsBinary  bool
-	IsNoisy   bool // 自动生成/无关紧要的文件
-	Seen      bool // 本次会话已看过
+	IsNoisy   bool // generated / low-signal file
+	Seen      bool // viewed during this run
 }
 
-// TreeNode 目录树节点
+// TreeNode one row of the file tree
 type TreeNode struct {
 	Name     string
-	Path     string // 仓库相对路径（目录也是）
+	Path     string // repo-relative (directories too)
 	IsDir    bool
 	Expanded bool
 	Children []*TreeNode
-	File     *FileEntry // IsDir 时为空
+	File     *FileEntry // nil when IsDir
+
+	// filled by annotate(); keeps View() free of tree walks
+	Files int
+	Seen  int
 }
 
-// ---------- 读取 git 改动 ----------
+// ---------- git: changed files ----------
 
-// listChanged 返回相对基线的改动文件清单
+// listChanged returns the files changed against base
 func listChanged(base string) ([]FileEntry, error) {
 	args := []string{"diff", "--numstat", "--no-renames"}
 	if base != "" {
@@ -44,20 +48,18 @@ func listChanged(base string) ([]FileEntry, error) {
 		}
 		args = append(args, mb)
 	} else {
-		// 无基线：相对 HEAD 的工作区
-		args = append(args, "HEAD")
+		args = append(args, "HEAD") // no base: working tree vs HEAD
 	}
 
-	// 未跟踪文件也要算进去
 	untracked, _ := gitOut("ls-files", "--others", "--exclude-standard")
-	// 相对基线新增的文件（已提交但基线里没有）
-	addedSet := map[string]bool{}
 
 	out, err := gitOut(args...)
 	if err != nil {
 		return nil, err
 	}
 
+	// files that exist now but not at the base → status A
+	addedSet := map[string]bool{}
 	if base != "" {
 		if mb, err := mergeBase(base); err == nil {
 			if names, err := gitOut("diff", "--name-status", "--no-renames", mb, "--diff-filter=A"); err == nil {
@@ -71,7 +73,6 @@ func listChanged(base string) ([]FileEntry, error) {
 	}
 
 	entries := map[string]*FileEntry{}
-
 	for _, line := range strings.Split(out, "\n") {
 		if strings.TrimSpace(line) == "" {
 			continue
@@ -82,8 +83,7 @@ func listChanged(base string) ([]FileEntry, error) {
 		}
 		a, d, path := parts[0], parts[1], parts[2]
 		e := &FileEntry{Path: path}
-		// 二进制文件的 numstat 是 "-\t-"
-		if a == "-" || d == "-" {
+		if a == "-" || d == "-" { // binary numstat is "-\t-"
 			e.IsBinary = true
 		} else {
 			e.Added, _ = strconv.Atoi(a)
@@ -116,7 +116,7 @@ func listChanged(base string) ([]FileEntry, error) {
 	return list, nil
 }
 
-// mergeBase 解析基线的分叉点
+// mergeBase resolves the fork point of base and HEAD
 func mergeBase(base string) (string, error) {
 	if out, err := gitOut("merge-base", base, "HEAD"); err == nil && out != "" {
 		return out, nil
@@ -124,10 +124,10 @@ func mergeBase(base string) (string, error) {
 	if out, err := gitOut("rev-parse", "--verify", base); err == nil && out != "" {
 		return out, nil
 	}
-	return "", fmt.Errorf("找不到基线 %q", base)
+	return "", fmt.Errorf("unknown base %q", base)
 }
 
-// autoBase 没指定基线时自动选一个
+// autoBase picks a base when none was given
 func autoBase() string {
 	hasRemote := false
 	if out, err := gitOut("remote"); err == nil && out != "" {
@@ -162,7 +162,92 @@ func gitOut(args ...string) (string, error) {
 	return strings.TrimRight(string(out), "\n"), err
 }
 
-// ---------- 噪音文件判定 ----------
+// ---------- git: baseline candidates ----------
+
+// branchEntry one selectable branch
+type branchEntry struct {
+	Name    string
+	When    string
+	Current bool
+	Local   bool
+}
+
+// listBranches returns local and remote branches, newest first.
+// Local branches come first so `master` beats `origin/master`.
+func listBranches() []branchEntry {
+	var locals, remotes []branchEntry
+
+	collect := func(scope string) []branchEntry {
+		out, err := gitOut("for-each-ref", "--sort=-committerdate",
+			"--format=%(refname:short)\t%(committerdate:relative)\t%(HEAD)", scope)
+		if err != nil {
+			return nil
+		}
+		var res []branchEntry
+		for _, line := range strings.Split(out, "\n") {
+			f := strings.Split(line, "\t")
+			if len(f) < 3 || f[0] == "" {
+				continue
+			}
+			name := f[0]
+			// refs/remotes/<remote>/HEAD shortens to just "<remote>"
+			if !strings.Contains(name, "/") && scope == "refs/remotes" {
+				continue
+			}
+			if strings.HasSuffix(name, "/HEAD") {
+				continue
+			}
+			res = append(res, branchEntry{
+				Name: name, When: f[1], Current: f[2] == "*", Local: scope == "refs/heads",
+			})
+		}
+		return res
+	}
+
+	locals = collect("refs/heads")
+	remotes = collect("refs/remotes")
+
+	// skip a remote branch whose name matches a local one
+	have := map[string]bool{}
+	for _, b := range locals {
+		have[b.Name] = true
+	}
+	var out []branchEntry
+	out = append(out, locals...)
+	for _, b := range remotes {
+		if have[strings.TrimPrefix(b.Name, "origin/")] {
+			continue
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
+// commitEntry one selectable commit
+type commitEntry struct {
+	Short   string
+	When    string
+	Subject string
+}
+
+// listCommits returns the newest commits reachable from ref
+func listCommits(ref string, n int) []commitEntry {
+	out, err := gitOut("log", "-n", strconv.Itoa(n), "--format=%h\t%cr\t%s", ref, "--")
+	if err != nil {
+		return nil
+	}
+	var res []commitEntry
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.SplitN(line, "\t", 3)
+		if len(f) < 3 {
+			continue
+		}
+		res = append(res, commitEntry{Short: f[0], When: f[1], Subject: f[2]})
+	}
+	return res
+}
+
+// ---------- noisy files ----------
 
 var noisySuffixes = []string{
 	".sum", ".lock", "_test.go", ".pb.go", ".gen.go", ".min.js", ".min.css",
@@ -186,7 +271,7 @@ func isNoisy(path string) bool {
 	return false
 }
 
-// ---------- 构建树 ----------
+// ---------- tree ----------
 
 func buildTree(files []FileEntry) []*TreeNode {
 	root := &TreeNode{IsDir: true, Expanded: true}
@@ -196,15 +281,14 @@ func buildTree(files []FileEntry) []*TreeNode {
 		parts := strings.Split(f.Path, "/")
 		cur := root
 		for idx, part := range parts {
-			isLast := idx == len(parts)-1
-			if isLast {
+			if idx == len(parts)-1 {
 				cur.Children = append(cur.Children, &TreeNode{
-					Name: part, Path: f.Path, IsDir: false, File: &files[i],
+					Name: part, Path: f.Path, File: &files[i],
 				})
 				continue
 			}
-			var next *TreeNode
 			dirPath := strings.Join(parts[:idx+1], "/")
+			var next *TreeNode
 			for _, c := range cur.Children {
 				if c.IsDir && c.Path == dirPath {
 					next = c
@@ -227,7 +311,7 @@ func sortTree(n *TreeNode) {
 	sort.SliceStable(n.Children, func(i, j int) bool {
 		a, b := n.Children[i], n.Children[j]
 		if a.IsDir != b.IsDir {
-			return a.IsDir // 目录在前
+			return a.IsDir // directories first
 		}
 		return a.Name < b.Name
 	})
@@ -238,15 +322,34 @@ func sortTree(n *TreeNode) {
 	}
 }
 
-// row 一行可见内容，带着画树线需要的上下文
+// annotate fills Files/Seen for every directory in one post-order pass,
+// so View() never has to walk the tree
+func annotate(ns []*TreeNode) (files, seen int) {
+	for _, n := range ns {
+		if !n.IsDir {
+			files++
+			if n.File != nil && n.File.Seen {
+				seen++
+			}
+			continue
+		}
+		f, s := annotate(n.Children)
+		n.Files, n.Seen = f, s
+		files += f
+		seen += s
+	}
+	return
+}
+
+// row one visible line plus the context needed to draw its tree lines
 type row struct {
 	node  *TreeNode
 	depth int
-	last  bool   // 是同层最后一个
-	more  []bool // 各祖先是否还有后续兄弟；len == depth
+	last  bool   // last among siblings
+	more  []bool // per ancestor level: does it have later siblings
 }
 
-// visibleRows 把树展开成当前可见的行
+// visibleRows flattens the expanded tree
 func visibleRows(nodes []*TreeNode, depth int, more []bool, out *[]row) {
 	for i, n := range nodes {
 		last := i == len(nodes)-1
@@ -260,11 +363,18 @@ func visibleRows(nodes []*TreeNode, depth int, more []bool, out *[]row) {
 	}
 }
 
-// ---------- git 操作 ----------
+// ---------- git: diff ----------
 
-// fileDiff 取单个文件的 diff
-func fileDiff(base, path string) (string, error) {
+// fileDiff returns the diff of one file against base.
+// full=true expands the context to the whole file (IDE-style "show file").
+func fileDiff(base, path string, full bool) (string, error) {
+	ctx := []string{"--unified=3"}
+	if full {
+		// larger than any real file; git clamps to the file length
+		ctx = []string{"--unified=1000000"}
+	}
 	args := []string{"diff", "--no-color"}
+	args = append(args, ctx...)
 	if base != "" {
 		mb, err := mergeBase(base)
 		if err != nil {
@@ -276,15 +386,16 @@ func fileDiff(base, path string) (string, error) {
 	}
 	args = append(args, "--", path)
 
-	// 未跟踪文件：用 --no-index 对比 /dev/null
+	// untracked file: compare against /dev/null
 	if !gitTracked(path) && fileExists(path) {
-		cmd := exec.Command("git", "diff", "--no-color", "--no-index", "/dev/null", path)
-		out, _ := cmd.Output()
+		a := []string{"diff", "--no-color", "--no-index"}
+		a = append(a, ctx...)
+		a = append(a, "/dev/null", path)
+		out, _ := exec.Command("git", a...).Output()
 		return string(out), nil
 	}
 
-	cmd := exec.Command("git", args...)
-	out, err := cmd.Output()
+	out, err := exec.Command("git", args...).Output()
 	return string(out), err
 }
 
