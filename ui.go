@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os/exec"
+	"sort"
 	"strings"
 	"time"
 
@@ -60,18 +61,53 @@ type pickerState struct {
 	searching bool   // true while typing a filter
 }
 
-// visibleBranches applies the typed prefix filter.
+// visibleBranches applies the query as a fuzzy match: the characters must
+// appear in order, but not adjacently. "rtw" finds "origin/feature/retro_review-workflow".
+// Matches are ordered by how early and how tightly they match.
 func (p *pickerState) visibleBranches() []refItem {
 	if p.filter == "" {
 		return p.branches
 	}
-	var out []refItem
+	type scored struct {
+		it    refItem
+		score int
+	}
+	var hits []scored
 	for _, it := range p.branches {
-		if strings.HasPrefix(strings.ToLower(it.ref.Branch), strings.ToLower(p.filter)) {
-			out = append(out, it)
+		if sc, ok := fuzzyScore(it.ref.Branch, p.filter); ok {
+			hits = append(hits, scored{it, sc})
 		}
 	}
+	sort.SliceStable(hits, func(i, j int) bool { return hits[i].score < hits[j].score })
+	out := make([]refItem, len(hits))
+	for i, h := range hits {
+		out[i] = h.it
+	}
 	return out
+}
+
+// fuzzyScore reports whether every rune of query appears in s in order, and
+// returns a cost that prefers earlier and more contiguous matches.
+func fuzzyScore(s, query string) (int, bool) {
+	low := strings.ToLower(s)
+	q := strings.ToLower(query)
+	pos := 0
+	score := 0
+	lastHit := -2
+	for _, qr := range q {
+		idx := strings.IndexRune(low[pos:], qr)
+		if idx < 0 {
+			return 0, false
+		}
+		abs := pos + idx
+		score += abs // later matches cost more
+		if abs != lastHit+1 {
+			score += 4 // a gap costs more than an early match
+		}
+		lastHit = abs
+		pos = abs + 1
+	}
+	return score, true
 }
 
 func (p *pickerState) cursor() *int {
@@ -578,6 +614,16 @@ func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 	off := p.offset()
 	list := p.list()
 
+	// In search mode only control keys act as commands. Everything else that
+	// can be typed belongs in the query, otherwise "/s" would switch sides
+	// instead of searching for a branch containing "s".
+	if p.searching && len(k) == 1 && k[0] >= 0x20 && k[0] < 0x7f {
+		p.filter += k
+		p.bcursor, p.boffset = 0, 0
+		p.loadCommits()
+		return m, nil
+	}
+
 	switch k {
 	case "esc", "q":
 		if p.searching {
@@ -669,12 +715,6 @@ func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 		}
 		return m.finishPick()
 
-	default:
-		if p.searching && len(k) == 1 && isFilterChar(k[0]) {
-			p.filter += k
-			p.bcursor, p.boffset = 0, 0
-			p.loadCommits()
-		}
 	}
 	return m, nil
 }
@@ -1426,8 +1466,9 @@ func (m model) viewHelp() string {
 		sec("ref picker"),
 		row("↑↓", "move"),
 		row("tab ← →", "switch column (branches ↔ commits)"),
-		row("/", "search branches"),
-		row("typing", "type once searching"),
+		row("/", "search branches (fuzzy)"),
+		row("typing", "any printable char goes into the query"),
+		row("esc", "leave search, then close"),
 		row("⏎", "on a branch: show its commits; on a commit: pick it"),
 		sec("diff"),
 		row("↑↓ / ctrl+d u", "scroll"),

@@ -168,9 +168,14 @@ and subject in aligned columns.
 - The picker opens on that branch, or with the focus already in the commit
   column on that commit when the side is a specific commit.
 - `↑↓` moves within a column, `tab` / `←` / `→` switch columns.
-- `/` starts a search of the branch column; type a prefix, `backspace` edits it,
-  `esc` leaves the search. Typing outside search mode is ignored, so a terminal
-  that sends raw escape bytes as keystrokes cannot corrupt the list.
+- `/` starts a **fuzzy** search of the branch column: `rtw` matches
+  `origin/feature/retro_review-workflow`. Matches are ranked by how early and
+  how tightly the characters line up. While searching, every printable
+  character goes into the query — `s`, `t` and `q` are not shortcuts then;
+  only control keys (arrows, tab, enter, backspace, `esc`) still act. `esc`
+  leaves search first and closes the picker on a second press. Typing outside
+  search mode is ignored, so a terminal that sends raw escape bytes as
+  keystrokes cannot corrupt the list.
 - `enter` on a branch moves focus to its commits; `enter` on a commit picks it.
 - The branch or commit matching the current side is drawn in the accent colour, and
   the checked-out branch carries `*` in a fixed two-column gutter.
