@@ -25,6 +25,7 @@ func main() {
 		fmt.Sscan(args[1], &h)
 		args = args[2:]
 	}
+	loadRemotes()
 	base := os.Getenv("DT_BASE")
 	if base == "" {
 		base = autoBase()

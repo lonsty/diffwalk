@@ -321,21 +321,24 @@ type commitEntry struct {
 	Short   string
 	Hash    string
 	When    string
+	Author  string
 	Subject string
 }
 
 func listCommits(ref string, n int) []commitEntry {
-	out, err := gitOut("log", "-n", strconv.Itoa(n), "--format=%h\t%H\t%cr\t%s", ref, "--")
+	out, err := gitOut("log", "-n", strconv.Itoa(n), "--format=%h\t%H\t%cr\t%an\t%s", ref, "--")
 	if err != nil {
 		return nil
 	}
 	var res []commitEntry
 	for _, line := range strings.Split(out, "\n") {
-		f := strings.SplitN(line, "\t", 4)
-		if len(f) < 4 {
+		f := strings.SplitN(line, "\t", 5)
+		if len(f) < 5 {
 			continue
 		}
-		res = append(res, commitEntry{Short: f[0], Hash: f[1], When: f[2], Subject: f[3]})
+		res = append(res, commitEntry{
+			Short: f[0], Hash: f[1], When: f[2], Author: f[3], Subject: f[4],
+		})
 	}
 	return res
 }
@@ -358,6 +361,23 @@ func headLabel() string {
 		return name + "@" + short
 	}
 	return name
+}
+
+// remotes is cached at startup; the picker uses it to tell a remote prefix
+// from a branch name that happens to contain a slash.
+var remotes []string
+
+func loadRemotes() {
+	out, err := gitOut("remote")
+	if err != nil {
+		return
+	}
+	remotes = nil
+	for _, l := range strings.Split(out, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			remotes = append(remotes, l)
+		}
+	}
 }
 
 // projectName is the repository directory name, used as the tree root label.

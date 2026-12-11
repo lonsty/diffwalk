@@ -31,6 +31,7 @@ type refItem struct {
 	kind    int
 	ref     Ref    // the value this row selects
 	subject string // commit subject, empty for branches
+	author  string // commit author, empty for branches
 	when    string
 	head    bool // branch currently checked out
 }
@@ -187,6 +188,7 @@ func (p *pickerState) loadCommits() {
 			kind:    refCommit,
 			ref:     Ref{Branch: branch, Commit: c.Hash, Short: c.Short},
 			subject: c.Subject,
+			author:  c.Author,
 			when:    c.When,
 		})
 	}
@@ -829,27 +831,45 @@ func (m model) bar(left, right string) string {
 
 func (m model) rule() string { return fg(theme.Rule, strings.Repeat("─", m.width)) }
 
-// pageTitle is the left half of every page's title bar: app name, then the
-// page's own context. Keeping it in one helper is what makes the three pages
-// look like one application.
-func (m model) pageTitle(context string) string {
+// pageTitle is the left half of every page's title bar. Segments are joined
+// with one separator so the pages share a rhythm: app › page › detail.
+func (m model) pageTitle(segs ...string) string {
 	title := " " + bold(fg(theme.Accent, "diff-tui"))
-	if context != "" {
-		title += fg(theme.Dim, "  ›  ") + fg(theme.Body, context)
+	for _, seg := range segs {
+		if seg == "" {
+			continue
+		}
+		title += fg(theme.Faint, " › ") + fg(theme.Body, seg)
 	}
 	return title
 }
 
 // scaffold assembles a page. Every page uses it, so the chrome — title bar,
 // separators, footer, and their heights — cannot drift apart.
+//
+// The body is forced to exactly bodyHeight() lines. A page that returned one
+// line too many would push the lower rule and footer down, which is visible
+// as a jump when switching pages.
 func (m model) scaffold(title, right, body, hint, tail string) string {
+	bodyH := m.bodyHeight()
+	lines := strings.Split(body, "\n")
+	if len(lines) != bodyH {
+		fixed := make([]string, bodyH)
+		for i := range fixed {
+			if i < len(lines) {
+				fixed[i] = lines[i]
+			}
+		}
+		lines = fixed
+	}
+
 	hintLine := fg(theme.Dim, " "+hint)
 	if tail != "" {
 		hintLine = m.bar(hintLine, fg(theme.Dim, tail))
 	}
 	return m.bar(title, right) + "\n" +
 		m.rule() + "\n" +
-		body + "\n" +
+		strings.Join(lines, "\n") + "\n" +
 		m.rule() + "\n" +
 		hintLine
 }
@@ -915,9 +935,9 @@ func (m model) viewTree() string {
 	}
 
 	files, reviewed, noisy := m.counts()
-	context := fmt.Sprintf("%d files · %d reviewed", files, reviewed)
+	stats := fmt.Sprintf("%d files · %d reviewed", files, reviewed)
 	if m.showAll && noisy > 0 {
-		context += fmt.Sprintf(" (%d generated)", noisy)
+		stats += fmt.Sprintf(" (%d generated)", noisy)
 	}
 
 	hint := "↑↓ move  ⏎ open  space toggle reviewed  s source  t target  ? help"
@@ -930,7 +950,8 @@ func (m model) viewTree() string {
 		pos = fmt.Sprintf(" %d/%d · rows %d-%d ", m.cursor+1, len(m.rows), start+1, bodyEnd)
 	}
 
-	return m.scaffold(m.pageTitle(context), m.headerChips(),
+	title := m.pageTitle("tree", stats)
+	return m.scaffold(title, m.headerChips(),
 		strings.Join(lines, "\n"), hint, pos)
 }
 
@@ -1111,36 +1132,57 @@ func (m model) viewDiff() string {
 		view = append(view, "")
 	}
 
-	context := ""
+	detail := m.diffPath
 	if m.diffFile != nil {
-		context = fg(statusColor(m.diffFile), string(statusOf(m.diffFile))+" ") +
-			fg(theme.Body, m.diffPath)
-	} else {
-		context = fg(theme.Body, m.diffPath)
+		detail = string(statusOf(m.diffFile)) + " " + m.diffPath
 	}
+	mode := "changed hunks"
 	if m.diffFull {
-		context += fg(theme.Accent, "  [whole file]")
-	} else {
-		context += fg(theme.Dim, "  [changed hunks]")
+		mode = "whole file"
 	}
 
-	right := ""
+	// the diff page keeps the same right-hand ref chips as every other page;
+	// the file's own +/- counts go to the footer instead
+	tail := ""
 	if s, _ := statOf(m.diffFile); s != "" {
-		right = s + " "
+		tail = stripANSI(s) + "  "
 	}
-
-	tail := fmt.Sprintf(" %d/%d ", min(m.diffOff+1, len(m.diffLines)), len(m.diffLines))
+	tail += fmt.Sprintf("%d/%d ", min(m.diffOff+1, len(m.diffLines)), len(m.diffLines))
 	if m.diffLoading {
-		tail = " rendering… " + tail
+		tail = "rendering…  " + tail
 	}
 
 	hint := "↑↓ scroll  n/N file  f whole file/hunks  ← back"
 
-	return m.scaffold(m.pageTitle(context), right,
+	return m.scaffold(m.pageTitle("diff", detail, mode), m.headerChips(),
 		strings.Join(view, "\n"), hint, tail)
 }
 
 // ---------- picker view ----------
+
+// branchLabel renders a branch name, colouring the remote prefix and the
+// local name separately so "origin/x" reads as a remote branch rather than a
+// strange local one.
+func branchLabel(name string, current bool) string {
+	nameColor := theme.Body
+	if current {
+		nameColor = theme.Accent
+	}
+	if remote, rest, ok := strings.Cut(name, "/"); ok && isRemote(remote) {
+		return italic(fg(theme.Faint, remote+"/")) + fg(nameColor, rest)
+	}
+	return fg(nameColor, name)
+}
+
+// isRemote reports whether a path prefix is a configured remote name.
+func isRemote(name string) bool {
+	for _, r := range remotes {
+		if r == name {
+			return true
+		}
+	}
+	return false
+}
 
 // currentSide is the ref this picker is editing, for highlighting.
 func (m model) currentSideRef() Ref {
@@ -1192,22 +1234,18 @@ func (m model) viewPicker() string {
 		sel := i == p.bcursor
 		focused := p.col == 0
 
+		// A two-column gutter: "*" for the checked-out branch, blank otherwise.
+		// Every row uses the same width so names line up.
 		var line string
 		switch it.kind {
 		case refWorktree:
 			line = fg(theme.Dim, "  ") + fg(theme.Accent, "working tree")
 		default:
-			mark := fg(theme.Dim, "  ")
+			gutter := fg(theme.Dim, "  ")
 			if it.head {
-				mark = fg(theme.Added, " *")
+				gutter = fg(theme.Added, "* ")
 			}
-			// the side's current value is called out, so the picker always
-			// answers "what am I on right now"
-			nameColor := theme.Body
-			if it.ref.Branch == m.currentSideBranch() {
-				nameColor = theme.Accent
-			}
-			line = mark + "   " + fg(nameColor, it.ref.Branch)
+			line = " " + gutter + branchLabel(it.ref.Branch, it.ref.Branch == m.currentSideBranch())
 		}
 		line = fill(clip(line, leftW), leftW)
 		if sel && focused {
@@ -1229,11 +1267,17 @@ func (m model) viewPicker() string {
 		focused := p.col == 1
 
 		hashColor := theme.Hash
-		if it.ref.Commit == m.currentSideCommit() {
+		cur := it.ref.Commit == m.currentSideCommit()
+		if cur {
 			hashColor = theme.Accent
 		}
-		line := fg(theme.Dim, " ") + fg(hashColor, it.ref.Short) + "  " +
-			fg(theme.Body, clip(it.subject, rightW-22)) + fg(theme.Dim, "  "+it.when)
+		// hash · author · time · subject. Author and time are column-aligned
+		// so the subject starts at the same place on every row.
+		author := fill(clip(it.author, 14), 14)
+		line := " " + fg(hashColor, it.ref.Short) + "  " +
+			fg(theme.Dim, author) + " " +
+			fg(theme.Faint, fill(it.when, 13)) + " " +
+			fg(theme.Body, clip(it.subject, max(8, rightW-42)))
 		line = fill(clip(line, rightW), rightW)
 		if sel && focused {
 			line = bgc(theme.SelBg, line)
@@ -1257,7 +1301,7 @@ func (m model) viewPicker() string {
 		rc = fg(theme.Accent, " commits")
 	}
 	if p.branch != "" {
-		rc += fg(theme.Dim, "  "+p.branch)
+		rc += fg(theme.Faint, "  in ") + branchLabel(p.branch, true)
 	}
 	sep := fg(theme.Guide, " │ ")
 
@@ -1273,7 +1317,7 @@ func (m model) viewPicker() string {
 	}
 	hint := "↑↓ move  ⇥ switch column  type to filter  ⏎ pick  esc cancel"
 
-	return m.scaffold(m.pageTitle("choose "+which), m.headerChips(),
+	return m.scaffold(m.pageTitle("refs", which+" ref"), m.headerChips(),
 		strings.Join(body, "\n"), hint, "")
 }
 
@@ -1313,7 +1357,7 @@ func (m model) viewHelp() string {
 	for len(lines) < m.bodyHeight() {
 		lines = append(lines, "")
 	}
-	return m.scaffold(m.pageTitle("keys"), "",
+	return m.scaffold(m.pageTitle("help"), m.headerChips(),
 		strings.Join(lines[:m.bodyHeight()], "\n"), "press any key to close", "")
 }
 

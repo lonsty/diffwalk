@@ -11,6 +11,7 @@ import (
 )
 
 func main() {
+	loadRemotes()
 	base := os.Getenv("DIFF_TUI_BASE")
 	if base == "" {
 		base = autoBase()

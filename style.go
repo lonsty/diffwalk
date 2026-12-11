@@ -95,6 +95,7 @@ func bgc(c, s string) string    { return "\033[48;5;" + c + "m" + s + "\033[49m"
 func bold(s string) string      { return "\033[1m" + s + "\033[22m" }
 func faint(s string) string     { return "\033[2m" + s + "\033[22m" }
 func underline(s string) string { return "\033[4m" + s + "\033[24m" }
+func italic(s string) string    { return "\033[3m" + s + "\033[23m" }
 
 // ---------- icons ----------
 

@@ -36,13 +36,24 @@ diff-tui origin/master   # explicit source ref
 
 ## Screens
 
-Two full pages rather than one split view — **the tree and the diff each get the whole
-terminal**, which removes all the alignment and width-squeezing problems of a split.
+Four pages, all built by the same `scaffold()`: **title bar, rule, body, rule,
+footer**. The body is clamped to exactly `bodyHeight()` lines, so the lower rule
+and footer sit at the same screen row on every page — switching pages never jumps.
+
+| Page | Title bar |
+|---|---|
+| tree | `diff-tui › tree › 15 files · 6 reviewed` |
+| diff | `diff-tui › diff › M path/to/file › changed hunks` |
+| refs | `diff-tui › refs › source ref` |
+| help | `diff-tui › help` |
+
+Every page carries the same ref chips on the right, so the current comparison is
+visible no matter where you are.
 
 ### Tree page
 
 ```
- diff-tui  ›  15 files · 6 reviewed      ‹origin/master@f381757› → ‹feat@9ed9dc8›
+ diff-tui › tree › 15 files · 6 reviewed  ‹origin/master@f381757› → ‹feat@9ed9dc8›
 ──────────────────────────────────────────────────────────────────────────────────
  scheduler/
  ├─  cmd/                                                                    1/1
@@ -136,13 +147,17 @@ Opening a diff marks the file reviewed.
 the left, the selected branch's commits on the right.
 
 ```
- diff-tui ›  choose target        ‹origin/master@f381757› → ‹feature/x@9ed9dc8›
- branches                              │ commits  feature/x
-  working tree                         │ 9ed9dc8  fix renewal fallback
-  master                               │ 25ca29b  upgrade core
- *feature/x                            │ 098b5bc  resend alert template
-  origin/feature/y                     │ 651911a  emergency keywords
+ diff-tui › refs › target ref              ‹origin/master@f381757› → ‹feature/x@9ed9dc8›
+ branches                              │ commits  in feature/x
+  working tree                         │ 9ed9dc8  alice  3 days ago   fix renewal fallback
+  master                               │ 25ca29b  bob    8 days ago   upgrade core
+ *feature/x                            │ 098b5bc  bob    8 days ago   resend alert
+  origin/feature/y                     │ 651911a  bob    8 days ago   emergency keywords
 ```
+
+Remote prefixes are drawn italic and faint, so `origin/x` reads as a remote
+branch rather than a local one with an odd name. Commits show hash, author, time
+and subject in aligned columns.
 
 - Each side remembers its **branch and commit together**, so a commit reachable
   from several branches reopens on the branch you chose it from, with the cursor
@@ -153,7 +168,7 @@ the left, the selected branch's commits on the right.
 - Typing filters the branch column by prefix; `backspace` edits the filter.
 - `enter` on a branch moves focus to its commits; `enter` on a commit picks it.
 - The branch or commit matching the current side is drawn in the accent colour, and
-  the checked-out branch carries a `*`.
+  the checked-out branch carries `*` in a fixed two-column gutter.
 - **Working tree** appears only for the target: diffing *to* uncommitted state is
   meaningful, diffing *from* it is not.
 
