@@ -27,7 +27,7 @@ diffwalk adds three things:
 
 ## Install
 
-Requires Go 1.27 or newer.
+Requires Go 1.27 or newer (the `go` line in `go.mod`).
 
 ```bash
 go install github.com/eilianxiao/diffwalk@latest
@@ -94,25 +94,24 @@ you made.
 The loop is: open a file, read it, go to the next one.
 
 ```
- diffwalk › tree › 8 files · 1 reviewed             ‹master@65aae64› → ‹feature/renewal@f60522a›
+ diffwalk › tree › 7 files · 1 reviewed             ‹master@9bb61c1› → ‹feature/renewal@8b017d8›
 ────────────────────────────────────────────────────────────────────────────────────────
  scheduler/
  ├─  cmd/                                                                           1
- │  └─  M main.go                                                              +1 -11
+ │  └─  M main.go                                                              +8 -2
  ├─  internal/                                                                    1/6
  │  ├─  logic/                                                                    1/4
  │  │  ├─  converter/                                                               1
  │  │  │  └─  D batch_renew.go                                                       D
- │  │  ├─  M batch_field_mapper.go                                             +9 -2
- │  │  ├─  M keyword.go                                                        +7 -2
+ │  │  ├─  M batch_field_mapper.go                                             +8 -2
+ │  │  ├─  M keyword.go                                                        +2 -1
  │  │  └─  A renewal_scan.go                                                       +13
  │  └─  repo/                                                                       2
  │     ├─  rpc/                                                                     1
- │     │  └─  M keyword.go                                                     +6 -2
+ │     │  └─  M keyword.go                                                     +5 -1
  │     └─  A db_renewal.go                                                         +5
- └─  A go.mod                                                                     +3
 ────────────────────────────────────────────────────────────────────────────────────────
- ↑↓ move  ⏎ open  space toggle reviewed  s source  t target  ? help     7/14 · rows 1-14
+ ↑↓ move  ⏎ open  space toggle reviewed  s source  t target  ? help     7/13 · rows 1-13
 ```
 
 - **Status letters**: `A` added (green), `M` modified (yellow), `D` deleted (red).
@@ -123,30 +122,34 @@ The loop is: open a file, read it, go to the next one.
 - **Hidden generated files** do not appear at all; `a` includes them, dimmed.
 
 Opening a file marks it reviewed. The diff page is a full screen; `n` / `N`
-move to the next and previous file without going back to the tree.
+move to the next and previous file without going back to the tree. In the
+sample above one file has been read, which is why `internal/` shows `1/6`.
 
 ```
  diffwalk › diff › M internal/logic/batch_field_mapper.go › changed hunks
 ────────────────────────────────────────────────────────────────────────
-   1 ⋮    │package x
-     ⋮  1 │package logic
+   1 ⋮  1 │package logic
    2 ⋮  2 │
-   3 ⋮    │func Placeholder() {}
-     ⋮  3 │// mapBatchFields converts the wire form into the domain form.
-     ⋮  4 │func mapBatchFields(in map[string]string) map[string]string {
-     ⋮  5 │        out := make(map[string]string, len(in))
-     ⋮  6 │        for k, v := range in {
-     ⋮  7 │                out[k] = v
-     ⋮  8 │        }
-     ⋮  9 │        return out
-     ⋮ 10 │}
+   3 ⋮    │// mapBatchFields copies each key through unchanged.
+     ⋮  3 │import "strings"
+     ⋮  4 │
+     ⋮  5 │// mapBatchFields converts the wire form into the domain form.
+   4 ⋮  6 │func mapBatchFields(in map[string]string) map[string]string {
+   5 ⋮    │        return in
+     ⋮  7 │        out := make(map[string]string, len(in))
+     ⋮  8 │        for k, v := range in {
+     ⋮  9 │                out[k] = strings.TrimSpace(v)
+     ⋮ 10 │        }
+     ⋮ 11 │        return out
+   6 ⋮ 12 │}
 ────────────────────────────────────────────────────────────────────────
- ↑↓ scroll  n/N file  f whole file/hunks  ← back                    +9 -2   1/13
+ ↑↓ scroll  n/N file  f whole file/hunks  ← back                    +8 -2   1/15
 ```
 
 `f` switches between **changed hunks only** (three lines of context) and the
-**whole file**, which shows how an edit sits in its surroundings. At 150
-columns or wider, delta switches to a side-by-side layout automatically.
+**whole file**, which shows how an edit sits in its surroundings. From 151
+terminal columns upward, delta switches to a side-by-side layout automatically;
+below that it stays unified.
 
 ## Keys
 
@@ -214,9 +217,9 @@ short for it, and closes with `Esc`.
 branches on the left, the commits of the selected branch on the right.
 
 ```
- diffwalk › refs › source ref                     ‹master@65aae64› → ‹feature/renewal@f60522a›
+ diffwalk › refs › source ref                     ‹master@9bb61c1› → ‹feature/renewal@8b017d8›
  branches                                │  commits  in master
-   feature/renewal                       │  * 65aae64  Alice Chen  3 weeks ago  initial import
+   feature/renewal                       │  * 9bb61c1  Alice Chen  3 weeks ago  initial import
  * master                                │
 ```
 
