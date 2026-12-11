@@ -25,7 +25,8 @@ usage:
 keys:
   ?    keymap          s / t  choose source / target ref
   ⏎    open diff       space  mark reviewed
-  n N  next / previous file   f      whole file vs changed hunks
+  n/J  next file        N/K    previous file
+  f    whole file vs changed hunks
   q    quit
 
 environment:

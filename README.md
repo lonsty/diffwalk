@@ -27,13 +27,15 @@ diffwalk adds three things:
 
 ## Install
 
-Requires Go 1.27 or newer (the `go` line in `go.mod`).
+Requires Go 1.27 or newer — the `go` line in `go.mod`. That is the toolchain
+the project is built and tested with; no older release has been tried.
 
 ```bash
 go install github.com/eilianxiao/diffwalk@latest
 ```
 
-Or from a clone:
+This works once the repository is published at that path. Until then, build
+from a clone:
 
 ```bash
 git clone https://github.com/eilianxiao/diffwalk
@@ -271,8 +273,9 @@ carries the two ref chips.
 
 Change status is `A` / `M` / `D`. A letter is unambiguous at a glance, while a
 pencil glyph has to be learned. Icons are used only for file types, where the
-glyph carries information the filename does not. With `DIFFWALK_ICONS=0` the
-file icons become plain triangles and nothing else changes.
+glyph carries information the filename does not. With `DIFFWALK_ICONS=0`
+directories fall back to `▸` / `▾` and file rows lose their glyph entirely;
+nothing else changes.
 
 ### Colours live in one place
 
@@ -311,6 +314,8 @@ than by guessing:
 Diff rendering runs asynchronously in a `tea.Cmd`, so switching files never
 blocks input. On a 300-file change set, a keystroke writes roughly 730 bytes
 instead of 12.6 KB, and mean scroll latency is about 5 ms rather than 400 ms.
+These numbers come from the frame-byte measurements described above, not from a
+standing benchmark; `BenchmarkTreeView` covers the render path itself.
 
 ## Limitations
 
