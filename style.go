@@ -145,17 +145,31 @@ func vw(s string) int { return ansi.StringWidth(s) }
 // strings we generate ourselves (ASCII, our own SGR escapes, PUA glyphs).
 func widthOf(s string) int {
 	n := 0
-	inEsc := false
+	const (
+		stText = iota
+		stEsc  // saw ESC
+		stCSI  // inside CSI parameters; terminator is 0x40..0x7e
+	)
+	state := stText
 	for _, r := range s {
-		if inEsc {
-			if r == 'm' {
-				inEsc = false
+		switch state {
+		case stEsc:
+			// "[" opens a CSI parameter list. Anything else (e.g. ESC ])
+			// is a non-CSI sequence we also skip wholesale.
+			state = stCSI
+			continue
+		case stCSI:
+			// The terminator is the first byte in 0x40..0x7e. '[' itself
+			// is 0x5B and would end the scan early if treated as one,
+			// which made "\e[38;5;75m" count its parameters as text.
+			if r >= 0x40 && r <= 0x7e {
+				state = stText
 			}
 			continue
 		}
 		switch {
 		case r == 0x1b:
-			inEsc = true
+			state = stEsc
 		case r < 0x20:
 		case r < 0x7f:
 			n++
@@ -196,6 +210,20 @@ func fill(s string, width int) string {
 		return s + strings.Repeat(" ", width-w)
 	}
 	return s
+}
+
+// fitWidth trims or pads s to exactly width columns with a single
+// measurement. Used on every body row, where clip+fill showed up in profiles
+// as two grapheme-cluster passes.
+func fitWidth(s string, width int) string {
+	w := widthOf(s)
+	if w == width {
+		return s
+	}
+	if w > width {
+		return ansi.Truncate(s, width, "")
+	}
+	return s + strings.Repeat(" ", width-w)
 }
 
 func clip(s string, width int) string {

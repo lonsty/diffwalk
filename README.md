@@ -134,9 +134,10 @@ The layout follows the review loop: open a file, mark it, move on.
 
 - Click a row to select it; click it again to open the diff or fold the directory.
 - Wheel scrolls the tree and the diff.
-- Click a header chip to pick that ref.
+- Click a header chip to pick that ref. The chips are on every page, so this
+  works from the tree, the diff, the ref picker and the help screen.
 - In the ref picker, clicking a branch loads its commits; double-clicking a
-  commit picks it.
+  commit picks it. `s` / `t` inside the picker jump to the other side.
 - Hold your terminal's bypass modifier (usually `Shift`) to select text normally.
 
 Opening a diff marks the file reviewed.
@@ -163,7 +164,7 @@ and subject in aligned columns.
   from several branches reopens on the branch you chose it from, with the cursor
   sitting on that commit.
 - The picker opens on that branch, or with the focus already in the commit
-  column when the side is a specific commit.
+  column on that commit when the side is a specific commit.
 - `↑↓` moves within a column, `tab` / `←` / `→` switch columns.
 - Typing filters the branch column by prefix; `backspace` edits the filter.
 - `enter` on a branch moves focus to its commits; `enter` on a commit picks it.

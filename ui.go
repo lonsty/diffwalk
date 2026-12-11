@@ -293,6 +293,30 @@ func (m *model) reloadAndNotify() tea.Cmd {
 	return nil
 }
 
+// calcViewport returns the first visible row for the current cursor without
+// mutating anything. View() runs on a copy of the model, so it must not write
+// through a pointer expecting the change to survive; the mouse handlers call
+// syncViewport instead, which does persist.
+func (m model) calcViewport() int {
+	bodyH := m.bodyHeight()
+	start := m.offset
+	if m.cursor < start {
+		start = m.cursor
+	}
+	if m.cursor >= start+bodyH {
+		start = m.cursor - bodyH + 1
+	}
+	return start
+}
+
+// syncViewport persists the viewport after the cursor or size changed. It
+// must run in Update, not View: a click that arrives before the next repaint
+// would otherwise read the offset from before the scroll and select the wrong
+// row.
+func (m *model) syncViewport() {
+	m.offset = m.calcViewport()
+}
+
 func (m *model) refreshRows() {
 	m.rows = m.rows[:0]
 	visibleRows(m.tree, 0, nil, &m.rows)
@@ -302,6 +326,15 @@ func (m *model) refreshRows() {
 func (m model) Init() tea.Cmd { return nil }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	nm, cmd := m.update(msg)
+	if mm, ok := nm.(model); ok && mm.cur == pageTree {
+		mm.syncViewport()
+		nm = mm
+	}
+	return nm, cmd
+}
+
+func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -465,9 +498,11 @@ func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 
 	case "s":
 		m.picker = newPicker(m.source, m.target, targetSource)
+		m.showHelp = false
 		m.cur = pagePicker
 	case "t":
 		m.picker = newPicker(m.source, m.target, targetHead)
+		m.showHelp = false
 		m.cur = pagePicker
 	case "r":
 		return m, m.reloadAndNotify()
@@ -555,6 +590,18 @@ func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case "esc", "q":
 		m.cur = pageTree
+		return m, nil
+
+	// jump straight to the other side from inside the picker
+	case "s":
+		if p.editing != targetSource {
+			m.picker = newPicker(m.source, m.target, targetSource)
+		}
+		return m, nil
+	case "t":
+		if p.editing != targetHead {
+			m.picker = newPicker(m.source, m.target, targetHead)
+		}
 		return m, nil
 
 	case "tab", "left", "right", "h", "l":
@@ -862,10 +909,20 @@ func (m model) scaffold(title, right, body, hint, tail string) string {
 		}
 		lines = fixed
 	}
+	// Pad every body row to the full width. A short row leaves whatever the
+	// previous frame put there, which shows up as leftover text — most often
+	// a truncated CJK line from another page.
+	// clip then fill would measure the line twice with ansi.StringWidth,
+	// a grapheme pass each time. Measure once and act on the result.
+	for i, ln := range lines {
+		lines[i] = fitWidth(ln, m.width)
+	}
 
 	hintLine := fg(theme.Dim, " "+hint)
 	if tail != "" {
 		hintLine = m.bar(hintLine, fg(theme.Dim, tail))
+	} else {
+		hintLine = fill(hintLine, m.width)
 	}
 	return m.bar(title, right) + "\n" +
 		m.rule() + "\n" +
@@ -914,14 +971,7 @@ func (m model) viewTree() string {
 	bodyH := m.bodyHeight()
 	w := m.width
 
-	start := m.offset
-	if m.cursor < start {
-		start = m.cursor
-	}
-	if m.cursor >= start+bodyH {
-		start = m.cursor - bodyH + 1
-	}
-	m.offset = start
+	start := m.calcViewport()
 
 	lines := make([]string, 0, bodyH)
 	// project root line
@@ -1368,14 +1418,33 @@ func badge(s string) string { return fg(theme.Dim, "── "+s+" ") }
 const doubleClickMs = 400
 
 func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	// The ref chips are on every page's title bar, so a click on them is
+	// handled before any page-specific logic.
+	if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
+		lo, hi, dlo, dhi := m.refChipZones()
+		if msg.X >= lo && msg.X < hi {
+			m.picker = newPicker(m.source, m.target, targetSource)
+			m.showHelp = false
+			m.cur = pagePicker
+			return m, nil
+		}
+		if msg.X >= dlo && msg.X < dhi {
+			m.picker = newPicker(m.source, m.target, targetHead)
+			m.showHelp = false
+			m.cur = pagePicker
+			return m, nil
+		}
+		return m, nil
+	}
+
 	switch m.cur {
 	case pagePicker:
 		p := &m.picker
 		leftW, _ := m.pickerColumns()
-		// Verified against the rendered frames: SGR Y=3 is the first body row
-		// (the title bar is line 0, the rule is line 1, the column header is
-		// line 2 in the emitted frame but shares the title's line on screen).
-		row := msg.Y - 2
+		// Screen rows: 1 title, 2 rule, 3 column header, 4 first data row.
+		// SGR Y is 1-based, so the first data row maps to index 0 at Y-4,
+		// which after the -1 in the click handler means subtract 3 here.
+		row := msg.Y - 3
 		onLeft := msg.X-1 < leftW
 
 		isPress := msg.Action == tea.MouseActionPress
@@ -1439,21 +1508,6 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	// tree page
-	if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
-		lo, hi, dlo, dhi := m.refChipZones()
-		if msg.X >= lo && msg.X < hi {
-			m.picker = newPicker(m.source, m.target, targetSource)
-			m.cur = pagePicker
-			return m, nil
-		}
-		if msg.X >= dlo && msg.X < dhi {
-			m.picker = newPicker(m.source, m.target, targetHead)
-			m.cur = pagePicker
-			return m, nil
-		}
-		return m, nil
-	}
 	if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonWheelDown {
 		m.cursor = min(m.cursor+3, max(0, len(m.rows)-1))
 		return m, nil
@@ -1466,7 +1520,7 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	// Y offsets: header(2) + project root(1)
+	// Y offsets: title(1) + rule(1) + project root(1)
 	row := m.offset + msg.Y - 3
 	if row < 0 || row >= len(m.rows) {
 		return m, nil
