@@ -157,7 +157,9 @@ the left, the selected branch's commits on the right.
 ```
 
 Remote prefixes are drawn italic and faint, so `origin/x` reads as a remote
-branch rather than a local one with an odd name. Commits show hash, author, time
+branch rather than a local one with an odd name. Remote branches are listed even
+when a local branch shares the short name: `master` and `origin/master` are
+different intentions. Commits show hash, author, time
 and subject in aligned columns.
 
 - Each side remembers its **branch and commit together**, so a commit reachable
@@ -166,12 +168,15 @@ and subject in aligned columns.
 - The picker opens on that branch, or with the focus already in the commit
   column on that commit when the side is a specific commit.
 - `↑↓` moves within a column, `tab` / `←` / `→` switch columns.
-- Typing filters the branch column by prefix; `backspace` edits the filter.
+- `/` starts a search of the branch column; type a prefix, `backspace` edits it,
+  `esc` leaves the search. Typing outside search mode is ignored, so a terminal
+  that sends raw escape bytes as keystrokes cannot corrupt the list.
 - `enter` on a branch moves focus to its commits; `enter` on a commit picks it.
 - The branch or commit matching the current side is drawn in the accent colour, and
   the checked-out branch carries `*` in a fixed two-column gutter.
-- **Working tree** appears only for the target: diffing *to* uncommitted state is
-  meaningful, diffing *from* it is not.
+- The target's default, **working tree**, is the first row of the *commit* column,
+  not a branch: it is a state, not a ref. Picking it returns the target to the
+  default (uncommitted changes on HEAD).
 
 The header shows both ends as chips. Every chip shows `name@commit` — branches
 and commits are directly comparable, and the name and hash are coloured
@@ -251,6 +256,11 @@ Diff loading is asynchronous, so switching files never blocks input.
 
 Measured on a 300-file change set: keystrokes write ~730 bytes instead of ~12.6 KB while
 scrolling, and mean scroll latency dropped from ~400 ms to ~5 ms.
+
+## Text encoding
+
+Git is invoked with `core.quotepath=false`, so CJK and other non-ASCII paths
+appear as themselves rather than as `rules/go\351\241\271....md`.
 
 ## Known limitations
 

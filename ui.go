@@ -49,14 +49,15 @@ type pickerState struct {
 	editing pickTarget
 	col     int // 0 = branches, 1 = commits
 
-	branches []refItem
-	commits  []refItem
-	bcursor  int
-	ccursor  int
-	boffset  int
-	coffset  int
-	branch   string // branch whose commits are shown
-	filter   string // applies to the branch column
+	branches  []refItem
+	commits   []refItem
+	bcursor   int
+	ccursor   int
+	boffset   int
+	coffset   int
+	branch    string // branch whose commits are shown
+	filter    string // applies to the branch column
+	searching bool   // true while typing a filter
 }
 
 // visibleBranches applies the typed prefix filter.
@@ -109,17 +110,6 @@ func newPicker(source, target Ref, side pickTarget) pickerState {
 		})
 	}
 
-	// Only the target can be the working tree: diffing *to* uncommitted
-	// state is meaningful, diffing *from* it is not. It sits above the
-	// branch list rather than inside it.
-	if side == targetHead {
-		p.branches = append([]refItem{{
-			kind: refWorktree,
-			ref:  Ref{},
-			when: headLabel(),
-		}}, p.branches...)
-	}
-
 	// Open on the branch this side remembers. A commit reached from several
 	// branches reopens on the one it was chosen on, which is why Ref carries
 	// the branch and not just the hash.
@@ -129,11 +119,6 @@ func newPicker(source, target Ref, side pickTarget) pickerState {
 	}
 	matched := false
 	for i, it := range p.branches {
-		if it.kind == refWorktree && want.Branch == "" && want.Commit == "" {
-			p.bcursor = i
-			matched = true
-			break
-		}
 		if it.kind == refBranch && it.ref.Branch == want.Branch {
 			p.bcursor = i
 			matched = true
@@ -183,6 +168,12 @@ func (p *pickerState) loadCommits() {
 		return
 	}
 	p.branch = branch
+	// The target's default is the working tree, which is not a branch, so it
+	// cannot live in the branch column. It sits at the top of the commit
+	// column as the "no commit pinned" option.
+	if p.editing == targetHead && branch == headBranchName() {
+		p.commits = append(p.commits, refItem{kind: refWorktree, ref: Ref{}})
+	}
 	for _, c := range listCommits(branch, 80) {
 		p.commits = append(p.commits, refItem{
 			kind:    refCommit,
@@ -589,6 +580,13 @@ func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 
 	switch k {
 	case "esc", "q":
+		if p.searching {
+			p.searching = false
+			p.filter = ""
+			p.bcursor, p.boffset = 0, 0
+			p.loadCommits()
+			return m, nil
+		}
 		m.cur = pageTree
 		return m, nil
 
@@ -634,12 +632,22 @@ func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 		}
 
 	case "backspace":
-		if p.filter != "" && p.col == 0 {
+		if p.searching && p.filter != "" {
 			r := []rune(p.filter)
 			p.filter = string(r[:len(r)-1])
 			p.bcursor, *off = 0, 0
 			p.loadCommits()
 		}
+
+	case "/":
+		// Search is explicit. Treating every stray byte as filter input let
+		// terminal escape fragments (from a wheel event the terminal failed
+		// to translate) corrupt the list.
+		p.searching = true
+		p.col = 0
+		p.filter = ""
+		p.bcursor, p.boffset = 0, 0
+		p.loadCommits()
 
 	case "enter":
 		if len(list) == 0 {
@@ -653,16 +661,16 @@ func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 		}
 		chosen := p.commits[*cur].ref
 		if p.editing == targetSource {
+			// the source has no working-tree option, so this is always a commit
 			m.source = chosen
 		} else {
+			// an empty Ref means "uncommitted changes on HEAD", the default
 			m.target = chosen
 		}
 		return m.finishPick()
 
 	default:
-		// printable characters filter the branch column
-		if len(k) == 1 && k >= " " && k <= "~" {
-			p.col = 0
+		if p.searching && len(k) == 1 && isFilterChar(k[0]) {
 			p.filter += k
 			p.bcursor, p.boffset = 0, 0
 			p.loadCommits()
@@ -1234,6 +1242,19 @@ func isRemote(name string) bool {
 	return false
 }
 
+// isFilterChar reports whether a typed byte can be part of a branch name.
+// Punctuation used by terminal escape sequences is excluded so stray input
+// cannot corrupt the filter.
+func isFilterChar(b byte) bool {
+	switch {
+	case b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b >= '0' && b <= '9':
+		return true
+	case b == '/' || b == '_' || b == '-' || b == '.':
+		return true
+	}
+	return false
+}
+
 // currentSide is the ref this picker is editing, for highlighting.
 func (m model) currentSideRef() Ref {
 	if m.picker.editing == targetSource {
@@ -1316,6 +1337,16 @@ func (m model) viewPicker() string {
 		sel := i == p.ccursor
 		focused := p.col == 1
 
+		if it.kind == refWorktree {
+			line := fg(theme.Dim, " ") + fg(theme.Accent, "working tree") +
+				fg(theme.Dim, "  uncommitted changes")
+			line = fill(clip(line, rightW), rightW)
+			if sel && focused {
+				line = bgc(theme.SelBg, line)
+			}
+			rightLines = append(rightLines, line)
+			continue
+		}
 		hashColor := theme.Hash
 		cur := it.ref.Commit == m.currentSideCommit()
 		if cur {
@@ -1343,8 +1374,10 @@ func (m model) viewPicker() string {
 	if p.col == 0 {
 		lc = fg(theme.Accent, " branches")
 	}
-	if p.filter != "" {
-		lc += fg(theme.Accent, " /"+p.filter)
+	if p.searching {
+		lc += fg(theme.Accent, " /"+p.filter+"_")
+	} else if p.filter != "" {
+		lc += fg(theme.Dim, " /"+p.filter)
 	}
 	rc := fg(theme.Dim, " commits")
 	if p.col == 1 {
@@ -1365,7 +1398,7 @@ func (m model) viewPicker() string {
 	if p.editing == targetHead {
 		which = "target"
 	}
-	hint := "↑↓ move  ⇥ switch column  type to filter  ⏎ pick  esc cancel"
+	hint := "↑↓ move  ⇥ switch column  / search  ⏎ pick  esc cancel"
 
 	return m.scaffold(m.pageTitle("refs", which+" ref"), m.headerChips(),
 		strings.Join(body, "\n"), hint, "")
@@ -1393,7 +1426,8 @@ func (m model) viewHelp() string {
 		sec("ref picker"),
 		row("↑↓", "move"),
 		row("tab ← →", "switch column (branches ↔ commits)"),
-		row("typing", "filter branches"),
+		row("/", "search branches"),
+		row("typing", "type once searching"),
 		row("⏎", "on a branch: show its commits; on a commit: pick it"),
 		sec("diff"),
 		row("↑↓ / ctrl+d u", "scroll"),

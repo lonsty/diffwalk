@@ -244,6 +244,10 @@ func gitCmd(args ...string) *exec.Cmd {
 	if r := rootDir(); r != "" {
 		cmd.Dir = r
 	}
+	// Paths come back as UTF-8 instead of the é¡¹ octal escapes
+	// git uses by default for non-ASCII names.
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=core.quotepath", "GIT_CONFIG_VALUE_0=false")
 	return cmd
 }
 
@@ -299,19 +303,12 @@ func listBranches() []branchEntry {
 	locals = collect("refs/heads")
 	remotes = collect("refs/remotes")
 
-	// skip a remote branch whose name matches a local one
-	have := map[string]bool{}
-	for _, b := range locals {
-		have[b.Name] = true
-	}
+	// Keep remotes even when a local branch has the same short name: picking
+	// origin/master and picking master are different intentions, and hiding
+	// one made the list look incomplete.
 	var out []branchEntry
 	out = append(out, locals...)
-	for _, b := range remotes {
-		if have[strings.TrimPrefix(b.Name, "origin/")] {
-			continue
-		}
-		out = append(out, b)
-	}
+	out = append(out, remotes...)
 	return out
 }
 
