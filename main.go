@@ -202,6 +202,7 @@ func gitOut(args ...string) (string, error) {
 // branchEntry one selectable branch
 type branchEntry struct {
 	Name    string
+	Short   string // tip commit, abbreviated
 	When    string
 	Current bool
 	Local   bool
@@ -214,14 +215,14 @@ func listBranches() []branchEntry {
 
 	collect := func(scope string) []branchEntry {
 		out, err := gitOut("for-each-ref", "--sort=-committerdate",
-			"--format=%(refname:short)\t%(committerdate:relative)\t%(HEAD)", scope)
+			"--format=%(refname:short)\t%(objectname:short)\t%(committerdate:relative)\t%(HEAD)", scope)
 		if err != nil {
 			return nil
 		}
 		var res []branchEntry
 		for _, line := range strings.Split(out, "\n") {
 			f := strings.Split(line, "\t")
-			if len(f) < 3 || f[0] == "" {
+			if len(f) < 4 || f[0] == "" {
 				continue
 			}
 			name := f[0]
@@ -233,7 +234,8 @@ func listBranches() []branchEntry {
 				continue
 			}
 			res = append(res, branchEntry{
-				Name: name, When: f[1], Current: f[2] == "*", Local: scope == "refs/heads",
+				Name: name, Short: f[1], When: f[2], Current: f[3] == "*",
+				Local: scope == "refs/heads",
 			})
 		}
 		return res
@@ -260,26 +262,83 @@ func listBranches() []branchEntry {
 
 // commitEntry one selectable commit
 type commitEntry struct {
-	Short   string
+	Short   string // abbreviated hash
+	Hash    string // full hash
 	When    string
 	Subject string
 }
 
 // listCommits returns the newest commits reachable from ref
 func listCommits(ref string, n int) []commitEntry {
-	out, err := gitOut("log", "-n", strconv.Itoa(n), "--format=%h\t%cr\t%s", ref, "--")
+	out, err := gitOut("log", "-n", strconv.Itoa(n), "--format=%h\t%H\t%cr\t%s", ref, "--")
 	if err != nil {
 		return nil
 	}
 	var res []commitEntry
 	for _, line := range strings.Split(out, "\n") {
-		f := strings.SplitN(line, "\t", 3)
-		if len(f) < 3 {
+		f := strings.SplitN(line, "\t", 4)
+		if len(f) < 4 {
 			continue
 		}
-		res = append(res, commitEntry{Short: f[0], When: f[1], Subject: f[2]})
+		res = append(res, commitEntry{Short: f[0], Hash: f[1], When: f[2], Subject: f[3]})
 	}
 	return res
+}
+
+// headLabel returns what the working-tree target should be called:
+// the branch checked out plus its abbreviated commit.
+func headLabel() string {
+	name, err := gitOut("rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil || name == "" {
+		return "working tree"
+	}
+	if name == "HEAD" { // detached
+		if short, err := gitOut("rev-parse", "--short", "HEAD"); err == nil && short != "" {
+			return "detached @" + short
+		}
+		return "detached HEAD"
+	}
+	short, _ := gitOut("rev-parse", "--short", "HEAD")
+	if short != "" {
+		return name + "@" + short
+	}
+	return name
+}
+
+// headShort is the abbreviated hash of HEAD, or "" when unavailable.
+func headShort() string {
+	if s, err := gitOut("rev-parse", "--short", "HEAD"); err == nil {
+		return s
+	}
+	return ""
+}
+
+// refDisplay is the header label for one end of the comparison. Hashing a
+// full hash down to a prefix of our own choosing would disagree with git's
+// abbreviation, so short hashes are resolved by git itself.
+func refDisplay(ref string) string {
+	if ref == "" {
+		return headLabel()
+	}
+	if isHexHash(ref) && len(ref) > 12 {
+		if short, err := gitOut("rev-parse", "--short", ref); err == nil && short != "" {
+			return short
+		}
+		return ref[:12]
+	}
+	return ref
+}
+
+func isHexHash(s string) bool {
+	if len(s) < 7 || len(s) > 40 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // ---------- noisy files ----------

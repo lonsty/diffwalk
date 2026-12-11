@@ -29,8 +29,8 @@ Nerd Font optional. Without one, `DIFF_TUI_ICONS=0` falls back to plain arrows.
 
 ```bash
 cd core
-diff-tui                 # pick a base automatically
-diff-tui origin/master   # explicit base
+diff-tui                 # auto-pick the source ref
+diff-tui origin/master   # explicit source ref
 ```
 
 ## Screens
@@ -75,7 +75,7 @@ terminal**, which removes all the alignment and width-squeezing problems of a sp
     ⋮  2 │// new comment
 ...
 ──────────────────────────────────────────────────────────────────────────────────
- ↑↓ scroll  f whole file/hunks  n/N file  l/H pan  u unreviewed  ← back    61/188
+ ↑↓ scroll  n/N file  f whole file/hunks  x reviewed  ← back          61/188
 ```
 
 Above 150 columns delta switches to a side-by-side layout. File and hunk headers are
@@ -87,54 +87,73 @@ in its surroundings.
 
 ## Keys
 
-**Tree page**
+The layout follows the review loop: open a file, mark it, move on.
+
+**Tree**
 
 | Key | Action |
 |---|---|
 | `↑` `↓` / `k` `j` | Move |
-| `→` / `l` / `Enter` | Expand directory / open diff |
-| `←` / `h` | Collapse directory / jump to parent |
-| `Tab` | Toggle the current directory |
+| `Enter` / `l` / `→` | Open diff / expand directory |
+| `h` / `←` | Collapse directory / go to parent |
+| `Space` | Mark reviewed and jump to the next file |
+| `x` | Toggle reviewed |
+| `Tab` | Fold the current directory |
 | `Shift+↓` / `Shift+↑` | Expand all / collapse all |
-| `Space` | Directory: fold; file: toggle reviewed |
-| `s` | Mark reviewed, go to next file |
-| `a` | Show/hide generated files |
-| `b` | Choose source and target refs |
+| `a` | Show generated files |
+| `s` | Choose the source ref |
+| `t` | Choose the target ref |
+| `r` | Reload the change list |
 | `g` / `G` | First / last row |
-| `Esc` / `q` | Quit |
+| `?` | Help |
+| `q` | Quit |
 
-**Diff page**
+**Diff**
 
 | Key | Action |
 |---|---|
 | `↑` `↓` / `k` `j` | Scroll one line |
 | `Space` / `Ctrl+D` / `PgDn` | Scroll half a page |
-| `f` | Toggle whole file / changed hunks |
-| `n` / `N` | Next / previous file (without returning to the tree) |
-| `l` / `H` | Pan right 4 columns / back 8 (for long lines) |
-| `s` | Mark reviewed and go to next file |
-| `u` | Mark unreviewed |
-| `Esc` / `q` / `←` | Back to tree |
+| `n` / `N` | Next / previous file |
+| `f` | Whole file vs changed hunks |
+| `x` | Toggle reviewed |
+| `Esc` / `h` / `←` | Back to the tree |
+
+**Mouse**
+
+- Click a row to select it; click it again (double click) to open the diff or fold
+  the directory.
+- Wheel scrolls the tree and the diff.
+- Click the underlined `‹source›` / `‹target›` chips in the header to pick that ref.
+- In the ref picker: wheel moves, clicking the selected row commits it.
+
+Mouse mode is enabled at startup. Hold your terminal's bypass modifier (usually
+`Shift`) to select text normally.
 
 Opening a diff marks the file reviewed.
 
-**Ref picker** — press `b`
+## Choosing refs
 
-Three stages: pick which side to edit, then a branch, then a commit.
+`b`-style nested menus are gone. `s` and `t` each open one flat list:
 
 ```
- diff-tui ›  set source or target        source main  →  target working tree
- Source  main                                              diff from this
- Target  working tree                                      diff to this
+ diff-tui ›  choose target                                            ‹main› → ‹feat@ba28e5d›
+ tree  working tree                                                            feat@ba28e5d
+ *br   feat                                                              ba28e5d  39 minutes ago
+  br   main                                                              8d78654  71 minutes ago
+  cmt  ba28e5d  300 files                                                39 minutes ago
+  cmt  48fa440  mid                                                      50 minutes ago
 ```
 
-- **Source** is what changes are measured from. **Target** defaults to the working
-  tree, i.e. uncommitted changes only.
-- The target branch list starts with an explicit **working tree** row, so the default
-  stays one keypress away.
-- Choosing a commit on either side pins that exact commit. Choosing "use tip of
-  `<branch>`" keeps the branch moving with the files on disk.
-- The header always shows `source → target`, so the current comparison is never a guess.
+- **Working tree** appears only for the target: diffing *to* uncommitted state is
+  meaningful, diffing *from* it is not. It shows the branch and HEAD commit it applies to.
+- Branches show their tip hash; commits show their own hash and subject.
+- Typing filters by prefix (`backspace` edits the filter).
+- The default view is unchanged: the target is the working tree, i.e. uncommitted
+  changes against the source.
+
+The header always shows both ends as clickable chips, so the current comparison is
+never a guess.
 
 ## Generated-file rules
 

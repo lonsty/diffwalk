@@ -25,7 +25,9 @@ func main() {
 		os.Exit(1)
 	}
 
-	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
+	// WithMouseCellMotion: clicks and wheel. Cell motion (not all motion)
+	// keeps plain hover from generating events.
+	if _, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "diff-tui:", err)
 		os.Exit(1)
 	}

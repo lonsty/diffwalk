@@ -28,10 +28,11 @@ const (
 	cSelBg    = "235" // 选中行背景（比树线暗一档，压暗的已读文字仍可读）
 )
 
-func fg(c, s string) string  { return "\033[38;5;" + c + "m" + s + "\033[39m" }
-func bgc(c, s string) string { return "\033[48;5;" + c + "m" + s + "\033[49m" }
-func bold(s string) string   { return "\033[1m" + s + "\033[22m" }
-func faint(s string) string  { return "\033[2m" + s + "\033[22m" }
+func fg(c, s string) string     { return "\033[38;5;" + c + "m" + s + "\033[39m" }
+func bgc(c, s string) string    { return "\033[48;5;" + c + "m" + s + "\033[49m" }
+func bold(s string) string      { return "\033[1m" + s + "\033[22m" }
+func faint(s string) string     { return "\033[2m" + s + "\033[22m" }
+func underline(s string) string { return "\033[4m" + s + "\033[24m" }
 
 // ---------- 图标（Nerd Font，词表取自 eza） ----------
 

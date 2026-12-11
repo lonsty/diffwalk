@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
 )
 
 type page int
@@ -19,7 +19,7 @@ const (
 
 // ---------- ref picker ----------
 
-// Which end of the comparison the picker is editing.
+// Which end of the comparison the picker edits.
 type pickTarget int
 
 const (
@@ -27,44 +27,90 @@ const (
 	targetHead
 )
 
-// Which list is on screen.
-type pickStage int
+// One flat list: working tree, then every branch, then the current branch's
+// commits. No nesting — a ref is one keypress plus an arrow away.
+type refItem struct {
+	kind  int // refWorktree | refBranch | refCommit
+	label string
+	value string // ref passed to git ("" = working tree)
+	short string // abbreviated hash, when there is one
+	when  string
+	head  bool // branch is currently checked out
+}
 
 const (
-	stageTargets pickStage = iota // choose source or target, then a ref
-	stageRefs                     // choose a branch
-	stageCommits                  // choose a commit on that branch
+	refWorktree = iota
+	refBranch
+	refCommit
 )
 
 type pickerState struct {
-	stage    pickStage
-	editing  pickTarget
-	branches []branchEntry
-	commits  []commitEntry
-	branch   string
-	cursor   int
-	offset   int
-	// stageTargets rows
-	rows []pickRow
+	editing pickTarget
+	items   []refItem
+	filter  string // typed prefix filter
+	cursor  int
+	offset  int
 }
 
-type pickRow struct {
-	label string
-	value string
-	note  string
-}
-
-func (p *pickerState) count() int {
-	switch p.stage {
-	case stageRefs:
-		if p.editing == targetHead {
-			return len(p.branches) + 1 // +1 for "working tree"
-		}
-		return len(p.branches)
-	case stageCommits:
-		return len(p.commits) + 1 // +1 for "use branch tip"
+func (p *pickerState) visible() []refItem {
+	if p.filter == "" {
+		return p.items
 	}
-	return len(p.rows)
+	var out []refItem
+	for _, it := range p.items {
+		if strings.HasPrefix(strings.ToLower(it.label), strings.ToLower(p.filter)) {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+func newPicker(source, head string, target pickTarget) pickerState {
+	p := pickerState{editing: target}
+
+	// Only the target can be the working tree: diffing *to* uncommitted
+	// state is meaningful, diffing *from* it is not.
+	if target == targetHead {
+		p.items = append(p.items, refItem{
+			kind: refWorktree, label: "working tree", value: "",
+			short: "", when: headLabel(),
+		})
+	}
+
+	cur := ""
+	for _, b := range listBranches() {
+		if b.Current {
+			cur = b.Name
+		}
+		p.items = append(p.items, refItem{
+			kind: refBranch, label: b.Name, value: b.Name,
+			short: b.Short, when: b.When, head: b.Current,
+		})
+	}
+
+	// Recent commits of the checked-out branch, so a nearby commit is also
+	// one arrow away rather than a drill-down.
+	if cur != "" {
+		for _, c := range listCommits(cur, 30) {
+			p.items = append(p.items, refItem{
+				kind: refCommit, label: c.Subject, value: c.Hash,
+				short: c.Short, when: c.When,
+			})
+		}
+	}
+
+	// Preselect the side's current ref so enter is a no-op cancel.
+	for i, it := range p.items {
+		want := source
+		if target == targetHead {
+			want = head
+		}
+		if (it.kind == refWorktree && want == "") || (want != "" && it.value == want) {
+			p.cursor = i
+			break
+		}
+	}
+	return p
 }
 
 // ---------- async diff ----------
@@ -81,6 +127,8 @@ type diffLoadedMsg struct {
 type model struct {
 	base    string // source: what we diff from
 	head    string // target: what we diff to ("" = working tree / HEAD)
+	baseLbl string // cached display label for base
+	headLbl string // cached display label for head
 	files   []FileEntry
 	tree    []*TreeNode
 	rows    []row
@@ -97,14 +145,16 @@ type model struct {
 	diffRaw     string
 	diffLines   []string
 	diffOff     int
-	diffXOff    int
 	diffFull    bool // whole file vs changed hunks only
 	diffLoading bool
 	diffErr     string
 	diffGen     int // guards against stale async results
 
-	picker pickerState
-	quit   bool
+	picker    pickerState
+	showHelp  bool
+	clickRow  int // row clicked, for double-click detection
+	lastClick int64
+	quit      bool
 }
 
 func newModel(base string) (model, error) {
@@ -132,7 +182,15 @@ func (m *model) reload() error {
 	}
 	m.files = files
 	m.rebuild()
+	m.refreshLabels()
 	return nil
+}
+
+// refreshLabels resolves display labels once per ref change. Resolving them in
+// View() spawned a git subprocess per frame.
+func (m *model) refreshLabels() {
+	m.baseLbl = refDisplay(m.base)
+	m.headLbl = refDisplay(m.head)
 }
 
 // rebuild filters by showAll, then rebuilds the tree and its annotations
@@ -147,6 +205,15 @@ func (m *model) rebuild() {
 	m.tree = buildTree(visible)
 	annotate(m.tree)
 	m.refreshRows()
+}
+
+// reloadAndNotify re-reads the change list, surfacing any git error in the
+// diff pane's error slot where the footer can show it.
+func (m *model) reloadAndNotify() tea.Cmd {
+	if err := m.reload(); err != nil {
+		m.diffErr = err.Error()
+	}
+	return nil
 }
 
 func (m *model) refreshRows() {
@@ -181,6 +248,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.diffLines = msg.text
 		return m, nil
 
+	case tea.MouseMsg:
+		return m.handleMouse(msg)
+
 	case tea.KeyMsg:
 		// Fast key repeat arrives batched as one multi-rune KeyMsg whose
 		// String() is "jjj", which matches no case and gets dropped.
@@ -210,13 +280,25 @@ func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 	if k == "ctrl+c" {
 		return m, tea.Quit
 	}
+	if m.showHelp {
+		// any key closes help; q still quits outright
+		m.showHelp = false
+		if k == "q" {
+			return m, tea.Quit
+		}
+		return m, nil
+	}
+	if k == "?" {
+		m.showHelp = true
+		return m, nil
+	}
 
 	switch m.cur {
 	case pagePicker:
 		return m.updatePicker(k)
 	case pageDiff:
 		switch k {
-		case "esc", "q", "left", "h":
+		case "esc", "q", "h", "left":
 			m.closeDiff()
 			return m, nil
 		}
@@ -248,7 +330,8 @@ func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 	case "end", "G":
 		m.cursor = max(0, len(m.rows)-1)
 
-	case "right", "l", "enter":
+	// main review loop: enter the diff, space marks and advances
+	case "enter", "l", "right":
 		if cur == nil {
 			return m, nil
 		}
@@ -263,7 +346,26 @@ func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 			return m, m.openDiff(cur)
 		}
 
-	case "left", "h":
+	case " ":
+		if cur == nil {
+			return m, nil
+		}
+		if cur.IsDir {
+			cur.Expanded = !cur.Expanded
+			m.refreshRows()
+		} else if cur.File != nil {
+			cur.File.Reviewed = true
+			m.syncReviewed()
+			m.nextFile()
+		}
+
+	case "x":
+		if cur != nil && !cur.IsDir && cur.File != nil {
+			cur.File.Reviewed = !cur.File.Reviewed
+			m.syncReviewed()
+		}
+
+	case "h", "left":
 		if cur == nil {
 			return m, nil
 		}
@@ -284,31 +386,18 @@ func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 	case "shift+down":
 		m.expandAll(true)
 
-	case " ":
-		if cur == nil {
-			return m, nil
-		}
-		if cur.IsDir {
-			cur.Expanded = !cur.Expanded
-			m.refreshRows()
-		} else if cur.File != nil {
-			cur.File.Reviewed = !cur.File.Reviewed
-			m.syncReviewed()
-		}
-
-	case "s":
-		if cur != nil && !cur.IsDir && cur.File != nil {
-			cur.File.Reviewed = true
-			m.syncReviewed()
-			m.nextFile()
-		}
 	case "a":
 		m.showAll = !m.showAll
 		m.rebuild()
 
-	case "b":
-		m.picker = newPicker(m.base, m.head)
+	case "s":
+		m.picker = newPicker(m.base, m.head, targetSource)
 		m.cur = pagePicker
+	case "t":
+		m.picker = newPicker(m.base, m.head, targetHead)
+		m.cur = pagePicker
+	case "r":
+		return m, m.reloadAndNotify()
 	}
 	return m, nil
 }
@@ -383,20 +472,6 @@ func (m *model) nextFile() {
 
 // ---------- picker page ----------
 
-// newPicker opens on the source/target chooser, showing what each side is now.
-func newPicker(source, head string) pickerState {
-	p := pickerState{stage: stageTargets}
-	headLabel := head
-	if headLabel == "" {
-		headLabel = "working tree"
-	}
-	p.rows = []pickRow{
-		{label: "Source", value: source, note: "diff from this"},
-		{label: "Target", value: headLabel, note: "diff to this"},
-	}
-	return p
-}
-
 // finishPick closes the picker and reloads the change list
 func (m model) finishPick() (tea.Model, tea.Cmd) {
 	m.cur = pageTree
@@ -407,89 +482,55 @@ func (m model) finishPick() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (p pickerState) current() string {
-	if p.stage == stageTargets {
-		return p.rows[p.cursor].value
-	}
-	if p.stage == stageCommits && p.cursor > 0 {
-		return p.commits[p.cursor-1].Short
-	}
-	return p.branch
-}
-
 func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 	p := &m.picker
+	vis := p.visible()
+
 	switch k {
 	case "esc":
-		switch p.stage {
-		case stageCommits:
-			p.stage = stageRefs
-		case stageRefs:
-			p.stage = stageTargets
-		default:
-			m.cur = pageTree
-		}
-		p.cursor, p.offset = 0, 0
+		m.cur = pageTree
 		return m, nil
 	case "q":
 		m.cur = pageTree
 		return m, nil
+
 	case "up", "k":
 		if p.cursor > 0 {
 			p.cursor--
 		}
 	case "down", "j":
-		if p.cursor < p.count()-1 {
+		if p.cursor < len(vis)-1 {
 			p.cursor++
 		}
 	case "g", "home":
 		p.cursor = 0
 	case "G", "end":
-		p.cursor = max(0, p.count()-1)
+		p.cursor = max(0, len(vis)-1)
+
+	case "backspace":
+		if p.filter != "" {
+			r := []rune(p.filter)
+			p.filter = string(r[:len(r)-1])
+			p.cursor, p.offset = 0, 0
+		}
 
 	case "enter", "right", "l":
-		if p.count() == 0 {
+		if len(vis) == 0 {
 			return m, nil
 		}
-		switch p.stage {
-		case stageTargets:
-			p.editing = targetSource
-			if p.cursor == 1 {
-				p.editing = targetHead
-			}
-			p.branches = listBranches()
-			p.stage = stageRefs
-			p.cursor, p.offset = 0, 0
-			return m, nil
+		it := vis[p.cursor]
+		if p.editing == targetSource {
+			m.base = it.value
+		} else {
+			m.head = it.value
+		}
+		return m.finishPick()
 
-		case stageRefs:
-			// target list starts with "working tree", which is the default
-			if p.editing == targetHead {
-				if p.cursor == 0 {
-					m.head = ""
-					return m.finishPick()
-				}
-				p.branch = p.branches[p.cursor-1].Name
-			} else {
-				p.branch = p.branches[p.cursor].Name
-			}
-			p.commits = listCommits(p.branch, 60)
-			p.stage = stageCommits
+	default:
+		// printable characters build a prefix filter
+		if len(k) == 1 && k >= " " && k <= "~" {
+			p.filter += k
 			p.cursor, p.offset = 0, 0
-			return m, nil
-
-		case stageCommits:
-			// row 0 is the branch tip; the rest pin a specific commit
-			val := p.branch
-			if p.cursor > 0 {
-				val = p.commits[p.cursor-1].Short
-			}
-			if p.editing == targetSource {
-				m.base = val
-			} else {
-				m.head = val
-			}
-			return m.finishPick()
 		}
 	}
 	return m, nil
@@ -501,9 +542,10 @@ func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 // Marking reviewed is immediate so the tree reflects it on return.
 func (m *model) openDiff(n *TreeNode) tea.Cmd {
 	m.cur = pageDiff
+	m.clickRow, m.lastClick = -1, 0
 	m.diffPath = n.Path
 	m.diffFile = n.File
-	m.diffOff, m.diffXOff = 0, 0
+	m.diffOff = 0
 	m.diffRaw, m.diffErr = "", ""
 	m.diffLines = nil
 	m.diffLoading = true
@@ -561,7 +603,7 @@ func (m *model) closeDiff() {
 	m.cur = pageTree
 	m.diffRaw, m.diffErr, m.diffLoading = "", "", false
 	m.diffLines = nil
-	m.diffOff, m.diffXOff = 0, 0
+	m.diffOff = 0
 	m.diffPath, m.diffFile = "", nil
 }
 
@@ -585,11 +627,9 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 		m.diffOff = 0
 	case "G", "end":
 		m.diffOff = max(0, len(m.diffLines)-bodyH)
-	case "l", "right":
-		m.diffXOff += 4
-	case "H":
-		m.diffXOff = max(0, m.diffXOff-8)
-	case "s", "n", "J":
+
+	// next/previous file, marking the one we leave
+	case "n", "J":
 		if m.diffFile != nil {
 			m.diffFile.Reviewed = true
 			m.syncReviewed()
@@ -597,9 +637,10 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 		return m, m.gotoAdjacentFile(1)
 	case "N", "K":
 		return m, m.gotoAdjacentFile(-1)
-	case "u":
+
+	case "x":
 		if m.diffFile != nil {
-			m.diffFile.Reviewed = false
+			m.diffFile.Reviewed = !m.diffFile.Reviewed
 			m.syncReviewed()
 		}
 	case "f":
@@ -685,6 +726,9 @@ func (m model) View() string {
 	if m.width == 0 {
 		return "loading…"
 	}
+	if m.showHelp {
+		return m.viewHelp()
+	}
 	switch m.cur {
 	case pageDiff:
 		return m.viewDiff()
@@ -703,6 +747,19 @@ func (m model) bar(left, right string) string {
 }
 
 func (m model) rule() string { return fg(cGuide, strings.Repeat("─", m.width)) }
+
+// refChipZones returns the column ranges occupied by the two ref chips in the
+// header, so a click on the row can open the matching picker. Recomputed on
+// every render because it depends on the rendered widths.
+func (m model) refChipZones() (srcLo, srcHi, dstLo, dstHi int) {
+	src := m.refChip(m.base, "source")
+	arrow := fg(cDim, " → ")
+	dst := m.refChip(m.head, "target")
+	total := 1 + vw(src) + vw(arrow) + vw(dst) + 1 // leading/trailing space
+	start := m.width - total + 1
+	return start + 1, start + 1 + vw(src),
+		start + 1 + vw(src) + vw(arrow), start + 1 + vw(src) + vw(arrow) + vw(dst)
+}
 
 // ---------- tree view ----------
 
@@ -733,9 +790,10 @@ func (m model) viewTree() string {
 	if m.showAll && noisy > 0 {
 		left += fg(cDim, fmt.Sprintf(" (%d generated)", noisy))
 	}
-	right := fg(cDim, " "+m.refLabel()+" ")
+	right := " " + m.refChip(m.base, "source") +
+		fg(cDim, " → ") + m.refChip(m.head, "target") + " "
 
-	hint := "↑↓ move  ⏎ open  ←→ fold  space mark  s next  a all  b source/target  esc quit"
+	hint := "↑↓ move  ⏎ open  space reviewed+next  x toggle  s source  t target  ? help"
 	// Position plus the visible range, so scrolling doesn't need a scrollbar
 	// column: the bar would change on every row during a scroll and defeat
 	// the renderer's line reuse.
@@ -924,11 +982,7 @@ func (m model) viewDiff() string {
 	end := min(len(m.diffLines), m.diffOff+bodyH)
 	view := make([]string, 0, bodyH)
 	for i := m.diffOff; i < end; i++ {
-		ln := m.diffLines[i]
-		if m.diffXOff > 0 {
-			ln = ansi.Cut(ln, m.diffXOff, m.diffXOff+w)
-		}
-		view = append(view, clip(ln, w))
+		view = append(view, clip(m.diffLines[i], w))
 	}
 	for len(view) < bodyH {
 		view = append(view, "")
@@ -956,11 +1010,8 @@ func (m model) viewDiff() string {
 	if m.diffLoading {
 		tail = fg(cAccent, " rendering… ") + tail
 	}
-	if m.diffXOff > 0 {
-		tail = fg(cAccent, fmt.Sprintf(" →%d ", m.diffXOff)) + tail
-	}
 
-	hint := "↑↓ scroll  f whole file/hunks  n/N file  l/H pan  u unseen  ← back"
+	hint := "↑↓ scroll  n/N file  f whole file/hunks  x reviewed  ← back"
 
 	return m.bar(left, right) + "\n" +
 		m.rule() + "\n" +
@@ -975,8 +1026,8 @@ func (m model) viewPicker() string {
 	bodyH := m.bodyHeight()
 	w := m.width
 	p := &m.picker
+	vis := p.visible()
 
-	count := p.count()
 	if p.cursor < p.offset {
 		p.offset = p.cursor
 	}
@@ -985,43 +1036,32 @@ func (m model) viewPicker() string {
 	}
 
 	lines := make([]string, 0, bodyH)
-	for i := p.offset; i < count && len(lines) < bodyH; i++ {
+	for i := p.offset; i < len(vis) && len(lines) < bodyH; i++ {
+		it := vis[i]
 		selected := i == p.cursor
-		var line string
-		switch p.stage {
-		case stageTargets:
-			r := p.rows[i]
-			line = fg(cDim, " ") + fg(cAccent, fill(r.label+" ", 8)) +
-				fg(cBody, fill(clip(r.value, w-30), w-30)) + fg(cDim, r.note)
 
-		case stageRefs:
-			if p.editing == targetHead && i == 0 {
-				line = fg(cDim, "   ") + fg(cAccent, "working tree") +
-					fg(cDim, "  (default: uncommitted changes only)")
-				break
-			}
-			idx := i
-			if p.editing == targetHead {
-				idx--
-			}
-			b := p.branches[idx]
+		var tag, label, right string
+		switch it.kind {
+		case refWorktree:
+			tag = fg(cAccent, "tree ")
+			label = fg(cBody, fill(clip(it.label, w-34), w-34))
+			right = fg(cDim, it.short+"  "+it.when)
+		case refBranch:
 			mark := " "
-			if b.Current {
+			if it.head {
 				mark = "*"
 			}
-			line = fg(cDim, " "+mark+" ") + fg(cBody, fill(clip(b.Name, w-30), w-30)) +
-				fg(cDim, b.When)
-
-		case stageCommits:
-			if i == 0 {
-				line = fg(cDim, "   ") + fg(cAccent, "use tip of "+p.branch)
-			} else {
-				c := p.commits[i-1]
-				line = fg(cDim, "   "+c.Short+"  ") +
-					fg(cBody, clip(c.Subject, w-32)) + fg(cDim, "  "+c.When)
-			}
+			tag = fg(cDim, mark+"br  ")
+			label = fg(cBody, fill(clip(it.label, w-34), w-34))
+			right = fg(cDim, it.short+"  "+it.when)
+		case refCommit:
+			tag = fg(cDim, " cmt ")
+			label = fg(cBody, fill(clip(it.short+"  "+it.label, w-34), w-34))
+			right = fg(cDim, it.when)
 		}
-		line = fill(clip(line, w), w)
+
+		line := fg(cDim, " ") + tag + " " + label + right
+		line = fill(line, w)
 		if selected {
 			line = bgc(cSelBg, line)
 		}
@@ -1031,47 +1071,192 @@ func (m model) viewPicker() string {
 		lines = append(lines, "")
 	}
 
-	title := " set source or target "
-	switch p.stage {
-	case stageRefs:
-		which := "source"
-		if p.editing == targetHead {
-			which = "target"
-		}
-		title = " " + which + ": branch "
-	case stageCommits:
-		title = " " + p.branch + ": commit "
+	which := "source"
+	if p.editing == targetHead {
+		which = "target"
 	}
+	title := " choose " + which + " "
 
-	head := m.head
-	if head == "" {
-		head = "working tree"
+	filter := ""
+	if p.filter != "" {
+		filter = fg(cAccent, "  /"+p.filter)
 	}
-	cur := fg(cDim, "source "+m.base+"  →  target "+head+" ")
+	left := " " + bold(fg(cAccent, "diff-tui")) + fg(cDim, " › ") + fg(cBody, title) + filter
 
-	left := " " + bold(fg(cAccent, "diff-tui")) + fg(cDim, " › ") + fg(cBody, title)
-
-	hint := "↑↓ move  ⏎ pick  esc back"
+	cur := " " + m.refChip(m.base, "source") + fg(cDim, " → ") +
+		m.refChip(m.head, "target") + " "
+	hint := "↑↓ move  type to filter  ⏎ pick  esc back"
 
 	return m.bar(left, cur) + "\n" +
 		m.rule() + "\n" +
 		strings.Join(lines, "\n") + "\n" +
 		m.rule() + "\n" +
-		m.bar(fg(cDim, " "+hint), fg(cDim, fmt.Sprintf(" %d/%d ", p.cursor+1, max(1, count))))
+		m.bar(fg(cDim, " "+hint), fg(cDim, fmt.Sprintf(" %d/%d ", min(p.cursor+1, len(vis)), len(vis))))
+}
+
+// ---------- help ----------
+
+func (m model) viewHelp() string {
+	row := func(k, d string) string {
+		return "   " + fg(cAccent, fill(k, 14)) + fg(cBody, d)
+	}
+	sec := func(t string) string { return "\n " + badge(t) }
+
+	lines := []string{
+		" " + bold(fg(cAccent, "diff-tui")) + fg(cDim, "  keys"),
+		m.rule(),
+		sec("tree"),
+		row("↑↓ j k", "move"),
+		row("⏎ l →", "open diff / expand directory"),
+		row("h ←", "collapse / go to parent"),
+		row("space", "mark reviewed, jump to next file"),
+		row("x", "toggle reviewed"),
+		row("tab", "fold the current directory"),
+		row("a", "show generated files"),
+		row("s", "choose source ref"),
+		row("t", "choose target ref"),
+		row("r", "reload change list"),
+		sec("diff"),
+		row("↑↓ / ctrl+d u", "scroll"),
+		row("n N", "next / previous file"),
+		row("f", "whole file vs changed hunks"),
+		row("x", "toggle reviewed"),
+		row("esc", "back to tree"),
+		sec("everywhere"),
+		row("?", "this help"),
+		row("q", "quit"),
+	}
+	for len(lines) < m.height-2 {
+		lines = append(lines, "")
+	}
+	return strings.Join(lines[:m.height-2], "\n") + "\n" + m.rule() + "\n" +
+		fg(cDim, " press any key to close")
+}
+
+func badge(s string) string { return fg(cDim, "── "+s+" ") }
+
+// ---------- mouse ----------
+
+const doubleClickMs = 400
+
+func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	switch m.cur {
+	case pagePicker:
+		vis := m.picker.visible()
+		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonWheelUp {
+			if m.picker.cursor > 0 {
+				m.picker.cursor--
+			}
+			return m, nil
+		}
+		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonWheelDown {
+			if m.picker.cursor < len(vis)-1 {
+				m.picker.cursor++
+			}
+			return m, nil
+		}
+		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
+			if row := msg.Y - 3; row >= 0 && m.picker.offset+row < len(vis) {
+				idx := m.picker.offset + row
+				if idx == m.picker.cursor {
+					// second click on the selected row commits it
+					it := vis[idx]
+					if m.picker.editing == targetSource {
+						m.base = it.value
+					} else {
+						m.head = it.value
+					}
+					return m.finishPick()
+				}
+				m.picker.cursor = idx
+			}
+			return m, nil
+		}
+		return m, nil
+
+	case pageDiff:
+		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonWheelDown {
+			m.scrollDiff(3)
+		}
+		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonWheelUp {
+			m.scrollDiff(-3)
+		}
+		return m, nil
+	}
+
+	// tree page
+	if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
+		lo, hi, dlo, dhi := m.refChipZones()
+		if msg.X >= lo && msg.X < hi {
+			m.picker = newPicker(m.base, m.head, targetSource)
+			m.cur = pagePicker
+			return m, nil
+		}
+		if msg.X >= dlo && msg.X < dhi {
+			m.picker = newPicker(m.base, m.head, targetHead)
+			m.cur = pagePicker
+			return m, nil
+		}
+		return m, nil
+	}
+	if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonWheelDown {
+		m.cursor = min(m.cursor+3, max(0, len(m.rows)-1))
+		return m, nil
+	}
+	if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonWheelUp {
+		m.cursor = max(0, m.cursor-3)
+		return m, nil
+	}
+	if msg.Action != tea.MouseActionPress || msg.Button != tea.MouseButtonLeft {
+		return m, nil
+	}
+
+	row := m.offset + msg.Y - 3
+	if row < 0 || row >= len(m.rows) {
+		return m, nil
+	}
+	n := m.rows[row].node
+
+	// double click on the same row opens it
+	if row == m.clickRow && m.lastClick > 0 &&
+		time.Since(time.UnixMilli(m.lastClick)) < doubleClickMs*time.Millisecond {
+		m.cursor = row
+		m.clickRow = -1
+		if n.IsDir {
+			n.Expanded = !n.Expanded
+			m.refreshRows()
+			return m, nil
+		}
+		return m, m.openDiff(n)
+	}
+	m.clickRow = row
+	m.lastClick = time.Now().UnixMilli()
+	m.cursor = row
+	return m, nil
 }
 
 // ---------- helpers ----------
 
-// refLabel renders the comparison as "source → target".
-func (m model) refLabel() string {
-	target := m.head
-	if target == "" {
-		target = "working tree"
+// refChip renders one end of the comparison as a clickable-looking chip.
+// Clicking it opens the picker for that side (handled in handleMouse).
+func (m model) refChip(ref, which string) string {
+	label := m.baseLbl
+	if which == "target" {
+		label = m.headLbl
 	}
-	if m.base == "" {
-		return "→ " + target
+	if label == "" && ref != "" {
+		label = ref // fall back to the raw ref, never a subprocess
 	}
-	return m.base + " → " + target
+	// source has no meaningful "working tree" state, so an empty source
+	// means "not set" rather than a tree diff
+	if ref == "" && which == "source" {
+		label = "unset"
+	}
+	color := cAccent
+	if which == "target" && ref == "" {
+		color = cReviewed // the default target is unremarkable
+	}
+	return fg(cDim, "‹") + underline(fg(color, label)) + fg(cDim, "›")
 }
 
 func itoa(n int) string { return fmt.Sprint(n) }
