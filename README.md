@@ -38,19 +38,20 @@ diff-tui origin/master   # 指定基线
 ### 树页
 
 ```
- diff-tui   15 个文件 · 已看 6                                        基线 origin/master
-─────────────────────────────────────────────────────────────────────────────────────
- cmd/                                                                            1/1
- └─  M main.go                                                                 +24 -20
- internal/                                                                       1/8
- ├─  logic/                                                                      1/7
- │  ├─  converter/                                                               0/1
- │  │  └─  D batch_renew.go                                                          D
- │  ├─  M batch_field_mapper.go                                                +5 -5
- │  ├─  M keyword.go                                                           +76 -1
- │  ├─  A renew_evaluator.go                                                    +144
- │  └─  A renewal_scan.go                                                       +261
- └─  repo/                                                                       0/3
+ diff-tui   15 个文件 · 已看 6                              基线 origin/master
+──────────────────────────────────────────────────────────────────────────
+ cmd/                                                              1/1
+ └─  M main.go                                                   +24 -20
+ internal/                                                         1/8
+ ├─  logic/                                                        1/7
+ │  ├─  converter/                                                 0/1
+ │  │  └─  D batch_renew.go                                          D
+ │  ├─  M batch_field_mapper.go                                  +5 -5
+ │  ├─  M keyword.go                                             +76 -1
+ │  └─  A renewal_scan.go                                         +261
+ └─  repo/                                                         2/3
+    ├─  M rpc/keyword.go                                        +36 -27
+    └─  A db/renewal.go                                          +391
 ...
 ```
 
