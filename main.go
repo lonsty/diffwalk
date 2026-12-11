@@ -37,6 +37,61 @@ type TreeNode struct {
 	Reviewed int
 }
 
+// Ref is one end of the comparison. Keeping the branch alongside the commit
+// matters when the same commit is reachable from several branches: the picker
+// should reopen on the branch the user actually chose, not the first one that
+// happens to contain the hash.
+type Ref struct {
+	Branch string // branch the commit belongs to; "" means the working tree
+	Commit string // full hash; "" means the branch tip
+	Short  string // abbreviated hash for display, resolved once
+}
+
+// rev is the argument handed to git.
+func (r Ref) rev() string {
+	if r.Branch == "" {
+		return ""
+	}
+	if r.Commit != "" {
+		return r.Commit
+	}
+	return r.Branch
+}
+
+// Label is what a chip or list row shows: "branch@hash", or just the hash.
+func (r Ref) Label() string {
+	switch {
+	case r.Branch == "" && r.Commit == "":
+		return "working tree"
+	case r.Commit == "":
+		return r.Branch
+	case r.Short != "":
+		return r.Branch + "@" + r.Short
+	}
+	return r.Branch + "@" + r.Commit[:min(8, len(r.Commit))]
+}
+
+// resolved fills Short and the full Commit hash from git, once.
+func (r *Ref) resolved() Ref {
+	if r.Commit != "" {
+		// store the full hash so it compares equal to listCommits entries
+		if full, err := gitOut("rev-parse", "--verify", r.Commit+"^{commit}"); err == nil && full != "" {
+			r.Commit = full
+		}
+	}
+	if r.Short == "" && r.Commit != "" {
+		if s, err := gitOut("rev-parse", "--short", r.Commit); err == nil {
+			r.Short = s
+		}
+	}
+	if r.Short == "" && r.Branch != "" && r.Commit == "" {
+		if s, err := gitOut("rev-parse", "--short", r.Branch); err == nil {
+			r.Short = s
+		}
+	}
+	return *r
+}
+
 // ---------- git: changed files ----------
 
 // listChanged returns the files changed against base
@@ -260,15 +315,15 @@ func listBranches() []branchEntry {
 	return out
 }
 
-// commitEntry one selectable commit
+// listCommits returns the newest commits reachable from ref
+// commitEntry is one row of the commit column.
 type commitEntry struct {
-	Short   string // abbreviated hash
-	Hash    string // full hash
+	Short   string
+	Hash    string
 	When    string
 	Subject string
 }
 
-// listCommits returns the newest commits reachable from ref
 func listCommits(ref string, n int) []commitEntry {
 	out, err := gitOut("log", "-n", strconv.Itoa(n), "--format=%h\t%H\t%cr\t%s", ref, "--")
 	if err != nil {

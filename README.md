@@ -23,7 +23,8 @@ go build -o ~/.local/bin/diff-tui .
 
 Requires `git` and `delta` (delta renders the diff; without it you get raw unified diff).
 
-Nerd Font optional. Without one, `DIFF_TUI_ICONS=0` falls back to plain arrows.
+Nerd Font optional. Without one, `DIFF_TUI_ICONS=0` falls back to plain text.
+Theme: `DIFF_TUI_THEME=light` for a light background (default is `dark`).
 
 ## Usage
 
@@ -41,9 +42,9 @@ terminal**, which removes all the alignment and width-squeezing problems of a sp
 ### Tree page
 
 ```
- diff-tui   15 files · 6 reviewed        ‹origin/master@f381757› → ‹feat@9ed9dc8›
+ diff-tui  ›  15 files · 6 reviewed      ‹origin/master@f381757› → ‹feat@9ed9dc8›
 ──────────────────────────────────────────────────────────────────────────────────
- scheduler
+ scheduler/
  ├─  cmd/                                                                    1/1
  │  └─  M main.go                                                         +24 -20
  internal/                                                                   1/8
@@ -123,8 +124,8 @@ The layout follows the review loop: open a file, mark it, move on.
 - Click a row to select it; click it again to open the diff or fold the directory.
 - Wheel scrolls the tree and the diff.
 - Click a header chip to pick that ref.
-- In the ref picker, clicking a branch loads its commits and clicking a commit
-  column row selects it.
+- In the ref picker, clicking a branch loads its commits; double-clicking a
+  commit picks it.
 - Hold your terminal's bypass modifier (usually `Shift`) to select text normally.
 
 Opening a diff marks the file reviewed.
@@ -143,8 +144,11 @@ the left, the selected branch's commits on the right.
   origin/feature/y                     │ 651911a  emergency keywords
 ```
 
-- The picker opens on the branch that side currently points at, so `enter` on
-  the same row is a no-op.
+- Each side remembers its **branch and commit together**, so a commit reachable
+  from several branches reopens on the branch you chose it from, with the cursor
+  sitting on that commit.
+- The picker opens on that branch, or with the focus already in the commit
+  column when the side is a specific commit.
 - `↑↓` moves within a column, `tab` / `←` / `→` switch columns.
 - Typing filters the branch column by prefix; `backspace` edits the filter.
 - `enter` on a branch moves focus to its commits; `enter` on a commit picks it.
@@ -157,6 +161,20 @@ The header shows both ends as chips. Every chip shows `name@commit` — branches
 and commits are directly comparable, and the name and hash are coloured
 separately. Clicking a chip opens that side's picker, and the chip being edited
 is boxed while the picker is open.
+
+## Look and feel
+
+All three pages — tree, diff, ref picker — share one frame: a title bar, a rule,
+the body, a rule, and a footer. `scaffold()` builds it, so the chrome cannot
+drift page to page; only the body differs, and only the title bar changes its
+right-hand side (the ref chips).
+
+Change status is shown with `A` / `M` / `D` letters rather than icons: the
+letter is unambiguous at a glance, whereas a pencil glyph is not. Icons are used
+only for file types, where the glyph carries information the filename does not.
+
+Colours come from a `Theme` value in `style.go`: `DIFF_TUI_THEME=light` selects
+the light variant. Nothing in the render code names a colour directly.
 
 ## Generated-file rules
 
