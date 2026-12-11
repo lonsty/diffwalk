@@ -256,8 +256,8 @@ type model struct {
 	diffOff     int
 	diffFull    bool // whole file vs changed hunks only
 	diffLoading bool
-	diffErr     string
-	diffGen     int // guards against stale async results
+	listErr     string // the change list failed to load; shown on the tree
+	diffGen     int    // guards against stale async results
 
 	picker    pickerState
 	showHelp  bool
@@ -295,6 +295,7 @@ func (m *model) reload() error {
 	m.target = m.target.resolved()
 	m.headName, m.headHash = headBranchName(), headShort()
 	m.files = files
+	m.listErr = ""
 	m.rebuild()
 	return nil
 }
@@ -317,7 +318,7 @@ func (m *model) rebuild() {
 // diff pane's error slot where the footer can show it.
 func (m *model) reloadAndNotify() tea.Cmd {
 	if err := m.reload(); err != nil {
-		m.diffErr = err.Error()
+		m.listErr = err.Error()
 	}
 	return nil
 }
@@ -378,11 +379,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.diffLoading = false
 		if msg.err != nil {
-			m.diffErr = msg.err.Error()
 			m.diffLines = []string{"diff failed: " + msg.err.Error()}
 			return m, nil
 		}
-		m.diffErr = ""
 		m.diffRaw = msg.raw
 		m.diffLines = msg.text
 		return m, nil
@@ -601,7 +600,7 @@ func (m model) finishPick() (tea.Model, tea.Cmd) {
 	m.cur = pageTree
 	m.cursor = 0
 	if err := m.reload(); err != nil {
-		m.diffErr = err.Error()
+		m.listErr = err.Error()
 	}
 	return m, nil
 }
@@ -727,7 +726,7 @@ func (m *model) openDiff(n *TreeNode) tea.Cmd {
 	m.diffPath = n.Path
 	m.diffFile = n.File
 	m.diffOff = 0
-	m.diffRaw, m.diffErr = "", ""
+	m.diffRaw = ""
 	m.diffLines = nil
 	m.diffLoading = true
 	if n.File != nil && !n.File.Reviewed {
@@ -782,7 +781,7 @@ func (m model) diffWidth() int {
 
 func (m *model) closeDiff() {
 	m.cur = pageTree
-	m.diffRaw, m.diffErr, m.diffLoading = "", "", false
+	m.diffRaw, m.diffLoading = "", false
 	m.diffLines = nil
 	m.diffOff = 0
 	m.diffPath, m.diffFile = "", nil
@@ -1023,6 +1022,17 @@ func (m model) viewTree() string {
 	// project root line
 	root := " " + bold(fg(theme.Accent, projectName()+"/"))
 	lines = append(lines, fill(root, w))
+	if m.listErr != "" {
+		// The list could not be read. Say so instead of leaving a stale or
+		// empty tree that looks like the app has nothing to show.
+		lines = append(lines, fill("   "+fg(theme.Deleted, "git failed: ")+
+			fg(theme.Body, m.listErr), w))
+	}
+	if len(m.rows) == 0 && m.listErr == "" {
+		// A blank pane is indistinguishable from a hung app, and the hidden
+		// case is worse: there is something to see, it is just filtered out.
+		lines = append(lines, centerBlock(m.emptyTreeLines(), w, bodyH-1)...)
+	}
 	for i := start; i < len(m.rows) && len(lines) < bodyH; i++ {
 		lines = append(lines, m.renderRow(m.rows[i], i == m.cursor, w))
 	}
@@ -1049,6 +1059,48 @@ func (m model) viewTree() string {
 	title := m.pageTitle("tree", stats)
 	return m.scaffold(title, m.headerChips(),
 		strings.Join(lines, "\n"), hint, pos)
+}
+
+// emptyTreeLines explains why the tree has no rows. "Nothing changed" and
+// "everything changed is filtered out" look the same on screen otherwise.
+func (m model) emptyTreeLines() []string {
+	hidden := 0
+	for _, f := range m.files {
+		if f.IsNoisy {
+			hidden++
+		}
+	}
+	if len(m.files) == 0 {
+		return []string{
+			fg(theme.Body, "no changes"),
+			fg(theme.Dim, m.source.Label()+" → "+m.target.Label()),
+			fg(theme.Faint, "s choose another source · t choose another target · r reload"),
+		}
+	}
+	head := fmt.Sprintf("only generated files changed (%d hidden)", hidden)
+	return []string{
+		fg(theme.Body, head),
+		fg(theme.Dim, "go.sum, generated code and test-only files are filtered out"),
+		fg(theme.Faint, "a include them · s or t pick another ref"),
+	}
+}
+
+// centerBlock pads a short block of lines with blank rows above and below,
+// and centres each line horizontally.
+func centerBlock(lines []string, width, height int) []string {
+	out := make([]string, 0, height)
+	top := max(0, (height-len(lines))/2)
+	for i := 0; i < top; i++ {
+		out = append(out, "")
+	}
+	for _, ln := range lines {
+		pad := max(0, (width-widthOf(ln))/2)
+		out = append(out, strings.Repeat(" ", pad)+ln)
+	}
+	for len(out) < height {
+		out = append(out, "")
+	}
+	return out[:height]
 }
 
 func (m model) counts() (files, reviewed, noisy int) {
@@ -1221,21 +1273,36 @@ func (m model) viewDiff() string {
 	m.diffOff = clamp(m.diffOff, 0, max(0, len(m.diffLines)-1))
 	end := min(len(m.diffLines), m.diffOff+bodyH)
 	view := make([]string, 0, bodyH)
-	for i := m.diffOff; i < end; i++ {
-		view = append(view, clip(m.diffLines[i], w))
+	// A new empty file renders as a header-only diff, which delta prints as
+	// nothing at all; treat "no visible line" as empty rather than showing a
+	// blank pane.
+	empty := !m.diffLoading && len(m.diffLines) == 0
+	if !empty && !m.diffLoading {
+		empty = true
+		for _, ln := range m.diffLines {
+			if t := strings.TrimSpace(stripANSI(ln)); t != "" && t != "(no changes)" {
+				empty = false
+				break
+			}
+		}
 	}
-	for len(view) < bodyH {
-		view = append(view, "")
+	if empty {
+		view = append(view, centerBlock([]string{
+			fg(theme.Body, "no changes in this file"),
+			fg(theme.Dim, m.diffDetail()+" · "+m.diffMode()),
+			fg(theme.Faint, "f switch whole file / changed hunks"),
+		}, w, bodyH)...)
+	} else {
+		for i := m.diffOff; i < end; i++ {
+			view = append(view, clip(m.diffLines[i], w))
+		}
+		for len(view) < bodyH {
+			view = append(view, "")
+		}
 	}
 
-	detail := m.diffPath
-	if m.diffFile != nil {
-		detail = string(statusOf(m.diffFile)) + " " + m.diffPath
-	}
-	mode := "changed hunks"
-	if m.diffFull {
-		mode = "whole file"
-	}
+	detail := m.diffDetail()
+	mode := m.diffMode()
 
 	// the diff page keeps the same right-hand ref chips as every other page;
 	// the file's own +/- counts go to the footer instead
@@ -1252,6 +1319,22 @@ func (m model) viewDiff() string {
 
 	return m.scaffold(m.pageTitle("diff", detail, mode), m.headerChips(),
 		strings.Join(view, "\n"), hint, tail)
+}
+
+// diffDetail is the file's status and path, e.g. "M app/a.go".
+func (m model) diffDetail() string {
+	if m.diffFile != nil {
+		return string(statusOf(m.diffFile)) + " " + m.diffPath
+	}
+	return m.diffPath
+}
+
+// diffMode names what the pane is showing.
+func (m model) diffMode() string {
+	if m.diffFull {
+		return "whole file"
+	}
+	return "changed hunks"
 }
 
 // ---------- picker view ----------
@@ -1290,6 +1373,24 @@ func (m model) currentSideRef() Ref {
 
 func (m model) currentSideBranch() string { return m.currentSideRef().Branch }
 func (m model) currentSideCommit() string { return m.currentSideRef().Commit }
+
+// effectiveCommit resolves what this side actually points at. A side that is
+// only a branch means that branch's tip, which is the first commit row.
+func (m model) effectiveCommit() string {
+	side := m.currentSideRef()
+	if side.Commit != "" {
+		return side.Commit
+	}
+	if side.Branch == "" {
+		return ""
+	}
+	for _, it := range m.picker.commits {
+		if it.kind == refCommit && it.ref.Branch == side.Branch {
+			return it.ref.Commit
+		}
+	}
+	return ""
+}
 
 // pickerColumns splits the screen: branches narrow, commits wide.
 func (m model) pickerColumns() (leftW, rightW int) {
@@ -1344,9 +1445,14 @@ func (m model) viewPicker() string {
 		case refWorktree:
 			line = fg(theme.Dim, "  ") + fg(theme.Accent, "working tree")
 		default:
+			// "*" means "the value of the side being edited" in both columns;
+			// the checked-out branch gets its own glyph so the two markers
+			// cannot be mistaken for each other.
 			gutter := fg(theme.Dim, "  ")
-			if it.head {
-				gutter = fg(theme.Added, "* ")
+			if it.ref.Branch == m.currentSideBranch() {
+				gutter = fg(theme.Accent, "* ")
+			} else if it.head {
+				gutter = fg(theme.Added, "● ")
 			}
 			line = " " + gutter + branchLabel(it.ref.Branch, it.ref.Branch == m.currentSideBranch())
 		}
@@ -1370,7 +1476,13 @@ func (m model) viewPicker() string {
 		focused := p.col == 1
 
 		if it.kind == refWorktree {
-			line := fg(theme.Dim, " ") + fg(theme.Accent, "working tree") +
+			// The default target is exactly this row, so mark it the way the
+			// branch column marks the checked-out branch.
+			gutter := fg(theme.Dim, "  ")
+			if m.currentSideBranch() == "" && m.currentSideCommit() == "" {
+				gutter = fg(theme.Accent, "* ")
+			}
+			line := " " + gutter + fg(theme.Accent, "working tree") +
 				fg(theme.Dim, "  uncommitted changes")
 			line = fill(clip(line, rightW), rightW)
 			if sel && focused {
@@ -1379,18 +1491,23 @@ func (m model) viewPicker() string {
 			rightLines = append(rightLines, line)
 			continue
 		}
+		// Highlight only the side being edited: the same commit can sit in
+		// another branch's list without being this side's current pick.
+		cur := it.ref.Commit == m.effectiveCommit() &&
+			it.ref.Branch == m.currentSideBranch()
 		hashColor := theme.Hash
-		cur := it.ref.Commit == m.currentSideCommit()
+		gutter := fg(theme.Dim, "  ")
 		if cur {
 			hashColor = theme.Accent
+			gutter = fg(theme.Accent, "* ")
 		}
-		// hash · author · time · subject. Author and time are column-aligned
-		// so the subject starts at the same place on every row.
+		// gutter · hash · author · time · subject. Author and time are
+		// column-aligned so the subject starts at the same place on every row.
 		author := fill(clip(it.author, 14), 14)
-		line := " " + fg(hashColor, it.ref.Short) + "  " +
+		line := " " + gutter + fg(hashColor, it.ref.Short) + "  " +
 			fg(theme.Dim, author) + " " +
 			fg(theme.Faint, fill(it.when, 13)) + " " +
-			fg(theme.Body, clip(it.subject, max(8, rightW-42)))
+			fg(theme.Body, clip(it.subject, max(8, rightW-44)))
 		line = fill(clip(line, rightW), rightW)
 		if sel && focused {
 			line = bgc(theme.SelBg, line)

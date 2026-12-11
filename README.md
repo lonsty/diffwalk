@@ -145,6 +145,11 @@ The layout follows the review loop: open a file, mark it, move on.
 `?` opens this keymap on every page; it scrolls with the usual keys when the
 terminal is too short to show all of it, and `esc` closes it.
 
+An empty pane always says why: `no changes` when nothing differs, `only generated
+files changed (N hidden)` when the filter is what hides the list (press `a`), and
+`git failed: …` when the change list could not be read. An empty file's diff page
+says `no changes in this file` rather than showing nothing.
+
 Opening a diff marks the file reviewed.
 
 ## Choosing refs
@@ -181,8 +186,11 @@ and subject in aligned columns.
   is ignored, so a terminal that sends raw escape bytes as keystrokes cannot
   corrupt the list.
 - `enter` on a branch moves focus to its commits; `enter` on a commit picks it.
-- The branch or commit matching the current side is drawn in the accent colour, and
-  the checked-out branch carries `*` in a fixed two-column gutter.
+- The value the current side actually points at is marked `*` in a fixed
+  two-column gutter, in whichever column it lives: the branch, the commit, or
+  the **working tree** row. A side that names only a branch points at that
+  branch's tip, so the top commit row is the marked one. The checked-out branch
+  is marked `●` instead, so the two facts never share a glyph.
 - The target's default, **working tree**, is the first row of the *commit* column,
   not a branch: it is a state, not a ref. Picking it returns the target to the
   default (uncommitted changes on HEAD).
