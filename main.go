@@ -17,6 +17,7 @@ type FileEntry struct {
 	Deleted   int
 	IsNew     bool
 	IsDeleted bool
+	IsBinary  bool
 	IsNoisy   bool // 自动生成/无关紧要的文件
 	Seen      bool // 本次会话已看过
 }
@@ -30,12 +31,6 @@ type TreeNode struct {
 	Children []*TreeNode
 	File     *FileEntry // IsDir 时为空
 }
-
-const (
-	ansiReset = "\033[0m"
-	ansiDim   = "\033[2m"
-	ansiBold  = "\033[1m"
-)
 
 // ---------- 读取 git 改动 ----------
 
@@ -55,10 +50,24 @@ func listChanged(base string) ([]FileEntry, error) {
 
 	// 未跟踪文件也要算进去
 	untracked, _ := gitOut("ls-files", "--others", "--exclude-standard")
+	// 相对基线新增的文件（已提交但基线里没有）
+	addedSet := map[string]bool{}
 
 	out, err := gitOut(args...)
 	if err != nil {
 		return nil, err
+	}
+
+	if base != "" {
+		if mb, err := mergeBase(base); err == nil {
+			if names, err := gitOut("diff", "--name-status", "--no-renames", mb, "--diff-filter=A"); err == nil {
+				for _, l := range strings.Split(names, "\n") {
+					if p := strings.SplitN(l, "\t", 2); len(p) == 2 {
+						addedSet[p[1]] = true
+					}
+				}
+			}
+		}
 	}
 
 	entries := map[string]*FileEntry{}
@@ -72,9 +81,21 @@ func listChanged(base string) ([]FileEntry, error) {
 			continue
 		}
 		a, d, path := parts[0], parts[1], parts[2]
-		added, _ := strconv.Atoi(a)
-		deleted, _ := strconv.Atoi(d)
-		entries[path] = &FileEntry{Path: path, Added: added, Deleted: deleted}
+		e := &FileEntry{Path: path}
+		// 二进制文件的 numstat 是 "-\t-"
+		if a == "-" || d == "-" {
+			e.IsBinary = true
+		} else {
+			e.Added, _ = strconv.Atoi(a)
+			e.Deleted, _ = strconv.Atoi(d)
+		}
+		if !fileExists(path) {
+			e.IsDeleted = true
+		}
+		if addedSet[path] {
+			e.IsNew = true
+		}
+		entries[path] = e
 	}
 
 	for _, p := range strings.Split(untracked, "\n") {
@@ -88,9 +109,6 @@ func listChanged(base string) ([]FileEntry, error) {
 
 	list := make([]FileEntry, 0, len(entries))
 	for _, e := range entries {
-		if !gitTracked(e.Path) {
-			e.IsDeleted = false
-		}
 		e.IsNoisy = isNoisy(e.Path)
 		list = append(list, *e)
 	}
@@ -220,90 +238,26 @@ func sortTree(n *TreeNode) {
 	}
 }
 
-// visibleRows 把树展开成当前可见的行
-func visibleRows(nodes []*TreeNode, depth int, out *[]row) {
-	for _, n := range nodes {
-		*out = append(*out, row{node: n, depth: depth})
-		if n.IsDir && n.Expanded {
-			visibleRows(n.Children, depth+1, out)
-		}
-	}
-}
-
+// row 一行可见内容，带着画树线需要的上下文
 type row struct {
 	node  *TreeNode
 	depth int
+	last  bool   // 是同层最后一个
+	more  []bool // 各祖先是否还有后续兄弟；len == depth
 }
 
-// ---------- 渲染 ----------
-
-func renderRow(r row, selected bool, width int) string {
-	indent := strings.Repeat("  ", r.depth)
-	var line string
-
-	if r.node.IsDir {
-		arrow := "▸"
-		if r.node.Expanded {
-			arrow = "▾"
-		}
-		line = fmt.Sprintf("%s%s %s%s/%s", indent, arrow, ansiBold, r.node.Name, ansiReset)
-	} else {
-		f := r.node.File
-		mark := " "
-		if f.Seen {
-			mark = "✓"
-		}
-		name := r.node.Name
-		stat := ""
-		if f.IsNew {
-			stat = "new"
-		} else {
-			if f.Added > 0 {
-				stat += "+" + strconv.Itoa(f.Added)
-			}
-			if f.Deleted > 0 {
-				stat += " -" + strconv.Itoa(f.Deleted)
-			}
-		}
-		if f.IsNoisy {
-			line = fmt.Sprintf("%s%s %s%s  %s%s", indent, mark, ansiDim, name, stat, ansiReset)
-		} else {
-			line = fmt.Sprintf("%s%s %s  %s", indent, mark, name, stat)
+// visibleRows 把树展开成当前可见的行
+func visibleRows(nodes []*TreeNode, depth int, more []bool, out *[]row) {
+	for i, n := range nodes {
+		last := i == len(nodes)-1
+		*out = append(*out, row{node: n, depth: depth, last: last, more: more})
+		if n.IsDir && n.Expanded {
+			next := make([]bool, len(more)+1)
+			copy(next, more)
+			next[len(more)] = !last
+			visibleRows(n.Children, depth+1, next, out)
 		}
 	}
-
-	pad := width - visibleLen(line)
-	if pad < 0 {
-		pad = 0
-	}
-	if selected {
-		return "\033[7m" + line + strings.Repeat(" ", pad) + ansiReset
-	}
-	return line + strings.Repeat(" ", pad)
-}
-
-// visibleLen 去掉 ANSI 后的显示宽度（中文按 2 计）
-func visibleLen(s string) int {
-	n := 0
-	inEsc := false
-	for _, r := range s {
-		if r == '\033' {
-			inEsc = true
-			continue
-		}
-		if inEsc {
-			if r == 'm' {
-				inEsc = false
-			}
-			continue
-		}
-		if r > 127 {
-			n += 2
-		} else {
-			n++
-		}
-	}
-	return n
 }
 
 // ---------- git 操作 ----------
