@@ -1,4 +1,4 @@
-module github.com/eilianxiao/diffwalk
+module github.com/lonsty/diffwalk
 
 go 1.27
 

@@ -31,14 +31,14 @@ Requires Go 1.27 or newer — the `go` line in `go.mod`. That is the toolchain
 the project is built and tested with; no older release has been tried.
 
 ```bash
-go install github.com/eilianxiao/diffwalk@latest
+go install github.com/lonsty/diffwalk@latest
 ```
 
 This works once the repository is published at that path. Until then, build
 from a clone:
 
 ```bash
-git clone https://github.com/eilianxiao/diffwalk
+git clone https://github.com/lonsty/diffwalk
 cd diffwalk
 go build -o ~/.local/bin/diffwalk .
 ```
