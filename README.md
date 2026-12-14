@@ -34,14 +34,6 @@ the project is built and tested with; no older release has been tried.
 go install github.com/lonsty/diffwalk@latest
 ```
 
-`go install` writes to `$(go env GOPATH)/bin` — `~/go/bin` on a default setup.
-Make sure that directory is on your `PATH` and that no other directory earlier
-on `PATH` holds a second copy of `diffwalk`: if one does, `go install` reports
-success while the command you run is the stale binary. Check with
-`which -a diffwalk`; there should be exactly one line, in `$(go env GOPATH)/bin`.
-Do not copy the binary into `~/.local/bin` alongside it — two installs is how
-the two get out of sync in the first place.
-
 Or from a clone:
 
 ```bash
