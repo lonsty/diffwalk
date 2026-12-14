@@ -31,17 +31,24 @@ Requires Go 1.27 or newer — the `go` line in `go.mod`. That is the toolchain
 the project is built and tested with; no older release has been tried.
 
 ```bash
-go install github.com/lonsty/diffwalk@latest
+GOBIN=~/.local/bin go install github.com/lonsty/diffwalk@latest
 ```
 
-This works once the repository is published at that path. Until then, build
-from a clone:
+Without `GOBIN`, `go install` writes to `$(go env GOPATH)/bin` (`~/go/bin` by
+default). If that directory is not on your `PATH`, the command succeeds but
+the `diffwalk` you run is still whatever older copy is first on `PATH` — an
+update that silently did nothing. Setting `GOBIN` to a directory that is
+already on `PATH` keeps the install and the command in agreement.
+
+Or from a clone:
 
 ```bash
 git clone https://github.com/lonsty/diffwalk
 cd diffwalk
 go build -o ~/.local/bin/diffwalk .
 ```
+
+To see which install is actually being run: `which diffwalk` and `diffwalk --version`.
 
 Runtime requirements:
 

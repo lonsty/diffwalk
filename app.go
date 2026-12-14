@@ -33,6 +33,9 @@ environment:
   DIFFWALK_BASE    initial source ref
   DIFFWALK_THEME   dark (default) or light
   DIFFWALK_ICONS   0 turns off Nerd Font icons
+
+diagnostics:
+  --debug-diff [source] [target]   print the resolved refs and files, no TUI
 `
 
 func main() {
