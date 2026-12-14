@@ -193,7 +193,7 @@ below that it stays unified.
 | `g` / `G` | First / last row |
 | `Tab` / `←` / `→` / `h` / `l` | Switch column |
 | `/` | Fuzzy-search the branch column |
-| `Enter` | On a branch: show its commits. On a commit: choose it |
+| `Enter` | Choose the row under the cursor: the branch itself, or that commit |
 | `s` / `t` | Switch to editing the other ref |
 | `q` | Same as `Esc` |
 | `Esc` | Leave the search, then close the picker |
@@ -225,6 +225,9 @@ branches on the left, the commits of the selected branch on the right.
  * master                                │
 ```
 
+- `enter` on a branch chooses **the branch** (its tip); `enter` on a commit
+  chooses that commit. To compare two branches, pick each one in its own
+  picker — no trip through the commit column is needed.
 - The value the side currently points at is marked `*`, in whichever column it
   lives — a branch, a commit, or the working-tree row. A side that names only a
   branch points at that branch's tip, so the top commit row carries the mark.

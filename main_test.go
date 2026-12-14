@@ -1,7 +1,11 @@
 package main
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -245,4 +249,67 @@ func rowNames(rs []row) []string {
 		out[i] = r.node.Name
 	}
 	return out
+}
+
+// TestDiffRange runs in a throwaway repository because diffRange shells out
+// to git for the merge base.
+func TestDiffRange(t *testing.T) {
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t",
+			"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.quotepath", "GIT_CONFIG_VALUE_0=false")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	run("init", "-q")
+	write("a.txt", "one\n")
+	run("add", "-A")
+	run("commit", "-qm", "one")
+	run("checkout", "-qb", "feat")
+	write("a.txt", "two\n")
+	run("commit", "-qam", "two")
+	run("checkout", "-q", "master")
+
+	old := repoRoot
+	repoRoot = dir
+	rootOnce = sync.Once{}
+	rootOnce.Do(func() {}) // freeze the new value
+	defer func() { repoRoot = old; rootOnce = sync.Once{} }()
+
+	// Two refs: both must be passed, or git compares the first with the
+	// working tree and the target is silently ignored.
+	rng, err := diffRange("feat", "master")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rng) != 2 || rng[1] != "master" {
+		t.Fatalf("diffRange(feat, master) = %v, want [<base> master]", rng)
+	}
+
+	// Working-tree mode: one revision.
+	rng, err = diffRange("feat", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rng) != 1 {
+		t.Fatalf("diffRange(feat, '') = %v, want one revision", rng)
+	}
+
+	// No base at all: HEAD only.
+	rng, err = diffRange("", "")
+	if err != nil || len(rng) != 1 || rng[0] != "HEAD" {
+		t.Fatalf("diffRange('', '') = %v, %v; want [HEAD]", rng, err)
+	}
 }

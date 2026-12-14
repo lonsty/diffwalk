@@ -696,13 +696,17 @@ func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 		if len(list) == 0 {
 			return m, nil
 		}
+		var chosen Ref
 		if p.col == 0 {
-			// Enter on a branch just moves focus to its commits, which is
-			// what people expect from a two-pane picker.
-			p.col = 1
-			return m, nil
+			// A branch row picks the branch itself, i.e. its tip. Users
+			// comparing two branches expect this to finish the choice;
+			// forcing a trip through the commit column meant the branch could
+			// never be selected on its own, and picking the wrong row there
+			// produced an empty diff with no hint why.
+			chosen = list[*cur].ref
+		} else {
+			chosen = p.commits[*cur].ref
 		}
-		chosen := p.commits[*cur].ref
 		if p.editing == targetSource {
 			// the source has no working-tree option, so this is always a commit
 			m.source = chosen
@@ -1576,7 +1580,7 @@ func (m model) helpLines() []string {
 		row("r", "reload change list"),
 		sec("ref picker"),
 		row("tab ← →", "switch column"),
-		row("⏎", "branch: show its commits / commit: pick it"),
+		row("⏎", "pick the branch or commit under the cursor"),
 		row("/", "fuzzy search branches"),
 		row("g G", "first / last row"),
 		row("s t", "switch to the other ref"),

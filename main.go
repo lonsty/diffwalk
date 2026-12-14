@@ -95,19 +95,40 @@ func (r *Ref) resolved() Ref {
 // ---------- git: changed files ----------
 
 // listChanged returns the files changed against base
-func listChanged(base, head string) ([]FileEntry, error) {
-	args := []string{"diff", "--numstat", "--no-renames"}
-	if base != "" {
-		mb, err := mergeBase(base, head)
-		if err != nil {
-			return nil, err
-		}
-		args = append(args, mb)
-	} else {
-		args = append(args, "HEAD") // no base: working tree vs HEAD
+// diffRange returns the two arguments that make `git diff` compare base
+// against head.
+//
+// A single revision makes git compare it with the *working tree*, which is only
+// what we want when head is empty. When head names a ref, both must be passed
+// or the target branch is silently ignored and the tree shows the difference
+// between the source and the checked-out files instead.
+func diffRange(base, head string) ([]string, error) {
+	if base == "" {
+		return []string{"HEAD"}, nil // no base: working tree vs HEAD
 	}
+	mb, err := mergeBase(base, head)
+	if err != nil {
+		return nil, err
+	}
+	if head == "" {
+		return []string{mb}, nil // target is the working tree
+	}
+	return []string{mb, head}, nil
+}
 
-	untracked, _ := gitOut("ls-files", "--others", "--exclude-standard")
+func listChanged(base, head string) ([]FileEntry, error) {
+	rng, err := diffRange(base, head)
+	if err != nil {
+		return nil, err
+	}
+	args := append([]string{"diff", "--numstat", "--no-renames"}, rng...)
+
+	// Untracked files only belong to the comparison when the target is the
+	// working tree. Diffing two commits has nothing untracked to contribute.
+	untracked := ""
+	if head == "" {
+		untracked, _ = gitOut("ls-files", "--others", "--exclude-standard")
+	}
 
 	out, err := gitOut(args...)
 	if err != nil {
@@ -117,8 +138,10 @@ func listChanged(base, head string) ([]FileEntry, error) {
 	// files that exist now but not at the base → status A
 	addedSet := map[string]bool{}
 	if base != "" {
-		if mb, err := mergeBase(base, head); err == nil {
-			if names, err := gitOut("diff", "--name-status", "--no-renames", mb, "--diff-filter=A"); err == nil {
+		if rng, err := diffRange(base, head); err == nil {
+			a := append([]string{"diff", "--name-status", "--no-renames"}, rng...)
+			a = append(a, "--diff-filter=A")
+			if names, err := gitOut(a...); err == nil {
 				for _, l := range strings.Split(names, "\n") {
 					if p := strings.SplitN(l, "\t", 2); len(p) == 2 {
 						addedSet[p[1]] = true
@@ -519,17 +542,12 @@ func fileDiff(from, to, path string, full bool) (string, error) {
 		// larger than any real file; git clamps to the file length
 		ctx = []string{"--unified=1000000"}
 	}
-	args := []string{"diff", "--no-color"}
-	args = append(args, ctx...)
-	if from != "" {
-		mb, err := mergeBase(from, to)
-		if err != nil {
-			return "", err
-		}
-		args = append(args, mb)
-	} else {
-		args = append(args, "HEAD")
+	rng, err := diffRange(from, to)
+	if err != nil {
+		return "", err
 	}
+	args := append([]string{"diff", "--no-color"}, ctx...)
+	args = append(args, rng...)
 	args = append(args, "--", path)
 
 	// untracked file: compare against /dev/null
