@@ -263,14 +263,20 @@ func rootDir() string {
 
 // gitCmd builds a git command that always runs from the repo root.
 func gitCmd(args ...string) *exec.Cmd {
-	cmd := exec.Command("git", args...)
+	// --no-pager: a configured pager (delta, less, ...) can replace or swallow
+	// stdout even when it is a pipe, and this program parses that output.
+	cmd := exec.Command("git", append([]string{"--no-pager"}, args...)...)
 	if r := rootDir(); r != "" {
 		cmd.Dir = r
 	}
 	// Paths come back as UTF-8 instead of the octal escapes
-	// git uses by default for non-ASCII names.
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_COUNT=1",
-		"GIT_CONFIG_KEY_0=core.quotepath", "GIT_CONFIG_VALUE_0=false")
+	// git uses by default for non-ASCII names. GIT_PAGER and GIT_TERMINAL_PROMPT
+	// are neutralised for the same reason as --no-pager.
+	cmd.Env = append(os.Environ(),
+		"GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=core.quotepath", "GIT_CONFIG_VALUE_0=false",
+		"GIT_PAGER=cat", "GIT_TERMINAL_PROMPT=0",
+	)
 	return cmd
 }
 
