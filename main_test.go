@@ -313,3 +313,43 @@ func TestDiffRange(t *testing.T) {
 		t.Fatalf("diffRange('', '') = %v, %v; want [HEAD]", rng, err)
 	}
 }
+
+// TestDebugDiffBuilds exercises the diagnostic path's helpers only: it must
+// resolve refs the same way the TUI does.
+func TestDiffRangeSameRefIsNotSelf(t *testing.T) {
+	// Two different refs must produce two arguments; identical refs still
+	// produce two, since the merge base is a third value.
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	if err := os.WriteFile(filepath.Join(dir, "a"), []byte("1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "-A")
+	run("commit", "-qm", "one")
+	run("branch", "side")
+
+	old := repoRoot
+	repoRoot = dir
+	rootOnce = sync.Once{}
+	rootOnce.Do(func() {})
+	defer func() { repoRoot = old; rootOnce = sync.Once{} }()
+
+	rng, err := diffRange("side", "side")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rng) != 2 || rng[1] != "side" {
+		t.Fatalf("diffRange(side, side) = %v, want [<base> side]", rng)
+	}
+}
