@@ -31,24 +31,24 @@ Requires Go 1.27 or newer — the `go` line in `go.mod`. That is the toolchain
 the project is built and tested with; no older release has been tried.
 
 ```bash
-GOBIN=~/.local/bin go install github.com/lonsty/diffwalk@latest
+go install github.com/lonsty/diffwalk@latest
 ```
 
-Without `GOBIN`, `go install` writes to `$(go env GOPATH)/bin` (`~/go/bin` by
-default). If that directory is not on your `PATH`, the command succeeds but
-the `diffwalk` you run is still whatever older copy is first on `PATH` — an
-update that silently did nothing. Setting `GOBIN` to a directory that is
-already on `PATH` keeps the install and the command in agreement.
+`go install` writes to `$(go env GOPATH)/bin` — `~/go/bin` on a default setup.
+Make sure that directory is on your `PATH` and that no other directory earlier
+on `PATH` holds a second copy of `diffwalk`: if one does, `go install` reports
+success while the command you run is the stale binary. Check with
+`which -a diffwalk`; there should be exactly one line, in `$(go env GOPATH)/bin`.
+Do not copy the binary into `~/.local/bin` alongside it — two installs is how
+the two get out of sync in the first place.
 
 Or from a clone:
 
 ```bash
 git clone https://github.com/lonsty/diffwalk
 cd diffwalk
-go build -o ~/.local/bin/diffwalk .
+go build -o "$(go env GOPATH)/bin/diffwalk" .
 ```
-
-To see which install is actually being run: `which diffwalk` and `diffwalk --version`.
 
 Runtime requirements:
 
@@ -339,7 +339,7 @@ standing benchmark; `BenchmarkTreeView` covers the render path itself.
 ## Development
 
 ```bash
-go build -o ~/.local/bin/diffwalk .            # build
+go build -o "$(go env GOPATH)/bin/diffwalk" .  # build
 go test ./...                                   # unit tests
 go test -bench . -benchtime 300x                # render benchmarks
 go vet ./... && gofmt -l .                      # what CI checks
