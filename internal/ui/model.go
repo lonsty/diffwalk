@@ -1,0 +1,424 @@
+package ui
+
+import (
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/lonsty/diffwalk/internal/diff"
+	"github.com/lonsty/diffwalk/internal/git"
+)
+
+type page int
+
+const (
+	pageTree page = iota
+	pageDiff
+	pagePicker
+)
+
+// Which end of the comparison the picker edits.
+type pickTarget int
+
+const (
+	targetSource pickTarget = iota
+	targetHead
+)
+
+// ---------- async messages ----------
+
+type diffLoadedMsg struct {
+	path string
+	full bool
+	gen  int
+	raw  string
+	text []string
+	err  error
+}
+
+type reloadMsg struct {
+	gen    int
+	files  []diff.FileEntry
+	source git.Ref
+	target git.Ref
+	err    error
+}
+
+type model struct {
+	repo  *git.Repository
+	opts  Options
+	theme Theme
+	store *ReviewStore
+
+	source   git.Ref // what we diff from
+	target   git.Ref // what we diff to (zero value = working tree)
+	headName string  // checked-out branch, resolved once per reload
+	headHash string  // its abbreviated commit
+	files    []diff.FileEntry
+	tree     []*diff.TreeNode
+	rows     []diff.Row
+	cursor   int
+	offset   int
+	width    int
+	height   int
+	showAll  bool
+
+	// diff page
+	cur         page
+	diffPath    string
+	diffOldPath string
+	diffFile    *diff.FileEntry
+	diffRaw     string
+	diffLines   []string
+	diffPlain   []string
+	diffHunks   []int
+	diffOff     int
+	diffFull    bool // whole file vs changed hunks only
+	diffLoading bool
+	listErr     string // the change list failed to load; shown on the tree
+	diffGen     int    // guards against stale async results
+	reloadGen   int
+	reloading   bool
+
+	// diff search
+	searchMode  bool
+	searchQuery string
+	searchHits  []int // line indices with a match
+	searchIdx   int   // index into searchHits
+
+	picker    pickerState
+	showHelp  bool
+	helpOff   int
+	clickRow  int // row index of last click, for double-click detection
+	clickCol  int // column of last click; left and right rows must not collide
+	lastClick int64
+	quit      bool
+}
+
+// New builds the TUI model for a repository and initial source ref.
+func New(repo *git.Repository, base string, opts Options) (model, error) {
+	if opts.Theme.Name == "" {
+		opts.Theme = DefaultOptions().Theme
+	}
+	m := model{
+		repo:   repo,
+		opts:   opts,
+		theme:  opts.Theme,
+		source: git.Ref{Branch: base},
+		store:  NewReviewStore(repo),
+	}
+	if err := m.reload(); err != nil {
+		return model{}, err
+	}
+	return m, nil
+}
+
+// reload re-reads the change list for the current refs, keeping review marks
+// and restoring persisted ones.
+func (m *model) reload() error {
+	files, err := m.repo.ListChanged(m.source.Rev(), m.target.Rev())
+	if err != nil {
+		return err
+	}
+	m.source = m.source.Resolved(m.repo)
+	m.target = m.target.Resolved(m.repo)
+	m.headName, m.headHash = m.repo.HeadBranchName(), m.repo.HeadShort()
+
+	reviewed := map[string]bool{}
+	paths := make([]string, 0, len(files))
+	for _, f := range m.files {
+		if f.Reviewed {
+			reviewed[f.Path] = true
+		}
+	}
+	for i := range files {
+		paths = append(paths, files[i].Path)
+	}
+	if m.store != nil {
+		for p := range m.store.Load(m.repo, m.source, m.target, paths) {
+			reviewed[p] = true
+		}
+	}
+	for i := range files {
+		files[i].Reviewed = reviewed[files[i].Path]
+	}
+	m.files = files
+	m.listErr = ""
+	m.rebuild()
+	return nil
+}
+
+// rebuild filters by showAll, then rebuilds the tree and its annotations.
+func (m *model) rebuild() {
+	visible := make([]diff.FileEntry, 0, len(m.files))
+	for _, f := range m.files {
+		if !m.showAll && f.IsNoisy {
+			continue
+		}
+		visible = append(visible, f)
+	}
+	m.tree = diff.BuildTree(visible)
+	diff.Annotate(m.tree)
+	m.refreshRows()
+}
+
+// reloadCmd re-reads the change list asynchronously.
+func (m *model) reloadCmd() tea.Cmd {
+	base, head := m.source.Rev(), m.target.Rev()
+	source, target := m.source, m.target
+	repo := m.repo
+	store := m.store
+	oldReviewed := map[string]bool{}
+	for _, f := range m.files {
+		if f.Reviewed {
+			oldReviewed[f.Path] = true
+		}
+	}
+	m.reloadGen++
+	gen := m.reloadGen
+	m.reloading = true
+	return func() tea.Msg {
+		files, err := repo.ListChanged(base, head)
+		if err != nil {
+			return reloadMsg{gen: gen, err: err}
+		}
+		source = source.Resolved(repo)
+		target = target.Resolved(repo)
+		paths := make([]string, 0, len(files))
+		for i := range files {
+			paths = append(paths, files[i].Path)
+		}
+		reviewed := map[string]bool{}
+		for p := range oldReviewed {
+			reviewed[p] = true
+		}
+		if store != nil {
+			for p := range store.Load(repo, source, target, paths) {
+				reviewed[p] = true
+			}
+		}
+		for i := range files {
+			files[i].Reviewed = reviewed[files[i].Path]
+		}
+		return reloadMsg{gen: gen, files: files, source: source, target: target}
+	}
+}
+
+// calcViewport returns the first visible row for the current cursor without
+// mutating anything.
+func (m model) calcViewport() int {
+	bodyH := m.bodyHeight()
+	start := m.offset
+	if m.cursor < start {
+		start = m.cursor
+	}
+	if m.cursor >= start+bodyH {
+		start = m.cursor - bodyH + 1
+	}
+	return start
+}
+
+// syncViewport persists the viewport after the cursor or size changed.
+func (m *model) syncViewport() {
+	m.offset = m.calcViewport()
+}
+
+func (m *model) refreshRows() {
+	m.rows = m.rows[:0]
+	diff.VisibleRows(m.tree, 0, nil, &m.rows)
+	m.cursor = clamp(m.cursor, 0, max(0, len(m.rows)-1))
+}
+
+func (m model) Init() tea.Cmd { return nil }
+
+func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	nm, cmd := m.update(msg)
+	if mm, ok := nm.(model); ok && mm.cur == pageTree {
+		mm.syncViewport()
+		nm = mm
+	}
+	return nm, cmd
+}
+
+func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+		if m.cur == pageDiff && m.diffRaw != "" {
+			return m, m.rerenderCmd()
+		}
+		return m, nil
+
+	case reloadMsg:
+		if msg.gen != m.reloadGen {
+			return m, nil
+		}
+		m.reloading = false
+		if msg.err != nil {
+			m.listErr = msg.err.Error()
+			return m, nil
+		}
+		m.files = msg.files
+		m.source = msg.source
+		m.target = msg.target
+		m.headName, m.headHash = m.repo.HeadBranchName(), m.repo.HeadShort()
+		m.listErr = ""
+		m.rebuild()
+		return m, nil
+
+	case diffLoadedMsg:
+		if msg.gen != m.diffGen {
+			return m, nil // superseded by a newer request
+		}
+		m.diffLoading = false
+		if msg.err != nil {
+			m.diffLines = []string{"diff failed: " + msg.err.Error()}
+			m.diffPlain = plainTexts(m.diffLines)
+			m.diffHunks = nil
+			return m, nil
+		}
+		m.diffRaw = msg.raw
+		m.diffLines = msg.text
+		m.diffPlain = plainTexts(msg.text)
+		m.diffHunks = findHunks(msg.text)
+		m.refreshSearch(true)
+		return m, nil
+
+	case tea.MouseMsg:
+		return m.handleMouse(msg)
+
+	case tea.KeyMsg:
+		// Fast key repeat arrives batched as one multi-rune KeyMsg whose
+		// String() is "jjj", which matches no case and gets dropped.
+		// Split it so every press is applied.
+		if msg.Type == tea.KeyRunes && len(msg.Runes) > 1 {
+			var tm tea.Model = m
+			var cmd tea.Cmd
+			for _, r := range msg.Runes {
+				one := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}
+				var c tea.Cmd
+				tm, c = tm.Update(one) // assign, don't shadow
+				if c != nil {
+					cmd = c // keep the last command (diff load / quit)
+				}
+				if mm, ok := tm.(model); ok && mm.quit {
+					break
+				}
+			}
+			return tm, cmd
+		}
+		return m.handleKey(msg.String())
+	}
+	return m, nil
+}
+
+func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
+	if k == "ctrl+c" {
+		return m, tea.Quit
+	}
+	if m.showHelp {
+		return m.updateHelp(k)
+	}
+	if k == "?" && !(m.cur == pageDiff && m.searchMode) {
+		m.showHelp = true
+		m.helpOff = 0
+		return m, nil
+	}
+
+	switch m.cur {
+	case pagePicker:
+		return m.updatePicker(k)
+	case pageDiff:
+		// While typing a search query, printable characters belong to the
+		// query rather than to shortcuts.
+		if m.searchMode && len(k) == 1 && k[0] >= 0x20 && k[0] < 0x7f {
+			m.searchQuery += k
+			m.refreshSearch(true)
+			return m, nil
+		}
+		if k == "esc" && (m.searchMode || m.searchQuery != "") {
+			m.searchMode = false
+			m.searchQuery = ""
+			m.searchHits = nil
+			m.searchIdx = 0
+			return m, nil
+		}
+		switch k {
+		case "esc", "q", "h", "left":
+			m.closeDiff()
+			return m, nil
+		}
+		return m.updateDiff(k)
+	}
+
+	switch k {
+	case "esc", "q":
+		return m, tea.Quit
+	}
+	return m.updateTree(k)
+}
+
+// projectName is the repository directory name, or a fallback for models
+// built without a repository (tests, benchmarks).
+func (m model) projectName() string {
+	if m.repo == nil {
+		return "diffwalk"
+	}
+	return m.repo.ProjectName()
+}
+
+// isRemote reports whether a path prefix is a configured remote name.
+func (m model) isRemote(name string) bool {
+	if m.repo == nil {
+		return false
+	}
+	return m.repo.IsRemote(name)
+}
+
+// currentNode returns the tree node under the cursor.
+func (m *model) currentNode() *diff.TreeNode {
+	if m.cursor < 0 || m.cursor >= len(m.rows) {
+		return nil
+	}
+	return m.rows[m.cursor].Node
+}
+
+// persist writes the current review marks to the store.
+func (m *model) persist() {
+	if m.store == nil {
+		return
+	}
+	reviewed := map[string]bool{}
+	paths := make([]string, 0, len(m.files))
+	for _, f := range m.files {
+		paths = append(paths, f.Path)
+		if f.Reviewed {
+			reviewed[f.Path] = true
+		}
+	}
+	m.store.Save(m.repo, m.source, m.target, reviewed, paths)
+}
+
+// syncReviewed writes tree-side marks back to m.files (the tree holds a copy)
+// and refreshes the per-directory counters, then persists.
+func (m *model) syncReviewed() {
+	idx := map[string]int{}
+	for i := range m.files {
+		idx[m.files[i].Path] = i
+	}
+	var walk func([]*diff.TreeNode)
+	walk = func(ns []*diff.TreeNode) {
+		for _, n := range ns {
+			if n.IsDir {
+				walk(n.Children)
+				continue
+			}
+			if n.File != nil {
+				if i, ok := idx[n.File.Path]; ok {
+					m.files[i].Reviewed = n.File.Reviewed
+				}
+			}
+		}
+	}
+	walk(m.tree)
+	diff.Annotate(m.tree)
+	m.persist()
+}

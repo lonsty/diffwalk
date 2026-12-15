@@ -1,0 +1,186 @@
+package ui
+
+import (
+	"strings"
+
+	"github.com/lonsty/diffwalk/internal/git"
+)
+
+const (
+	hdrH  = 2 // title + rule
+	footH = 2 // rule + footer
+)
+
+func (m model) bodyHeight() int {
+	h := m.height - hdrH - footH
+	if h < 1 {
+		h = 1
+	}
+	return h
+}
+
+func (m model) View() string {
+	if m.quit {
+		return ""
+	}
+	if m.width == 0 {
+		return "loading…"
+	}
+	if m.showHelp {
+		return m.viewHelp()
+	}
+	switch m.cur {
+	case pageDiff:
+		return m.viewDiff()
+	case pagePicker:
+		return m.viewPicker()
+	}
+	return m.viewTree()
+}
+
+// bar lays out left and right text on one line.
+func (m model) bar(left, right string) string {
+	w := m.width
+	if right == "" {
+		return fill(clip(left, w), w)
+	}
+	rw := vw(right)
+	left = clip(left, max(0, w-rw-2))
+	return fill(left, max(0, w-rw-1)) + right + " "
+}
+
+func (m model) rule() string { return fg(m.theme.Rule, strings.Repeat("─", m.width)) }
+
+// pageTitle is the left half of every page's title bar. Segments are joined
+// with one separator so the pages share a rhythm: app › page › detail.
+func (m model) pageTitle(segs ...string) string {
+	title := " " + bold(fg(m.theme.Accent, "diffwalk"))
+	for _, seg := range segs {
+		if seg == "" {
+			continue
+		}
+		title += fg(m.theme.Faint, " › ") + fg(m.theme.Body, seg)
+	}
+	return title
+}
+
+// scaffold assembles a page. Every page uses it, so the chrome — title bar,
+// separators, footer, and their heights — cannot drift apart.
+//
+// The body is forced to exactly bodyHeight() lines. A page that returned one
+// line too many would push the lower rule and footer down, which is visible
+// as a jump when switching pages.
+func (m model) scaffold(title, right, body, hint, tail string) string {
+	bodyH := m.bodyHeight()
+	lines := strings.Split(body, "\n")
+	if len(lines) != bodyH {
+		fixed := make([]string, bodyH)
+		for i := range fixed {
+			if i < len(lines) {
+				fixed[i] = lines[i]
+			}
+		}
+		lines = fixed
+	}
+	// Pad every body row to the full width. A short row leaves whatever the
+	// previous frame put there, which shows up as leftover text — most often
+	// a truncated CJK line from another page.
+	for i, ln := range lines {
+		lines[i] = fitWidth(ln, m.width)
+	}
+
+	hintLine := fg(m.theme.Dim, " "+hint)
+	if tail != "" {
+		hintLine = m.bar(hintLine, fg(m.theme.Dim, tail))
+	} else {
+		hintLine = fill(hintLine, m.width)
+	}
+	return m.bar(title, right) + "\n" +
+		m.rule() + "\n" +
+		strings.Join(lines, "\n") + "\n" +
+		m.rule() + "\n" +
+		hintLine
+}
+
+// refChipZones returns the column ranges occupied by the two ref chips in the
+// header, so a click on the row can open the matching picker. Recomputed on
+// every render because it depends on the rendered widths.
+func (m model) refChipZones() (srcLo, srcHi, dstLo, dstHi int) {
+	src := m.refChip(m.source, "source")
+	arrow := fg(m.theme.Dim, " → ")
+	dst := m.refChip(m.target, "target")
+	total := 1 + vw(src) + vw(arrow) + vw(dst) + 1 // leading/trailing space
+	start := m.width - total + 1
+	return start + 1, start + 1 + vw(src),
+		start + 1 + vw(src) + vw(arrow), start + 1 + vw(src) + vw(arrow) + vw(dst)
+}
+
+// headerChips renders both ends. When the picker is open, the side being
+// edited is boxed so the click has visible feedback.
+func (m model) headerChips() string {
+	src := m.refChipStyled(m.source, "source")
+	dst := m.refChipStyled(m.target, "target")
+	return src + fg(m.theme.Dim, " → ") + dst
+}
+
+func (m model) refChipStyled(ref git.Ref, which string) string {
+	chip := m.refChip(ref, which)
+	if m.cur != pagePicker {
+		return chip
+	}
+	active := (which == "source" && m.picker.editing == targetSource) ||
+		(which == "target" && m.picker.editing == targetHead)
+	if !active {
+		return chip
+	}
+	return bgc(m.theme.SelBg, chip)
+}
+
+// refChip renders one end of the comparison as a clickable-looking chip.
+// Clicking it opens the picker for that side (handled in handleMouse).
+func (m model) refChip(ref git.Ref, which string) string {
+	name, hash := ref.Branch, ref.Short
+	if ref.Branch == "" && ref.Commit != "" {
+		name, hash = ref.Short, ""
+	}
+	if ref.Branch == "" && ref.Commit == "" {
+		if which == "source" {
+			name = "unset"
+		} else {
+			// the target defaults to the working tree on the current branch
+			name, hash = m.headName, m.headHash
+		}
+	}
+	if name == "" {
+		name = "HEAD"
+	}
+
+	nameColor := m.theme.Chip
+	if which == "target" && ref.Branch == "" && ref.Commit == "" {
+		nameColor = m.theme.Body
+	}
+
+	out := fg(nameColor, name)
+	if hash != "" {
+		out += fg(m.theme.Dim, "@") + fg(m.theme.Hash, hash)
+	}
+	return fg(m.theme.Faint, "‹") + underline(out) + fg(m.theme.Faint, "›")
+}
+
+// centerBlock pads a short block of lines with blank rows above and below,
+// and centres each line horizontally.
+func centerBlock(lines []string, width, height int) []string {
+	out := make([]string, 0, height)
+	top := max(0, (height-len(lines))/2)
+	for i := 0; i < top; i++ {
+		out = append(out, "")
+	}
+	for _, ln := range lines {
+		pad := max(0, (width-widthOf(ln))/2)
+		out = append(out, strings.Repeat(" ", pad)+ln)
+	}
+	for len(out) < height {
+		out = append(out, "")
+	}
+	return out[:height]
+}

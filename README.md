@@ -31,7 +31,7 @@ Requires Go 1.27 or newer — the `go` line in `go.mod`. That is the toolchain
 the project is built and tested with; no older release has been tried.
 
 ```bash
-go install github.com/lonsty/diffwalk@latest
+go install github.com/lonsty/diffwalk/cmd/diffwalk@latest
 ```
 
 Or from a clone:
@@ -39,7 +39,7 @@ Or from a clone:
 ```bash
 git clone https://github.com/lonsty/diffwalk
 cd diffwalk
-go build -o "$(go env GOPATH)/bin/diffwalk" .
+go build -o "$(go env GOPATH)/bin/diffwalk" ./cmd/diffwalk
 ```
 
 Runtime requirements:
@@ -179,10 +179,12 @@ below that it stays unified.
 | `Space` / `Ctrl+D` / `PgDn` | Half a page down |
 | `Ctrl+U` / `PgUp` | Half a page up |
 | `g` / `G` | Top / bottom |
-| `n` / `J` | Next file |
-| `N` / `K` | Previous file |
+| `[` / `]` | Previous / next hunk |
+| `/` | Search in the diff |
+| `n` / `N` | Next / previous search match (falls back to next / previous file when no search is active) |
+| `J` / `K` | Next / previous file |
 | `f` | Whole file vs changed hunks |
-| `Esc` / `q` / `h` / `←` | Back to the tree |
+| `Esc` / `q` / `h` / `←` | Back to the tree (leaves search first) |
 
 **Ref picker**
 
@@ -321,21 +323,26 @@ standing benchmark; `BenchmarkTreeView` covers the render path itself.
 
 ## Limitations
 
-- **Review state does not persist** across runs. Marks live for the session.
 - **No jumping to a line or symbol** — this is a reviewer, not an editor.
-- **No in-app search** inside the diff page; use the terminal's scrollback
-  search.
 - Binary files are marked `bin` and the diff page shows git's own message.
 - Requires `delta` for a readable diff; without it the raw unified diff is shown.
+
+Review marks persist under `.git/diffwalk/state.json`, keyed by the comparison
+range and guarded by each file's fingerprint on both ends; editing a file
+invalidates its mark. Renames are detected and shown as `R`.
 
 ## Development
 
 ```bash
-go build -o "$(go env GOPATH)/bin/diffwalk" .  # build
+go build -o "$(go env GOPATH)/bin/diffwalk" ./cmd/diffwalk  # build
 go test ./...                                   # unit tests
 go test -bench . -benchtime 300x                # render benchmarks
 go vet ./... && gofmt -l .                      # what CI checks
 ```
+
+The code is organised as `cmd/diffwalk` (process entry), `internal/git` (git
+command access), `internal/diff` (changed-file model, tree and noise filter)
+and `internal/ui` (bubbletea model, pages and rendering).
 
 `dev_preview.go` renders one screen offscreen, without a terminal. It sits
 behind the `preview` build tag, so it is not in the shipped binary.

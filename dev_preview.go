@@ -9,6 +9,9 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/lonsty/diffwalk/internal/git"
+	"github.com/lonsty/diffwalk/internal/ui"
 )
 
 // Offline preview for tuning and screenshots. Not part of the shipped binary:
@@ -25,11 +28,12 @@ import (
 //
 // It also refuses to run outside a work tree, like the real binary.
 func main() {
-	if rootDir() == "" {
+	repo, err := git.Discover()
+	if err != nil {
 		fmt.Println("not inside a git work tree")
 		os.Exit(1)
 	}
-	if _, err := gitOut("rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
+	if !repo.HasCommits() {
 		fmt.Println("this repository has no commits yet")
 		os.Exit(1)
 	}
@@ -40,12 +44,11 @@ func main() {
 		fmt.Sscan(args[1], &h)
 		args = args[2:]
 	}
-	loadRemotes()
 	base := os.Getenv("DW_BASE")
 	if base == "" {
-		base = autoBase()
+		base = repo.AutoBase()
 	}
-	mm, err := newModel(base)
+	mm, err := ui.New(repo, base, ui.OptionsFromEnv())
 	if err != nil {
 		fmt.Println(err)
 		os.Exit(1)
@@ -100,8 +103,6 @@ func parseMouse(s string) tea.MouseMsg {
 	yi, _ := strconv.Atoi(y)
 	btn := tea.MouseButtonLeft
 	if verb == "dclick" {
-		// bubbletea has no double-click; the app infers it from timing, so
-		// two presses in a row are what the preview has to emit.
 		previewDouble = true
 	}
 	return tea.MouseMsg{Action: tea.MouseActionPress, Button: btn, X: xi, Y: yi}

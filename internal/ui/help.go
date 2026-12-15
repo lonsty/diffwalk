@@ -1,0 +1,100 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+// helpLines is the keymap, one section per page. It deliberately leaves out
+// the moves every terminal user already tries (arrows, esc, q); the point is
+// to name the keys that would not be guessed.
+func (m model) helpLines() []string {
+	row := func(k, d string) string {
+		return "   " + fg(m.theme.Accent, fill(k, 15)) + fg(m.theme.Body, d)
+	}
+	sec := func(t string) string { return " " + badge(m.theme, t) }
+	return []string{
+		sec("tree"),
+		row("⏎ l →", "open diff / expand directory"),
+		row("h ←", "collapse / go to parent"),
+		row("space", "toggle reviewed (directory: fold)"),
+		row("tab", "fold / unfold directory"),
+		row("shift+↑ ↓", "collapse / expand all"),
+		row("g G", "first / last row"),
+		row("a", "include generated files"),
+		row("s t", "choose source / target ref"),
+		row("r", "reload change list"),
+		sec("ref picker"),
+		row("tab ← →", "switch column"),
+		row("⏎", "pick the branch or commit under the cursor"),
+		row("/", "fuzzy search branches"),
+		row("g G", "first / last row"),
+		row("s t", "switch to the other ref"),
+		row("esc", "close (leaves search first)"),
+		sec("diff"),
+		row("space ctrl+d", "half page down"),
+		row("ctrl+u", "half page up"),
+		row("g G", "top / bottom"),
+		row("[ ]", "previous / next hunk"),
+		row("/", "search in diff"),
+		row("n N", "next / previous match (or file)"),
+		row("J K", "next / previous file"),
+		row("f", "whole file vs changed hunks"),
+		row("esc", "back to tree"),
+		sec("mouse"),
+		row("click", "select; click again to open or fold"),
+		row("wheel", "scroll the tree or the diff"),
+		row("header", "click a ref chip to pick that ref"),
+		row("shift+drag", "select text with the terminal"),
+	}
+}
+
+// updateHelp scrolls the keymap.
+func (m model) updateHelp(k string) (tea.Model, tea.Cmd) {
+	lines, bodyH := len(m.helpLines()), m.bodyHeight()
+	maxOff := max(0, lines-bodyH)
+	switch k {
+	case "esc", "q", "?":
+		m.showHelp = false
+	case "up", "k":
+		m.helpOff = max(0, m.helpOff-1)
+	case "down", "j":
+		m.helpOff = min(m.helpOff+1, maxOff)
+	case "pgdown", " ", "ctrl+d":
+		m.helpOff = min(m.helpOff+bodyH/2, maxOff)
+	case "pgup", "ctrl+u":
+		m.helpOff = max(0, m.helpOff-bodyH/2)
+	case "g", "home":
+		m.helpOff = 0
+	case "G", "end":
+		m.helpOff = maxOff
+	}
+	return m, nil
+}
+
+func (m model) viewHelp() string {
+	bodyH := m.bodyHeight()
+	lines := m.helpLines()
+	maxOff := max(0, len(lines)-bodyH)
+	off := clamp(m.helpOff, 0, maxOff)
+	end := min(off+bodyH, len(lines))
+
+	view := make([]string, 0, bodyH)
+	view = append(view, lines[off:end]...)
+	for len(view) < bodyH {
+		view = append(view, "")
+	}
+
+	hint := "esc close"
+	tail := ""
+	if len(lines) > bodyH {
+		hint = "↑↓ scroll  esc close"
+		tail = fmt.Sprintf("%d-%d/%d ", off+1, end, len(lines))
+	}
+	return m.scaffold(m.pageTitle("help"), m.headerChips(),
+		strings.Join(view, "\n"), hint, tail)
+}
+
+func badge(th Theme, s string) string { return fg(th.Dim, "── "+s+" ") }

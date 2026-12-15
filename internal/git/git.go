@@ -1,0 +1,541 @@
+// Package git wraps the git command line for diffwalk: repository discovery,
+// ref and commit enumeration, change listing and per-file diffs. Every command
+// runs at the repository root with a neutralised environment, so paths are
+// repo-relative regardless of the caller's working directory.
+package git
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/lonsty/diffwalk/internal/diff"
+)
+
+// Ref is one end of the comparison. Keeping the branch alongside the commit
+// matters when the same commit is reachable from several branches: the picker
+// should reopen on the branch the user actually chose, not the first one
+// containing the hash. The zero value is the working tree.
+type Ref struct {
+	Branch string // branch the commit belongs to; "" means the working tree
+	Commit string // full hash; "" means the branch tip
+	Short  string // abbreviated hash for display, resolved once
+}
+
+// Rev is the argument handed to git.
+func (r Ref) Rev() string {
+	if r.Branch == "" {
+		return ""
+	}
+	if r.Commit != "" {
+		return r.Commit
+	}
+	return r.Branch
+}
+
+// Label is what a chip or list row shows: "branch@hash", or just the hash.
+func (r Ref) Label() string {
+	switch {
+	case r.Branch == "" && r.Commit == "":
+		return "working tree"
+	case r.Commit == "":
+		return r.Branch
+	case r.Short != "":
+		return r.Branch + "@" + r.Short
+	}
+	return r.Branch + "@" + r.Commit[:min(8, len(r.Commit))]
+}
+
+// Resolved fills Short and the full Commit hash from git, once.
+func (r Ref) Resolved(repo *Repository) Ref {
+	if r.Commit != "" {
+		if full, err := repo.Out("rev-parse", "--verify", r.Commit+"^{commit}"); err == nil && full != "" {
+			r.Commit = full
+		}
+	}
+	if r.Short == "" && r.Commit != "" {
+		if s, err := repo.Out("rev-parse", "--short", r.Commit); err == nil {
+			r.Short = s
+		}
+	}
+	if r.Short == "" && r.Branch != "" && r.Commit == "" {
+		if s, err := repo.Out("rev-parse", "--short", r.Branch); err == nil {
+			r.Short = s
+		}
+	}
+	return r
+}
+
+// Repository is a git work tree rooted at Dir. It holds only immutable
+// configuration; all methods are safe for concurrent use.
+type Repository struct {
+	Dir     string
+	Remotes []string
+}
+
+// Discover locates the work tree containing the current directory.
+func Discover() (*Repository, error) {
+	out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return nil, fmt.Errorf("not inside a git work tree")
+	}
+	dir := strings.TrimRight(string(out), "\n")
+	r := &Repository{Dir: dir}
+	r.loadRemotes()
+	return r, nil
+}
+
+// Open returns a Repository for a known work tree directory.
+func Open(dir string) *Repository {
+	r := &Repository{Dir: dir}
+	r.loadRemotes()
+	return r
+}
+
+func (r *Repository) loadRemotes() {
+	out, err := r.Out("remote")
+	if err != nil {
+		return
+	}
+	r.Remotes = nil
+	for _, l := range strings.Split(out, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			r.Remotes = append(r.Remotes, l)
+		}
+	}
+}
+
+// IsRemote reports whether a path prefix is a configured remote name.
+func (r *Repository) IsRemote(name string) bool {
+	for _, rem := range r.Remotes {
+		if rem == name {
+			return true
+		}
+	}
+	return false
+}
+
+// Cmd builds a git command that always runs from the repo root.
+func (r *Repository) Cmd(args ...string) *exec.Cmd {
+	// --no-pager: a configured pager (delta, less, ...) can replace or swallow
+	// stdout even when it is a pipe, and this program parses that output.
+	cmd := exec.Command("git", append([]string{"--no-pager"}, args...)...)
+	cmd.Dir = r.Dir
+	// Paths come back as UTF-8 instead of the octal escapes git uses by
+	// default for non-ASCII names. GIT_PAGER and GIT_TERMINAL_PROMPT are
+	// neutralised for the same reason as --no-pager.
+	cmd.Env = append(os.Environ(),
+		"GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=core.quotepath", "GIT_CONFIG_VALUE_0=false",
+		"GIT_PAGER=cat", "GIT_TERMINAL_PROMPT=0",
+	)
+	return cmd
+}
+
+// Out runs git and returns trimmed stdout. On failure it surfaces git's own
+// message instead of "exit status 128".
+func (r *Repository) Out(args ...string) (string, error) {
+	cmd := r.Cmd(args...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return strings.TrimRight(string(out), "\n"),
+				fmt.Errorf("%s", strings.TrimPrefix(msg, "fatal: "))
+		}
+	}
+	return strings.TrimRight(string(out), "\n"), err
+}
+
+// RawOut runs git and returns stdout unchanged (used for NUL-delimited output).
+func (r *Repository) RawOut(args ...string) (string, error) {
+	cmd := r.Cmd(args...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return string(out), fmt.Errorf("%s", strings.TrimPrefix(msg, "fatal: "))
+		}
+	}
+	return string(out), err
+}
+
+// ---------- comparison range ----------
+
+// DiffRange returns the two arguments that make `git diff` compare base
+// against head.
+//
+// A single revision makes git compare it with the *working tree*, which is only
+// what we want when head is empty. When head names a ref, both must be passed
+// or the target branch is silently ignored and the tree shows the difference
+// between the source and the checked-out files instead.
+func (r *Repository) DiffRange(base, head string) ([]string, error) {
+	if base == "" {
+		return []string{"HEAD"}, nil // no base: working tree vs HEAD
+	}
+	mb, err := r.MergeBase(base, head)
+	if err != nil {
+		return nil, err
+	}
+	if head == "" {
+		return []string{mb}, nil // target is the working tree
+	}
+	return []string{mb, head}, nil
+}
+
+// MergeBase resolves the fork point of two refs. `to` empty means HEAD.
+// Without it, comparing against a branch that has moved would also show
+// every commit that branch gained since the fork — not just our changes.
+func (r *Repository) MergeBase(from, to string) (string, error) {
+	if to == "" {
+		to = "HEAD"
+	}
+	if out, err := r.Out("merge-base", from, to); err == nil && out != "" {
+		return out, nil
+	}
+	// no common ancestor (unrelated histories, or a raw commit that is an
+	// ancestor of itself): fall back to the ref itself
+	if out, err := r.Out("rev-parse", "--verify", from); err == nil && out != "" {
+		return out, nil
+	}
+	return "", fmt.Errorf("unknown ref %q", from)
+}
+
+// AutoBase picks a base when none was given.
+func (r *Repository) AutoBase() string {
+	if len(r.Remotes) > 0 {
+		for _, c := range []string{"origin/main", "origin/master", "origin/HEAD"} {
+			if _, err := r.Out("rev-parse", "--verify", c); err == nil {
+				return c
+			}
+		}
+		if up, err := r.Out("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"); err == nil && up != "" {
+			return up
+		}
+	}
+	for _, c := range []string{"main", "master"} {
+		if _, err := r.Out("rev-parse", "--verify", c); err == nil {
+			return c
+		}
+	}
+	return ""
+}
+
+// HasCommits reports whether HEAD resolves.
+func (r *Repository) HasCommits() bool {
+	_, err := r.Out("rev-parse", "--verify", "--quiet", "HEAD")
+	return err == nil
+}
+
+// ProjectName is the repository directory name.
+func (r *Repository) ProjectName() string {
+	if r.Dir == "" {
+		return "diffwalk"
+	}
+	return filepath.Base(r.Dir)
+}
+
+// GitDir is the absolute path of the repository's git directory.
+func (r *Repository) GitDir() string {
+	if out, err := r.Out("rev-parse", "--absolute-git-dir"); err == nil && out != "" {
+		return out
+	}
+	return filepath.Join(r.Dir, ".git")
+}
+
+// HeadBranchName is the checked-out branch, or "" when detached.
+func (r *Repository) HeadBranchName() string {
+	n, err := r.Out("rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil || n == "HEAD" {
+		return ""
+	}
+	return n
+}
+
+// HeadShort is the abbreviated hash of HEAD, or "" when unavailable.
+func (r *Repository) HeadShort() string {
+	if s, err := r.Out("rev-parse", "--short", "HEAD"); err == nil {
+		return s
+	}
+	return ""
+}
+
+// ---------- changed files ----------
+
+// ListChanged returns the files changed between base and head. head empty
+// means the working tree, which also contributes untracked files.
+func (r *Repository) ListChanged(base, head string) ([]diff.FileEntry, error) {
+	rng, err := r.DiffRange(base, head)
+	if err != nil {
+		return nil, err
+	}
+
+	// Status letters and rename pairs come from --name-status; line counts
+	// come from --numstat. Both use -M to detect renames and -z so that any
+	// legal path (tabs, newlines, non-ASCII) parses unambiguously.
+	statusOut, err := r.RawOut(append([]string{"diff", "--name-status", "-M", "-z"}, rng...)...)
+	if err != nil {
+		return nil, err
+	}
+	numOut, err := r.RawOut(append([]string{"diff", "--numstat", "-M", "-z"}, rng...)...)
+	if err != nil {
+		return nil, err
+	}
+
+	entries := parseNameStatusZ(statusOut)
+	for path, st := range entries {
+		st.IsNoisy = diff.IsNoisy(path)
+		entries[path] = st
+	}
+
+	parseNumstatZ(numOut, entries)
+
+	// Untracked files only belong to the comparison when the target is the
+	// working tree. Diffing two commits has nothing untracked to contribute.
+	if head == "" {
+		if untracked, err := r.RawOut("ls-files", "--others", "--exclude-standard", "-z"); err == nil {
+			for _, p := range strings.Split(untracked, "\x00") {
+				if p == "" {
+					continue
+				}
+				if _, ok := entries[p]; !ok {
+					entries[p] = diff.FileEntry{
+						Path:    p,
+						Status:  diff.Added,
+						IsNoisy: diff.IsNoisy(p),
+					}
+				}
+			}
+		}
+	}
+
+	list := make([]diff.FileEntry, 0, len(entries))
+	for _, e := range entries {
+		list = append(list, e)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Path < list[j].Path })
+	return list, nil
+}
+
+func parseNameStatusZ(out string) map[string]diff.FileEntry {
+	entries := map[string]diff.FileEntry{}
+	toks := strings.Split(out, "\x00")
+	for i := 0; i < len(toks); {
+		code := toks[i]
+		i++
+		if code == "" {
+			continue
+		}
+		status := diff.Status(code[0])
+		switch status {
+		case diff.Renamed:
+			if i+1 >= len(toks) {
+				return entries
+			}
+			oldPath, newPath := toks[i], toks[i+1]
+			i += 2
+			entries[newPath] = diff.FileEntry{Path: newPath, OldPath: oldPath, Status: status}
+		default:
+			if i >= len(toks) {
+				return entries
+			}
+			p := toks[i]
+			i++
+			if status != diff.Added && status != diff.Deleted && status != diff.Modified {
+				status = diff.Modified
+			}
+			entries[p] = diff.FileEntry{Path: p, Status: status}
+		}
+	}
+	return entries
+}
+
+func parseNumstatZ(out string, entries map[string]diff.FileEntry) {
+	toks := strings.Split(out, "\x00")
+	for i := 0; i < len(toks); {
+		tok := toks[i]
+		i++
+		if tok == "" {
+			continue
+		}
+		parts := strings.SplitN(tok, "\t", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		added, deleted, rest := parts[0], parts[1], parts[2]
+		path := rest
+		if path == "" {
+			// rename record: "added\tdeleted\t" NUL old NUL new NUL
+			if i+1 >= len(toks) {
+				return
+			}
+			path = toks[i+1]
+			i += 2
+		}
+		e, ok := entries[path]
+		if !ok {
+			continue
+		}
+		if added == "-" || deleted == "-" {
+			e.IsBinary = true
+		} else {
+			e.Added, _ = strconv.Atoi(added)
+			e.Deleted, _ = strconv.Atoi(deleted)
+		}
+		entries[path] = e
+	}
+}
+
+// ---------- branches and commits ----------
+
+// BranchEntry is one selectable branch.
+type BranchEntry struct {
+	Name    string
+	Short   string // tip commit, abbreviated
+	When    string
+	Current bool
+}
+
+// ListBranches returns local and remote branches, newest first.
+// Local branches come first so `master` beats `origin/master`.
+func (r *Repository) ListBranches() []BranchEntry {
+	collect := func(scope string) []BranchEntry {
+		out, err := r.Out("for-each-ref", "--sort=-committerdate",
+			"--format=%(refname:short)\t%(objectname:short)\t%(committerdate:relative)\t%(HEAD)", scope)
+		if err != nil {
+			return nil
+		}
+		var res []BranchEntry
+		for _, line := range strings.Split(out, "\n") {
+			f := strings.Split(line, "\t")
+			if len(f) < 4 || f[0] == "" {
+				continue
+			}
+			name := f[0]
+			// refs/remotes/<remote>/HEAD shortens to just "<remote>"
+			if !strings.Contains(name, "/") && scope == "refs/remotes" {
+				continue
+			}
+			if strings.HasSuffix(name, "/HEAD") {
+				continue
+			}
+			res = append(res, BranchEntry{
+				Name: name, Short: f[1], When: f[2], Current: f[3] == "*",
+			})
+		}
+		return res
+	}
+
+	var out []BranchEntry
+	out = append(out, collect("refs/heads")...)
+	out = append(out, collect("refs/remotes")...)
+	return out
+}
+
+// CommitEntry is one row of the commit column.
+type CommitEntry struct {
+	Short   string
+	Hash    string
+	When    string
+	Author  string
+	Subject string
+}
+
+// ListCommits returns the newest commits reachable from ref.
+func (r *Repository) ListCommits(ref string, n int) []CommitEntry {
+	out, err := r.Out("log", "-n", strconv.Itoa(n), "--format=%h\t%H\t%cr\t%an\t%s", ref, "--")
+	if err != nil {
+		return nil
+	}
+	var res []CommitEntry
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.SplitN(line, "\t", 5)
+		if len(f) < 5 {
+			continue
+		}
+		res = append(res, CommitEntry{
+			Short: f[0], Hash: f[1], When: f[2], Author: f[3], Subject: f[4],
+		})
+	}
+	return res
+}
+
+// ---------- file diff ----------
+
+// FileDiff returns the unified diff of one file between two refs.
+// full=true expands the context to the whole file (IDE-style "show file").
+// oldPath is the source-side path for a renamed file; pass "" otherwise.
+func (r *Repository) FileDiff(from, to, path, oldPath string, full bool) (string, error) {
+	ctx := []string{"--unified=3"}
+	if full {
+		// larger than any real file; git clamps to the file length
+		ctx = []string{"--unified=1000000"}
+	}
+
+	// Untracked file: compare against /dev/null.
+	if to == "" && !r.Tracked(path) && r.Exists(path) {
+		a := []string{"diff", "--no-color", "--no-index"}
+		a = append(a, ctx...)
+		a = append(a, "/dev/null", path)
+		out, _ := r.Cmd(a...).Output()
+		return string(out), nil
+	}
+
+	rng, err := r.DiffRange(from, to)
+	if err != nil {
+		return "", err
+	}
+	args := append([]string{"diff", "--no-color", "-M"}, ctx...)
+	args = append(args, rng...)
+	args = append(args, "--", path)
+	if oldPath != "" && oldPath != path {
+		args = append(args, oldPath)
+	}
+	out, err := r.Cmd(args...).Output()
+	return string(out), err
+}
+
+// Tracked reports whether path is known to the index.
+func (r *Repository) Tracked(path string) bool {
+	_, err := r.Out("ls-files", "--error-unmatch", path)
+	return err == nil
+}
+
+// Exists reports whether path exists in the work tree.
+func (r *Repository) Exists(path string) bool {
+	_, err := os.Stat(filepath.Join(r.Dir, path))
+	return err == nil
+}
+
+// Fingerprint returns a short content identifier for path at rev ("" means
+// working tree). "missing" means the file does not exist at that side.
+func (r *Repository) Fingerprint(rev, path string) string {
+	if rev == "" {
+		if !r.Exists(path) {
+			return "missing"
+		}
+		out, err := r.Out("hash-object", "--", path)
+		if err != nil || out == "" {
+			return ""
+		}
+		return out
+	}
+	out, err := r.Out("rev-parse", "--verify", rev+":"+path)
+	if err != nil || out == "" {
+		return "missing"
+	}
+	return out
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}

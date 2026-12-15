@@ -29,7 +29,7 @@ jobs:
         run: go test -race ./...
 
       - name: build
-        run: go build -trimpath -o /tmp/diffwalk .
+        run: go build -trimpath -o /tmp/diffwalk ./cmd/diffwalk
 
       - name: build (preview tag)
         run: go build -tags preview -o /tmp/diffwalk-preview .

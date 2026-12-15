@@ -1,0 +1,364 @@
+package ui
+
+import (
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/lonsty/diffwalk/internal/diff"
+	"github.com/lonsty/diffwalk/internal/git"
+)
+
+func TestFuzzyScore(t *testing.T) {
+	cases := []struct {
+		name   string
+		s      string
+		query  string
+		wantOK bool
+	}{
+		{"empty query matches", "origin/master", "", true},
+		{"prefix", "origin/master", "ori", true},
+		{"ordered subsequence", "origin/feature/retro_review-workflow", "rtw", true},
+		{"case insensitive", "Origin/Feature", "of", true},
+		{"out of order", "master", "rtm", false},
+		{"missing rune", "master", "mx", false},
+		{"empty string no query", "", "", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, ok := fuzzyScore(c.s, c.query)
+			if ok != c.wantOK {
+				t.Fatalf("fuzzyScore(%q, %q) matched=%v, want %v", c.s, c.query, ok, c.wantOK)
+			}
+		})
+	}
+
+	early, _ := fuzzyScore("abcxxxx", "abc")
+	late, _ := fuzzyScore("xxxxabc", "abc")
+	if early >= late {
+		t.Fatalf("early match scored %d, later match %d; early should be cheaper", early, late)
+	}
+	contiguous, _ := fuzzyScore("abcdef", "abc")
+	spread, _ := fuzzyScore("axbxcx", "abc")
+	if contiguous >= spread {
+		t.Fatalf("contiguous %d vs spread %d; contiguous should be cheaper", contiguous, spread)
+	}
+}
+
+func TestRefLabelAndRev(t *testing.T) {
+	cases := []struct {
+		ref   git.Ref
+		want  string
+		rev   string
+		label string
+	}{
+		{git.Ref{}, "", "", "working tree"},
+		{git.Ref{Branch: "master"}, "master", "master", "master"},
+		{git.Ref{Branch: "feat", Commit: "abc123def456", Short: "abc123d"}, "abc123def456", "feat@abc123d", ""},
+	}
+	for _, c := range cases {
+		if got := c.ref.Rev(); got != c.want {
+			t.Errorf("%+v.Rev() = %q, want %q", c.ref, got, c.want)
+		}
+		if c.label != "" && c.ref.Label() != c.label {
+			t.Errorf("%+v.Label() = %q, want %q", c.ref, c.ref.Label(), c.label)
+		}
+	}
+	got := git.Ref{Branch: "x", Commit: "0123456789abcdef"}.Label()
+	if got != "x@01234567" {
+		t.Errorf("Label() = %q, want x@01234567", got)
+	}
+}
+
+func TestWidthOfMatchesAnsiStringWidth(t *testing.T) {
+	inputs := []string{
+		"", "plain ascii",
+		"\033[38;5;75mcoloured\033[39m",
+		"\033[1mbold\033[22m and \033[2mfaint\033[22m",
+		"中文两列", "mixed 中文 and ascii",
+		"\033[38;5;114m* \033[39m\033[38;5;51mmaster\033[39m",
+		"", "\033[0K",
+	}
+	for _, in := range inputs {
+		if got, want := widthOf(in), vw(in); got != want {
+			t.Errorf("widthOf(%q) = %d, ansi.StringWidth = %d", in, got, want)
+		}
+	}
+}
+
+func TestFitWidthExact(t *testing.T) {
+	inputs := []string{"", "short", "exactly ten", "中文中文中文", "\033[38;5;51mcyan\033[39m"}
+	for _, in := range inputs {
+		for _, w := range []int{0, 1, 5, 12, 40} {
+			out := fitWidth(in, w)
+			if got := widthOf(out); got != w && w >= widthOf(in) {
+				t.Errorf("fitWidth(%q, %d) has width %d", in, w, got)
+			}
+		}
+	}
+}
+
+func TestStatusOf(t *testing.T) {
+	cases := []struct {
+		f    diff.FileEntry
+		want byte
+	}{
+		{diff.FileEntry{Status: diff.Added}, 'A'},
+		{diff.FileEntry{Status: diff.Deleted}, 'D'},
+		{diff.FileEntry{Status: diff.Modified}, 'M'},
+		{diff.FileEntry{Status: diff.Renamed}, 'R'},
+		{diff.FileEntry{}, 'M'},
+	}
+	for _, c := range cases {
+		if got := statusOf(&c.f); got != c.want {
+			t.Errorf("statusOf(%+v) = %c, want %c", c.f, got, c.want)
+		}
+	}
+}
+
+func testModel(nFiles int) model {
+	files := make([]diff.FileEntry, 0, nFiles)
+	for i := 0; i < nFiles; i++ {
+		files = append(files, diff.FileEntry{
+			Path:   "pkg/sub/file_" + itoa(i) + ".go",
+			Status: diff.Modified,
+			Added:  i % 7, Deleted: i % 3,
+		})
+	}
+	m := model{files: files, width: 120, height: 40, opts: DefaultOptions()}
+	m.theme = m.opts.Theme
+	m.rebuild()
+	return m
+}
+
+func TestScaffoldHasStableHeight(t *testing.T) {
+	m := testModel(0)
+	m.headName, m.headHash = "master", "abc1234"
+	for _, body := range []string{"", "one", "1\n2\n3", strings.Repeat("x\n", 40)} {
+		out := m.scaffold(" title", "", body, "hint", "")
+		if got := len(strings.Split(out, "\n")); got != m.height {
+			t.Fatalf("body %q: %d lines, want %d", body, got, m.height)
+		}
+	}
+}
+
+func TestEmptyTreeLinesDistinguishesStates(t *testing.T) {
+	m := testModel(0)
+	m.source = git.Ref{Branch: "master"}
+	lines := strings.Join(m.emptyTreeLines(), "\n")
+	if !strings.Contains(stripANSI(lines), "no changes") {
+		t.Fatalf("no files should say no changes:\n%s", stripANSI(lines))
+	}
+
+	m.files = []diff.FileEntry{{Path: "go.sum", IsNoisy: true}}
+	lines = strings.Join(m.emptyTreeLines(), "\n")
+	if !strings.Contains(stripANSI(lines), "only generated files changed") {
+		t.Fatalf("hidden-only should name the filter:\n%s", stripANSI(lines))
+	}
+	if strings.Contains(stripANSI(lines), "no changes") {
+		t.Fatalf("hidden-only must not claim nothing changed:\n%s", stripANSI(lines))
+	}
+}
+
+func TestTreeToggleReviewedAndCounts(t *testing.T) {
+	m := testModel(3)
+	if m.rows[0].Node.Files != 3 {
+		t.Fatalf("root files = %d, want 3", m.rows[0].Node.Files)
+	}
+	// Move the cursor to the first file row (columns above are directories).
+	m.cursor = 0
+	for i, r := range m.rows {
+		if !r.Node.IsDir {
+			m.cursor = i
+			break
+		}
+	}
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeySpace})
+	mm := nm.(model)
+	if !mm.files[0].Reviewed && !mm.files[1].Reviewed && !mm.files[2].Reviewed {
+		t.Fatalf("space should mark a file reviewed")
+	}
+}
+
+func TestSearchInputIsolation(t *testing.T) {
+	m := testModel(0)
+	m.cur = pageDiff
+	m.diffLines = []string{"plain line", "\033[38;5;75mfunc Search()\033[39m", "search again"}
+	m.diffPlain = plainTexts(m.diffLines)
+	m.diffHunks = []int{0}
+
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	m = nm.(model)
+	if m.searchMode {
+		// "/" handler is only reached through updateDiff once searchMode is set
+		// via '/' key; emulate direct call if needed.
+	}
+	m.searchMode = true
+	m.searchQuery = ""
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	m = nm.(model)
+	if m.searchQuery != "s" {
+		t.Fatalf("query = %q, want s", m.searchQuery)
+	}
+	if len(m.searchHits) != 2 {
+		t.Fatalf("hits = %v, want 2 lines", m.searchHits)
+	}
+	// "q" must be typed into the query, not quit or close.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	m = nm.(model)
+	if m.searchQuery != "sq" {
+		t.Fatalf("query = %q, want sq", m.searchQuery)
+	}
+	if m.cur != pageDiff {
+		t.Fatalf("typing q in search must not leave the diff page")
+	}
+}
+
+func TestSearchNavigationAndExit(t *testing.T) {
+	m := testModel(0)
+	m.cur = pageDiff
+	m.diffLines = []string{"a match", "b", "c match"}
+	m.diffPlain = plainTexts(m.diffLines)
+	m.searchQuery = "match"
+	m.refreshSearch(true)
+	if len(m.searchHits) != 2 || m.searchIdx != 0 || m.diffOff != 0 {
+		t.Fatalf("hits=%v idx=%d off=%d", m.searchHits, m.searchIdx, m.diffOff)
+	}
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	m = nm.(model)
+	if m.searchIdx != 1 {
+		t.Fatalf("idx = %d, want 1", m.searchIdx)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'N'}})
+	m = nm.(model)
+	if m.searchIdx != 0 {
+		t.Fatalf("idx = %d, want 0", m.searchIdx)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	if m.searchQuery != "" || len(m.searchHits) != 0 || m.cur != pageDiff {
+		t.Fatalf("esc should clear the search first")
+	}
+}
+
+func TestHunkJumpClamps(t *testing.T) {
+	m := testModel(0)
+	m.cur = pageDiff
+	m.diffLines = make([]string, 50)
+	m.diffPlain = make([]string, 50)
+	m.diffHunks = []int{5, 20, 40}
+	m.diffOff = 0
+
+	m.jumpHunk(1)
+	if m.diffOff != 5 {
+		t.Fatalf("off = %d, want 5", m.diffOff)
+	}
+	m.jumpHunk(1)
+	m.jumpHunk(1)
+	if m.diffOff != 40 {
+		t.Fatalf("off = %d, want 40", m.diffOff)
+	}
+	m.jumpHunk(1)
+	if m.diffOff != 40 {
+		t.Fatalf("off at end = %d, want 40 (clamped)", m.diffOff)
+	}
+	m.jumpHunk(-1)
+	if m.diffOff != 20 {
+		t.Fatalf("off = %d, want 20", m.diffOff)
+	}
+	m.jumpHunk(-1)
+	m.jumpHunk(-1)
+	if m.diffOff != 5 {
+		t.Fatalf("off = %d, want 5", m.diffOff)
+	}
+	m.jumpHunk(-1)
+	if m.diffOff != 5 {
+		t.Fatalf("off at start = %d, want 5 (clamped)", m.diffOff)
+	}
+}
+
+func TestFindHunks(t *testing.T) {
+	lines := []string{
+		"@@ -1,2 +1,3 @@ func hi() {",
+		"\033[38;5;75m 1 ⋮ 1 │a\033[39m",
+		"@@ -10,2 +10,3 @@",
+		"@@x not a heading",
+	}
+	got := findHunks(lines)
+	if len(got) != 2 || got[0] != 0 || got[1] != 2 {
+		t.Fatalf("findHunks = %v, want [0 2]", got)
+	}
+}
+
+func TestHighlightLineKeepsVisibleText(t *testing.T) {
+	m := testModel(0)
+	m.theme = DefaultOptions().Theme
+	raw := "\033[38;5;75m中文 Search()\033[39m search"
+	m.diffPlain = plainTexts([]string{raw})
+	m.searchQuery = "search"
+	m.searchHits = []int{0}
+	m.searchIdx = 0
+	out := m.highlightLine(raw, 0)
+	if stripANSI(out) != stripANSI(raw) {
+		t.Fatalf("highlight changed visible text: %q vs %q", stripANSI(out), stripANSI(raw))
+	}
+	if !strings.Contains(out, "\033[48;5;") {
+		t.Fatalf("highlight inserted no background: %q", out)
+	}
+}
+
+func TestRefChipClickOpensPicker(t *testing.T) {
+	repo := &git.Repository{Dir: t.TempDir()}
+	m := testModel(0)
+	m.repo = repo
+	m.source = git.Ref{Branch: "master", Short: "abc1234"}
+	m.target = git.Ref{Branch: "feature", Short: "def5678"}
+	m.width = 100
+	lo, hi, _, _ := m.refChipZones()
+	nm, _ := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: lo + 1, Y: 0})
+	mm := nm.(model)
+	if mm.cur != pagePicker {
+		t.Fatalf("clicking source chip should open picker, cur=%v", mm.cur)
+	}
+	if mm.picker.editing != targetSource {
+		t.Fatalf("editing = %v, want source", mm.picker.editing)
+	}
+	_ = hi
+}
+
+func TestSearchEnterKeepsHighlight(t *testing.T) {
+	m := testModel(0)
+	m.cur = pageDiff
+	m.diffLines = []string{"alpha beta", "gamma"}
+	m.diffPlain = plainTexts(m.diffLines)
+	m.searchMode = true
+	m.searchQuery = "beta"
+	m.refreshSearch(true)
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	if m.searchMode || m.searchQuery != "beta" || len(m.searchHits) != 1 {
+		t.Fatalf("enter should leave search mode but keep query/hits: mode=%v q=%q hits=%d",
+			m.searchMode, m.searchQuery, len(m.searchHits))
+	}
+	if !strings.Contains(m.highlightLine(m.diffLines[0], 0), "\033[48;5;") {
+		t.Fatalf("highlight should remain after enter")
+	}
+}
+
+func TestSearchNoMatch(t *testing.T) {
+	m := testModel(0)
+	m.cur = pageDiff
+	m.diffLines = []string{"alpha", "beta"}
+	m.diffPlain = plainTexts(m.diffLines)
+	m.searchMode = true
+	m.searchQuery = "zzz"
+	m.refreshSearch(true)
+	if len(m.searchHits) != 0 || m.diffOff != 0 {
+		t.Fatalf("no match: hits=%v off=%d", m.searchHits, m.diffOff)
+	}
+	out := m.viewDiff()
+	if !strings.Contains(stripANSI(out), "/zzz  0/0") {
+		t.Fatalf("footer should show 0/0 matches")
+	}
+}

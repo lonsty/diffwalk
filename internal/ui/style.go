@@ -1,4 +1,4 @@
-package main
+package ui
 
 import (
 	"os"
@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/lonsty/diffwalk/internal/diff"
 )
 
 // ---------- theme ----------
@@ -32,59 +34,81 @@ type Theme struct {
 	Reviewed string // dimmed rows that are done
 	Noisy    string // generated files
 
-	SelBg string // selected row background
-	Chip  string // ref chip name colour
-	Hash  string // commit hashes
+	SelBg         string // selected row background
+	Chip          string // ref chip name colour
+	Hash          string // commit hashes
+	Search        string // search match background
+	SearchCurrent string // current match background
 }
 
 var themes = map[string]Theme{
 	"dark": {
-		Name:     "dark",
-		Accent:   "51",
-		Dir:      "75",
-		Body:     "252",
-		Dim:      "245",
-		Faint:    "240",
-		Rule:     "237",
-		Guide:    "237",
-		Added:    "114",
-		Deleted:  "203",
-		Modified: "214",
-		Reviewed: "242",
-		Noisy:    "239",
-		SelBg:    "235",
-		Chip:     "51",
-		Hash:     "214",
+		Name:          "dark",
+		Accent:        "51",
+		Dir:           "75",
+		Body:          "252",
+		Dim:           "245",
+		Faint:         "240",
+		Rule:          "237",
+		Guide:         "237",
+		Added:         "114",
+		Deleted:       "203",
+		Modified:      "214",
+		Reviewed:      "242",
+		Noisy:         "239",
+		SelBg:         "235",
+		Chip:          "51",
+		Hash:          "214",
+		Search:        "58",
+		SearchCurrent: "94",
 	},
 	"light": {
-		Name:     "light",
-		Accent:   "25",
-		Dir:      "31",
-		Body:     "236",
-		Dim:      "244",
-		Faint:    "250",
-		Rule:     "252",
-		Guide:    "250",
-		Added:    "28",
-		Deleted:  "160",
-		Modified: "130",
-		Reviewed: "245",
-		Noisy:    "248",
-		SelBg:    "254",
-		Chip:     "25",
-		Hash:     "130",
+		Name:          "light",
+		Accent:        "25",
+		Dir:           "31",
+		Body:          "236",
+		Dim:           "244",
+		Faint:         "250",
+		Rule:          "252",
+		Guide:         "250",
+		Added:         "28",
+		Deleted:       "160",
+		Modified:      "130",
+		Reviewed:      "245",
+		Noisy:         "248",
+		SelBg:         "254",
+		Chip:          "25",
+		Hash:          "130",
+		Search:        "229",
+		SearchCurrent: "222",
 	},
 }
 
-var theme = themes["dark"]
+// Options configures the renderer explicitly instead of through package globals.
+type Options struct {
+	Theme      Theme
+	Icons      bool
+	IconsRight bool // unused placeholder for symmetry; not rendered
+}
 
-func init() {
+// DefaultOptions returns the dark theme with Nerd Font icons enabled.
+func DefaultOptions() Options {
+	return Options{Theme: themes["dark"], Icons: true}
+}
+
+// OptionsFromEnv reads DIFFWALK_THEME and DIFFWALK_ICONS.
+func OptionsFromEnv() Options {
+	opts := DefaultOptions()
 	switch strings.ToLower(os.Getenv("DIFFWALK_THEME")) {
 	case "light":
-		theme = themes["light"]
+		opts.Theme = themes["light"]
 	case "", "dark":
-		theme = themes["dark"]
+		opts.Theme = themes["dark"]
 	}
+	if os.Getenv("DIFFWALK_ICONS") == "0" {
+		opts.Icons = false
+	}
+	return opts
 }
 
 func fg(c, s string) string     { return "\033[38;5;" + c + "m" + s + "\033[39m" }
@@ -100,27 +124,27 @@ func italic(s string) string    { return "\033[3m" + s + "\033[23m" }
 // does not (what the file is). Status, branches and commits are shown as
 // letters and words, which read more directly than a glyph.
 const (
-	iconDirOpen = "" // nf-fa-folder_open
-	iconDirShut = "" // nf-fa-folder
-	iconDefault = "" // nf-fa-file
+	iconDirOpen = "" // nf-fa-folder_open
+	iconDirShut = "" // nf-fa-folder
+	iconDefault = "" // nf-fa-file
 )
 
 var iconByExt = map[string]string{
-	".go": "", ".md": "", ".json": "",
-	".yaml": "", ".yml": "", ".sh": "", ".bash": "",
-	".zsh": "", ".py": "", ".js": "", ".mjs": "",
-	".ts": "", ".tsx": "", ".jsx": "", ".css": "",
-	".html": "", ".sql": "", ".toml": "", ".lock": "",
+	".go": "", ".md": "", ".json": "",
+	".yaml": "", ".yml": "", ".sh": "",
+	".bash": "", ".zsh": "", ".py": "",
+	".js": "", ".mjs": "", ".ts": "",
+	".tsx": "", ".jsx": "", ".css": "",
+	".html": "", ".sql": "", ".toml": "",
+	".lock": "",
 }
 
 var iconByName = map[string]string{
-	"Dockerfile": "", "Makefile": "", ".gitignore": "2",
-	".gitattributes": "2", "go.mod": "", "go.sum": "",
+	"Dockerfile": "", "Makefile": "", ".gitignore": "2",
+	".gitattributes": "2", "go.mod": "", "go.sum": "",
 }
 
-var useIcons = os.Getenv("DIFFWALK_ICONS") != "0"
-
-func iconFor(path string) string {
+func iconFor(path string, useIcons bool) string {
 	if !useIcons {
 		return " "
 	}
@@ -266,23 +290,22 @@ func (l *lineBuilder) rightAlign(suffix string, limit int) bool {
 
 // ---------- status ----------
 
-// statusOf returns the change letter: A added / D deleted / M modified.
-func statusOf(f *FileEntry) byte {
-	if f.IsNew {
-		return 'A'
+// statusOf returns the change letter: A added / D deleted / M modified / R renamed.
+func statusOf(f *diff.FileEntry) byte {
+	if f.Status == 0 {
+		return 'M'
 	}
-	if f.IsDeleted {
-		return 'D'
-	}
-	return 'M'
+	return byte(f.Status)
 }
 
-func statusColor(f *FileEntry) string {
+func statusColor(f *diff.FileEntry, th Theme) string {
 	switch statusOf(f) {
 	case 'A':
-		return theme.Added
+		return th.Added
 	case 'D':
-		return theme.Deleted
+		return th.Deleted
+	case 'R':
+		return th.Modified
 	}
-	return theme.Modified
+	return th.Modified
 }

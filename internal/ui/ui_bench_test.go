@@ -1,22 +1,26 @@
-package main
+package ui
 
 import (
 	"fmt"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/lonsty/diffwalk/internal/diff"
 )
 
 // syntheticModel builds a git-free model so the benchmark measures rendering only.
 func syntheticModel(nFiles int) model {
-	files := make([]FileEntry, 0, nFiles)
+	files := make([]diff.FileEntry, 0, nFiles)
 	for i := 0; i < nFiles; i++ {
-		files = append(files, FileEntry{
-			Path:  fmt.Sprintf("pkg%02d/sub%d/file_%03d.go", i%17, i%5, i),
-			Added: i % 7, Deleted: i % 3,
+		files = append(files, diff.FileEntry{
+			Path:   fmt.Sprintf("pkg%02d/sub%d/file_%03d.go", i%17, i%5, i),
+			Status: diff.Modified,
+			Added:  i % 7, Deleted: i % 3,
 		})
 	}
-	m := model{files: files, width: 120, height: 40}
+	m := model{files: files, width: 120, height: 40, opts: DefaultOptions()}
+	m.theme = m.opts.Theme
 	m.rebuild()
 	return m
 }
