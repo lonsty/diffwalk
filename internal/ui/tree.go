@@ -79,13 +79,9 @@ func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 		m.rebuild()
 
 	case "s":
-		m.picker = newPicker(m, targetSource)
-		m.showHelp = false
-		m.cur = pagePicker
+		return m.openPicker(targetSource)
 	case "t":
-		m.picker = newPicker(m, targetHead)
-		m.showHelp = false
-		m.cur = pagePicker
+		return m.openPicker(targetHead)
 	case "r":
 		return m, m.reloadCmd()
 	}
@@ -125,7 +121,8 @@ func (m model) viewTree() string {
 	bodyH := m.bodyHeight()
 	w := m.width
 
-	start := m.calcViewport()
+	vp := m.treeViewport()
+	start := vp.top(m.offset, m.cursor, len(m.rows))
 
 	lines := make([]string, 0, bodyH)
 	// project root line

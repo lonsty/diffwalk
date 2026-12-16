@@ -233,8 +233,8 @@ func TestMouseWheelAndDoubleClick(t *testing.T) {
 	row := firstFileRow(m)
 	m.cursor = 0
 	m.offset = 0
-	// screen row Y: title(1)+rule(1)+root(1) then rows start at Y=4 (1-based)
-	y := row + 4
+	// bubbletea Y is 0-based: title=0, rule=1, root=2, first row=3.
+	y := row + 3
 	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 5, Y: y})
 	m = nm.(model)
 	nm, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 5, Y: y})

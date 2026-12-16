@@ -316,7 +316,7 @@ func TestRefChipClickOpensPicker(t *testing.T) {
 	m.target = git.Ref{Branch: "feature", Short: "def5678"}
 	m.width = 100
 	lo, hi, _, _ := m.refChipZones()
-	nm, _ := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: lo + 1, Y: 0})
+	nm, _ := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: lo, Y: 0})
 	mm := nm.(model)
 	if mm.cur != pagePicker {
 		t.Fatalf("clicking source chip should open picker, cur=%v", mm.cur)

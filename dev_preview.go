@@ -26,17 +26,8 @@ import (
 //	DW_RAW=1     escape ANSI sequences instead of printing them
 //	DW_BASE=ref  source ref to preview (default: auto-detected)
 //
-// It also refuses to run outside a work tree, like the real binary.
+// Outside a git work tree it opens the repository picker, like the real binary.
 func main() {
-	repo, err := git.Discover()
-	if err != nil {
-		fmt.Println("not inside a git work tree")
-		os.Exit(1)
-	}
-	if !repo.HasCommits() {
-		fmt.Println("this repository has no commits yet")
-		os.Exit(1)
-	}
 	args := os.Args[1:]
 	w, h := 100, 30
 	if len(args) >= 2 {
@@ -44,17 +35,38 @@ func main() {
 		fmt.Sscan(args[1], &h)
 		args = args[2:]
 	}
-	base := os.Getenv("DW_BASE")
-	if base == "" {
-		base = repo.AutoBase()
-	}
-	mm, err := ui.New(repo, base, ui.OptionsFromEnv())
-	if err != nil {
-		fmt.Println(err)
-		os.Exit(1)
+	repo, derr := git.Discover()
+	var mm tea.Model
+	if derr != nil {
+		dir, _ := os.Getwd()
+		mm = ui.NewRepoPicker(dir, ui.OptionsFromEnv())
+	} else {
+		if !repo.HasCommits() {
+			fmt.Println("this repository has no commits yet")
+			os.Exit(1)
+		}
+		base := os.Getenv("DW_BASE")
+		if base == "" {
+			base = repo.AutoBase()
+		}
+		sm, err := ui.New(repo, base, ui.OptionsFromEnv())
+		if err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		mm = sm
 	}
 	model := tea.Model(mm)
 	model, _ = model.Update(tea.WindowSizeMsg{Width: w, Height: h})
+	// Run Init commands synchronously so an initial async scan or load lands
+	// before any key is applied.
+	for cmd := model.Init(); cmd != nil; {
+		msg := cmd()
+		if msg == nil {
+			break
+		}
+		model, cmd = model.Update(msg)
+	}
 	for _, k := range args {
 		var cmd tea.Cmd
 		if strings.HasPrefix(k, "wheelup:") || strings.HasPrefix(k, "wheeldown:") ||
@@ -96,7 +108,7 @@ func parseMouse(s string) tea.MouseMsg {
 		if verb == "wheeldown" {
 			btn = tea.MouseButtonWheelDown
 		}
-		return tea.MouseMsg{Action: tea.MouseActionPress, Button: btn, X: 1, Y: y}
+		return tea.MouseMsg{Action: tea.MouseActionPress, Button: btn, X: 0, Y: y - 1}
 	}
 	x, y, _ := strings.Cut(rest, ",")
 	xi, _ := strconv.Atoi(x)
@@ -105,7 +117,8 @@ func parseMouse(s string) tea.MouseMsg {
 	if verb == "dclick" {
 		previewDouble = true
 	}
-	return tea.MouseMsg{Action: tea.MouseActionPress, Button: btn, X: xi, Y: yi}
+	// Docs specify 1-based screen cells; bubbletea MouseMsg is 0-based.
+	return tea.MouseMsg{Action: tea.MouseActionPress, Button: btn, X: xi - 1, Y: yi - 1}
 }
 
 func keyMsg(k string) tea.KeyMsg {

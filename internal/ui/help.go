@@ -15,7 +15,7 @@ func (m model) helpLines() []string {
 		return "   " + fg(m.theme.Accent, fill(k, 15)) + fg(m.theme.Body, d)
 	}
 	sec := func(t string) string { return " " + badge(m.theme, t) }
-	return []string{
+	return append([]string{
 		sec("tree"),
 		row("⏎ l →", "open diff / expand directory"),
 		row("h ←", "collapse / go to parent"),
@@ -26,6 +26,13 @@ func (m model) helpLines() []string {
 		row("a", "include generated files"),
 		row("s t", "choose source / target ref"),
 		row("r", "reload change list"),
+		row("esc", "back to repository list (when opened from it)"),
+		sec("repo picker"),
+		row("⏎ l →", "open repository / expand group directory"),
+		row("h ←", "collapse / go to parent"),
+		row("tab space", "fold / unfold group directory"),
+		row("r", "rescan repositories"),
+		row("esc q", "quit"),
 		sec("ref picker"),
 		row("tab ← →", "switch column"),
 		row("⏎", "pick the branch or commit under the cursor"),
@@ -42,12 +49,29 @@ func (m model) helpLines() []string {
 		row("n N", "next / previous match (or file)"),
 		row("J K", "next / previous file"),
 		row("f", "whole file vs changed hunks"),
-		row("esc", "back to tree"),
+		row("esc", "back to tree (or repository list when opened from it)"),
 		sec("mouse"),
 		row("click", "select; click again to open or fold"),
 		row("wheel", "scroll the tree or the diff"),
 		row("header", "click a ref chip to pick that ref"),
 		row("shift+drag", "select text with the terminal"),
+	}, m.repoStatusLegend()...)
+}
+
+// repoStatusLegend explains the status markers on repository rows.
+func (m model) repoStatusLegend() []string {
+	row := func(k, d string) string {
+		return "   " + fg(m.theme.Accent, fill(k, 8)) + fg(m.theme.Body, d)
+	}
+	return []string{
+		" " + badge(m.theme, "repo status"),
+		row("+ n", "staged changes"),
+		row("! n", "unstaged changes"),
+		row("? n", "untracked files"),
+		row("⇡ n", "commits ahead of upstream"),
+		row("⇣ n", "commits behind upstream"),
+		row("@h", "detached HEAD"),
+		row("(no commits)", "repository has no commits yet"),
 	}
 }
 
@@ -93,7 +117,7 @@ func (m model) viewHelp() string {
 		hint = "↑↓ scroll  esc close"
 		tail = fmt.Sprintf("%d-%d/%d ", off+1, end, len(lines))
 	}
-	return m.scaffold(m.pageTitle("help"), m.headerChips(),
+	return m.scaffold(m.pageTitle("help"), m.titleRight(),
 		strings.Join(view, "\n"), hint, tail)
 }
 

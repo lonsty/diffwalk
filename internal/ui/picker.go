@@ -31,17 +31,31 @@ type pickerState struct {
 	editing pickTarget
 	col     int // 0 = branches, 1 = commits
 
-	branches  []refItem
-	commits   []refItem
-	bcursor   int
-	ccursor   int
-	boffset   int
-	coffset   int
-	branch    string // branch whose commits are shown
-	filter    string // applies to the branch column
-	searching bool   // true while typing a filter
-	curBranch string // checked-out branch name
-	repo      *git.Repository
+	branches       []refItem
+	commits        []refItem
+	bcursor        int
+	ccursor        int
+	boffset        int
+	coffset        int
+	branch         string // branch whose commits are shown
+	filter         string // applies to the branch column
+	searching      bool   // true while typing a filter
+	curBranch      string // checked-out branch name
+	repo           *git.Repository
+	commitCache    map[string][]refItem // branch -> commits, avoids repeated git log
+	commitGen      int                  // guards against stale async commit loads
+	commitsFor     string               // branch whose commits are loaded/loading
+	commitsLoading bool
+	wantCommit     string  // commit to focus once its branch's commits arrive
+	pendingCmd     tea.Cmd // set by loadCommits when a fetch must run
+}
+
+// commitsLoadedMsg carries the commit list for one branch, loaded off the
+// update path so fast cursor movement never blocks on git.
+type commitsLoadedMsg struct {
+	gen    int
+	branch string
+	items  []refItem
 }
 
 // visibleBranches applies the query as a fuzzy match: the characters must
@@ -115,7 +129,7 @@ func (p *pickerState) list() []refItem {
 }
 
 func newPicker(m model, side pickTarget) pickerState {
-	p := pickerState{editing: side, repo: m.repo}
+	p := pickerState{editing: side, repo: m.repo, commitCache: map[string][]refItem{}}
 
 	cur := ""
 	if m.repo != nil {
@@ -157,29 +171,52 @@ func newPicker(m model, side pickTarget) pickerState {
 		}
 	}
 
-	p.loadCommits()
-	// If this side is a specific commit, open with the focus already in the
-	// commit column on that row, so the picker shows where you are.
-	if want.Commit != "" {
-		for i, c := range p.commits {
-			if c.ref.Commit == want.Commit {
-				p.ccursor = i
-				p.col = 1
-				break
-			}
-		}
-	}
+	p.wantCommit = want.Commit
+	// loadCommits fills synchronously when the branch's commits are cached;
+	// otherwise the picker opens with an empty commit column and the caller
+	// runs pendingLoadCmd to fetch them.
+	p.pendingCmd = p.loadCommits()
+	p.applyPendingCommit()
 	return p
 }
 
-// loadCommits refreshes the right column for the branch under the left cursor.
-func (p *pickerState) loadCommits() {
+// pendingLoadCmd returns and clears the async command started by the last
+// loadCommits call, if any.
+func (p *pickerState) pendingLoadCmd() tea.Cmd {
+	cmd := p.pendingCmd
+	p.pendingCmd = nil
+	return cmd
+}
+
+// applyPendingCommit places the cursor on the remembered commit once the
+// commit column for its branch is available.
+func (p *pickerState) applyPendingCommit() {
+	if p.wantCommit == "" || len(p.commits) == 0 {
+		return
+	}
+	for i, c := range p.commits {
+		if c.ref.Commit == p.wantCommit {
+			p.ccursor = i
+			p.col = 1
+			break
+		}
+	}
+	// The remembered commit is only ever applied once, when the picker opens.
+	p.wantCommit = ""
+}
+
+// commitsForBranch returns the commit rows for branch. Cached results and the
+// working-tree row are filled synchronously; otherwise the right column is
+// emptied and a command is returned to fetch the commits off the update path.
+func (p *pickerState) loadCommits() tea.Cmd {
 	p.commits = nil
 	p.ccursor, p.coffset = 0, 0
+	p.commitsLoading = false
 	vis := p.visibleBranches()
 	if p.bcursor < 0 || p.bcursor >= len(vis) {
 		p.branch = "" // the header must not keep naming the previous branch
-		return
+		p.commitsFor = ""
+		return nil
 	}
 	it := vis[p.bcursor]
 	branch := it.ref.Branch
@@ -188,7 +225,7 @@ func (p *pickerState) loadCommits() {
 		branch = p.curBranch
 	}
 	if branch == "" {
-		return
+		return nil
 	}
 	p.branch = branch
 	// The target's default is the working tree, which is not a branch, so it
@@ -198,20 +235,65 @@ func (p *pickerState) loadCommits() {
 		p.commits = append(p.commits, refItem{kind: refWorktree, ref: git.Ref{}})
 	}
 	if p.repo == nil {
-		return
+		return nil
 	}
-	for _, c := range p.repo.ListCommits(branch, 80) {
-		p.commits = append(p.commits, refItem{
-			kind:    refCommit,
-			ref:     git.Ref{Branch: branch, Commit: c.Hash, Short: c.Short},
-			subject: c.Subject,
-			author:  c.Author,
-			when:    c.When,
-		})
+	if items, ok := p.commitCache[branch]; ok {
+		p.commits = append(p.commits, items...)
+		p.commitsFor = branch
+		return nil
 	}
+	p.commitsFor = branch
+	p.commitsLoading = true
+	p.commitGen++
+	gen := p.commitGen
+	repo := p.repo
+	cmd := func() tea.Msg {
+		var items []refItem
+		for _, c := range repo.ListCommits(branch, 80) {
+			items = append(items, refItem{
+				kind:    refCommit,
+				ref:     git.Ref{Branch: branch, Commit: c.Hash, Short: c.Short},
+				subject: c.Subject,
+				author:  c.Author,
+				when:    c.When,
+			})
+		}
+		return commitsLoadedMsg{gen: gen, branch: branch, items: items}
+	}
+	return cmd
+}
+
+// applyCommits fills the right column from a completed async load.
+func (p *pickerState) applyCommits(msg commitsLoadedMsg) {
+	if p.commitCache == nil {
+		p.commitCache = map[string][]refItem{}
+	}
+	p.commitCache[msg.branch] = msg.items
+	if msg.gen != p.commitGen || msg.branch != p.commitsFor {
+		return // superseded by newer movement
+	}
+	p.commits = nil
+	if p.editing == targetHead && msg.branch == p.curBranch {
+		p.commits = append(p.commits, refItem{kind: refWorktree, ref: git.Ref{}})
+	}
+	p.commits = append(p.commits, msg.items...)
+	p.commitsLoading = false
+	p.ccursor, p.coffset = 0, 0
+	p.applyPendingCommit()
 }
 
 // ---------- picker update ----------
+
+// openPicker switches to the picker for one side and starts any async commit
+// load it needs.
+func (m model) openPicker(side pickTarget) (tea.Model, tea.Cmd) {
+	m.picker = newPicker(m, side)
+	m.showHelp = false
+	m.cur = pagePicker
+	// newPicker may have started an async load; the state records the pending
+	// branch, so issue the command for it now.
+	return m, m.picker.pendingLoadCmd()
+}
 
 // finishPick closes the picker and reloads the change list.
 func (m model) finishPick() (tea.Model, tea.Cmd) {
@@ -221,6 +303,20 @@ func (m model) finishPick() (tea.Model, tea.Cmd) {
 		m.listErr = err.Error()
 	}
 	return m, nil
+}
+
+// pickerViewport describes the picker page's visible window. The body has a
+// one-line column header above the data rows.
+func (m model) pickerViewport() viewport {
+	return viewport{height: m.bodyHeight(), prefix: 1}
+}
+
+// syncPickerViewport persists both column offsets after cursor or size moves.
+func (m *model) syncPickerViewport() {
+	vp := m.pickerViewport()
+	p := &m.picker
+	p.boffset = vp.top(p.boffset, p.bcursor, len(p.visibleBranches()))
+	p.coffset = vp.top(p.coffset, p.ccursor, len(p.commits))
 }
 
 func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
@@ -235,8 +331,7 @@ func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 	if p.searching && len(k) == 1 && k[0] >= 0x20 && k[0] < 0x7f {
 		p.filter += k
 		p.bcursor, p.boffset = 0, 0
-		p.loadCommits()
-		return m, nil
+		return m, p.loadCommits()
 	}
 
 	switch k {
@@ -245,8 +340,7 @@ func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 			p.searching = false
 			p.filter = ""
 			p.bcursor, p.boffset = 0, 0
-			p.loadCommits()
-			return m, nil
+			return m, p.loadCommits()
 		}
 		m.cur = pageTree
 		return m, nil
@@ -254,12 +348,12 @@ func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 	// jump straight to the other side from inside the picker
 	case "s":
 		if p.editing != targetSource {
-			m.picker = newPicker(m, targetSource)
+			return m.openPicker(targetSource)
 		}
 		return m, nil
 	case "t":
 		if p.editing != targetHead {
-			m.picker = newPicker(m, targetHead)
+			return m.openPicker(targetHead)
 		}
 		return m, nil
 
@@ -271,25 +365,29 @@ func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 		if *cur > 0 {
 			*cur--
 			if p.col == 0 {
-				p.loadCommits()
+				p.wantCommit = ""
+				return m, p.loadCommits()
 			}
 		}
 	case "down", "j":
 		if *cur < len(list)-1 {
 			*cur++
 			if p.col == 0 {
-				p.loadCommits()
+				p.wantCommit = ""
+				return m, p.loadCommits()
 			}
 		}
 	case "g", "home":
 		*cur = 0
 		if p.col == 0 {
-			p.loadCommits()
+			p.wantCommit = ""
+			return m, p.loadCommits()
 		}
 	case "G", "end":
 		*cur = max(0, len(list)-1)
 		if p.col == 0 {
-			p.loadCommits()
+			p.wantCommit = ""
+			return m, p.loadCommits()
 		}
 
 	case "backspace":
@@ -297,7 +395,7 @@ func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 			r := []rune(p.filter)
 			p.filter = string(r[:len(r)-1])
 			p.bcursor, *off = 0, 0
-			p.loadCommits()
+			return m, p.loadCommits()
 		}
 
 	case "/":
@@ -308,7 +406,7 @@ func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 		p.col = 0
 		p.filter = ""
 		p.bcursor, p.boffset = 0, 0
-		p.loadCommits()
+		return m, p.loadCommits()
 
 	case "enter":
 		if len(list) == 0 {
@@ -397,18 +495,12 @@ func (m model) viewPicker() string {
 
 	vis := p.visibleBranches()
 
-	if p.bcursor < p.boffset {
-		p.boffset = p.bcursor
-	}
-	if p.bcursor >= p.boffset+bodyH {
-		p.boffset = p.bcursor - bodyH + 1
-	}
-	if p.ccursor < p.coffset {
-		p.coffset = p.ccursor
-	}
-	if p.ccursor >= p.coffset+bodyH {
-		p.coffset = p.ccursor - bodyH + 1
-	}
+	// View must not mutate state (the receiver is a copy); offsets are synced
+	// in Update by syncPickerViewport. Use the computed tops for drawing so
+	// the rows on screen always match what the mouse handler maps back.
+	vp := m.pickerViewport()
+	btop := vp.top(p.boffset, p.bcursor, len(vis))
+	ctop := vp.top(p.coffset, p.ccursor, len(p.commits))
 
 	leftLines := make([]string, 0, bodyH)
 	if len(vis) == 0 {
@@ -418,7 +510,7 @@ func (m model) viewPicker() string {
 		}
 		leftLines = append(leftLines, fill(fg(m.theme.Dim, msg), leftW))
 	}
-	for i := p.boffset; i < len(vis) && len(leftLines) < bodyH; i++ {
+	for i := btop; i < len(vis) && len(leftLines) < bodyH; i++ {
 		it := vis[i]
 		sel := i == p.bcursor
 		focused := p.col == 0
@@ -452,7 +544,7 @@ func (m model) viewPicker() string {
 	if len(p.commits) == 0 {
 		rightLines = append(rightLines, fill(fg(m.theme.Dim, " no commits"), rightW))
 	}
-	for i := p.coffset; i < len(p.commits) && len(rightLines) < bodyH; i++ {
+	for i := ctop; i < len(p.commits) && len(rightLines) < bodyH; i++ {
 		it := p.commits[i]
 		sel := i == p.ccursor
 		focused := p.col == 1

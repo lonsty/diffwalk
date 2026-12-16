@@ -13,6 +13,7 @@ const (
 	pageTree page = iota
 	pageDiff
 	pagePicker
+	pageRepo
 )
 
 // Which end of the comparison the picker edits.
@@ -83,6 +84,11 @@ type model struct {
 	searchQuery string
 	searchHits  []int // line indices with a match
 	searchIdx   int   // index into searchHits
+
+	// repo picker mode: when diffwalk starts outside a git work tree
+	startDir   string
+	fromPicker bool // this single-repo model was entered from the repo picker
+	rps        repoPickerState
 
 	picker    pickerState
 	showHelp  bool
@@ -202,18 +208,28 @@ func (m *model) reloadCmd() tea.Cmd {
 	}
 }
 
+// treePrefixLines is the number of body lines above the first file row in
+// the tree view: the project root, plus the reloading / error notice lines.
+func (m model) treePrefixLines() int {
+	n := 1 // project root
+	if m.reloading {
+		n++
+	}
+	if m.listErr != "" {
+		n++
+	}
+	return n
+}
+
+// treeViewport describes the tree page's visible window.
+func (m model) treeViewport() viewport {
+	return viewport{height: m.bodyHeight(), prefix: m.treePrefixLines()}
+}
+
 // calcViewport returns the first visible row for the current cursor without
 // mutating anything.
 func (m model) calcViewport() int {
-	bodyH := m.bodyHeight()
-	start := m.offset
-	if m.cursor < start {
-		start = m.cursor
-	}
-	if m.cursor >= start+bodyH {
-		start = m.cursor - bodyH + 1
-	}
-	return start
+	return m.treeViewport().top(m.offset, m.cursor, len(m.rows))
 }
 
 // syncViewport persists the viewport after the cursor or size changed.
@@ -227,12 +243,24 @@ func (m *model) refreshRows() {
 	m.cursor = clamp(m.cursor, 0, max(0, len(m.rows)-1))
 }
 
-func (m model) Init() tea.Cmd { return nil }
+func (m model) Init() tea.Cmd {
+	if m.cur == pageRepo && !m.rps.scanned && !m.rps.loading {
+		return scanRepos(m.startDir, m.rps.gen)
+	}
+	return nil
+}
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	nm, cmd := m.update(msg)
-	if mm, ok := nm.(model); ok && mm.cur == pageTree {
-		mm.syncViewport()
+	if mm, ok := nm.(model); ok {
+		switch mm.cur {
+		case pageTree:
+			mm.syncViewport()
+		case pageRepo:
+			mm.syncRepoViewport()
+		case pagePicker:
+			mm.syncPickerViewport()
+		}
 		nm = mm
 	}
 	return nm, cmd
@@ -247,8 +275,29 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case reposScannedMsg:
+		if msg.gen != m.rps.gen {
+			return m, nil
+		}
+		m.rps.loading = false
+		m.rps.scanned = true
+		if msg.err != nil {
+			m.rps.err = msg.err.Error()
+			return m, nil
+		}
+		m.rps.tree = buildRepoTree(msg.entries)
+		annotateRepos(m.rps.tree)
+		m.rps.refreshRows()
+		return m, nil
+
+	case commitsLoadedMsg:
+		if m.cur == pagePicker {
+			m.picker.applyCommits(msg)
+		}
+		return m, nil
+
 	case reloadMsg:
-		if msg.gen != m.reloadGen {
+		if msg.gen != m.reloadGen || m.repo == nil {
 			return m, nil
 		}
 		m.reloading = false
@@ -290,20 +339,29 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// String() is "jjj", which matches no case and gets dropped.
 		// Split it so every press is applied.
 		if msg.Type == tea.KeyRunes && len(msg.Runes) > 1 {
-			var tm tea.Model = m
+			// Replay each rune through the cheap state update only, not the
+			// full Update wrapper: the viewport sync is idempotent and only
+			// needed once at the end. Calling Update per rune made fast key
+			// repeat O(n^2) in syncViewport/row geometry for long bursts.
+			mm := m
 			var cmd tea.Cmd
 			for _, r := range msg.Runes {
 				one := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}
-				var c tea.Cmd
-				tm, c = tm.Update(one) // assign, don't shadow
-				if c != nil {
-					cmd = c // keep the last command (diff load / quit)
+				tm, c := mm.handleKey(one.String())
+				if next, ok := tm.(model); ok {
+					mm = next
 				}
-				if mm, ok := tm.(model); ok && mm.quit {
+				if c != nil {
+					cmd = c
+				}
+				if mm.quit {
 					break
 				}
 			}
-			return tm, cmd
+			mm.syncViewport()
+			mm.syncRepoViewport()
+			mm.syncPickerViewport()
+			return mm, cmd
 		}
 		return m.handleKey(msg.String())
 	}
@@ -324,6 +382,8 @@ func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 	}
 
 	switch m.cur {
+	case pageRepo:
+		return m.updateRepoPicker(k)
 	case pagePicker:
 		return m.updatePicker(k)
 	case pageDiff:
@@ -342,13 +402,22 @@ func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		switch k {
-		case "esc", "q", "h", "left":
+		case "esc":
+			if m.fromPicker {
+				return m.backToRepoPicker()
+			}
+			m.closeDiff()
+			return m, nil
+		case "q", "h", "left":
 			m.closeDiff()
 			return m, nil
 		}
 		return m.updateDiff(k)
 	}
 
+	if k == "esc" && m.fromPicker {
+		return m.backToRepoPicker()
+	}
 	switch k {
 	case "esc", "q":
 		return m, tea.Quit

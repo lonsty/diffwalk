@@ -10,8 +10,8 @@ import (
 
 // ReviewStore persists review marks under .git/diffwalk/state.json, keyed by
 // the comparison range and guarded by the file's fingerprint on both sides.
-// Failures are silent: review marks are a session aid, not durable data that
-// should stop the program.
+// Write failures are ignored: marks remain correct for the current session,
+// and a read-only git directory must not stop the program.
 type ReviewStore struct {
 	path string
 	data map[string]map[string]string // rangeKey -> path -> fingerprint

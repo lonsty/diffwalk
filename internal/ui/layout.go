@@ -34,6 +34,8 @@ func (m model) View() string {
 		return m.viewDiff()
 	case pagePicker:
 		return m.viewPicker()
+	case pageRepo:
+		return m.viewRepoPicker()
 	}
 	return m.viewTree()
 }
@@ -102,17 +104,28 @@ func (m model) scaffold(title, right, body, hint, tail string) string {
 		hintLine
 }
 
-// refChipZones returns the column ranges occupied by the two ref chips in the
-// header, so a click on the row can open the matching picker. Recomputed on
-// every render because it depends on the rendered widths.
+// refChipZones returns the 0-based column ranges occupied by the two ref chips
+// in the rendered title bar, so a click on the row can open the matching
+// picker. bar() lays the title out as fill(left, width-rw-1) + right + " ",
+// so the right-hand text (chips and arrow) ends one column before the last
+// cell. Recomputed on every render because it depends on rendered widths.
 func (m model) refChipZones() (srcLo, srcHi, dstLo, dstHi int) {
 	src := m.refChip(m.source, "source")
 	arrow := fg(m.theme.Dim, " → ")
 	dst := m.refChip(m.target, "target")
-	total := 1 + vw(src) + vw(arrow) + vw(dst) + 1 // leading/trailing space
-	start := m.width - total + 1
-	return start + 1, start + 1 + vw(src),
-		start + 1 + vw(src) + vw(arrow), start + 1 + vw(src) + vw(arrow) + vw(dst)
+	rw := vw(src) + vw(arrow) + vw(dst)
+	start := m.width - 1 - rw // 0-based column where the right block begins
+	return start, start + vw(src),
+		start + vw(src) + vw(arrow), start + vw(src) + vw(arrow) + vw(dst)
+}
+
+// titleRight is what the title bar shows on the right: the scan root on the
+// repo picker page (no repository is selected yet), ref chips elsewhere.
+func (m model) titleRight() string {
+	if m.cur == pageRepo || m.repo == nil {
+		return fg(m.theme.Dim, shortHome(m.startDir))
+	}
+	return m.headerChips()
 }
 
 // headerChips renders both ends. When the picker is open, the side being

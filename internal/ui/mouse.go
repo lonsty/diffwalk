@@ -10,33 +10,31 @@ const doubleClickMs = 400
 
 func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	// The ref chips are on every page's title bar, so a click on them is
-	// handled before any page-specific logic.
-	if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
+	// handled before any page-specific logic. The repo picker has no chips.
+	if m.cur != pageRepo && msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
 		lo, hi, dlo, dhi := m.refChipZones()
 		if msg.X >= lo && msg.X < hi {
-			m.picker = newPicker(m, targetSource)
-			m.showHelp = false
-			m.cur = pagePicker
-			return m, nil
+			return m.openPicker(targetSource)
 		}
 		if msg.X >= dlo && msg.X < dhi {
-			m.picker = newPicker(m, targetHead)
-			m.showHelp = false
-			m.cur = pagePicker
-			return m, nil
+			return m.openPicker(targetHead)
 		}
 		return m, nil
 	}
 
 	switch m.cur {
+	case pageRepo:
+		return m.handleRepoMouse(msg)
+
 	case pagePicker:
 		p := &m.picker
 		leftW, _ := m.pickerColumns()
-		// Screen rows: 1 title, 2 rule, 3 column header, 4 first data row.
-		// SGR Y is 1-based, so the first data row maps to index 0 at Y-4,
-		// which after the -1 in the click handler means subtract 3 here.
-		row := msg.Y - 3
-		onLeft := msg.X-1 < leftW
+		vp := m.pickerViewport()
+		btop := vp.top(p.boffset, p.bcursor, len(p.visibleBranches()))
+		ctop := vp.top(p.coffset, p.ccursor, len(p.commits))
+		// 0-based X: columns [0, leftW) are the branch column, then " │ "
+		// and the commit column starts at leftW+3.
+		onLeft := msg.X < leftW
 
 		isPress := msg.Action == tea.MouseActionPress
 		switch {
@@ -45,7 +43,7 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			if *c > 0 {
 				*c--
 				if p.col == 0 {
-					p.loadCommits()
+					return m, p.loadCommits()
 				}
 			}
 		case isPress && msg.Button == tea.MouseButtonWheelDown:
@@ -53,23 +51,20 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			if *c < len(p.list())-1 {
 				*c++
 				if p.col == 0 {
-					p.loadCommits()
+					return m, p.loadCommits()
 				}
 			}
 		case isPress && msg.Button == tea.MouseButtonLeft:
-			if row < 0 {
-				return m, nil
-			}
 			if onLeft {
 				p.col = 0
-				if idx := p.boffset + row; idx < len(p.visibleBranches()) {
+				if idx := m.listIndexAt(msg.Y, vp, btop, len(p.visibleBranches())); idx >= 0 {
 					p.bcursor = idx
-					p.loadCommits()
 					m.clickRow, m.clickCol, m.lastClick = idx, 0, time.Now().UnixMilli()
+					return m, p.loadCommits()
 				}
 			} else {
 				p.col = 1
-				if idx := p.coffset + row; idx < len(p.commits) {
+				if idx := m.listIndexAt(msg.Y, vp, ctop, len(p.commits)); idx >= 0 {
 					double := idx == m.clickRow && m.clickCol == 1 &&
 						time.Since(time.UnixMilli(m.lastClick)) < doubleClickMs*time.Millisecond
 					p.ccursor = idx
@@ -111,9 +106,10 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	// Y offsets: title(1) + rule(1) + project root(1)
-	row := m.offset + msg.Y - 3
-	if row < 0 || row >= len(m.rows) {
+	vp := m.treeViewport()
+	top := vp.top(m.offset, m.cursor, len(m.rows))
+	row := m.listIndexAt(msg.Y, vp, top, len(m.rows))
+	if row < 0 {
 		return m, nil
 	}
 	n := m.rows[row].Node

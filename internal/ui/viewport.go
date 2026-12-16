@@ -1,0 +1,72 @@
+package ui
+
+// viewport is the shared window over a list of rows: which row index is at the
+// top of a pane, how many rows fit, and how a screen row maps back to a list
+// index. Rendering and mouse handling both use it, so the two can never
+// disagree about where a row is drawn.
+//
+// A page describes its body as a fixed number of header lines ("prefix") plus
+// the list rows. Screen coordinates follow bubbletea's 0-based MouseMsg.Y,
+// where the frame contributes its own fixed header lines:
+//
+//	Y=0 title, Y=1 rule, Y=2.. body line 0.., last-1 rule, last footer
+type viewport struct {
+	height int // body rows available for everything inside the frame
+	prefix int // body lines drawn above the first list row
+}
+
+// listRows is how many list rows fit below the prefix.
+func (v viewport) listRows() int {
+	n := v.height - v.prefix
+	if n < 1 {
+		n = 1
+	}
+	return n
+}
+
+// top returns the first visible list index for cursor, clamped so the list
+// never scrolls past its end and a small list pins at 0.
+func (v viewport) top(offset, cursor, total int) int {
+	rows := v.listRows()
+	if total <= rows {
+		return 0
+	}
+	start := offset
+	if cursor < start {
+		start = cursor
+	}
+	if cursor >= start+rows {
+		start = cursor - rows + 1
+	}
+	if maxTop := total - rows; start > maxTop {
+		start = maxTop
+	}
+	if start < 0 {
+		start = 0
+	}
+	return start
+}
+
+// bodyLineAt converts a bubbletea MouseMsg.Y to a body line index, or -1 when
+// the click is outside the body. The frame has two header rows (title, rule).
+func (m model) bodyLineAt(y int) int {
+	line := y - 2
+	if line < 0 || line >= m.bodyHeight() {
+		return -1
+	}
+	return line
+}
+
+// listIndexAt maps a mouse Y to a list index for a pane with the given
+// prefix lines and current top row. It returns -1 outside the list rows.
+func (m model) listIndexAt(y int, v viewport, top, total int) int {
+	line := m.bodyLineAt(y)
+	if line < 0 {
+		return -1
+	}
+	idx := top + line - v.prefix
+	if idx < 0 || idx >= total {
+		return -1
+	}
+	return idx
+}

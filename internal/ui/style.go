@@ -39,6 +39,12 @@ type Theme struct {
 	Hash          string // commit hashes
 	Search        string // search match background
 	SearchCurrent string // current match background
+
+	// Repo picker status colours (p10k/starship-style summary).
+	RepoAhead    string // commits ahead of upstream
+	RepoBehind   string // commits behind upstream
+	RepoEmpty    string // repository with no commits yet
+	RepoDetached string // detached HEAD marker
 }
 
 var themes = map[string]Theme{
@@ -61,6 +67,10 @@ var themes = map[string]Theme{
 		Hash:          "214",
 		Search:        "58",
 		SearchCurrent: "94",
+		RepoAhead:     "75",
+		RepoBehind:    "203",
+		RepoEmpty:     "245",
+		RepoDetached:  "141",
 	},
 	"light": {
 		Name:          "light",
@@ -81,14 +91,17 @@ var themes = map[string]Theme{
 		Hash:          "130",
 		Search:        "229",
 		SearchCurrent: "222",
+		RepoAhead:     "31",
+		RepoBehind:    "160",
+		RepoEmpty:     "244",
+		RepoDetached:  "91",
 	},
 }
 
 // Options configures the renderer explicitly instead of through package globals.
 type Options struct {
-	Theme      Theme
-	Icons      bool
-	IconsRight bool // unused placeholder for symmetry; not rendered
+	Theme Theme
+	Icons bool
 }
 
 // DefaultOptions returns the dark theme with Nerd Font icons enabled.
@@ -124,24 +137,22 @@ func italic(s string) string    { return "\033[3m" + s + "\033[23m" }
 // does not (what the file is). Status, branches and commits are shown as
 // letters and words, which read more directly than a glyph.
 const (
-	iconDirOpen = "" // nf-fa-folder_open
-	iconDirShut = "" // nf-fa-folder
-	iconDefault = "" // nf-fa-file
+	iconDirOpen = "" // nf-fa-folder_open
+	iconDirShut = "" // nf-fa-folder
+	iconDefault = "" // nf-fa-file
 )
 
 var iconByExt = map[string]string{
-	".go": "", ".md": "", ".json": "",
-	".yaml": "", ".yml": "", ".sh": "",
-	".bash": "", ".zsh": "", ".py": "",
-	".js": "", ".mjs": "", ".ts": "",
-	".tsx": "", ".jsx": "", ".css": "",
-	".html": "", ".sql": "", ".toml": "",
-	".lock": "",
+	".go": "", ".md": "", ".json": "",
+	".yaml": "", ".yml": "", ".sh": "", ".bash": "",
+	".zsh": "", ".py": "", ".js": "", ".mjs": "",
+	".ts": "", ".tsx": "", ".jsx": "", ".css": "",
+	".html": "", ".sql": "", ".toml": "", ".lock": "",
 }
 
 var iconByName = map[string]string{
-	"Dockerfile": "", "Makefile": "", ".gitignore": "2",
-	".gitattributes": "2", "go.mod": "", "go.sum": "",
+	"Dockerfile": "", "Makefile": "", ".gitignore": "",
+	".gitattributes": "", "go.mod": "", "go.sum": "",
 }
 
 func iconFor(path string, useIcons bool) string {

@@ -20,8 +20,8 @@ diffwalk adds three things:
    scope of the change set is visible before you read a single line.
 2. **Review state.** A file is marked as soon as you open it, and `Space` marks
    or unmarks it directly. The tree dims what is done and shows `2/5` on
-   directories in progress. Marks last for the session: if you step away
-   mid-review, the tree still shows where you stopped.
+   directories in progress. Marks persist under `.git/diffwalk/state.json`: if
+   you step away mid-review, the tree still shows where you stopped.
 3. **Noise suppression.** Lock files, generated code and `*_test.go` are hidden
    by default and can be shown with one key.
 
@@ -74,11 +74,33 @@ Run it from anywhere inside the repository. Every git call is made at the
 repository root and paths are root-relative, so starting in a subdirectory
 shows the same list as starting at the top.
 
+Running diffwalk **outside** a git repository opens the repository picker
+instead of failing: it scans the current directory up to two group levels
+deep (`group/subgroup/repo`), shows the repositories as a tree with their
+branch and a prompt-style status summary, and enters the usual single-repo
+view when you pick one. `Esc` inside a repository returns to the list, so a
+multi-repo review no longer needs a `cd` and a relaunch per project.
+
+Discovery rules:
+
+- Repositories are looked for at most two group levels down from the starting
+  directory: `./repo`, `./group/repo` and `./group/subgroup/repo` are found;
+  anything deeper is not scanned.
+- Once a directory contains `.git` (a directory or a worktree `.git` file) it
+  is listed and not descended into, so nested repositories are not listed
+  separately.
+- Hidden directories (leading `.`) and `node_modules`, `vendor`, `target`,
+  `dist`, `build` are skipped. Unreadable directories are ignored rather than
+  aborting the scan.
+- Discovery walks the directory tree with `os.ReadDir`; each repository's
+  status is read from `git status --porcelain=v2 --branch -z`, so no
+  human-readable output is parsed and no repository is modified.
+
 ### Choosing what to compare
 
-The source and target are shown as two chips in the top right of every screen:
-`‹origin/master@f381757› → ‹feature/x@9ed9dc8›`. Both chips are clickable, and
-`s` / `t` open the same pickers.
+The source and target are shown as two chips in the top right of every
+single-repository screen: `‹origin/master@f381757› → ‹feature/x@9ed9dc8›`.
+Both chips are clickable, and `s` / `t` open the same pickers.
 
 The source defaults to, in order: `origin/main`, `origin/master`, `origin/HEAD`,
 the current branch's upstream, then a local `main` or `master`. Repositories
@@ -154,6 +176,21 @@ below that it stays unified.
 
 ## Keys
 
+**Repository picker (outside a git repository)**
+
+| Key | Action |
+|---|---|
+| `↑` `↓` / `k` `j` | Move |
+| `Enter` / `l` / `→` | Open the repository, or expand a group directory |
+| `h` / `←` | Collapse the group directory, or go to its parent |
+| `Tab` / `Space` | Fold or unfold a group directory |
+| `g` / `G` | First / last row |
+| `r` | Rescan repositories |
+| `?` | Help |
+| `q` / `Esc` | Quit |
+
+See [Repository picker](#repository-picker) for the status markers.
+
 **Tree**
 
 | Key | Action |
@@ -168,8 +205,9 @@ below that it stays unified.
 | `a` | Include generated files |
 | `s` / `t` | Choose the source / target ref |
 | `r` | Reload the change list |
+| `Esc` | Back to the repository list when opened from it, otherwise quit |
 | `?` | Help |
-| `q` / `Esc` | Quit, or leave the current page |
+| `q` | Quit |
 
 **Diff**
 
@@ -184,7 +222,8 @@ below that it stays unified.
 | `n` / `N` | Next / previous search match (falls back to next / previous file when no search is active) |
 | `J` / `K` | Next / previous file |
 | `f` | Whole file vs changed hunks |
-| `Esc` / `q` / `h` / `←` | Back to the tree (leaves search first) |
+| `Esc` | Back to the tree (after leaving search), or to the repository list when opened from it |
+| `q` / `h` / `←` | Back to the tree (leaves search first) |
 
 **Ref picker**
 
@@ -205,8 +244,9 @@ below that it stays unified.
 - Click a row to select it; click it again to open the diff or fold the
   directory.
 - The wheel scrolls the tree, the diff and the picker.
-- Click a ref chip in the header to pick that ref. The chips are on every page,
-  so this works from the tree, the diff, the picker and the help screen.
+- Click a ref chip in the header to pick that ref. The chips are on every
+  single-repository page, so this works from the tree, the diff, the picker
+  and the help screen.
 - In the picker, click a branch to load its commits; double-click a commit to
   choose it.
 - Hold your terminal's bypass modifier (usually `Shift`) to select text.
@@ -250,6 +290,31 @@ branches on the left, the commits of the selected branch on the right.
 Every chip in the header reads `name@commit`, so the two ends are directly
 comparable. The name and the hash are coloured separately.
 
+## Repository picker
+
+Shown instead of the diff view when diffwalk starts outside a git work tree.
+The list is a directory tree: intermediate group directories are collapsible
+nodes, repositories are leaves. Each repository row shows its name, current
+branch, and status markers (starship/p10k style, each independently coloured):
+
+| Marker | Meaning |
+|---|---|
+| `+ n` | staged changes |
+| `! n` | unstaged changes (including conflicts) |
+| `? n` | untracked files |
+| `⇡ n` | commits ahead of upstream |
+| `⇣ n` | commits behind upstream |
+| `@h` | detached HEAD (short hash) |
+| `(no commits)` | repository has no commits yet |
+
+A clean repository in sync with its upstream shows no status marks after the
+branch name — the absence of markers is the clean signal.
+
+Selecting a repository with `Enter` enters the normal diffwalk view for it;
+`Esc` returns to the picker (from the tree, or from the diff after leaving any
+active search). Review marks are stored per repository under each repository's
+own `.git/diffwalk/state.json`, so they are kept across visits.
+
 ## Generated files
 
 Hidden by default, shown dimmed with `a`.
@@ -259,23 +324,25 @@ Hidden by default, shown dimmed with `a`.
 | Exact name | `go.sum`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `uv.lock`, `Cargo.lock` |
 | Suffix | `.sum`, `.lock`, `_test.go`, `.pb.go`, `.gen.go`, `.min.js`, `.min.css` |
 
-The lists live in `noisyNames` and `noisySuffixes` in `main.go`.
+The lists live in `noisyNames` and `noisySuffixes` in `internal/diff/diff.go`.
 
 ## Design
 
 ### One frame for every page
 
-There are four pages — tree, diff, ref picker, help — and all of them are built
-by the same `scaffold()`: title bar, rule, body, rule, footer. The body is
-forced to exactly `bodyHeight()` lines, so the lower rule and footer land on the
-same screen row on every page. Switching pages never makes the frame jump.
+There are five pages — tree, diff, ref picker, help, repository picker — and
+all of them are built by the same `scaffold()`: title bar, rule, body, rule,
+footer. The body is forced to exactly `bodyHeight()` lines, so the lower rule
+and footer land on the same screen row on every page. Switching pages never
+makes the frame jump.
 
-Only the body differs between pages. The right side of the title bar always
-carries the two ref chips.
+Only the body differs between pages. On single-repository pages the right side
+of the title bar carries the two ref chips; the repository picker has no
+repository selected yet, so it shows the scan root there instead.
 
 ### Status is letters, icons are file types
 
-Change status is `A` / `M` / `D`. A letter is unambiguous at a glance, while a
+Change status is `A` / `M` / `D` / `R`. A letter is unambiguous at a glance, while a
 pencil glyph has to be learned. Icons are used only for file types, where the
 glyph carries information the filename does not. With `DIFFWALK_ICONS=0`
 directories fall back to `▸` / `▾` and file rows lose their glyph entirely;
@@ -320,6 +387,14 @@ blocks input. On a 300-file change set, a keystroke writes roughly 730 bytes
 instead of 12.6 KB, and mean scroll latency is about 5 ms rather than 400 ms.
 These numbers come from the frame-byte measurements described above, not from a
 standing benchmark; `BenchmarkTreeView` covers the render path itself.
+
+The ref picker's commit list is loaded asynchronously too, with a per-branch
+cache, so fast movement across branches never runs `git log` on the input path.
+Batched key-repeat messages replay the state update directly and sync the
+viewport once at the end, keeping bursts linear. Screen-row-to-list-index
+mapping for mouse clicks lives in one shared viewport helper used by every
+list page, so rendering and click handling cannot disagree after scrolling or
+when status lines appear.
 
 ## Limitations
 

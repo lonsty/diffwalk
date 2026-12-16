@@ -24,11 +24,15 @@ usage:
   origin/main, origin/master, origin/HEAD, the upstream branch,
   then a local main or master. The target is the working tree.
 
+  Outside a git work tree diffwalk opens a repository picker that scans
+  the current directory up to two group levels deep (group/subgroup/repo).
+
 keys:
   ?    keymap          s / t  choose source / target ref
   ⏎    open diff       space  mark reviewed
   n/J  next file        N/K    previous file
   f    whole file vs changed hunks
+  esc  back to the repository list (when opened from it)
   q    quit
 
 environment:
@@ -38,6 +42,7 @@ environment:
 
 diagnostics:
   --debug-diff [source] [target]   print the resolved refs and files, no TUI
+                                   (outside a repo: list the repositories found)
 `
 
 func main() {
@@ -55,28 +60,40 @@ func main() {
 		}
 	}
 
+	opts := ui.OptionsFromEnv()
 	repo, err := git.Discover()
+	var m interface {
+		Init() tea.Cmd
+		Update(tea.Msg) (tea.Model, tea.Cmd)
+		View() string
+	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "diffwalk: not inside a git work tree")
-		os.Exit(1)
-	}
-	if !repo.HasCommits() {
-		fmt.Fprintln(os.Stderr, "diffwalk: this repository has no commits yet")
-		os.Exit(1)
-	}
-
-	base := os.Getenv("DIFFWALK_BASE")
-	if base == "" {
-		base = repo.AutoBase()
-	}
-	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
-		base = os.Args[1]
-	}
-
-	m, err := ui.New(repo, base, ui.OptionsFromEnv())
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "diffwalk:", err)
-		os.Exit(1)
+		// Not inside a git work tree: start on the repository picker rooted
+		// at the current directory.
+		dir, werr := os.Getwd()
+		if werr != nil {
+			fmt.Fprintln(os.Stderr, "diffwalk:", werr)
+			os.Exit(1)
+		}
+		m = ui.NewRepoPicker(dir, opts)
+	} else {
+		if !repo.HasCommits() {
+			fmt.Fprintln(os.Stderr, "diffwalk: this repository has no commits yet")
+			os.Exit(1)
+		}
+		base := os.Getenv("DIFFWALK_BASE")
+		if base == "" {
+			base = repo.AutoBase()
+		}
+		if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
+			base = os.Args[1]
+		}
+		sm, err := ui.New(repo, base, opts)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "diffwalk:", err)
+			os.Exit(1)
+		}
+		m = sm
 	}
 
 	// WithMouseCellMotion: clicks and wheel. Cell motion (not all motion)
@@ -97,8 +114,27 @@ func main() {
 func debugDiff(args []string) {
 	repo, err := git.Discover()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "not inside a git work tree")
-		os.Exit(1)
+		// Outside a git work tree, report what the repository picker would
+		// scan so discovery can be checked without a terminal.
+		dir, werr := os.Getwd()
+		if werr != nil {
+			fmt.Fprintln(os.Stderr, "diffwalk:", werr)
+			os.Exit(1)
+		}
+		infos := git.DiscoverRepos(dir)
+		fmt.Printf("repo root : (none — %s is not a git work tree)\n", dir)
+		fmt.Printf("repos     : %d\n", len(infos))
+		for _, info := range infos {
+			st := git.StatusSummary(info.Path)
+			branch := st.Branch
+			if st.Empty {
+				branch = "(no commits)"
+			} else if st.Detached {
+				branch = "@" + st.DetachedShort
+			}
+			fmt.Printf("  %s  %s\n", info.Rel, branch)
+		}
+		return
 	}
 
 	source, target := "", ""
