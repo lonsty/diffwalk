@@ -44,8 +44,28 @@ keys:
   i    generate the default ignore config when missing
   n/J  next file        N/K    previous file
   f    whole file vs changed hunks
+  y    export unresolved comments to the clipboard and .git/diffwalk/comments.md
+  Y    send unresolved comments to a running Claude Code session
   esc  back to the repository list (when opened from it)
   q    quit
+
+diff page keys:
+  ↑↓ / j k     move the line cursor
+  m            comment on the current line (or double-click an uncommented line)
+  z            fold all comments in the file / unfold all (double-click a commented line or card for one)
+  x            mark the comment under the cursor resolved / reopened
+  d            delete the comment under the cursor
+  y            export unresolved comments (OSC 52 clipboard + comments.md copy)
+  Y            pick a running Claude Code session and send unresolved comments
+  ?            keymap
+
+comment editor keys:
+  enter        save (empty text deletes the comment)
+  shift+enter  new line (ctrl+j also works; ctrl+s saves as a fallback)
+  esc          cancel
+  ctrl+w       delete the previous word (alt+backspace / alt+left/right also work)
+  ctrl+u/k     delete to line start / end    ctrl+y  paste last deleted text
+  home/end     line start / end (ctrl+a / ctrl+e also work)
 
 low-attention files (lock files, generated code, tests) follow the rules in
 $XDG_CONFIG_HOME/diffwalk/ignore (~/.config/diffwalk/ignore), using
@@ -148,8 +168,21 @@ func main() {
 	// WithMouseAllMotion delivers hover motion events for the light hover
 	// highlight; clicks and the wheel still work on terminals that fall back
 	// to cell-motion mode.
-	if _, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseAllMotion()).Run(); err != nil {
-		fmt.Fprintln(os.Stderr, "diffwalk:", err)
+	//
+	// Enable enhanced keyboard reporting (kitty keyboard protocol and xterm
+	// modifyOtherKeys) so Shift+Enter in the comment editor is distinguishable
+	// from Enter. Terminals that do not support them ignore the sequences; the
+	// paired disable restores the terminal state on exit.
+	fmt.Print(ui.KeyboardEnable)
+	_, runErr := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseAllMotion()).Run()
+	// Mouse motion reports can already be queued in the tty input buffer when
+	// the program stops reading but before the terminal has processed the
+	// mouse-off sequences. Discard them so the shell does not echo a report
+	// such as "35;60;48M" at the prompt after exit.
+	flushTTYInput()
+	fmt.Print(ui.KeyboardDisable)
+	if runErr != nil {
+		fmt.Fprintln(os.Stderr, "diffwalk:", runErr)
 		os.Exit(1)
 	}
 }
@@ -285,5 +318,14 @@ func debugDiff(args []string) {
 			extra = " <- " + f.OldPath
 		}
 		fmt.Printf("  %s %c %s%s +%d -%d\n", mark, status, f.Path, extra, f.Added, f.Deleted)
+	}
+}
+
+// flushTTYInput discards pending terminal input on the controlling tty.
+func flushTTYInput() {
+	flushFD(int(os.Stdin.Fd()))
+	if f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0); err == nil {
+		flushFD(int(f.Fd()))
+		_ = f.Close()
 	}
 }

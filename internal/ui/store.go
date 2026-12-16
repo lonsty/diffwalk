@@ -13,24 +13,32 @@ import (
 // Write failures are ignored: marks remain correct for the current session,
 // and a read-only git directory must not stop the program.
 type ReviewStore struct {
-	path string
-	data map[string]map[string]string // rangeKey -> path -> fingerprint
+	path     string
+	data     map[string]map[string]string             // rangeKey -> path -> fingerprint
+	comments map[string]map[string]map[string]Comment // rangeKey -> path -> anchor -> comment
 }
 
 type storeFile struct {
-	Ranges map[string]map[string]string `json:"ranges"`
+	Ranges   map[string]map[string]string             `json:"ranges"`
+	Comments map[string]map[string]map[string]Comment `json:"comments,omitempty"`
 }
 
 // NewReviewStore opens (or lazily creates) the store in the repo's git dir.
 func NewReviewStore(repo *git.Repository) *ReviewStore {
 	s := &ReviewStore{
-		path: filepath.Join(repo.GitDir(), "diffwalk", "state.json"),
-		data: map[string]map[string]string{},
+		path:     filepath.Join(repo.GitDir(), "diffwalk", "state.json"),
+		data:     map[string]map[string]string{},
+		comments: map[string]map[string]map[string]Comment{},
 	}
 	if raw, err := os.ReadFile(s.path); err == nil {
 		var f storeFile
-		if json.Unmarshal(raw, &f) == nil && f.Ranges != nil {
-			s.data = f.Ranges
+		if json.Unmarshal(raw, &f) == nil {
+			if f.Ranges != nil {
+				s.data = f.Ranges
+			}
+			if f.Comments != nil {
+				s.comments = f.Comments
+			}
 		}
 	}
 	return s
@@ -87,11 +95,57 @@ func (s *ReviewStore) Save(repo *git.Repository, mode git.CompareMode, source, t
 	s.write()
 }
 
+// LoadComments returns every comment stored for the given range and mode.
+// Unlike review marks, comments are not invalidated by content changes.
+func (s *ReviewStore) LoadComments(repo *git.Repository, mode git.CompareMode, source, target git.Ref) map[string]map[string]Comment {
+	if s == nil {
+		return map[string]map[string]Comment{}
+	}
+	src := s.comments[rangeKey(mode, source, target)]
+	out := make(map[string]map[string]Comment, len(src))
+	for path, byAnchor := range src {
+		cp := make(map[string]Comment, len(byAnchor))
+		for k, v := range byAnchor {
+			cp[k] = v
+		}
+		if len(cp) > 0 {
+			out[path] = cp
+		}
+	}
+	return out
+}
+
+// SaveComments replaces the comments for this range with the given map and
+// writes the state file. A range with no comments drops its key.
+func (s *ReviewStore) SaveComments(repo *git.Repository, mode git.CompareMode, source, target git.Ref, comments map[string]map[string]Comment) {
+	if s == nil {
+		return
+	}
+	key := rangeKey(mode, source, target)
+	clean := map[string]map[string]Comment{}
+	for path, byAnchor := range comments {
+		if len(byAnchor) == 0 {
+			continue
+		}
+		cp := make(map[string]Comment, len(byAnchor))
+		for k, v := range byAnchor {
+			cp[k] = v
+		}
+		clean[path] = cp
+	}
+	if len(clean) == 0 {
+		delete(s.comments, key)
+	} else {
+		s.comments[key] = clean
+	}
+	s.write()
+}
+
 func (s *ReviewStore) write() {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return
 	}
-	raw, err := json.Marshal(storeFile{Ranges: s.data})
+	raw, err := json.Marshal(storeFile{Ranges: s.data, Comments: s.comments})
 	if err != nil {
 		return
 	}

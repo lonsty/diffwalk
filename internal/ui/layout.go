@@ -36,6 +36,8 @@ func (m model) View() string {
 		return m.viewPicker()
 	case pageRepo:
 		return m.viewRepoPicker()
+	case pageClaude:
+		return m.viewClaudePicker()
 	}
 	return m.viewTree()
 }

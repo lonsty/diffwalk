@@ -10,6 +10,83 @@ import (
 	"github.com/lonsty/diffwalk/internal/diff"
 )
 
+// diffDisplay is one row of the diff page's visible list: a code line, or one
+// row of an inline comment card rendered directly below a commented code line.
+type diffDisplay struct {
+	codeIdx   int // index into diffLines (always valid)
+	comment   *Comment
+	isComment bool
+	// cardRow is the 0-based visual row within the comment card (0 = header).
+	cardRow int
+	// cardRows is the total number of rows the card spreads over (1 when the
+	// comment is folded or the card is a single-line summary).
+	cardRows int
+	// folded marks a collapsed comment card (a one-line summary).
+	folded bool
+	// foldedComment marks a code row whose comment is folded; folded comments
+	// add no rows and are shown by highlighting the code line instead.
+	foldedComment bool
+}
+
+// commentCardRows is the card height for a comment at the current width: a
+// top border, header, each wrapped body line, and a bottom border. Folded
+// comments collapse to a single summary row.
+func commentCardRows(text string, folded bool, width int) int {
+	if folded {
+		return 1
+	}
+	return 2 + len(wrapCommentLines(text, commentContentWidth(width)))
+}
+
+// commentContentWidth is the text width inside a comment card or editor box
+// of the given total width: left/right borders and one column of padding on
+// each side are excluded. Boxes span the diff area from its left edge, so a
+// box of width W has content width W-4.
+func commentContentWidth(width int) int {
+	w := width - 4
+	if w < 4 {
+		w = 4
+	}
+	return w
+}
+
+// wrapCommentLines breaks a comment body into visible lines fitting width
+// columns (display width aware), preserving the author's own line breaks.
+func wrapCommentLines(text string, width int) []string {
+	if width < 4 {
+		width = 4
+	}
+	src := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	var out []string
+	for _, ln := range src {
+		if vw(ln) <= width {
+			out = append(out, ln)
+			continue
+		}
+		// Hard-wrap on rune boundaries; a comment is prose, not code, and
+		// breaking exactly at the column keeps the card width predictable.
+		cur := ""
+		curW := 0
+		for _, r := range ln {
+			rw := 1
+			if isWide(r) {
+				rw = 2
+			}
+			if curW+rw > width && cur != "" {
+				out = append(out, cur)
+				cur, curW = "", 0
+			}
+			cur += string(r)
+			curW += rw
+		}
+		out = append(out, cur)
+	}
+	if len(out) == 0 {
+		out = []string{""}
+	}
+	return out
+}
+
 // openDiff switches to the diff page and starts an async load.
 // Marking reviewed is immediate so the tree reflects it on return.
 func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
@@ -22,11 +99,16 @@ func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
 	}
 	m.diffFile = n.File
 	m.diffOff = 0
+	m.diffCur = 0
 	m.diffRaw = ""
 	m.diffLines = nil
 	m.diffPlain = nil
+	m.diffMeta = nil
 	m.diffHunks = nil
+	m.diffDisplay = nil
+	m.foldedComments = nil
 	m.diffLoading = true
+	m.editor = commentEditor{}
 	m.searchMode = false
 	m.searchQuery = ""
 	m.searchHits = nil
@@ -89,35 +171,266 @@ func (m *model) closeDiff() {
 	m.diffRaw, m.diffLoading = "", false
 	m.diffLines = nil
 	m.diffPlain = nil
+	m.diffMeta = nil
 	m.diffHunks = nil
+	m.diffDisplay = nil
+	m.foldedComments = nil
 	m.diffOff = 0
+	m.diffCur = 0
 	m.diffPath, m.diffOldPath, m.diffFile = "", "", nil
+	m.editor = commentEditor{}
 	m.searchMode = false
 	m.searchQuery = ""
 	m.searchHits = nil
 	m.searchIdx = 0
 }
 
+// applyDiffLoaded installs freshly rendered diff lines and rebuilds derived
+// state: metadata, display rows, cursor and viewport.
+func (m *model) applyDiffLoaded(text []string, raw string) {
+	m.diffRaw = raw
+	m.diffLines = text
+	m.diffPlain = plainTexts(text)
+	m.diffMeta = parseDiffMeta(m.diffPlain, m.diffWidth())
+	m.diffHunks = findHunks(text)
+	m.diffCur = clamp(m.diffCur, 0, max(0, len(m.diffLines)-1))
+	m.rebuildDiffDisplay()
+	m.ensureDiffCursorVisible(m.diffVisibleRows())
+	m.refreshSearch(true)
+}
+
+// rebuildDiffDisplay builds the code rows plus inline comment cards and
+// records each code line's display index.
+func (m *model) rebuildDiffDisplay() {
+	m.diffDisplay = m.diffDisplay[:0]
+	m.diffCodePos = make([]int, len(m.diffLines))
+	cardW := m.commentCardWidth()
+	for i := range m.diffLines {
+		m.diffCodePos[i] = len(m.diffDisplay)
+		row := diffDisplay{codeIdx: i}
+		var comment *Comment
+		if c, ok := m.commentOnLine(i); ok {
+			cc := c
+			comment = &cc
+			row.comment = comment
+		}
+		folded := false
+		if comment != nil {
+			folded = m.commentFolded(*comment)
+			row.foldedComment = folded
+		}
+		m.diffDisplay = append(m.diffDisplay, row)
+		if comment == nil || folded {
+			// A folded comment adds no rows; the code row is highlighted to
+			// show that a comment exists on it.
+			continue
+		}
+		rows := commentCardRows(comment.Text, false, cardW)
+		for r := 0; r < rows; r++ {
+			m.diffDisplay = append(m.diffDisplay, diffDisplay{
+				codeIdx:   i,
+				comment:   comment,
+				isComment: true,
+				cardRow:   r,
+				cardRows:  rows,
+			})
+		}
+	}
+	m.diffOff = clamp(m.diffOff, 0, max(0, len(m.diffDisplay)-1))
+}
+
+// commentCardWidth is the total width of an inline comment card. Cards and
+// the editor start at the diff left edge and span the full terminal width, so
+// their right border lines up with the page rule and the diff area.
+func (m model) commentCardWidth() int {
+	w := m.width
+	if w < 16 {
+		w = 16
+	}
+	return w
+}
+
+// editorContentWidth is the text width inside the comment editor box.
+func (m model) editorContentWidth() int {
+	return commentContentWidth(m.width)
+}
+
+// syncEditorScroll keeps the cursor row inside the editor's visible input
+// rows after an edit or cursor move.
+func (m *model) syncEditorScroll() {
+	if !m.editor.open {
+		return
+	}
+	h := m.editorHeight()
+	if h < 3 {
+		return
+	}
+	m.editor.ensureVisible(h-2, m.editorContentWidth())
+}
+
+// commentFolded reports whether c is collapsed in the current view. Resolved
+// comments default to folded; foldedComments holds explicit per-comment
+// overrides toggled from the UI.
+func (m model) commentFolded(c Comment) bool {
+	if v, ok := m.foldedComments[commentAnchor(c.Old, c.New)]; ok {
+		return v
+	}
+	return c.Resolved
+}
+
+// toggleCommentFoldAt flips the folded state of the comment anchored at
+// old/new. It reports whether such a comment exists.
+func (m *model) toggleCommentFoldAt(old, new int) bool {
+	c, ok := m.commentFor(old, new)
+	if !ok {
+		return false
+	}
+	key := commentAnchor(old, new)
+	cur := m.commentFolded(c)
+	if m.foldedComments == nil {
+		m.foldedComments = map[string]bool{}
+	}
+	m.foldedComments[key] = !cur
+	m.rebuildDiffDisplay()
+	m.ensureDiffCursorVisible(m.diffVisibleRows())
+	return true
+}
+
+// toggleCommentFold folds or unfolds the comment under the cursor.
+func (m *model) toggleCommentFold() bool {
+	if m.diffCur < 0 || m.diffCur >= len(m.diffLines) {
+		return false
+	}
+	c, ok := m.commentOnLine(m.diffCur)
+	if !ok {
+		return false
+	}
+	return m.toggleCommentFoldAt(c.Old, c.New)
+}
+
+// toggleAllCommentFold folds every comment on the current file when any is
+// unfolded, otherwise unfolds every comment. It returns whether any comment
+// exists and the new folded state.
+func (m *model) toggleAllCommentFold() (folded, found bool) {
+	byFile := m.comments[m.diffPath]
+	if len(byFile) == 0 {
+		return false, false
+	}
+	allFolded := true
+	for _, c := range byFile {
+		if !m.commentFolded(c) {
+			allFolded = false
+			break
+		}
+	}
+	target := !allFolded
+	if m.foldedComments == nil {
+		m.foldedComments = map[string]bool{}
+	}
+	for _, c := range byFile {
+		m.foldedComments[commentAnchor(c.Old, c.New)] = target
+	}
+	m.rebuildDiffDisplay()
+	m.ensureDiffCursorVisible(m.diffVisibleRows())
+	return target, true
+}
+
+// diffViewport describes the diff page's visible display window. When the
+// comment editor is open the diff body shrinks to diffVisibleRows().
+func (m model) diffViewport() viewport {
+	return viewport{height: m.diffVisibleRows(), prefix: 0}
+}
+
+// diffVisibleRows is how many body rows the diff content may use, leaving
+// room for the comment editor when it is open.
+func (m model) diffVisibleRows() int {
+	diffRows, _ := m.splitForEditor()
+	return max(1, diffRows)
+}
+
+// clampDiffOff keeps diffOff inside the display list for the current viewport.
+func (m *model) clampDiffOff() {
+	rows := m.diffVisibleRows()
+	m.diffOff = clamp(m.diffOff, 0, max(0, len(m.diffDisplay)-rows))
+}
+
+// ensureDiffCursorVisible scrolls the viewport so the code line at diffCur is
+// inside the visible display window.
+func (m *model) ensureDiffCursorVisible(rows int) {
+	if rows < 1 {
+		rows = 1
+	}
+	if len(m.diffDisplay) == 0 {
+		m.diffOff = 0
+		return
+	}
+	if m.diffCur < 0 || m.diffCur >= len(m.diffCodePos) {
+		return
+	}
+	pos := m.diffCodePos[m.diffCur]
+	if pos < m.diffOff {
+		m.diffOff = pos
+	}
+	if pos >= m.diffOff+rows {
+		m.diffOff = pos - rows + 1
+	}
+	m.diffOff = clamp(m.diffOff, 0, max(0, len(m.diffDisplay)-rows))
+}
+
+// moveDiffCursor moves the current line cursor by delta code lines and keeps
+// it visible.
+func (m *model) moveDiffCursor(delta int) {
+	if len(m.diffLines) == 0 {
+		m.diffCur = 0
+		return
+	}
+	m.diffCur = clamp(m.diffCur+delta, 0, len(m.diffLines)-1)
+	m.ensureDiffCursorVisible(m.diffVisibleRows())
+}
+
+// scrollDiff moves the viewport by n display rows (mouse wheel) without
+// losing the cursor: the cursor is pulled back into the visible window.
 func (m *model) scrollDiff(n int) {
-	top := max(0, len(m.diffLines)-m.bodyHeight())
-	m.diffOff = clamp(m.diffOff+n, 0, top)
+	rows := m.diffVisibleRows()
+	m.diffOff += n
+	m.clampDiffOff()
+	m.pullCursorIntoViewport(rows)
+}
+
+// pullCursorIntoViewport keeps diffCur visible after an explicit viewport
+// scroll (e.g. mouse wheel): move the cursor to the nearest visible line
+// only when it left the window.
+func (m *model) pullCursorIntoViewport(rows int) {
+	if len(m.diffDisplay) == 0 || len(m.diffCodePos) == 0 {
+		return
+	}
+	pos := m.diffCodePos[clamp(m.diffCur, 0, len(m.diffCodePos)-1)]
+	if pos < m.diffOff {
+		m.diffCur = m.diffDisplay[m.diffOff].codeIdx
+	} else if pos >= m.diffOff+rows {
+		end := min(len(m.diffDisplay)-1, m.diffOff+rows-1)
+		m.diffCur = m.diffDisplay[end].codeIdx
+	}
 }
 
 func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 	bodyH := m.bodyHeight()
+	rows := m.diffVisibleRows()
 	switch k {
 	case "down", "j":
-		m.scrollDiff(1)
+		m.moveDiffCursor(1)
 	case "up", "k":
-		m.scrollDiff(-1)
+		m.moveDiffCursor(-1)
 	case "ctrl+d", "pgdown", " ":
-		m.scrollDiff(bodyH / 2)
+		m.moveDiffCursor(max(1, bodyH/2))
 	case "ctrl+u", "pgup":
-		m.scrollDiff(-bodyH / 2)
+		m.moveDiffCursor(-max(1, bodyH/2))
 	case "g", "home":
-		m.diffOff = 0
+		m.diffCur = 0
+		m.ensureDiffCursorVisible(rows)
 	case "G", "end":
-		m.diffOff = max(0, len(m.diffLines)-bodyH)
+		m.diffCur = max(0, len(m.diffLines)-1)
+		m.ensureDiffCursorVisible(rows)
 
 	case "n", "J":
 		if len(m.searchQuery) > 0 && len(m.searchHits) > 0 {
@@ -169,6 +482,7 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 	case "f":
 		m.diffFull = !m.diffFull
 		m.diffOff = 0
+		m.diffCur = 0
 		return m, m.loadCmd(m.diffPath)
 
 	case "c":
@@ -179,16 +493,103 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 		m.cursor, m.offset = 0, 0
 		m.notice = "compare: " + m.compareLabel()
 		return m, m.reloadCmd()
+
+	case "m":
+		m.openCommentEditor()
+		return m, nil
+
+	case "z":
+		folded, ok := m.toggleAllCommentFold()
+		if !ok {
+			m.notice = "no comments in this file"
+			return m, nil
+		}
+		if folded {
+			m.notice = "all comments folded"
+		} else {
+			m.notice = "all comments unfolded"
+		}
+		return m, nil
+
+	case "x":
+		if c, ok := m.commentOnLine(m.diffCur); ok {
+			delete(m.foldedComments, commentAnchor(c.Old, c.New))
+		}
+		resolved, ok := m.toggleCommentResolved()
+		if !ok {
+			m.notice = "no comment on this line"
+			return m, nil
+		}
+		m.rebuildDiffDisplay()
+		m.ensureDiffCursorVisible(m.diffVisibleRows())
+		if resolved {
+			m.notice = "comment resolved"
+		} else {
+			m.notice = "comment reopened"
+		}
+		return m, nil
+
+	case "d":
+		if !m.deleteCommentAtCursor() {
+			m.notice = "no comment on this line"
+			return m, nil
+		}
+		m.rebuildDiffDisplay()
+		m.ensureDiffCursorVisible(m.diffVisibleRows())
+		m.notice = "comment deleted"
+		return m, nil
+
+	case "y":
+		m.exportComments()
+		return m, nil
+
+	case "Y":
+		return m.openClaudePicker()
 	}
 	return m, nil
 }
 
-// jumpHunk moves to the next/prev hunk start, clamped at the boundaries.
+// openCommentEditor opens the editor for the current diff line. Lines without
+// line numbers (hunk headers, markers, wrapped continuation? continuations
+// are commentable) are rejected with a notice.
+func (m *model) openCommentEditor() {
+	mt, ok := m.commentAtCursor()
+	if !ok {
+		m.notice = "this line cannot be commented"
+		return
+	}
+	text := ""
+	if c, exists := m.commentFor(mt.old, mt.new); exists {
+		text = c.Text
+	}
+	m.editor = commentEditor{open: true, path: m.diffPath, old: mt.old, new: mt.new, quote: mt.quote}
+	m.editor.setText(text)
+	// Keep the cursor line visible above the editor panel.
+	m.ensureDiffCursorVisible(m.diffVisibleRows())
+	m.syncEditorScroll()
+}
+
+// saveEditor writes or deletes the comment from the editor's text.
+func (m *model) saveEditor() {
+	body := strings.TrimSpace(m.editor.text())
+	m.setComment(m.editor.old, m.editor.new, m.editor.quote, body)
+	m.editor = commentEditor{}
+	m.rebuildDiffDisplay()
+	m.ensureDiffCursorVisible(m.diffVisibleRows())
+	if body == "" {
+		m.notice = "comment removed"
+	} else {
+		m.notice = "comment saved"
+	}
+}
+
+// jumpHunk moves the cursor to the next/prev hunk start, clamped at the
+// boundaries.
 func (m *model) jumpHunk(dir int) {
 	if len(m.diffHunks) == 0 {
 		return
 	}
-	cur := m.diffOff
+	cur := m.diffCur
 	if dir > 0 {
 		next := len(m.diffHunks) - 1
 		for i, h := range m.diffHunks {
@@ -200,7 +601,7 @@ func (m *model) jumpHunk(dir int) {
 		if m.diffHunks[next] <= cur {
 			return
 		}
-		m.diffOff = m.diffHunks[next]
+		m.diffCur = m.diffHunks[next]
 	} else {
 		prev := 0
 		for i := len(m.diffHunks) - 1; i >= 0; i-- {
@@ -212,8 +613,9 @@ func (m *model) jumpHunk(dir int) {
 		if m.diffHunks[prev] >= cur {
 			return
 		}
-		m.diffOff = m.diffHunks[prev]
+		m.diffCur = m.diffHunks[prev]
 	}
+	m.ensureDiffCursorVisible(m.diffVisibleRows())
 }
 
 // refreshSearch recomputes matches for the current query. If moveToHit is
@@ -248,15 +650,14 @@ func (m *model) jumpMatch(dir int) {
 	m.scrollToLine(m.searchHits[m.searchIdx])
 }
 
+// scrollToLine makes line visible and places the cursor on it.
 func (m *model) scrollToLine(line int) {
-	bodyH := m.bodyHeight()
-	if line < m.diffOff {
-		m.diffOff = line
+	if len(m.diffLines) == 0 {
+		return
 	}
-	if line >= m.diffOff+bodyH {
-		m.diffOff = line - bodyH + 1
-	}
-	m.diffOff = clamp(m.diffOff, 0, max(0, len(m.diffLines)-1))
+	line = clamp(line, 0, len(m.diffLines)-1)
+	m.diffCur = line
+	m.ensureDiffCursorVisible(m.diffVisibleRows())
 }
 
 // gotoAdjacentFile jumps to the next/previous file in the visible list.
@@ -336,10 +737,12 @@ func findHunks(lines []string) []int {
 
 func (m model) viewDiff() string {
 	bodyH := m.bodyHeight()
-	w := m.width
+	diffRows, edRows := m.splitForEditor()
+	w := m.diffWidth() // diff render width (delta width)
+	boxW := m.commentCardWidth()
 
-	m.diffOff = clamp(m.diffOff, 0, max(0, len(m.diffLines)-1))
-	end := min(len(m.diffLines), m.diffOff+bodyH)
+	m.clampDiffOff()
+	end := min(len(m.diffDisplay), m.diffOff+diffRows)
 	view := make([]string, 0, bodyH)
 	// A new empty file renders as a header-only diff, which delta prints as
 	// nothing at all; treat "no visible line" as empty rather than showing a
@@ -359,18 +762,37 @@ func (m model) viewDiff() string {
 			fg(m.theme.Body, "no changes in this file"),
 			fg(m.theme.Dim, m.diffDetail()+" · "+m.diffMode()),
 			fg(m.theme.Faint, "f switch whole file / changed hunks"),
-		}, w, bodyH)...)
+		}, w, diffRows)...)
 	} else {
-		for i := m.diffOff; i < end; i++ {
-			line := m.diffLines[i]
-			if m.searchQuery != "" {
-				line = m.highlightLine(line, i)
+		for dispIdx := m.diffOff; dispIdx < end; dispIdx++ {
+			d := m.diffDisplay[dispIdx]
+			line := m.diffLines[d.codeIdx]
+			if m.searchQuery != "" && !d.isComment {
+				line = m.highlightLine(line, d.codeIdx)
+			}
+			if d.isComment {
+				hovered := m.hoverRow == dispIdx+1
+				view = append(view, m.renderCommentCardRow(d, boxW, hovered))
+				continue
+			}
+			selected := d.codeIdx == m.diffCur
+			hovered := m.hoverRow == dispIdx+1
+			if selected || hovered || d.foldedComment {
+				line = fitWidth(line, w)
+			}
+			if !selected && !hovered && d.foldedComment {
+				line = applyBg(line, m.theme.CommentLine)
+			} else {
+				line = withHover(line, selected, hovered, m.theme)
 			}
 			view = append(view, clip(line, w))
 		}
-		for len(view) < bodyH {
+		for len(view) < diffRows {
 			view = append(view, "")
 		}
+	}
+	if edRows > 0 {
+		view = append(view, m.viewEditor(edRows, boxW)...)
 	}
 
 	detail := m.diffDetail()
@@ -380,21 +802,257 @@ func (m model) viewDiff() string {
 	if s, _ := statOf(m.diffFile, m.theme); s != "" {
 		tail = stripANSI(s) + "  "
 	}
+	if n := m.commentCount(); n > 0 {
+		if u := m.unresolvedCommentCount(); u != n {
+			tail += fmt.Sprintf("%d comments (%d unresolved)  ", n, u)
+		} else {
+			tail += fmt.Sprintf("%d comments  ", n)
+		}
+	}
 	if m.searchMode || m.searchQuery != "" {
 		tail += fmt.Sprintf(" /%s  %d/%d  ", m.searchQuery, matchDisplay(m.searchHits, m.searchIdx), len(m.searchHits))
 	}
-	tail += fmt.Sprintf("%d/%d ", min(m.diffOff+1, len(m.diffLines)), len(m.diffLines))
+	tail += fmt.Sprintf("%d/%d ", min(m.diffOff+1, len(m.diffDisplay)), len(m.diffDisplay))
 	if m.diffLoading {
 		tail = "rendering…  " + tail
 	}
 
-	hint := "↑↓ scroll  n/N file  f whole file/hunks  ← back"
-	if m.searchMode {
+	hint := "↑↓ n/N file  f file  m comment  z fold all  x resolve  d delete  y export  Y send  ← back"
+	if m.editor.open {
+		hint = "enter save  shift+enter newline  esc cancel"
+	} else if m.searchMode {
 		hint = "type to search  ⏎ keep  backspace delete  esc clear"
+	}
+	if m.notice != "" && m.cur == pageDiff {
+		hint = m.notice
 	}
 
 	return m.scaffold(m.pageTitle("diff", detail, mode, m.compareLabel()), m.headerChips(),
 		strings.Join(view, "\n"), hint, tail)
+}
+
+// renderCommentCardRow renders one row of an inline comment card. Cards mimic
+// GitHub's PR review comment box: a complete rounded border, a header with a
+// pencil icon and the line label, wrapped body lines on a background that
+// fills the interior between the borders, and a rounded bottom border. Folded
+// comments collapse to a single bordered summary row.
+func (m model) renderCommentCardRow(d diffDisplay, width int, hovered bool) string {
+	c := d.comment
+	if c == nil {
+		return ""
+	}
+	bc := m.theme.CommentBorder
+	bg := m.theme.CommentBg
+	if hovered {
+		bg = m.theme.HoverBg
+	}
+	inner := commentContentWidth(width)
+	if d.folded {
+		summary := commentSummary(c.Text)
+		avail := max(0, inner-4) // "▸ " + "✎ " prefix
+		if vw(summary) > avail {
+			if avail > 0 {
+				summary = clipPlain(summary, avail-1) + "…"
+			} else {
+				summary = ""
+			}
+		}
+		marker := fg(m.theme.Accent, "✎ ")
+		textStyle := fg(m.theme.Body, summary)
+		if c.Resolved {
+			marker = fg(m.theme.Added, "✓ ")
+			textStyle = fg(m.theme.Dim, summary)
+		}
+		content := fg(m.theme.CommentFold, "▸ ") + marker + textStyle
+		pad := max(0, inner-vw(stripANSI(content)))
+		content += strings.Repeat(" ", pad)
+		row := fg(bc, "│") + bgc(bg, " "+content+" ") + fg(bc, "│")
+		return trimWidth(row, width)
+	}
+	switch d.cardRow {
+	case 0:
+		// Top border: ╭─ ✎ review comment · new 2 ──────╮
+		marker := fg(m.theme.CommentMeta, "✎ review comment")
+		if c.Resolved {
+			marker = fg(m.theme.Added, "✓ review comment") + fg(m.theme.Dim, "  resolved")
+		}
+		label := fg(bc, "╭─ ") +
+			marker +
+			fg(m.theme.Dim, "  "+commentLocation(c)) +
+			fg(bc, " ")
+		used := vw(stripANSI(label))
+		rule := max(0, width-used-1)
+		line := label + fg(bc, strings.Repeat("─", rule)+"╮")
+		return trimWidth(line, width)
+	case d.cardRows - 1:
+		// Bottom border: ╰───────╯
+		rule := strings.Repeat("─", max(0, width-2))
+		return trimWidth(fg(bc, "╰"+rule+"╯"), width)
+	default:
+		lines := wrapCommentLines(c.Text, inner)
+		idx := d.cardRow - 1
+		text := ""
+		if idx >= 0 && idx < len(lines) {
+			text = lines[idx]
+		}
+		textColor := m.theme.Body
+		if c.Resolved {
+			textColor = m.theme.Dim
+		}
+		body := fitWidth(fg(textColor, text), inner)
+		row := fg(bc, "│") + bgc(bg, " "+body+" ") + fg(bc, "│")
+		return trimWidth(row, width)
+	}
+}
+
+// commentLocation is the short "new 42 · old 40" label in a card header.
+func commentLocation(c *Comment) string {
+	var parts []string
+	if c.New > 0 {
+		parts = append(parts, "new "+itoa(c.New))
+	}
+	if c.Old > 0 {
+		parts = append(parts, "old "+itoa(c.Old))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "· " + strings.Join(parts, " · ")
+}
+
+// clipPlain clips a plain (no ANSI) string to width columns.
+func clipPlain(s string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	if vw(s) <= width {
+		return s
+	}
+	return ansiTruncatePlain(s, width-1)
+}
+
+// viewEditor renders the comment editor into exactly rows lines: a rounded
+// box matching the inline comment cards, with a title row (path + line) and a
+// wrapped input area whose background fills the interior between complete
+// left/right borders. The key hints live in the page footer, not in the box.
+func (m model) viewEditor(rows, width int) []string {
+	e := m.editor
+	out := make([]string, 0, rows)
+	bc := m.theme.CommentBorder
+	curText := ""
+	if len(e.lines) > 0 {
+		curText = e.lines[clamp(e.curLine, 0, len(e.lines)-1)]
+	}
+	if rows < 3 {
+		// Tiny terminal: keep the current text row and fill the frame.
+		status := trimWidth(fg(m.theme.Body, curText), width)
+		out = append(out, status)
+		for len(out) < rows {
+			out = append(out, "")
+		}
+		return out[:rows]
+	}
+	loc := fmt.Sprintf("new %d", e.new)
+	if e.new == 0 {
+		loc = fmt.Sprintf("old %d", e.old)
+	}
+	// Top border: ╭─ ✎ comment  path · new 2 ────╮
+	head := fg(bc, "╭─ ") + fg(m.theme.CommentMeta, "✎ comment") +
+		fg(m.theme.Dim, "  "+e.path+" · "+loc) + " "
+	ruleLen := max(0, width-vw(stripANSI(head))-1)
+	out = append(out, trimWidth(head+fg(bc, strings.Repeat("─", ruleLen)+"╮"), width))
+
+	inputRows := rows - 2
+	contentW := commentContentWidth(width)
+	eRows := wrapEditorRows(e.lines, contentW)
+	curVis := cursorVisualIndex(eRows, e.curLine, e.curCol)
+	off := e.off
+	if curVis < off {
+		off = curVis
+	}
+	if curVis >= off+inputRows {
+		off = curVis - inputRows + 1
+	}
+	off = clamp(off, 0, max(0, len(eRows)-inputRows))
+	for i := 0; i < inputRows; i++ {
+		idx := off + i
+		if idx >= len(eRows) {
+			out = append(out, m.editorBoxRow("", width))
+			continue
+		}
+		r := eRows[idx]
+		rs := []rune(e.lines[r.line])
+		s := clamp(r.start, 0, len(rs))
+		en := clamp(r.end, s, len(rs))
+		if idx == curVis {
+			out = append(out, m.editorCursorRow(rs[s:en], e.curCol-s, width))
+		} else {
+			out = append(out, m.editorBoxRow(string(rs[s:en]), width))
+		}
+	}
+	bottom := fg(bc, "╰"+strings.Repeat("─", max(0, width-2))+"╯")
+	out = append(out, trimWidth(bottom, width))
+	return out[:rows]
+}
+
+// editorBoxRow renders one non-cursor input row inside the editor box: left
+// and right borders and a CommentBg background filling the full interior.
+func (m model) editorBoxRow(text string, width int) string {
+	inner := commentContentWidth(width)
+	content := fitWidth(text, inner)
+	row := fg(m.theme.CommentBorder, "│") +
+		bgc(m.theme.CommentBg, " "+fg(m.theme.Body, content)+" ") +
+		fg(m.theme.CommentBorder, "│")
+	return trimWidth(row, width)
+}
+
+// editorCursorRow renders the active editor row with a block cursor. The
+// cursor cell uses SelBg/Accent on the CommentBg interior.
+func (m model) editorCursorRow(rs []rune, cursorCol, width int) string {
+	bc := m.theme.CommentBorder
+	bg := m.theme.CommentBg
+	inner := commentContentWidth(width)
+	col := clamp(cursorCol, 0, len(rs))
+	var b strings.Builder
+	b.WriteString(fg(bc, "│"))
+	b.WriteString("\033[48;5;" + bg + "m")
+	b.WriteByte(' ')
+
+	painted := 0
+	pre := rs[:col]
+	if col == len(rs) && runesWidth(pre) >= inner {
+		// Cursor at the end of a full row: reserve its cell.
+		pre = clipRunesWidth(pre, inner-1)
+	}
+	if len(pre) > 0 {
+		pre = clipRunesWidth(pre, inner)
+		b.WriteString(fg(m.theme.Body, string(pre)))
+		painted += runesWidth(pre)
+	}
+	if col < len(rs) {
+		ch := rs[col]
+		b.WriteString("\033[48;5;" + m.theme.SelBg + "m")
+		b.WriteString(fg(m.theme.Accent, string(ch)))
+		b.WriteString("\033[48;5;" + bg + "m")
+		painted += runeWidth(ch)
+		rest := clipRunesWidth(rs[col+1:], max(0, inner-painted))
+		if len(rest) > 0 {
+			b.WriteString(fg(m.theme.Body, string(rest)))
+			painted += runesWidth(rest)
+		}
+	} else {
+		b.WriteString("\033[48;5;" + m.theme.SelBg + "m")
+		b.WriteString(fg(m.theme.Accent, " "))
+		b.WriteString("\033[48;5;" + bg + "m")
+		painted++
+	}
+	if pad := inner - painted; pad > 0 {
+		b.WriteString(strings.Repeat(" ", pad))
+	}
+	b.WriteByte(' ')
+	b.WriteString("\033[49m")
+	b.WriteString(fg(bc, "│"))
+	return trimWidth(b.String(), width)
 }
 
 func matchDisplay(hits []int, idx int) int {

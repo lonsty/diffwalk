@@ -95,6 +95,13 @@ func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 		return m.openPicker(targetHead)
 	case "r":
 		return m, m.reloadCmd()
+
+	case "y":
+		m.exportComments()
+		return m, nil
+
+	case "Y":
+		return m.openClaudePicker()
 	}
 	return m, nil
 }

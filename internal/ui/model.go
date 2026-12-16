@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"io"
+
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/lonsty/diffwalk/internal/diff"
@@ -14,6 +16,7 @@ const (
 	pageDiff
 	pagePicker
 	pageRepo
+	pageClaude
 )
 
 // Which end of the comparison the picker edits.
@@ -36,11 +39,12 @@ type diffLoadedMsg struct {
 }
 
 type reloadMsg struct {
-	gen    int
-	files  []diff.FileEntry
-	source git.Ref
-	target git.Ref
-	err    error
+	gen      int
+	files    []diff.FileEntry
+	source   git.Ref
+	target   git.Ref
+	comments map[string]map[string]Comment
+	err      error
 }
 
 type model struct {
@@ -76,14 +80,28 @@ type model struct {
 	diffRaw     string
 	diffLines   []string
 	diffPlain   []string
+	diffMeta    []diffLineMeta // parsed line numbers, parallel to diffLines
 	diffHunks   []int
 	diffOff     int
-	diffFull    bool // whole file vs changed hunks only
+	diffCur     int // current line cursor (code line index)
+	diffDisplay []diffDisplay
+	diffCodePos []int // code line index -> display row index
+	diffFull    bool  // whole file vs changed hunks only
 	diffLoading bool
 	listErr     string // the change list failed to load; shown on the tree
 	diffGen     int    // guards against stale async results
 	reloadGen   int
 	reloading   bool
+
+	// comments and export
+	comments       map[string]map[string]Comment // path -> anchorKey -> comment (current range)
+	foldedComments map[string]bool               // path::anchorKey -> folded (view-only, current file)
+	editor         commentEditor
+	clipOut        io.Writer   // OSC 52 sink; nil means os.Stdout
+	commentsDir    string      // optional override for the exported comments.md directory (tests)
+	exported       string      // last exported text (tests)
+	claudePage     claudeState // session picker state
+	prevPage       page        // page to return to when the session picker closes
 
 	// diff search
 	searchMode  bool
@@ -185,6 +203,7 @@ func (m *model) reload() error {
 		for p := range m.store.Load(m.repo, m.compare, m.source, m.target, paths) {
 			reviewed[p] = true
 		}
+		m.comments = m.store.LoadComments(m.repo, m.compare, m.source, m.target)
 	}
 	for i := range files {
 		files[i].Reviewed = reviewed[files[i].Path]
@@ -241,15 +260,17 @@ func (m *model) reloadCmd() tea.Cmd {
 		for p := range oldReviewed {
 			reviewed[p] = true
 		}
+		var comments map[string]map[string]Comment
 		if store != nil {
 			for p := range store.Load(repo, mode, source, target, paths) {
 				reviewed[p] = true
 			}
+			comments = store.LoadComments(repo, mode, source, target)
 		}
 		for i := range files {
 			files[i].Reviewed = reviewed[files[i].Path]
 		}
-		return reloadMsg{gen: gen, files: files, source: source, target: target}
+		return reloadMsg{gen: gen, files: files, source: source, target: target, comments: comments}
 	}
 }
 
@@ -311,6 +332,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			mm.syncRepoViewport()
 		case pagePicker:
 			mm.syncPickerViewport()
+		case pageClaude:
+			mm.syncClaudeViewport()
 		}
 		nm = mm
 	}
@@ -359,6 +382,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.files = msg.files
 		m.source = msg.source
 		m.target = msg.target
+		if msg.comments != nil {
+			m.comments = msg.comments
+		} else {
+			m.comments = nil
+		}
 		m.listErr = ""
 		m.rebuild()
 		return m, nil
@@ -371,51 +399,76 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.diffLines = []string{"diff failed: " + msg.err.Error()}
 			m.diffPlain = plainTexts(m.diffLines)
+			m.diffMeta = nil
+			m.diffDisplay = nil
+			m.diffCodePos = nil
 			m.diffHunks = nil
 			return m, nil
 		}
-		m.diffRaw = msg.raw
-		m.diffLines = msg.text
-		m.diffPlain = plainTexts(msg.text)
-		m.diffHunks = findHunks(msg.text)
-		m.refreshSearch(true)
+		m.applyDiffLoaded(msg.text, msg.raw)
 		return m, nil
+
+	case claudeSentMsg:
+		return m.handleClaudeSent(msg)
 
 	case tea.MouseMsg:
 		return m.handleMouse(msg)
 
 	case tea.KeyMsg:
-		// Fast key repeat arrives batched as one multi-rune KeyMsg whose
-		// String() is "jjj", which matches no case and gets dropped.
-		// Split it so every press is applied.
-		if msg.Type == tea.KeyRunes && len(msg.Runes) > 1 {
-			// Replay each rune through the cheap state update only, not the
-			// full Update wrapper: the viewport sync is idempotent and only
-			// needed once at the end. Calling Update per rune made fast key
-			// repeat O(n^2) in syncViewport/row geometry for long bursts.
-			mm := m
-			var cmd tea.Cmd
-			for _, r := range msg.Runes {
-				one := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}
-				tm, c := mm.handleKey(one.String())
-				if next, ok := tm.(model); ok {
-					mm = next
-				}
-				if c != nil {
-					cmd = c
-				}
-				if mm.quit {
-					break
-				}
-			}
-			mm.syncViewport()
-			mm.syncRepoViewport()
-			mm.syncPickerViewport()
-			return mm, cmd
-		}
-		return m.handleKey(msg.String())
+		return m.dispatchKey(msg)
+	}
+	// bubbletea passes terminal reports it does not recognise (kitty keyboard
+	// protocol CSI-u and xterm modifyOtherKeys reports) as an opaque message.
+	// Translate them into the equivalent tea.KeyMsg and run the same path.
+	if k, ok := decodeExtraKey(msg); ok {
+		return m.dispatchKey(k)
 	}
 	return m, nil
+}
+
+// dispatchKey routes one key message to the editor when it is open and to the
+// page keymap otherwise.
+func (m model) dispatchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// The comment editor consumes the raw key message first: pasted multi-rune
+	// text and Shift+Enter must reach it intact, and page shortcuts must not
+	// fire while it is open.
+	if m.cur == pageDiff && m.editor.open {
+		if msg.Type == tea.KeyCtrlC {
+			return m, tea.Quit
+		}
+		m.notice = ""
+		m.hoverRow, m.hoverCol, m.hoverChip = 0, 0, 0
+		return m.updateCommentEditor(msg)
+	}
+	// Fast key repeat arrives batched as one multi-rune KeyMsg whose String()
+	// is "jjj", which matches no case and gets dropped. Split it so every
+	// press is applied.
+	if msg.Type == tea.KeyRunes && len(msg.Runes) > 1 {
+		// Replay each rune through the cheap state update only, not the full
+		// Update wrapper: the viewport sync is idempotent and only needed once
+		// at the end. Calling Update per rune made fast key repeat O(n^2) in
+		// syncViewport/row geometry for long bursts.
+		mm := m
+		var cmd tea.Cmd
+		for _, r := range msg.Runes {
+			one := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}
+			tm, c := mm.handleKey(one.String())
+			if next, ok := tm.(model); ok {
+				mm = next
+			}
+			if c != nil {
+				cmd = c
+			}
+			if mm.quit {
+				break
+			}
+		}
+		mm.syncViewport()
+		mm.syncRepoViewport()
+		mm.syncPickerViewport()
+		return mm, cmd
+	}
+	return m.handleKey(msg.String())
 }
 
 func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
@@ -426,6 +479,9 @@ func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 	}
 	if m.showHelp {
 		return m.updateHelp(k)
+	}
+	if m.cur == pageClaude {
+		return m.updateClaudePicker(k)
 	}
 	if k == "?" && !(m.cur == pageDiff && m.searchMode) {
 		m.showHelp = true

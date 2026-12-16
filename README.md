@@ -195,6 +195,73 @@ sample above one file has been read, which is why `internal/` shows `1/6`.
 terminal columns upward, delta switches to a side-by-side layout automatically;
 below that it stays unified.
 
+### Inline comments and export
+
+The diff page has a line cursor (shown with a full-row selection background).
+Move it onto any line that has a line number and press `m` — or double-click
+an uncommented line — to write a multi-line comment:
+
+- `Enter` saves; `Shift+Enter` inserts a new line (the editor also accepts
+  `Ctrl+J` for a newline and `Ctrl+S` to save as fallbacks, for terminals that
+  cannot report `Shift+Enter`).
+- `Esc` cancels without changing anything; `Ctrl+C` still quits.
+- Arrows, `Home`/`End`, `Backspace` and `Delete` edit; long lines soft-wrap
+  like Claude Code's input box (wrapping at word boundaries where possible)
+  and the box grows with the comment up to a cap. Readline-style keys work
+  too: `Ctrl+A`/`Ctrl+E` (line start/end), `Ctrl+←`/`Ctrl+→` or
+  `Alt+←`/`Alt+→` (by word), `Ctrl+W` / `Alt+Backspace` (delete previous
+  word), `Ctrl+U` / `Ctrl+K` (kill to line start/end) and `Ctrl+Y` (yank).
+  Pasted multi-line text is inserted as typed.
+- Saving empty or whitespace-only text deletes the comment for that line.
+- While the editor is open, every printable character goes into the comment —
+  page shortcuts such as `q`, `c`, `y`, `/`, `?` do not fire.
+
+Comments are rendered as GitHub-style review cards below the commented line,
+aligned with the diff left edge: a complete rounded border, a header with the
+line label (`· new 42 · old 40`), wrapped body text on a subtle background
+that fills the box interior. Press `z` to fold all comments in the file or unfold them all; double-click a
+commented line (or its card) to fold or unfold that single comment. A folded
+comment adds no extra row: its code line gets a `CommentLine` highlight
+background to show a comment exists there. Use `m` to edit an existing comment
+on the cursor line. Press `x` to mark the comment resolved (folded by default, or
+shown as a dimmed `✓ review comment · resolved` card when unfolded) or reopen
+it, and `d` to delete it. Resolved comments stay visible and persisted but are
+skipped by export and send; the footer shows `N comments (M unresolved)` when
+some are resolved. The diff footer shows the comment count. Comments are anchored by file path and line numbers (new-side
+line, or old-side line for deletions), so they stay attached across terminal
+resizes, `f` toggles and unified/side-by-side switches (in side-by-side layout
+each side keeps its own line numbers). They are stored under
+`.git/diffwalk/state.json` in a `comments` section, isolated by comparison
+range and mode (`two-dot` / `three-dot`), and survive later edits to the file.
+
+Press `y` on the diff page or the tree page to export every unresolved comment in the
+current range. The export is compact Markdown ordered by path then line. Files are
+grouped under one heading, each comment only carries its line anchors, the
+quoted source line and the comment body:
+
+```markdown
+# diffwalk review comments
+repo: scheduler | source: master | target: feature/renewal | compare: two-dot | comments: 1
+
+## internal/logic/keyword.go
+
+### new:42 old:40
+>         return strings.TrimSpace(v)
+
+This should preserve leading whitespace; trim only the trailing newline.
+```
+
+The same text is written to the system clipboard as an OSC 52 escape and saved
+to `.git/diffwalk/comments.md` (inside the git dir, never the work tree). The
+footer reports how many comments were exported and the copy's path. With no
+comments, `y` does not touch the clipboard or the copy and says so.
+
+OSC 52 needs a terminal that permits clipboard writes (most local terminals and
+SSH clients do). Inside tmux the sequence is wrapped in tmux's passthrough form,
+so set `set -g set-clipboard on` (or `allow-passthrough on`) in `tmux.conf`.
+The `.git/diffwalk/comments.md` copy always exists as a fallback — it is also
+the file to read when a terminal refuses OSC 52.
+
 ## Keys
 
 **Repository picker (outside a git repository)**
@@ -227,6 +294,8 @@ See [Repository picker](#repository-picker) for the status markers.
 | `i` | Generate the default ignore config (never overwrites an existing one) |
 | `s` / `t` | Choose the source / target ref |
 | `c` | Switch compare mode (two-dot direct vs three-dot from merge-base) |
+| `y` | Export unresolved comments to the clipboard and `.git/diffwalk/comments.md` |
+| `Y` | Send unresolved comments to a running Claude Code session |
 | `r` | Reload the change list |
 | `Esc` | Back to the repository list when opened from it, otherwise quit |
 | `?` | Help |
@@ -236,7 +305,7 @@ See [Repository picker](#repository-picker) for the status markers.
 
 | Key | Action |
 |---|---|
-| `↑` `↓` / `k` `j` | Scroll one line |
+| `↑` `↓` / `k` `j` | Move the line cursor |
 | `Space` / `Ctrl+D` / `PgDn` | Half a page down |
 | `Ctrl+U` / `PgUp` | Half a page up |
 | `g` / `G` | Top / bottom |
@@ -245,9 +314,40 @@ See [Repository picker](#repository-picker) for the status markers.
 | `n` / `N` | Next / previous search match (falls back to next / previous file when no search is active) |
 | `J` / `K` | Next / previous file |
 | `f` | Whole file vs changed hunks |
+| `m` | Comment on the current line (or double-click an uncommented line; double-clicking a commented line toggles its fold) |
+| `z` | Fold all comments in the file / unfold all (double-click a commented line or card for one; folded comments leave no extra row and highlight the code line) |
+| `x` | Mark the comment under the cursor resolved / reopened |
+| `d` | Delete the comment under the cursor |
+| `y` | Export unresolved comments to the clipboard and `.git/diffwalk/comments.md` |
+| `Y` | Send unresolved comments to a running Claude Code session |
 | `c` | Switch compare mode and return to the tree |
 | `Esc` | Back to the tree (after leaving search), or to the repository list when opened from it |
 | `q` / `h` / `←` | Back to the tree (leaves search first) |
+
+**Comment editor** (open from the diff page with `m` or double-click)
+
+| Key | Action |
+|---|---|
+| `Enter` | Save (empty text deletes the comment) |
+| `Shift+Enter` | New line (`Ctrl+J` also inserts a newline) |
+| `Ctrl+S` | Save (fallback for terminals that cannot report Shift+Enter) |
+| `Backspace` / `Delete` | Delete before / after the cursor (joins lines at boundaries) |
+| `←` `→` `↑` `↓` / `Home` `End` | Move by character / wrapped line; `Home`/`End` go to line start/end (`Ctrl+A` / `Ctrl+E` also work) |
+| `Ctrl+←` `Ctrl+→` / `Alt+←` `Alt+→` | Move by word |
+| `Ctrl+W` / `Alt+Backspace` | Delete the previous word (`Alt+Delete` deletes the next) |
+| `Ctrl+U` / `Ctrl+K` | Delete to line start / line end |
+| `Ctrl+Y` | Paste the last deleted text |
+| `Esc` | Cancel without saving |
+| `Ctrl+C` | Quit diffwalk |
+
+**Claude session picker** (open from the diff or tree page with `Y`)
+
+| Key | Action |
+|---|---|
+| `↑` `↓` / `k` `j` / `g` `G` | Move between running sessions |
+| `Enter` / `l` / `→` | Send the comments to the selected session |
+| `r` | Rescan running sessions |
+| `Esc` / `q` / `h` / `←` | Back to the previous page without sending |
 
 **Ref picker**
 
@@ -273,9 +373,11 @@ on); the branch column stays visible and one click or `Tab` away.
   and what is currently selected.
 - Click a row to select it; click it again to open the diff or fold the
   directory.
-- The wheel scrolls the tree and the diff. In the ref picker it acts on the
-  column under the pointer — the branch column or the commit column — without
-  moving the keyboard focus.
+- The wheel scrolls the tree, the diff and the Claude session picker. In the
+  ref picker it acts on the column under the pointer — the branch column or the
+  commit column — without moving the keyboard focus.
+- Click a diff line to move the line cursor there; click a session in the
+  Claude picker to select it, or double-click to send.
 - Click a ref chip in the header to pick that ref. The chips are on every
   single-repository page, so this works from the tree, the diff, the picker
   and the help screen.
@@ -351,6 +453,42 @@ Selecting a repository with `Enter` enters the normal diffwalk view for it;
 active search). Review marks are stored per repository under each repository's
 own `.git/diffwalk/state.json`, so they are kept across visits.
 
+## Sending comments to a running Claude Code session
+
+Pressing `Y` on the diff or tree page opens the Claude session picker. It lists
+only Claude Code sessions that are **already running** on this machine, read
+from Claude Code's session registry (`$CLAUDE_CONFIG_DIR/sessions`, default
+`~/.claude/sessions`). Each row shows the session name (or the first eight
+characters of its ID), status and working directory; sessions whose working
+directory matches the current repository are listed first, then by most recent
+activity. Sessions from the spare pool, dead processes, and records whose
+messaging socket no longer exists are ignored. A session with no published
+auth key is shown with `(not sendable)` so it is clear why it cannot be used.
+
+Confirming a session sends the same Markdown export used by `y`:
+
+1. The export is written to `.git/diffwalk/comments.md` (kept even if the send
+   fails).
+2. diffwalk connects to the session's local Unix-domain messaging socket and
+   writes two newline-delimited JSON frames — `{"type":"auth","token":...}`
+   followed by `{"type":"user","message":{"role":"user","content":...}}` — with
+   a 2-second timeout.
+3. The picker closes and the footer reports whether the send succeeded, failed
+   (with the reason), or that the session is no longer running.
+
+diffwalk **never starts, resumes or forks a Claude process** — it has no
+`--resume`/`--continue`/`-p` path. If no session is running, the picker shows
+`no running Claude sessions` and nothing is sent; `y` still exports to the
+clipboard and the copy file.
+
+This delivery uses Claude Code's local cross-session messaging protocol
+(observed in 2.1.348: the registry files under `sessions/`, the
+`messagingSocketPath` field, the `<pid>.<sha256(socketPath)>.key` token file and
+the auth/user frame format). It is an internal interface and may change in
+future Claude Code releases; when the registry or fields are absent the picker
+simply lists no sessions or reports a readable error, and commenting plus `y`
+export are unaffected.
+
 ## Low-attention files
 
 Lock files, generated code and test files are hidden by default and shown
@@ -381,11 +519,11 @@ $XDG_CONFIG_HOME/diffwalk/ignore   (fallback: ~/.config/diffwalk/ignore)
 
 ### One frame for every page
 
-There are five pages — tree, diff, ref picker, help, repository picker — and
-all of them are built by the same `scaffold()`: title bar, rule, body, rule,
-footer. The body is forced to exactly `bodyHeight()` lines, so the lower rule
-and footer land on the same screen row on every page. Switching pages never
-makes the frame jump.
+There are six pages — tree, diff, ref picker, help, repository picker and the
+Claude session picker — and all of them are built by the same `scaffold()`:
+title bar, rule, body, rule, footer. The body is forced to exactly
+`bodyHeight()` lines, so the lower rule and footer land on the same screen row
+on every page. Switching pages never makes the frame jump.
 
 Only the body differs between pages. On single-repository pages the right side
 of the title bar carries the two ref chips; the repository picker has no
@@ -457,12 +595,18 @@ pointer's column, never by the keyboard focus column.
 ## Limitations
 
 - **No jumping to a line or symbol** — this is a reviewer, not an editor.
+- Comments can be marked resolved or deleted locally, and resolved comments are
+  skipped by export/send, but they are not synced to a remote service.
+- Sending to Claude Code depends on its local cross-session messaging socket
+  and session registry (see above); it never launches a new session.
 - Binary files are marked `bin` and the diff page shows git's own message.
 - Requires `delta` for a readable diff; without it the raw unified diff is shown.
 
-Review marks persist under `.git/diffwalk/state.json`, keyed by the comparison
-range and guarded by each file's fingerprint on both ends; editing a file
-invalidates its mark. Renames are detected and shown as `R`.
+Review marks and comments persist under `.git/diffwalk/state.json`, keyed by
+the comparison range and mode. Review marks are guarded by each file's
+fingerprint on both ends, so editing a file invalidates its mark; comments are
+kept when a file changes and are not silently deleted. Renames are detected and
+shown as `R`.
 
 ## Development
 
@@ -474,8 +618,9 @@ go vet ./... && gofmt -l .                      # what CI checks
 ```
 
 The code is organised as `cmd/diffwalk` (process entry), `internal/git` (git
-command access), `internal/diff` (changed-file model, tree and ignore rules)
-and `internal/ui` (bubbletea model, pages and rendering).
+command access), `internal/diff` (changed-file model, tree and ignore rules),
+`internal/claude` (running Claude Code session discovery and local socket
+delivery) and `internal/ui` (bubbletea model, pages and rendering).
 
 `dev_preview.go` renders one screen offscreen, without a terminal. It sits
 behind the `preview` build tag, so it is not in the shipped binary.
@@ -494,6 +639,7 @@ cd /path/to/repo
 /tmp/dwprev 110 30 c                    # switch compare mode
 /tmp/dwprev 110 30 dclick:6,4           # double-click the 4th row
 /tmp/dwprev 110 30 hover:5,5            # hover the 2nd body row
+/tmp/dwprev 110 30 down enter m hi shift+enter there enter   # comment on a line
 ```
 
 | Argument | Meaning |
@@ -502,7 +648,7 @@ cd /path/to/repo
 | `click:X,Y`, `dclick:X,Y` | click at a 1-based screen cell |
 | `hover:X,Y` | hover (motion event) at a 1-based screen cell |
 | `wheelup:Y`, `wheeldown:Y` | wheel at a row |
-| anything else | sent as a key; `enter`, `esc`, `tab`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`, `shift+up`, `shift+down`, `shift+tab`, `ctrl+d`, `ctrl+u` are named, everything else is literal |
+| anything else | sent as a key; `enter`, `esc`, `tab`, `space`, `backspace`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`, `shift+up`, `shift+down`, `shift+tab`, `shift+enter`, `alt+enter` and `ctrl+a`..`ctrl+z` are named, everything else is literal |
 
 | Variable | Meaning |
 |---|---|

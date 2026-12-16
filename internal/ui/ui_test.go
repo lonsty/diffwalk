@@ -246,34 +246,37 @@ func TestHunkJumpClamps(t *testing.T) {
 	m.cur = pageDiff
 	m.diffLines = make([]string, 50)
 	m.diffPlain = make([]string, 50)
+	m.diffMeta = make([]diffLineMeta, 50)
+	m.rebuildDiffDisplay()
 	m.diffHunks = []int{5, 20, 40}
 	m.diffOff = 0
+	m.diffCur = 0
 
 	m.jumpHunk(1)
-	if m.diffOff != 5 {
-		t.Fatalf("off = %d, want 5", m.diffOff)
+	if m.diffCur != 5 {
+		t.Fatalf("cursor = %d, want 5", m.diffCur)
 	}
 	m.jumpHunk(1)
 	m.jumpHunk(1)
-	if m.diffOff != 40 {
-		t.Fatalf("off = %d, want 40", m.diffOff)
+	if m.diffCur != 40 {
+		t.Fatalf("cursor = %d, want 40", m.diffCur)
 	}
 	m.jumpHunk(1)
-	if m.diffOff != 40 {
-		t.Fatalf("off at end = %d, want 40 (clamped)", m.diffOff)
+	if m.diffCur != 40 {
+		t.Fatalf("cursor at end = %d, want 40 (clamped)", m.diffCur)
 	}
 	m.jumpHunk(-1)
-	if m.diffOff != 20 {
-		t.Fatalf("off = %d, want 20", m.diffOff)
+	if m.diffCur != 20 {
+		t.Fatalf("cursor = %d, want 20", m.diffCur)
 	}
 	m.jumpHunk(-1)
 	m.jumpHunk(-1)
-	if m.diffOff != 5 {
-		t.Fatalf("off = %d, want 5", m.diffOff)
+	if m.diffCur != 5 {
+		t.Fatalf("cursor = %d, want 5", m.diffCur)
 	}
 	m.jumpHunk(-1)
-	if m.diffOff != 5 {
-		t.Fatalf("off at start = %d, want 5 (clamped)", m.diffOff)
+	if m.diffCur != 5 {
+		t.Fatalf("cursor at start = %d, want 5 (clamped)", m.diffCur)
 	}
 }
 

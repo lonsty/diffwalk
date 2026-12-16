@@ -1,0 +1,653 @@
+package ui
+
+import (
+	"bytes"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+// plainWidth returns the display width of a rendered row with ANSI removed.
+func plainWidth(s string) int {
+	return vw(stripANSI(s))
+}
+
+func TestSelectedDiffRowWidthMatchesDiffWidth(t *testing.T) {
+	lines := []string{
+		"@@ -1,2 +1,2 @@",
+		"\033[34m\033[38;5;28m    \033[34m⋮\033[38;5;28m  2 \033[34m│\033[48;2;0;40;0;38;2;248;248;242mTWO\033[0m\033[48;2;0;40;0m\033[0K\033[0m",
+	}
+	m := diffModelWithLines(t, lines)
+	m.diffCur = 1
+	out := m.viewDiff()
+	var sel string
+	for _, ln := range strings.Split(out, "\n") {
+		if strings.Contains(stripANSI(ln), "TWO") && strings.Contains(stripANSI(ln), "│") {
+			sel = ln
+			break
+		}
+	}
+	if sel == "" {
+		t.Fatal("selected row not found")
+	}
+	if w := plainWidth(sel); w != m.diffWidth() {
+		t.Fatalf("selected row width = %d, want diffWidth %d (terminal %d)", w, m.diffWidth(), m.width)
+	}
+	if strings.Contains(sel, "\x1b[0K") || strings.Contains(sel, "\x1b[K") {
+		t.Fatalf("highlighted row must drop erase-to-EOL fill: %q", sel)
+	}
+}
+
+func TestCommentCardHasCompleteBordersAndBackground(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.width = 60
+	m.setComment(0, 2, "TWO", "hello card")
+	m.rebuildDiffDisplay()
+	out := m.viewDiff()
+	var card []string
+	for _, ln := range strings.Split(out, "\n") {
+		p := stripANSI(ln)
+		if strings.Contains(p, "review comment") || strings.Contains(p, "hello card") ||
+			(strings.HasPrefix(p, "╰") && strings.HasSuffix(p, "╯")) {
+			card = append(card, ln)
+		}
+	}
+	if len(card) != 3 {
+		t.Fatalf("expected 3 card rows, got %d", len(card))
+	}
+	top, body, bottom := card[0], card[1], card[2]
+	wantW := m.width
+	if w := plainWidth(top); w != wantW {
+		t.Fatalf("card top width = %d, want %d", w, wantW)
+	}
+	if !strings.HasPrefix(stripANSI(top), "╭") {
+		t.Fatalf("card top must start at column 0: %q", stripANSI(top))
+	}
+	if !strings.HasSuffix(stripANSI(top), "╮") {
+		t.Fatalf("card top border incomplete: %q", stripANSI(top))
+	}
+	bp := stripANSI(body)
+	if !strings.HasPrefix(bp, "│") || !strings.HasSuffix(bp, "│") {
+		t.Fatalf("card body missing side borders: %q", bp)
+	}
+	if w := plainWidth(body); w != wantW {
+		t.Fatalf("card body width = %d, want %d", w, wantW)
+	}
+	bg := "\x1b[48;5;" + m.theme.CommentBg + "m"
+	if !strings.Contains(body, bg) {
+		t.Fatalf("card body missing CommentBg background: %q", body)
+	}
+	// The background must span the interior right up to the right border:
+	// reset comes immediately before the border escape.
+	if !strings.Contains(body, "\x1b[49m\x1b[38;5;") {
+		t.Fatalf("card background not filled to right border: %q", body)
+	}
+	if !strings.HasSuffix(stripANSI(bottom), "╯") || plainWidth(bottom) != wantW {
+		t.Fatalf("card bottom border incomplete: %q", stripANSI(bottom))
+	}
+}
+
+func TestFoldedCommentHasNoRowAndHighlightsLine(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.width = 60
+	m.setComment(0, 2, "TWO", "collapsed note")
+	m.foldedComments = map[string]bool{"n:2": true}
+	m.rebuildDiffDisplay()
+	if len(m.diffDisplay) != len(unifiedLines()) {
+		t.Fatalf("folded comment should add no display rows: got %d", len(m.diffDisplay))
+	}
+	out := m.viewDiff()
+	if strings.Contains(stripANSI(out), "▸") || strings.Contains(stripANSI(out), "collapsed note") {
+		t.Fatal("folded comment must not render a card or summary row")
+	}
+	bg := "\x1b[48;5;" + m.theme.CommentLine + "m"
+	var row string
+	for _, ln := range strings.Split(out, "\n") {
+		if strings.Contains(stripANSI(ln), "TWO") && strings.Contains(ln, bg) {
+			row = ln
+			break
+		}
+	}
+	if row == "" {
+		t.Fatalf("commented code line should be highlighted with CommentLine:\n%s", out)
+	}
+	if plainWidth(row) != m.diffWidth() {
+		t.Fatalf("highlighted line width = %d, want %d", plainWidth(row), m.diffWidth())
+	}
+}
+
+func TestEditorBoxCompleteBordersNoInternalHint(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.width = 60
+	m.diffCur = 1
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	out := m.viewDiff()
+	if got := len(strings.Split(out, "\n")); got != m.height {
+		t.Fatalf("frame height = %d, want %d", got, m.height)
+	}
+	plain := stripANSI(out)
+	if strings.Count(plain, "enter save") != 1 {
+		t.Fatalf("save hint should appear only in the footer, got %d:\n%s", strings.Count(plain, "enter save"), plain)
+	}
+	lines := strings.Split(out, "\n")
+	var top, input, bottom string
+	for i, ln := range lines {
+		p := stripANSI(ln)
+		if strings.Contains(p, "✎ comment") {
+			top = ln
+			input = lines[i+1]
+		}
+		if strings.HasPrefix(p, "╰") && strings.HasSuffix(p, "╯") && strings.Contains(stripANSI(lines[i-1]), "│") {
+			bottom = ln
+		}
+	}
+	if top == "" || input == "" || bottom == "" {
+		t.Fatalf("editor box rows not found:\n%s", plain)
+	}
+	if plainWidth(top) != m.width || !strings.HasSuffix(stripANSI(top), "╮") {
+		t.Fatalf("editor top border incomplete (width %d): %q", plainWidth(top), stripANSI(top))
+	}
+	if !strings.HasPrefix(stripANSI(top), "╭") {
+		t.Fatalf("editor box must start at column 0: %q", stripANSI(top))
+	}
+	ip := stripANSI(input)
+	if !strings.HasPrefix(ip, "│") || !strings.HasSuffix(ip, "│") {
+		t.Fatalf("editor input missing side borders: %q", ip)
+	}
+	if plainWidth(input) != m.width {
+		t.Fatalf("editor input width = %d, want %d", plainWidth(input), m.width)
+	}
+	if !strings.Contains(input, "\x1b[48;5;"+m.theme.CommentBg+"m") {
+		t.Fatalf("editor input missing background: %q", input)
+	}
+	if plainWidth(bottom) != m.width || !strings.HasSuffix(stripANSI(bottom), "╯") {
+		t.Fatalf("editor bottom border incomplete: %q", stripANSI(bottom))
+	}
+}
+
+func TestEditorWrapAndVerticalMovement(t *testing.T) {
+	rows := wrapEditorRows([]string{"abcdefghij"}, 4)
+	if len(rows) != 3 {
+		t.Fatalf("hard wrap rows = %+v", rows)
+	}
+	if rows[0].start != 0 || rows[0].end != 4 || rows[1].start != 4 || rows[1].end != 8 || rows[2].end != 10 {
+		t.Fatalf("hard wrap spans = %+v", rows)
+	}
+	// Word wrap breaks after the last space when one fits.
+	rows = wrapEditorRows([]string{"abc def"}, 4)
+	if len(rows) != 2 || rows[0].end != 4 || rows[1].start != 4 {
+		t.Fatalf("word wrap spans = %+v", rows)
+	}
+
+	m := diffModelWithLines(t, unifiedLines())
+	m.width = 40 // content width 34
+	m.diffCur = 1
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	text := "aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll"
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(text)})
+	m = nm.(model)
+	if m.editor.text() != text {
+		t.Fatalf("typed text = %q", m.editor.text())
+	}
+	if got := m.editor.curLine; got != 0 {
+		t.Fatalf("curLine = %d", got)
+	}
+	rows = wrapEditorRows(m.editor.lines, m.editorContentWidth())
+	if len(rows) < 2 {
+		t.Fatalf("expected wrapped rows, got %+v", rows)
+	}
+	// Cursor is at the end of the last wrapped row.
+	curVis := cursorVisualIndex(rows, m.editor.curLine, m.editor.curCol)
+	if curVis != len(rows)-1 {
+		t.Fatalf("cursor visual row = %d, want %d", curVis, len(rows)-1)
+	}
+	goal := runesWidth([]rune(m.editor.lines[0])[rows[curVis].start:m.editor.curCol])
+	// Up moves to the previous visual row and keeps the screen column.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	m = nm.(model)
+	upVis := cursorVisualIndex(rows, m.editor.curLine, m.editor.curCol)
+	if upVis != curVis-1 {
+		t.Fatalf("after up cursor visual row = %d, want %d", upVis, curVis-1)
+	}
+	pre := []rune(m.editor.lines[m.editor.curLine])[rows[upVis].start:m.editor.curCol]
+	if got := runesWidth(pre); got != goal {
+		t.Fatalf("up kept column = %d, want %d", got, goal)
+	}
+	// Down returns to the same column as before.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m = nm.(model)
+	if m.editor.curCol != len([]rune(text)) {
+		t.Fatalf("down col = %d, want %d", m.editor.curCol, len([]rune(text)))
+	}
+}
+
+func TestEditorReadlineKeys(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.width = 100
+	m.diffCur = 1
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	key := func(k tea.KeyType, alt bool) {
+		t.Helper()
+		if alt {
+			nm, _ = m.Update(tea.KeyMsg{Type: k, Alt: true})
+		} else {
+			nm, _ = m.Update(tea.KeyMsg{Type: k})
+		}
+		m = nm.(model)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("hello world")})
+	m = nm.(model)
+	// Ctrl+W kills the previous word; Ctrl+Y yanks it back.
+	key(tea.KeyCtrlW, false)
+	if m.editor.text() != "hello " || m.editor.curCol != 6 {
+		t.Fatalf("ctrl+w text=%q col=%d", m.editor.text(), m.editor.curCol)
+	}
+	key(tea.KeyCtrlY, false)
+	if m.editor.text() != "hello world" {
+		t.Fatalf("ctrl+y text=%q", m.editor.text())
+	}
+	// Ctrl+A goes to line start, Ctrl+K kills to end, Ctrl+Y restores.
+	key(tea.KeyCtrlA, false)
+	if m.editor.curCol != 0 {
+		t.Fatalf("ctrl+a col = %d", m.editor.curCol)
+	}
+	key(tea.KeyCtrlK, false)
+	if m.editor.text() != "" || m.editor.curCol != 0 {
+		t.Fatalf("ctrl+k text=%q col=%d", m.editor.text(), m.editor.curCol)
+	}
+	key(tea.KeyCtrlY, false)
+	if m.editor.text() != "hello world" {
+		t.Fatalf("ctrl+y after ctrl+k text=%q", m.editor.text())
+	}
+	// Ctrl+E to end, Ctrl+W, then Alt+Left moves by word, Alt+Right moves back.
+	key(tea.KeyCtrlE, false)
+	if m.editor.curCol != len("hello world") {
+		t.Fatalf("ctrl+e col=%d", m.editor.curCol)
+	}
+	key(tea.KeyCtrlW, false) // removes "world"
+	if m.editor.text() != "hello " {
+		t.Fatalf("after ctrl+w text=%q", m.editor.text())
+	}
+	key(tea.KeyLeft, true)
+	if m.editor.curCol != 0 {
+		t.Fatalf("alt+left col=%d, want 0", m.editor.curCol)
+	}
+	key(tea.KeyRight, true)
+	if m.editor.curCol != len("hello") {
+		t.Fatalf("alt+right col=%d, want %d", m.editor.curCol, len("hello"))
+	}
+	// Alt+Backspace (KeyBackspace with Alt) deletes the previous word.
+	key(tea.KeyBackspace, true)
+	if m.editor.text() != " " {
+		t.Fatalf("alt+backspace text=%q", m.editor.text())
+	}
+	key(tea.KeyBackspace, true)
+	if m.editor.text() != " " {
+		t.Fatalf("alt+backspace at line start changed text to %q", m.editor.text())
+	}
+	// Ctrl+U kills to line start on a multi-line comment.
+	m.editor.setText("first line\nsecond line")
+	m.editor.curLine = 1
+	m.editor.curCol = 6 // after "second"
+	key(tea.KeyCtrlU, false)
+	if m.editor.lines[1] != " line" || m.editor.curCol != 0 {
+		t.Fatalf("ctrl+u line=%q col=%d", m.editor.lines[1], m.editor.curCol)
+	}
+	// Ctrl+Left/Right move by word across lines.
+	m.editor.setText("alpha beta")
+	m.editor.curCol = len("alpha beta")
+	key(tea.KeyCtrlLeft, false)
+	if m.editor.curCol != len("alpha ") {
+		t.Fatalf("ctrl+left col=%d, want %d", m.editor.curCol, len("alpha "))
+	}
+	key(tea.KeyCtrlLeft, false)
+	if m.editor.curCol != 0 {
+		t.Fatalf("second ctrl+left col=%d", m.editor.curCol)
+	}
+	key(tea.KeyCtrlRight, false)
+	if m.editor.curCol != len("alpha") {
+		t.Fatalf("ctrl+right col=%d, want %d", m.editor.curCol, len("alpha"))
+	}
+}
+
+func TestEditorGrowsWithTextAndKeepsFrameHeight(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.width, m.height = 60, 24 // body = 20
+	m.diffCur = 1
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	minH := m.editorHeight()
+	if minH != 3 {
+		t.Fatalf("empty editor height = %d, want 3 (top+input+bottom)", minH)
+	}
+	// Type several lines separated by Shift+Enter; the box grows and stays
+	// within the terminal frame.
+	for i := 0; i < 5; i++ {
+		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("line")})
+		m = nm.(model)
+		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter, Alt: true})
+		m = nm.(model)
+	}
+	if got := m.editorHeight(); got <= minH {
+		t.Fatalf("editor did not grow: height %d (was %d)", got, minH)
+	}
+	if got := len(strings.Split(m.viewDiff(), "\n")); got != m.height {
+		t.Fatalf("frame height = %d, want %d", got, m.height)
+	}
+	// A long pasted line wraps instead of being clipped away.
+	long := strings.Repeat("abcdefghij", 20)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(long), Paste: true})
+	m = nm.(model)
+	if !strings.Contains(m.editor.text(), long) {
+		t.Fatal("pasted long text was not stored whole")
+	}
+	rows := wrapEditorRows(m.editor.lines, m.editorContentWidth())
+	found := false
+	for _, r := range rows {
+		if r.end-r.start >= 1 {
+			found = true
+		}
+	}
+	if !found || m.editorHeight() < 3 {
+		t.Fatalf("wrapped rows = %+v height=%d", rows, m.editorHeight())
+	}
+	if got := len(strings.Split(m.viewDiff(), "\n")); got != m.height {
+		t.Fatalf("frame height after paste = %d, want %d", got, m.height)
+	}
+}
+
+func TestCommentResolveAndDelete(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.setComment(0, 2, "TWO", "fix me")
+	m.rebuildDiffDisplay()
+	m.diffCur = 3
+	// x marks the comment resolved.
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	m = nm.(model)
+	c, ok := m.commentFor(0, 2)
+	if !ok || !c.Resolved {
+		t.Fatalf("comment should be resolved: %+v ok=%v", c, ok)
+	}
+	if !strings.Contains(m.notice, "resolved") {
+		t.Fatalf("notice = %q", m.notice)
+	}
+	view := m.viewDiff()
+	plain := stripANSI(view)
+	if plain == "" {
+		t.Fatal("empty view")
+	}
+	// A resolved comment defaults to folded: no card row, highlighted code line.
+	if !m.commentFolded(c) {
+		t.Fatal("resolved comment should default to folded")
+	}
+	if strings.Contains(plain, "review comment") || strings.Contains(plain, "fix me") {
+		t.Fatalf("resolved comment should be folded by default:\n%s", plain)
+	}
+	m.diffCur = 1 // move the cursor off the commented line
+	if !strings.Contains(m.viewDiff(), "\x1b[48;5;"+m.theme.CommentLine+"m") {
+		t.Fatal("folded comment should highlight its code line")
+	}
+	// Unfold manually to verify the resolved card styling.
+	if m.foldedComments == nil {
+		m.foldedComments = map[string]bool{}
+	}
+	m.foldedComments["n:2"] = false
+	m.rebuildDiffDisplay()
+	plain = stripANSI(m.viewDiff())
+	if !strings.Contains(plain, "✓ review comment") || !strings.Contains(plain, "resolved") {
+		t.Fatalf("unfolded resolved card missing resolved header:\n%s", plain)
+	}
+	// Export skips resolved comments: nothing left to export.
+	if _, ok := m.exportText(); ok {
+		t.Fatal("resolved-only range should have nothing to export")
+	}
+	// Reopen with x.
+	m.diffCur = 3
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	m = nm.(model)
+	if c, _ := m.commentFor(0, 2); c.Resolved {
+		t.Fatal("second x should reopen the comment")
+	}
+	// Edit preserves resolved state.
+	m.toggleCommentResolved()
+	m.setComment(0, 2, "TWO", "edited while resolved")
+	if c, _ := m.commentFor(0, 2); !c.Resolved || c.Text != "edited while resolved" {
+		t.Fatalf("edit lost resolved state: %+v", c)
+	}
+	// d deletes the comment.
+	m.rebuildDiffDisplay()
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = nm.(model)
+	if _, ok := m.commentFor(0, 2); ok {
+		t.Fatal("d should delete the comment")
+	}
+	if m.commentCount() != 0 {
+		t.Fatalf("commentCount = %d, want 0", m.commentCount())
+	}
+	if !strings.Contains(m.notice, "deleted") {
+		t.Fatalf("notice = %q", m.notice)
+	}
+}
+
+func TestExportSkipsResolvedAndReportsCount(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	var buf bytes.Buffer
+	m.clipOut = &buf
+	m.commentsDir = filepath.Join(t.TempDir(), "diffwalk")
+	m.setComment(0, 2, "TWO", "still open")
+	m.setComment(1, 1, "one", "already done")
+	c1, _ := m.commentFor(0, 2)
+	_ = c1
+	// Resolve the second comment.
+	m.diffCur = 1
+	m.toggleCommentResolved()
+	m.rebuildDiffDisplay()
+	text, ok := m.exportText()
+	if !ok {
+		t.Fatal("one unresolved comment should still export")
+	}
+	if !strings.Contains(text, "still open") || strings.Contains(text, "already done") {
+		t.Fatalf("export should only include unresolved comments:\n%s", text)
+	}
+	if !strings.Contains(text, "comments: 1") {
+		t.Fatalf("export header count wrong:\n%s", text)
+	}
+	m.exportComments()
+	if !strings.Contains(m.notice, "exported 1 comments") || !strings.Contains(m.notice, "1 resolved skipped") {
+		t.Fatalf("notice = %q", m.notice)
+	}
+	// A resolved-only range refuses to export and keeps the clipboard untouched.
+	buf.Reset()
+	m.diffCur = 3
+	m.toggleCommentResolved()
+	m.exportComments()
+	if buf.Len() != 0 {
+		t.Fatal("resolved-only export must not write the clipboard")
+	}
+	if !strings.Contains(m.notice, "no comments") {
+		t.Fatalf("notice = %q", m.notice)
+	}
+}
+
+func TestResolvedCommentPersistsAcrossReload(t *testing.T) {
+	repo, m := newModelRepo(t)
+	m.store = NewReviewStore(repo)
+	m.repo = repo
+	m.source = m.source.Resolved(repo)
+	m.target = m.target.Resolved(repo)
+	m.cur = pageDiff
+	m.diffPath = "a.txt"
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "resolve me")
+	if _, ok := m.toggleCommentResolved(); !ok {
+		t.Fatal("toggleCommentResolved found no comment")
+	}
+	m2, err := New(repo, "HEAD", OptionsFromEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, ok := m2.comments["a.txt"]["n:2"]
+	if !ok || !c.Resolved || c.Text != "resolve me" {
+		t.Fatalf("resolved state not restored: %+v ok=%v", c, ok)
+	}
+	if m2.unresolvedCommentCount() != 0 || m2.commentCount() != 1 {
+		t.Fatalf("counts after reload: total=%d unresolved=%d", m2.commentCount(), m2.unresolvedCommentCount())
+	}
+}
+
+func TestCommentsFoldAllAndResolvedDefaultFolded(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.width = 60
+	m.setComment(0, 2, "TWO", "first note")
+	m.setComment(1, 1, "one", "resolved note")
+	// Mark the line-1 comment resolved: it must fold by default.
+	m.diffCur = 1
+	if _, ok := m.toggleCommentResolved(); !ok {
+		t.Fatal("resolved toggle failed")
+	}
+	m.rebuildDiffDisplay()
+	foldedCodeRows := func() int {
+		n := 0
+		for _, d := range m.diffDisplay {
+			if !d.isComment && d.foldedComment {
+				n++
+			}
+		}
+		return n
+	}
+	commentCardRows := func() int {
+		n := 0
+		for _, d := range m.diffDisplay {
+			if d.isComment {
+				n++
+			}
+		}
+		return n
+	}
+	if foldedCodeRows() != 1 || commentCardRows() == 0 {
+		t.Fatalf("resolved comment folded (rows %d), unresolved card shown (rows %d)", foldedCodeRows(), commentCardRows())
+	}
+	// z with any comment open folds all comments in the file.
+	m.diffCur = 3
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
+	m = nm.(model)
+	if foldedCodeRows() != 2 || commentCardRows() != 0 {
+		t.Fatalf("z should fold every comment: folded rows=%d card rows=%d", foldedCodeRows(), commentCardRows())
+	}
+	if !strings.Contains(m.notice, "all comments folded") {
+		t.Fatalf("notice = %q", m.notice)
+	}
+	// z again unfolds all.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
+	m = nm.(model)
+	if foldedCodeRows() != 0 || commentCardRows() == 0 {
+		t.Fatalf("second z should unfold every comment: folded rows=%d card rows=%d", foldedCodeRows(), commentCardRows())
+	}
+	if !strings.Contains(m.notice, "all comments unfolded") {
+		t.Fatalf("notice = %q", m.notice)
+	}
+	// Double-clicking one card toggles only that comment.
+	var cardDisp int = -1
+	for i, d := range m.diffDisplay {
+		if d.isComment && d.codeIdx == 3 {
+			cardDisp = i
+			break
+		}
+	}
+	if cardDisp < 0 {
+		t.Fatal("card for line 3 not found")
+	}
+	y := 2 + cardDisp
+	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 2, Y: y})
+	m = nm.(model)
+	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 2, Y: y})
+	m = nm.(model)
+	foldedCount := foldedCodeRows()
+	if foldedCount != 1 {
+		t.Fatalf("double-click should fold only one card, folded=%d", foldedCount)
+	}
+	if !m.commentFolded(Comment{Old: 0, New: 2}) {
+		t.Fatal("clicked card should be folded")
+	}
+	if m.commentFolded(Comment{Old: 1, New: 1}) {
+		t.Fatal("other card should stay unfolded")
+	}
+}
+
+func TestBoxesAlignWithPageEdges(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.width = 60
+	m.diffCur = 1
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	a := m.viewEditor(m.editorHeight(), m.commentCardWidth())
+	if len(a) == 0 || !strings.HasPrefix(stripANSI(a[0]), "╭") {
+		t.Fatalf("editor top border must start at column 0: %q", stripANSI(a[0]))
+	}
+	if w := plainWidth(a[0]); w != m.width {
+		t.Fatalf("editor width = %d, want terminal width %d", w, m.width)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	m.setComment(0, 2, "TWO", "note")
+	m.rebuildDiffDisplay()
+	out := m.viewDiff()
+	for _, ln := range strings.Split(out, "\n") {
+		p := stripANSI(ln)
+		if strings.HasPrefix(p, "╭") || strings.HasPrefix(p, "│") || strings.HasPrefix(p, "╰") {
+			if plainWidth(ln) != m.width {
+				t.Fatalf("card row width = %d, want terminal width %d: %q", plainWidth(ln), m.width, p)
+			}
+			if strings.HasPrefix(p, " ") {
+				t.Fatalf("card row is indented: %q", p)
+			}
+		}
+	}
+}
+
+func TestDoubleClickOnCommentedLineTogglesFold(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.width = 60
+	m.setComment(0, 2, "TWO", "note")
+	m.rebuildDiffDisplay()
+	// Fold it first so there is no card row to click.
+	m.foldedComments = map[string]bool{"n:2": true}
+	m.rebuildDiffDisplay()
+	pos := m.diffCodePos[3]
+	y := 2 + pos
+	nm, _ := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 5, Y: y})
+	m = nm.(model)
+	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 5, Y: y})
+	m = nm.(model)
+	if m.editor.open {
+		t.Fatal("double-clicking a commented line must not open the editor")
+	}
+	if m.commentFolded(Comment{Old: 0, New: 2}) {
+		t.Fatal("double-clicking a folded commented line should unfold it")
+	}
+	// Double-click the same line again folds it back.
+	m.clickRow = -1
+	m.lastClick = 0
+	pos = m.diffCodePos[3]
+	y = 2 + pos
+	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 5, Y: y})
+	m = nm.(model)
+	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 5, Y: y})
+	m = nm.(model)
+	if !m.commentFolded(Comment{Old: 0, New: 2}) {
+		t.Fatal("second double-click should fold the comment again")
+	}
+	// `m` still edits an existing comment.
+	m.diffCur = 3
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	if !m.editor.open || m.editor.text() != "note" {
+		t.Fatalf("m should open the existing comment: open=%v text=%q", m.editor.open, m.editor.text())
+	}
+}

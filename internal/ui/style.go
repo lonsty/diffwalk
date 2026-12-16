@@ -35,6 +35,12 @@ type Theme struct {
 	Reviewed     string // dimmed rows that are done
 	LowAttention string // low-attention files
 
+	CommentBg     string // inline comment card background
+	CommentBorder string // comment card / editor border
+	CommentMeta   string // comment author / line label
+	CommentFold   string // folded comment marker
+	CommentLine   string // background of a code line whose comment is folded
+
 	SelBg         string // selected row background (deeper)
 	HoverBg       string // hovered row/chip background (lighter)
 	Chip          string // ref chip name colour
@@ -64,6 +70,11 @@ var themes = map[string]Theme{
 		Modified:      "214",
 		Reviewed:      "242",
 		LowAttention:  "239",
+		CommentBg:     "236",
+		CommentBorder: "240",
+		CommentMeta:   "109",
+		CommentFold:   "243",
+		CommentLine:   "60",
 		SelBg:         "235",
 		HoverBg:       "236",
 		Chip:          "51",
@@ -89,6 +100,11 @@ var themes = map[string]Theme{
 		Modified:      "130",
 		Reviewed:      "245",
 		LowAttention:  "248",
+		CommentBg:     "255",
+		CommentBorder: "250",
+		CommentMeta:   "25",
+		CommentFold:   "244",
+		CommentLine:   "153",
 		SelBg:         "254",
 		HoverBg:       "253",
 		Chip:          "25",

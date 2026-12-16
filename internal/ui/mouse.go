@@ -50,6 +50,9 @@ func (m model) updateHover(msg tea.MouseMsg) model {
 		m.hoverChip = chip
 		return m
 	}
+	if m.cur == pageClaude {
+		return m.hoverClaudeAt(msg)
+	}
 	switch m.cur {
 	case pageRepo:
 		vp := m.repoViewport()
@@ -73,7 +76,13 @@ func (m model) updateHover(msg tea.MouseMsg) model {
 			}
 		}
 	case pageDiff:
-		// only the header chips are interactive
+		if !m.editor.open {
+			vp := m.diffViewport()
+			top := vp.top(m.diffOff, m.diffCur, len(m.diffDisplay))
+			if idx := m.listIndexAt(msg.Y, vp, top, len(m.diffDisplay)); idx >= 0 {
+				m.hoverRow = idx + 1
+			}
+		}
 	default:
 		vp := m.treeViewport()
 		top := vp.top(m.offset, m.cursor, len(m.rows))
@@ -103,6 +112,9 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	if m.cur == pageClaude {
+		return m.handleClaudeMouse(msg)
+	}
 	switch m.cur {
 	case pageRepo:
 		return m.handleRepoMouse(msg)
@@ -168,9 +180,40 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	case pageDiff:
 		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonWheelDown {
 			m.scrollDiff(3)
+			return m, nil
 		}
 		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonWheelUp {
 			m.scrollDiff(-3)
+			return m, nil
+		}
+		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && !m.editor.open {
+			vp := m.diffViewport()
+			top := vp.top(m.diffOff, m.diffCur, len(m.diffDisplay))
+			idx := m.listIndexAt(msg.Y, vp, top, len(m.diffDisplay))
+			if idx < 0 || idx >= len(m.diffDisplay) {
+				return m, nil
+			}
+			d := m.diffDisplay[idx]
+			m.diffCur = d.codeIdx
+			m.ensureDiffCursorVisible(m.diffVisibleRows())
+			// A double-click on a code line without a comment opens the
+			// comment editor, as on GitHub's diff view. A double-click on a
+			// line that already has a comment (folded or expanded), or on its
+			// card, toggles that comment's folded state. Folded comments have
+			// no summary row, so the highlighted code line itself is the
+			// double-click target; `m` edits an existing comment.
+			double := idx == m.clickRow && m.lastClick > 0 &&
+				time.Since(time.UnixMilli(m.lastClick)) < doubleClickMs*time.Millisecond
+			m.clickRow, m.lastClick = idx, time.Now().UnixMilli()
+			if !double {
+				return m, nil
+			}
+			m.clickRow = -1
+			if d.comment != nil {
+				m.toggleCommentFoldAt(d.comment.Old, d.comment.New)
+				return m, nil
+			}
+			m.openCommentEditor()
 		}
 		return m, nil
 	}

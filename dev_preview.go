@@ -18,8 +18,8 @@ import (
 //
 //	go run -tags preview . <w> <h> <key>...
 //
-// Keys: enter/esc/tab/space/up/down/left/right/home/end/pgup/pgdown,
-// ctrl+d/ctrl+u, shift+up/shift+down/shift+tab; anything else is literal.
+// Keys: enter/esc/tab/space/backspace/up/down/left/right/home/end/pgup/pgdown,
+// ctrl+a..z, shift+up/shift+down/shift+tab, shift+enter, alt+enter; anything else is literal.
 // Mouse: click:X,Y / dclick:X,Y / hover:X,Y / wheelup:Y / wheeldown:Y, where X and Y are
 // 1-based screen cells.
 //
@@ -127,9 +127,16 @@ func parseMouse(s string) tea.MouseMsg {
 }
 
 func keyMsg(k string) tea.KeyMsg {
+	if k == "alt+enter" {
+		return tea.KeyMsg{Type: tea.KeyEnter, Alt: true}
+	}
+	if k == "shift+enter" {
+		return tea.KeyMsg{Type: tea.KeyEnter, Alt: true}
+	}
 	special := map[string]tea.KeyType{
 		"enter": tea.KeyEnter, "esc": tea.KeyEsc, "tab": tea.KeyTab,
-		"space": tea.KeySpace, "up": tea.KeyUp, "down": tea.KeyDown,
+		"space": tea.KeySpace, "backspace": tea.KeyBackspace,
+		"up": tea.KeyUp, "down": tea.KeyDown,
 		"left": tea.KeyLeft, "right": tea.KeyRight, "home": tea.KeyHome,
 		"end": tea.KeyEnd, "pgup": tea.KeyPgUp, "pgdown": tea.KeyPgDown,
 		"shift+up": tea.KeyShiftUp, "shift+down": tea.KeyShiftDown,
