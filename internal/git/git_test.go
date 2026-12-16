@@ -80,15 +80,28 @@ func TestDiffRange(t *testing.T) {
 	tr.commit("two")
 	tr.git("checkout", "-q", "master")
 
-	rng, err := tr.DiffRange("feat", "master")
+	rng, err := tr.DiffRange(CompareThreeDot, "feat", "master")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(rng) != 2 || rng[1] != "master" {
-		t.Fatalf("DiffRange(feat, master) = %v, want [<base> master]", rng)
+		t.Fatalf("DiffRange(3-dot, feat, master) = %v, want [<base> master]", rng)
 	}
 
-	rng, err = tr.DiffRange("feat", "")
+	// two-dot compares the two ends directly.
+	mb := strings.TrimSpace(tr.git("merge-base", "feat", "master"))
+	rng, err = tr.DiffRange(CompareTwoDot, "feat", "master")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rng) != 2 || rng[0] != "feat" || rng[1] != "master" {
+		t.Fatalf("DiffRange(2-dot, feat, master) = %v, want [feat master]", rng)
+	}
+	if mb == "feat" || mb == "master" {
+		t.Fatalf("unexpected merge-base %q", mb)
+	}
+
+	rng, err = tr.DiffRange(CompareThreeDot, "feat", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +109,12 @@ func TestDiffRange(t *testing.T) {
 		t.Fatalf("DiffRange(feat, '') = %v, want one revision", rng)
 	}
 
-	rng, err = tr.DiffRange("", "")
+	rng, err = tr.DiffRange(CompareTwoDot, "feat", "")
+	if err != nil || len(rng) != 1 || rng[0] != "feat" {
+		t.Fatalf("DiffRange(2-dot, feat, '') = %v, %v; want [feat]", rng, err)
+	}
+
+	rng, err = tr.DiffRange(CompareTwoDot, "", "")
 	if err != nil || len(rng) != 1 || rng[0] != "HEAD" {
 		t.Fatalf("DiffRange('', '') = %v, %v; want [HEAD]", rng, err)
 	}
@@ -115,7 +133,7 @@ func TestListChangedCrossRefStatus(t *testing.T) {
 
 	// Comparing two refs: the deleted file still exists in the working tree
 	// (checked out on feat), but must be reported as D, not M.
-	files, err := tr.ListChanged("master", "feat")
+	files, err := tr.ListChanged(CompareThreeDot, "master", "feat", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +148,7 @@ func TestListChangedCrossRefStatus(t *testing.T) {
 	}
 
 	// Target is the working tree: untracked files are included.
-	files, err = tr.ListChanged("master", "")
+	files, err = tr.ListChanged(CompareThreeDot, "master", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +164,7 @@ func TestListChangedRenamed(t *testing.T) {
 	tr.git("mv", "old.txt", "new.txt")
 	tr.commit("rename")
 
-	files, err := tr.ListChanged("HEAD~1", "HEAD")
+	files, err := tr.ListChanged(CompareThreeDot, "HEAD~1", "HEAD", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +189,7 @@ func TestListChangedSpecialPathsAndBinary(t *testing.T) {
 	tr.write("image.bin", "\x00\x01\x02\x04")
 	tr.commit("two")
 
-	files, err := tr.ListChanged("HEAD~1", "HEAD")
+	files, err := tr.ListChanged(CompareThreeDot, "HEAD~1", "HEAD", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +211,7 @@ func TestFileDiffRenamedAndUntracked(t *testing.T) {
 	tr.write("new.txt", "one\nTWO\n")
 	tr.write("fresh.txt", "fresh\n")
 
-	out, err := tr.FileDiff("master", "", "new.txt", "old.txt", false)
+	out, err := tr.FileDiff(CompareThreeDot, "master", "", "new.txt", "old.txt", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +222,7 @@ func TestFileDiffRenamedAndUntracked(t *testing.T) {
 		t.Fatalf("rename diff should show the content change:\n%s", out)
 	}
 
-	out, err = tr.FileDiff("master", "", "fresh.txt", "", false)
+	out, err = tr.FileDiff(CompareThreeDot, "master", "", "fresh.txt", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +241,7 @@ func TestMergeBaseUnrelatedHistories(t *testing.T) {
 	tr.commit("two")
 	tr.git("checkout", "-q", "master")
 
-	rng, err := tr.DiffRange("master", "other")
+	rng, err := tr.DiffRange(CompareThreeDot, "master", "other")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,5 +265,167 @@ func TestFingerprint(t *testing.T) {
 	}
 	if got := tr.Fingerprint("HEAD", "missing.txt"); got != "missing" {
 		t.Fatalf("missing fingerprint = %q", got)
+	}
+}
+
+func TestListChangedExcludeFilter(t *testing.T) {
+	tr := newTestRepo(t)
+	tr.write("main.go", "a\n")
+	tr.write("go.sum", "x\n")
+	tr.write("pkg/foo_test.go", "t\n")
+	tr.commit("one")
+	tr.write("main.go", "b\n")
+	tr.write("go.sum", "y\n")
+	tr.write("pkg/foo_test.go", "t2\n")
+	tr.write("untracked_test.go", "u\n")
+
+	// nil filter: nothing is marked.
+	files, err := tr.ListChanged(CompareThreeDot, "HEAD", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if f.LowAttention {
+			t.Fatalf("nil filter marked %q as low-attention", f.Path)
+		}
+	}
+
+	// Custom filter: only *_test.go and go.sum are low-attention.
+	isTestOrSum := func(p string) bool {
+		return strings.HasSuffix(p, "_test.go") || p == "go.sum"
+	}
+	files, err = tr.ListChanged(CompareThreeDot, "HEAD", "", isTestOrSum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := findEntry(files, "main.go"); e == nil || e.LowAttention {
+		t.Fatalf("main.go = %+v, want not low-attention", e)
+	}
+	if e := findEntry(files, "go.sum"); e == nil || !e.LowAttention {
+		t.Fatalf("go.sum = %+v, want low-attention", e)
+	}
+	if e := findEntry(files, "pkg/foo_test.go"); e == nil || !e.LowAttention {
+		t.Fatalf("pkg/foo_test.go = %+v, want low-attention", e)
+	}
+	if e := findEntry(files, "untracked_test.go"); e == nil || !e.LowAttention {
+		t.Fatalf("untracked_test.go = %+v, want low-attention", e)
+	}
+}
+
+func TestRefResolvedBehind(t *testing.T) {
+	tr := newTestRepo(t)
+	tr.write("a.txt", "one\n")
+	tr.commit("one")
+	tip1 := strings.TrimSpace(tr.git("rev-parse", "HEAD"))
+	tr.write("a.txt", "two\n")
+	tr.commit("two")
+	short1 := strings.TrimSpace(tr.git("rev-parse", "--short", tip1))
+	middle := strings.TrimSpace(tr.git("rev-parse", "HEAD"))
+	tr.write("a.txt", "three\n")
+	tr.commit("three")
+	tip := strings.TrimSpace(tr.git("rev-parse", "HEAD"))
+	shortTip := strings.TrimSpace(tr.git("rev-parse", "--short", tip))
+
+	cases := []struct {
+		name string
+		ref  Ref
+		want int
+	}{
+		{"branch only", Ref{Branch: "master"}, 0},
+		{"branch tip commit", Ref{Branch: "master", Commit: tip, Short: shortTip}, 0},
+		{"one behind", Ref{Branch: "master", Commit: middle}, 1},
+		{"two behind", Ref{Branch: "master", Commit: tip1, Short: short1}, 2},
+		{"detached head", Ref{Commit: tip}, 0},
+		{"unknown commit", Ref{Branch: "master", Commit: "0000000000000000000000000000000000000000"}, 0},
+	}
+	for _, c := range cases {
+		got := c.ref.Resolved(tr.Repository)
+		if got.Behind != c.want {
+			t.Errorf("%s: Behind = %d, want %d (%+v)", c.name, got.Behind, c.want, got)
+		}
+	}
+
+	// A commit not reachable from the branch has no meaningful distance.
+	tr.git("checkout", "-qb", "other")
+	tr.write("other.txt", "x\n")
+	tr.commit("other")
+	other := strings.TrimSpace(tr.git("rev-parse", "HEAD"))
+	tr.git("checkout", "-q", "master")
+	got := Ref{Branch: "master", Commit: other}.Resolved(tr.Repository)
+	if got.Behind != 0 {
+		t.Errorf("unrelated commit Behind = %d, want 0", got.Behind)
+	}
+
+	if l := (Ref{Branch: "master", Commit: middle, Short: "mid1234", Behind: 1}).Label(); l != "master@mid1234 ~1" {
+		t.Errorf("Label with behind = %q, want master@mid1234 ~1", l)
+	}
+	if l := (Ref{Branch: "master"}).Label(); l != "master" {
+		t.Errorf("branch-only Label = %q, want master", l)
+	}
+}
+
+func TestCompareModesDifferOnDivergedBranches(t *testing.T) {
+	tr := newTestRepo(t)
+	tr.write("shared.txt", "a\n")
+	tr.write("base.txt", "base\n")
+	tr.commit("base")
+	tr.git("checkout", "-qb", "source")
+	tr.write("shared.txt", "source-change\n")
+	tr.commit("source change")
+	tr.git("checkout", "-q", "master")
+	tr.git("checkout", "-qb", "target")
+	tr.write("base.txt", "target-change\n")
+	tr.commit("target change")
+	tr.git("checkout", "-q", "master")
+
+	// Two-dot: source vs target. shared.txt differs because only source has
+	// the change, so it shows as modified; base.txt also differs.
+	two, err := tr.ListChanged(CompareTwoDot, "source", "target", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(two) != 2 || findEntry(two, "shared.txt") == nil || findEntry(two, "base.txt") == nil {
+		t.Fatalf("two-dot files = %+v, want shared.txt and base.txt", two)
+	}
+	// Three-dot: merge-base (base) vs target — only the target's own change.
+	three, err := tr.ListChanged(CompareThreeDot, "source", "target", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(three) != 1 || findEntry(three, "base.txt") == nil {
+		t.Fatalf("three-dot files = %+v, want only base.txt", three)
+	}
+
+	// FileDiff follows the same mode.
+	rawTwo, err := tr.FileDiff(CompareTwoDot, "source", "target", "shared.txt", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rawTwo, "-source-change") || !strings.Contains(rawTwo, "+a") {
+		t.Fatalf("two-dot FileDiff for shared.txt unexpected:\n%s", rawTwo)
+	}
+	rawThree, err := tr.FileDiff(CompareThreeDot, "source", "target", "shared.txt", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(rawThree) != "" {
+		t.Fatalf("three-dot FileDiff for shared.txt should be empty, got:\n%s", rawThree)
+	}
+}
+
+func TestParseCompareMode(t *testing.T) {
+	cases := map[string]CompareMode{
+		"": CompareTwoDot, "two-dot": CompareTwoDot, "2-dot": CompareTwoDot,
+		"two": CompareTwoDot, "2": CompareTwoDot,
+		"three-dot": CompareThreeDot, "3-dot": CompareThreeDot, "three": CompareThreeDot, "3": CompareThreeDot,
+	}
+	for in, want := range cases {
+		got, err := ParseCompareMode(in)
+		if err != nil || got != want {
+			t.Errorf("ParseCompareMode(%q) = %v, %v; want %v", in, got, err, want)
+		}
+	}
+	if _, err := ParseCompareMode("four-dot"); err == nil {
+		t.Fatal("unknown mode should error")
 	}
 }

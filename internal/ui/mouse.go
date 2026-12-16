@@ -8,10 +8,91 @@ import (
 
 const doubleClickMs = 400
 
+// wheelBranch moves the branch-column cursor by delta without changing the
+// keyboard focus column, and returns the command that loads the newly
+// selected branch's commits.
+func (m model) wheelBranch(delta int) (tea.Model, tea.Cmd) {
+	p := &m.picker
+	next := p.bcursor + delta
+	vis := len(p.visibleBranches())
+	if next < 0 || next >= vis {
+		return m, nil
+	}
+	p.bcursor = next
+	p.wantCommit = ""
+	return m, p.loadCommits()
+}
+
+// hoverChipAt returns 1 for the source chip and 2 for the target chip when
+// the pointer is on a title-bar chip, 0 otherwise.
+func (m model) hoverChipAt(msg tea.MouseMsg) int {
+	if m.cur == pageRepo || m.repo == nil || msg.Y != 0 {
+		return 0
+	}
+	lo, hi, dlo, dhi := m.refChipZones()
+	switch {
+	case msg.X >= lo && msg.X < hi:
+		return 1
+	case msg.X >= dlo && msg.X < dhi:
+		return 2
+	}
+	return 0
+}
+
+// updateHover recomputes the hover state from a motion event. It only
+// changes which row/chip is highlighted; it never performs an action.
+func (m model) updateHover(msg tea.MouseMsg) model {
+	m.hoverRow, m.hoverCol, m.hoverChip = 0, 0, 0
+	if m.showHelp {
+		return m
+	}
+	if chip := m.hoverChipAt(msg); chip != 0 {
+		m.hoverChip = chip
+		return m
+	}
+	switch m.cur {
+	case pageRepo:
+		vp := m.repoViewport()
+		top := vp.top(m.rps.offset, m.rps.cursor, len(m.rps.rows))
+		if idx := m.listIndexAt(msg.Y, vp, top, len(m.rps.rows)); idx >= 0 {
+			m.hoverRow = idx + 1
+		}
+	case pagePicker:
+		p := &m.picker
+		leftW, _ := m.pickerColumns()
+		vp := m.pickerViewport()
+		if msg.X < leftW {
+			top := vp.top(p.boffset, p.bcursor, len(p.visibleBranches()))
+			if idx := m.listIndexAt(msg.Y, vp, top, len(p.visibleBranches())); idx >= 0 {
+				m.hoverRow, m.hoverCol = idx+1, 0
+			}
+		} else if msg.X >= leftW+3 {
+			top := vp.top(p.coffset, p.ccursor, len(p.commits))
+			if idx := m.listIndexAt(msg.Y, vp, top, len(p.commits)); idx >= 0 {
+				m.hoverRow, m.hoverCol = idx+1, 1
+			}
+		}
+	case pageDiff:
+		// only the header chips are interactive
+	default:
+		vp := m.treeViewport()
+		top := vp.top(m.offset, m.cursor, len(m.rows))
+		if idx := m.listIndexAt(msg.Y, vp, top, len(m.rows)); idx >= 0 {
+			m.hoverRow = idx + 1
+		}
+	}
+	return m
+}
+
 func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	if msg.Action == tea.MouseActionMotion {
+		return m.updateHover(msg), nil
+	}
+	// A press clears any stale hover; the next motion event re-establishes it.
+	m.hoverRow, m.hoverCol, m.hoverChip = 0, 0, 0
 	// The ref chips are on every page's title bar, so a click on them is
 	// handled before any page-specific logic. The repo picker has no chips.
-	if m.cur != pageRepo && msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
+	if m.cur != pageRepo && m.repo != nil && msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
 		lo, hi, dlo, dhi := m.refChipZones()
 		if msg.X >= lo && msg.X < hi {
 			return m.openPicker(targetSource)
@@ -39,20 +120,20 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		isPress := msg.Action == tea.MouseActionPress
 		switch {
 		case isPress && msg.Button == tea.MouseButtonWheelUp:
-			c := p.cursor()
+			if onLeft {
+				return m.wheelBranch(-1)
+			}
+			c := &p.ccursor
 			if *c > 0 {
 				*c--
-				if p.col == 0 {
-					return m, p.loadCommits()
-				}
 			}
 		case isPress && msg.Button == tea.MouseButtonWheelDown:
-			c := p.cursor()
-			if *c < len(p.list())-1 {
+			if onLeft {
+				return m.wheelBranch(1)
+			}
+			c := &p.ccursor
+			if *c < len(p.commits)-1 {
 				*c++
-				if p.col == 0 {
-					return m, p.loadCommits()
-				}
 			}
 		case isPress && msg.Button == tea.MouseButtonLeft:
 			if onLeft {

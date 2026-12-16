@@ -7,24 +7,30 @@ import (
 	"github.com/lonsty/diffwalk/internal/diff"
 )
 
-// stripANSI removes ANSI SGR sequences. Only SGR (ESC [ ... m) sequences are
-// produced by this program and by delta, so a simple state machine suffices
-// for display purposes.
+// stripANSI removes ANSI escape sequences (CSI sequences such as SGR and
+// cursor-forward), returning the visible text.
 func stripANSI(s string) string {
 	var b strings.Builder
-	inEsc := false
+	esc := 0 // 0 text, 1 saw ESC, 2 inside CSI
 	for _, r := range s {
-		if r == '\033' {
-			inEsc = true
-			continue
-		}
-		if inEsc {
-			if r == 'm' {
-				inEsc = false
+		switch esc {
+		case 0:
+			if r == '\033' {
+				esc = 1
+			} else {
+				b.WriteRune(r)
 			}
-			continue
+		case 1:
+			if r == '[' {
+				esc = 2
+			} else {
+				esc = 0
+			}
+		case 2:
+			if r >= 0x40 && r <= 0x7e {
+				esc = 0
+			}
 		}
-		b.WriteRune(r)
 	}
 	return b.String()
 }
@@ -39,6 +45,20 @@ func plainTexts(lines []string) []string {
 }
 
 func itoa(n int) string { return fmt.Sprint(n) }
+
+// withHover applies the two-level selection feedback to a rendered row:
+// the selected row gets the deeper SelBg, a hovered-but-unselected row the
+// lighter HoverBg. Both wrap the full-width row, so the row width never
+// changes when the highlight moves.
+func withHover(line string, selected, hovered bool, th Theme) string {
+	if selected {
+		return bgc(th.SelBg, line)
+	}
+	if hovered {
+		return bgc(th.HoverBg, line)
+	}
+	return line
+}
 
 func clamp(v, lo, hi int) int {
 	if v < lo {

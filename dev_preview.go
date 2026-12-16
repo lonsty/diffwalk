@@ -20,7 +20,7 @@ import (
 //
 // Keys: enter/esc/tab/space/up/down/left/right/home/end/pgup/pgdown,
 // ctrl+d/ctrl+u, shift+up/shift+down/shift+tab; anything else is literal.
-// Mouse: click:X,Y / dclick:X,Y / wheelup:Y / wheeldown:Y, where X and Y are
+// Mouse: click:X,Y / dclick:X,Y / hover:X,Y / wheelup:Y / wheeldown:Y, where X and Y are
 // 1-based screen cells.
 //
 //	DW_RAW=1     escape ANSI sequences instead of printing them
@@ -70,7 +70,8 @@ func main() {
 	for _, k := range args {
 		var cmd tea.Cmd
 		if strings.HasPrefix(k, "wheelup:") || strings.HasPrefix(k, "wheeldown:") ||
-			strings.HasPrefix(k, "click:") || strings.HasPrefix(k, "dclick:") {
+			strings.HasPrefix(k, "click:") || strings.HasPrefix(k, "dclick:") ||
+			strings.HasPrefix(k, "hover:") {
 			model, cmd = model.Update(parseMouse(k))
 			if previewDouble {
 				previewDouble = false
@@ -98,8 +99,9 @@ func main() {
 
 var previewDouble bool
 
-// parseMouse lets the preview drive clicks: "click:X,Y" (1-based screen cell),
-// "dclick:X,Y" for a second click on the same spot, "wheelup:Y".
+// parseMouse lets the preview drive clicks and hover: "click:X,Y" (1-based
+// screen cell), "dclick:X,Y" for a second click on the same spot, "hover:X,Y"
+// for a movement event, "wheelup:Y".
 func parseMouse(s string) tea.MouseMsg {
 	verb, rest, _ := strings.Cut(s, ":")
 	if strings.HasPrefix(verb, "wheel") {
@@ -113,6 +115,9 @@ func parseMouse(s string) tea.MouseMsg {
 	x, y, _ := strings.Cut(rest, ",")
 	xi, _ := strconv.Atoi(x)
 	yi, _ := strconv.Atoi(y)
+	if verb == "hover" {
+		return tea.MouseMsg{Action: tea.MouseActionMotion, Button: tea.MouseButtonNone, X: xi - 1, Y: yi - 1}
+	}
 	btn := tea.MouseButtonLeft
 	if verb == "dclick" {
 		previewDouble = true

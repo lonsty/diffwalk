@@ -129,7 +129,10 @@ func (p *pickerState) list() []refItem {
 }
 
 func newPicker(m model, side pickTarget) pickerState {
-	p := pickerState{editing: side, repo: m.repo, commitCache: map[string][]refItem{}}
+	// The commit column is the child list the user acts on: open with it
+	// focused so the first arrow/wheel moves commits, not branches. The branch
+	// column stays visible and one click (or Tab) away.
+	p := pickerState{editing: side, repo: m.repo, col: 1, commitCache: map[string][]refItem{}}
 
 	cur := ""
 	if m.repo != nil {
@@ -531,9 +534,8 @@ func (m model) viewPicker() string {
 			line = " " + gutter + m.branchLabel(it.ref.Branch, it.ref.Branch == m.currentSideBranch())
 		}
 		line = fill(clip(line, leftW), leftW)
-		if sel && focused {
-			line = bgc(m.theme.SelBg, line)
-		}
+		hovered := m.hoverCol == 0 && m.hoverRow == i+1
+		line = withHover(line, sel && focused, hovered, m.theme)
 		leftLines = append(leftLines, line)
 	}
 	for len(leftLines) < bodyH {
@@ -557,9 +559,8 @@ func (m model) viewPicker() string {
 			line := " " + gutter + fg(m.theme.Accent, "working tree") +
 				fg(m.theme.Dim, "  uncommitted changes")
 			line = fill(clip(line, rightW), rightW)
-			if sel && focused {
-				line = bgc(m.theme.SelBg, line)
-			}
+			hovered := m.hoverCol == 1 && m.hoverRow == i+1
+			line = withHover(line, sel && focused, hovered, m.theme)
 			rightLines = append(rightLines, line)
 			continue
 		}
@@ -581,9 +582,8 @@ func (m model) viewPicker() string {
 			fg(m.theme.Faint, fill(it.when, 13)) + " " +
 			fg(m.theme.Body, clip(it.subject, max(8, rightW-44)))
 		line = fill(clip(line, rightW), rightW)
-		if sel && focused {
-			line = bgc(m.theme.SelBg, line)
-		}
+		hovered := m.hoverCol == 1 && m.hoverRow == i+1
+		line = withHover(line, sel && focused, hovered, m.theme)
 		rightLines = append(rightLines, line)
 	}
 	for len(rightLines) < bodyH {

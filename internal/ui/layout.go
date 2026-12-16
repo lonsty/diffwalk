@@ -84,11 +84,14 @@ func (m model) scaffold(title, right, body, hint, tail string) string {
 		}
 		lines = fixed
 	}
-	// Pad every body row to the full width. A short row leaves whatever the
-	// previous frame put there, which shows up as leftover text — most often
-	// a truncated CJK line from another page.
+	// Keep every body row within the terminal width. Short rows are left
+	// short: bubbletea's renderer appends an erase-to-end-of-line sequence
+	// when it paints them, so padding them with spaces only inflates the
+	// bytes sent per frame (most noticeably over SSH). Rows that carry a
+	// selection or hover background pad themselves so the highlight spans
+	// the full width.
 	for i, ln := range lines {
-		lines[i] = fitWidth(ln, m.width)
+		lines[i] = trimWidth(ln, m.width)
 	}
 
 	hintLine := fg(m.theme.Dim, " "+hint)
@@ -138,6 +141,11 @@ func (m model) headerChips() string {
 
 func (m model) refChipStyled(ref git.Ref, which string) string {
 	chip := m.refChip(ref, which)
+	hovered := (which == "source" && m.hoverChip == 1) ||
+		(which == "target" && m.hoverChip == 2)
+	if hovered {
+		return bgc(m.theme.HoverBg, chip)
+	}
 	if m.cur != pagePicker {
 		return chip
 	}
@@ -149,24 +157,41 @@ func (m model) refChipStyled(ref git.Ref, which string) string {
 	return bgc(m.theme.SelBg, chip)
 }
 
+// refChipParts splits one end of the comparison into what the chip shows:
+// name, hash (empty unless a commit is pinned) and the "~N" suffix when the
+// pinned commit is N behind the branch tip. A branch-only ref has no hash: it
+// means the branch's latest commit.
+func (m model) refChipParts(ref git.Ref, which string) (name, hash string, behind int) {
+	switch {
+	case ref.Branch == "" && ref.Commit == "":
+		if which == "source" {
+			return "unset", "", 0
+		}
+		// the target defaults to the working tree
+		return "working tree", "", 0
+	case ref.Branch == "":
+		return refShort(ref), "", 0
+	case ref.Commit == "":
+		return ref.Branch, "", 0
+	default:
+		return ref.Branch, refShort(ref), ref.Behind
+	}
+}
+
+func refShort(ref git.Ref) string {
+	if ref.Short != "" {
+		return ref.Short
+	}
+	if len(ref.Commit) > 8 {
+		return ref.Commit[:8]
+	}
+	return ref.Commit
+}
+
 // refChip renders one end of the comparison as a clickable-looking chip.
 // Clicking it opens the picker for that side (handled in handleMouse).
 func (m model) refChip(ref git.Ref, which string) string {
-	name, hash := ref.Branch, ref.Short
-	if ref.Branch == "" && ref.Commit != "" {
-		name, hash = ref.Short, ""
-	}
-	if ref.Branch == "" && ref.Commit == "" {
-		if which == "source" {
-			name = "unset"
-		} else {
-			// the target defaults to the working tree on the current branch
-			name, hash = m.headName, m.headHash
-		}
-	}
-	if name == "" {
-		name = "HEAD"
-	}
+	name, hash, behind := m.refChipParts(ref, which)
 
 	nameColor := m.theme.Chip
 	if which == "target" && ref.Branch == "" && ref.Commit == "" {
@@ -176,6 +201,9 @@ func (m model) refChip(ref git.Ref, which string) string {
 	out := fg(nameColor, name)
 	if hash != "" {
 		out += fg(m.theme.Dim, "@") + fg(m.theme.Hash, hash)
+	}
+	if behind > 0 {
+		out += fg(m.theme.Dim, " ~"+itoa(behind))
 	}
 	return fg(m.theme.Faint, "‹") + underline(out) + fg(m.theme.Faint, "›")
 }

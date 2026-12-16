@@ -1,12 +1,15 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/lonsty/diffwalk/internal/diff"
+	"github.com/lonsty/diffwalk/internal/git"
 )
 
 func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
@@ -77,6 +80,14 @@ func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 	case "a":
 		m.showAll = !m.showAll
 		m.rebuild()
+	case "i":
+		m.generateIgnoreConfig()
+
+	case "c":
+		m.compare = otherCompare(m.compare)
+		m.cursor, m.offset = 0, 0
+		m.notice = "compare: " + m.compareLabel()
+		return m, m.reloadCmd()
 
 	case "s":
 		return m.openPicker(targetSource)
@@ -135,30 +146,37 @@ func (m model) viewTree() string {
 		lines = append(lines, fill("   "+fg(m.theme.Deleted, "git failed: ")+
 			fg(m.theme.Body, m.listErr), w))
 	}
+	if m.ignoreErr != "" {
+		lines = append(lines, fill("   "+fg(m.theme.Deleted, "ignore config: ")+
+			fg(m.theme.Body, m.ignoreErr), w))
+	}
+	if m.notice != "" {
+		lines = append(lines, fill("   "+fg(m.theme.Accent, m.notice), w))
+	}
 	if len(m.rows) == 0 && m.listErr == "" {
 		lines = append(lines, centerBlock(m.emptyTreeLines(), w, bodyH-1)...)
 	}
 	for i := start; i < len(m.rows) && len(lines) < bodyH; i++ {
-		lines = append(lines, m.renderRow(m.rows[i], i == m.cursor, w))
+		lines = append(lines, m.renderRow(m.rows[i], i == m.cursor, m.hoverRow == i+1, w))
 	}
 	for len(lines) < bodyH {
 		lines = append(lines, "")
 	}
 
-	files, reviewed, noisy := m.counts()
+	files, reviewed, lowAttention := m.counts()
 	stats := fmt.Sprintf("%d files · %d reviewed", files, reviewed)
-	if m.showAll && noisy > 0 {
-		stats += fmt.Sprintf(" (%d generated)", noisy)
+	if m.showAll && lowAttention > 0 {
+		stats += fmt.Sprintf(" (%d low-attention)", lowAttention)
 	}
 
-	hint := "↑↓ move  ⏎ open  space toggle reviewed  s source  t target  ? help"
+	hint := "↑↓ move  ⏎ open  space reviewed  a low-attention  c compare  s/t ref  ? help"
 	pos := ""
 	if len(m.rows) > 0 {
 		bodyEnd := min(start+bodyH, len(m.rows))
 		pos = fmt.Sprintf(" %d/%d · rows %d-%d ", m.cursor+1, len(m.rows), start+1, bodyEnd)
 	}
 
-	title := m.pageTitle("tree", stats)
+	title := m.pageTitle("tree", stats, m.compareLabel())
 	return m.scaffold(title, m.headerChips(),
 		strings.Join(lines, "\n"), hint, pos)
 }
@@ -168,7 +186,7 @@ func (m model) viewTree() string {
 func (m model) emptyTreeLines() []string {
 	hidden := 0
 	for _, f := range m.files {
-		if f.IsNoisy {
+		if f.LowAttention {
 			hidden++
 		}
 	}
@@ -179,18 +197,18 @@ func (m model) emptyTreeLines() []string {
 			fg(m.theme.Faint, "s choose another source · t choose another target · r reload"),
 		}
 	}
-	head := fmt.Sprintf("only generated files changed (%d hidden)", hidden)
+	head := fmt.Sprintf("only low-attention files changed (%d hidden)", hidden)
 	return []string{
 		fg(m.theme.Body, head),
-		fg(m.theme.Dim, "go.sum, generated code and test-only files are filtered out"),
-		fg(m.theme.Faint, "a include them · s or t pick another ref"),
+		fg(m.theme.Dim, "locked, generated and test files are filtered by the ignore rules"),
+		fg(m.theme.Faint, "a include them · i generate default ignore config · s or t pick another ref"),
 	}
 }
 
-func (m model) counts() (files, reviewed, noisy int) {
+func (m model) counts() (files, reviewed, lowAttention int) {
 	for _, f := range m.files {
-		if f.IsNoisy {
-			noisy++
+		if f.LowAttention {
+			lowAttention++
 			if !m.showAll {
 				continue
 			}
@@ -203,8 +221,45 @@ func (m model) counts() (files, reviewed, noisy int) {
 	return
 }
 
+// generateIgnoreConfig writes the commented default ignore rules to the
+// global config path on demand. It never overwrites an existing file and
+// reports the outcome on the tree page.
+func (m *model) generateIgnoreConfig() {
+	path := diff.IgnoreConfigPath()
+	if path == "" {
+		m.notice = "cannot locate the ignore config path"
+		return
+	}
+	switch err := diff.WriteDefaultIgnoreFile(path); {
+	case err == nil:
+		m.ignore, m.ignoreErr = diff.DefaultIgnoreRules(), ""
+		m.rebuild()
+		m.notice = "ignore rules written to " + shortHome(path)
+	case errors.Is(err, os.ErrExist):
+		m.notice = "ignore rules already exist: " + shortHome(path)
+	default:
+		m.notice = "could not write ignore rules: " + err.Error()
+	}
+}
+
+// otherCompare returns the other comparison mode.
+func otherCompare(mode git.CompareMode) git.CompareMode {
+	if mode == git.CompareTwoDot {
+		return git.CompareThreeDot
+	}
+	return git.CompareTwoDot
+}
+
+// compareLabel is the short mode name shown in page titles.
+func (m model) compareLabel() string {
+	if m.compare == git.CompareThreeDot {
+		return "3-dot"
+	}
+	return "2-dot"
+}
+
 // renderRow draws one tree line.
-func (m model) renderRow(r diff.Row, selected bool, width int) string {
+func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 	var b lineBuilder
 
 	// tree rails: depth columns of ancestry, then this row's branch
@@ -264,12 +319,12 @@ func (m model) renderRow(r diff.Row, selected bool, width int) string {
 		}
 	} else {
 		f := n.File
-		// reviewed and generated files share one dim tone; state is the colour
-		dimmed := f.Reviewed || f.IsNoisy
+		// reviewed and low-attention files share one dim tone; state is the colour
+		dimmed := f.Reviewed || f.LowAttention
 		nameColor, iconColor := m.theme.Body, m.theme.Body
 		if dimmed {
-			if f.IsNoisy && !f.Reviewed {
-				nameColor, iconColor = m.theme.Noisy, m.theme.Noisy
+			if f.LowAttention && !f.Reviewed {
+				nameColor, iconColor = m.theme.LowAttention, m.theme.LowAttention
 			} else {
 				nameColor, iconColor = m.theme.Reviewed, m.theme.Reviewed
 			}
@@ -303,13 +358,9 @@ func (m model) renderRow(r diff.Row, selected bool, width int) string {
 		}
 	}
 
-	// Every row renders to exactly the terminal width whether selected or not.
 	line := b.String()
 	if pad := width - b.Width(); pad > 0 {
 		line += strings.Repeat(" ", pad)
 	}
-	if selected {
-		line = bgc(m.theme.SelBg, line)
-	}
-	return line
+	return withHover(line, selected, hovered, m.theme)
 }

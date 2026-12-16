@@ -131,6 +131,7 @@ func TestPickerWantCommitNotReplayedAfterBranchMove(t *testing.T) {
 	// Ensure there is a row below the cursor to move to.
 	m.picker.branches = append(m.picker.branches, refItem{kind: refBranch, ref: gitRef{Branch: "zzz-extra"}})
 	m.picker.bcursor = 0
+	m.picker.col = 0
 	m.picker.wantCommit = "deadbeef"
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
 	m = nm.(model)

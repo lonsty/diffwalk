@@ -5,25 +5,6 @@ import (
 	"testing"
 )
 
-func TestIsNoisy(t *testing.T) {
-	noisy := []string{
-		"go.sum", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "uv.lock", "Cargo.lock",
-		"deep/dir/foo.sum", "a/b/c_test.go", "proto/x.pb.go", "lib/y.gen.go",
-		"static/app.min.js", "static/app.min.css",
-	}
-	for _, p := range noisy {
-		if !IsNoisy(p) {
-			t.Errorf("IsNoisy(%q) = false, want true", p)
-		}
-	}
-	clean := []string{"main.go", "README.md", "internal/logic/x.go", "testdata/a.json"}
-	for _, p := range clean {
-		if IsNoisy(p) {
-			t.Errorf("IsNoisy(%q) = true, want false", p)
-		}
-	}
-}
-
 func TestBuildTreeOrderAndNesting(t *testing.T) {
 	files := []FileEntry{
 		{Path: "b/z.go", Status: Modified},

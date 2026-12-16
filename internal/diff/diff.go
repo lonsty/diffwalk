@@ -1,9 +1,8 @@
 // Package diff holds the review domain model: changed files, tree building
-// and noise filtering. It depends on nothing else in this module.
+// and low-attention ignore rules. It depends on nothing else in this module.
 package diff
 
 import (
-	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -22,14 +21,14 @@ func (s Status) String() string { return string([]byte{byte(s)}) }
 
 // FileEntry is one changed file.
 type FileEntry struct {
-	Path     string // repo-relative path of the new name
-	OldPath  string // previous path when Status is Renamed
-	Status   Status
-	Added    int
-	Deleted  int
-	IsBinary bool
-	IsNoisy  bool // generated / low-signal file
-	Reviewed bool // viewed or marked during this review
+	Path         string // repo-relative path of the new name
+	OldPath      string // previous path when Status is Renamed
+	Status       Status
+	Added        int
+	Deleted      int
+	IsBinary     bool
+	LowAttention bool // low-attention file (lock, generated, test, ...)
+	Reviewed     bool // viewed or marked during this review
 }
 
 // TreeNode is one row of the file tree.
@@ -52,31 +51,6 @@ type Row struct {
 	Depth int
 	Last  bool   // last among siblings
 	More  []bool // per ancestor level: does it have later siblings
-}
-
-// ---------- noisy files ----------
-
-var noisySuffixes = []string{
-	".sum", ".lock", "_test.go", ".pb.go", ".gen.go", ".min.js", ".min.css",
-}
-
-var noisyNames = map[string]bool{
-	"go.sum": true, "package-lock.json": true, "yarn.lock": true,
-	"pnpm-lock.yaml": true, "uv.lock": true, "Cargo.lock": true,
-}
-
-// IsNoisy reports whether a path is generated, a lock file or test-only.
-func IsNoisy(path string) bool {
-	name := filepath.Base(path)
-	if noisyNames[name] {
-		return true
-	}
-	for _, s := range noisySuffixes {
-		if strings.HasSuffix(name, s) {
-			return true
-		}
-	}
-	return false
 }
 
 // ---------- tree ----------

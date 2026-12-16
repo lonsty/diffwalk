@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/lonsty/diffwalk/internal/diff"
+	"github.com/lonsty/diffwalk/internal/git"
 )
 
 // ---------- theme ----------
@@ -31,10 +32,11 @@ type Theme struct {
 	Deleted  string
 	Modified string
 
-	Reviewed string // dimmed rows that are done
-	Noisy    string // generated files
+	Reviewed     string // dimmed rows that are done
+	LowAttention string // low-attention files
 
-	SelBg         string // selected row background
+	SelBg         string // selected row background (deeper)
+	HoverBg       string // hovered row/chip background (lighter)
 	Chip          string // ref chip name colour
 	Hash          string // commit hashes
 	Search        string // search match background
@@ -61,8 +63,9 @@ var themes = map[string]Theme{
 		Deleted:       "203",
 		Modified:      "214",
 		Reviewed:      "242",
-		Noisy:         "239",
+		LowAttention:  "239",
 		SelBg:         "235",
+		HoverBg:       "236",
 		Chip:          "51",
 		Hash:          "214",
 		Search:        "58",
@@ -85,8 +88,9 @@ var themes = map[string]Theme{
 		Deleted:       "160",
 		Modified:      "130",
 		Reviewed:      "245",
-		Noisy:         "248",
+		LowAttention:  "248",
 		SelBg:         "254",
+		HoverBg:       "253",
 		Chip:          "25",
 		Hash:          "130",
 		Search:        "229",
@@ -100,16 +104,18 @@ var themes = map[string]Theme{
 
 // Options configures the renderer explicitly instead of through package globals.
 type Options struct {
-	Theme Theme
-	Icons bool
+	Theme   Theme
+	Icons   bool
+	Compare git.CompareMode
 }
 
-// DefaultOptions returns the dark theme with Nerd Font icons enabled.
+// DefaultOptions returns the dark theme with Nerd Font icons enabled and the
+// two-dot compare mode (the two ends compared directly).
 func DefaultOptions() Options {
-	return Options{Theme: themes["dark"], Icons: true}
+	return Options{Theme: themes["dark"], Icons: true, Compare: git.CompareTwoDot}
 }
 
-// OptionsFromEnv reads DIFFWALK_THEME and DIFFWALK_ICONS.
+// OptionsFromEnv reads DIFFWALK_THEME, DIFFWALK_ICONS and DIFFWALK_COMPARE.
 func OptionsFromEnv() Options {
 	opts := DefaultOptions()
 	switch strings.ToLower(os.Getenv("DIFFWALK_THEME")) {
@@ -120,6 +126,9 @@ func OptionsFromEnv() Options {
 	}
 	if os.Getenv("DIFFWALK_ICONS") == "0" {
 		opts.Icons = false
+	}
+	if mode, err := git.ParseCompareMode(os.Getenv("DIFFWALK_COMPARE")); err == nil {
+		opts.Compare = mode
 	}
 	return opts
 }
@@ -140,6 +149,7 @@ const (
 	iconDirOpen = "" // nf-fa-folder_open
 	iconDirShut = "" // nf-fa-folder
 	iconDefault = "" // nf-fa-file
+	iconRepo    = "" // nf-cod-repo
 )
 
 var iconByExt = map[string]string{
@@ -153,6 +163,16 @@ var iconByExt = map[string]string{
 var iconByName = map[string]string{
 	"Dockerfile": "", "Makefile": "", ".gitignore": "",
 	".gitattributes": "", "go.mod": "", "go.sum": "",
+}
+
+// repoIcon is the leaf icon of a repository in the repository picker. It is
+// deliberately not iconFor(path): a repository is a repository, whatever its
+// directory name looks like.
+func repoIcon(useIcons bool) string {
+	if !useIcons {
+		return " "
+	}
+	return iconRepo
 }
 
 func iconFor(path string, useIcons bool) string {
@@ -245,8 +265,8 @@ func fill(s string, width int) string {
 }
 
 // fitWidth trims or pads s to exactly width columns with a single
-// measurement. Used on every body row, where clip+fill showed up in profiles
-// as two grapheme-cluster passes.
+// measurement. Used for rows whose background must span the full terminal
+// width (selection and hover highlights) and by tests.
 func fitWidth(s string, width int) string {
 	w := widthOf(s)
 	if w == width {
@@ -256,6 +276,16 @@ func fitWidth(s string, width int) string {
 		return ansi.Truncate(s, width, "")
 	}
 	return s + strings.Repeat(" ", width-w)
+}
+
+// trimWidth clips s to at most width columns without padding. Body rows that
+// are not highlighted use it so a frame only carries the visible text and
+// escape sequences; the terminal renderer erases the rest of the line.
+func trimWidth(s string, width int) string {
+	if widthOf(s) <= width {
+		return s
+	}
+	return ansi.Truncate(s, width, "")
 }
 
 func clip(s string, width int) string {

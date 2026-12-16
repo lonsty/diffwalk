@@ -184,6 +184,7 @@ func NewRepoPicker(root string, opts Options) model {
 	}
 	m := model{opts: opts, theme: opts.Theme, cur: pageRepo, startDir: root}
 	m.rps = repoPickerState{root: root}
+	m.loadIgnore()
 	return m
 }
 
@@ -246,7 +247,6 @@ func (m model) backToRepoPicker() (tea.Model, tea.Cmd) {
 	// Drop the per-repository state so a late async result cannot be applied
 	// and the help header cannot show the previous repository's refs.
 	m.source, m.target = git.Ref{}, git.Ref{}
-	m.headName, m.headHash = "", ""
 	m.files, m.tree, m.rows = nil, nil, nil
 	m.store = nil
 	m.listErr = ""
@@ -387,7 +387,7 @@ func (m model) viewRepoPicker() string {
 		}, w, max(1, bodyH-len(lines)))...)
 	}
 	for i := start; i < len(p.rows) && len(lines) < bodyH; i++ {
-		lines = append(lines, m.renderRepoRow(p.rows[i], i == p.cursor, w))
+		lines = append(lines, m.renderRepoRow(p.rows[i], i == p.cursor, m.hoverRow == i+1, w))
 	}
 	for len(lines) < bodyH {
 		lines = append(lines, "")
@@ -407,7 +407,7 @@ func (m model) viewRepoPicker() string {
 	return m.scaffold(title, right, strings.Join(lines, "\n"), hint, pos)
 }
 
-func (m model) renderRepoRow(r repoRow, selected bool, width int) string {
+func (m model) renderRepoRow(r repoRow, selected, hovered bool, width int) string {
 	var b lineBuilder
 	for i := 0; i < r.Depth; i++ {
 		if r.More[i] {
@@ -442,7 +442,7 @@ func (m model) renderRepoRow(r repoRow, selected bool, width int) string {
 	} else if n.Entry != nil {
 		e := n.Entry
 		st := e.Status
-		b.add(fg(m.theme.Body, iconFor(e.Info.Path, m.opts.Icons)))
+		b.add(fg(m.theme.Body, repoIcon(m.opts.Icons)))
 		b.add(" " + fg(m.theme.Body, n.Name))
 		b.add("  " + m.repoBranchLabel(st))
 		if seg := m.repoStatusSegments(st); seg != "" {
@@ -454,10 +454,7 @@ func (m model) renderRepoRow(r repoRow, selected bool, width int) string {
 	if pad := width - b.Width(); pad > 0 {
 		line += strings.Repeat(" ", pad)
 	}
-	if selected {
-		line = bgc(m.theme.SelBg, line)
-	}
-	return line
+	return withHover(line, selected, hovered, m.theme)
 }
 
 func (m model) repoBranchLabel(st git.RepoStatus) string {

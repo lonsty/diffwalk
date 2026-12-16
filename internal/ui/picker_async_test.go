@@ -26,8 +26,10 @@ func TestPickerCommitCacheAvoidsRepeatGit(t *testing.T) {
 	if m.picker.commitCache[firstBranch] == nil {
 		t.Fatalf("commit cache missing for %q", firstBranch)
 	}
-	// Move away and back: the cached branch must be filled synchronously with
-	// no new fetch started (commitGen unchanged, no command returned).
+	// Move away and back in the branch column: the cached branch must be
+	// filled synchronously with no new fetch started (commitGen unchanged, no
+	// command returned).
+	m.picker.col = 0
 	nm, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
 	m = nm.(model)
 	m = runCmd(m, cmd)

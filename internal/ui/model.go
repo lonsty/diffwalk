@@ -49,18 +49,24 @@ type model struct {
 	theme Theme
 	store *ReviewStore
 
-	source   git.Ref // what we diff from
-	target   git.Ref // what we diff to (zero value = working tree)
-	headName string  // checked-out branch, resolved once per reload
-	headHash string  // its abbreviated commit
-	files    []diff.FileEntry
-	tree     []*diff.TreeNode
-	rows     []diff.Row
-	cursor   int
-	offset   int
-	width    int
-	height   int
-	showAll  bool
+	source  git.Ref         // what we diff from
+	target  git.Ref         // what we diff to (zero value = working tree)
+	compare git.CompareMode // two-dot (direct) or three-dot (merge-base to target)
+	files   []diff.FileEntry
+	tree    []*diff.TreeNode
+	rows    []diff.Row
+	cursor  int
+	offset  int
+	width   int
+	height  int
+	showAll bool
+
+	// Low-attention files: rules loaded from the global ignore config, the
+	// last load error (shown on the tree page), and a one-line notice for the
+	// last explicit action such as generating the default config.
+	ignore    *diff.IgnoreRules
+	ignoreErr string
+	notice    string
 
 	// diff page
 	cur         page
@@ -96,7 +102,15 @@ type model struct {
 	clickRow  int // row index of last click, for double-click detection
 	clickCol  int // column of last click; left and right rows must not collide
 	lastClick int64
-	quit      bool
+
+	// Mouse hover feedback: hoverRow is 1-based (0 = nothing hovered),
+	// hoverCol is the picker column under the pointer, hoverChip is 1 for the
+	// source chip and 2 for the target chip (0 = none).
+	hoverRow  int
+	hoverCol  int
+	hoverChip int
+
+	quit bool
 }
 
 // New builds the TUI model for a repository and initial source ref.
@@ -105,28 +119,57 @@ func New(repo *git.Repository, base string, opts Options) (model, error) {
 		opts.Theme = DefaultOptions().Theme
 	}
 	m := model{
-		repo:   repo,
-		opts:   opts,
-		theme:  opts.Theme,
-		source: git.Ref{Branch: base},
-		store:  NewReviewStore(repo),
+		repo:    repo,
+		opts:    opts,
+		theme:   opts.Theme,
+		source:  git.Ref{Branch: base},
+		compare: opts.Compare,
+		store:   NewReviewStore(repo),
 	}
+	m.loadIgnore()
 	if err := m.reload(); err != nil {
 		return model{}, err
 	}
 	return m, nil
 }
 
+// SetTarget sets the comparison target (a ref; empty means the working tree).
+func (m *model) SetTarget(ref string) {
+	m.target = git.Ref{Branch: ref}
+}
+
+// SetCompare sets the comparison mode.
+func (m *model) SetCompare(mode git.CompareMode) {
+	m.compare = mode
+}
+
+// Reload re-reads the change list synchronously.
+func (m *model) Reload() error {
+	return m.reload()
+}
+
 // reload re-reads the change list for the current refs, keeping review marks
 // and restoring persisted ones.
+// loadIgnore loads the global low-attention ignore rules. A missing config
+// means the built-in defaults; an unreadable one also keeps the defaults and
+// is reported on the tree page.
+func (m *model) loadIgnore() {
+	rules, err := diff.LoadIgnoreRules(diff.IgnoreConfigPath())
+	m.ignore = rules
+	if err != nil {
+		m.ignoreErr = err.Error()
+	} else {
+		m.ignoreErr = ""
+	}
+}
+
 func (m *model) reload() error {
-	files, err := m.repo.ListChanged(m.source.Rev(), m.target.Rev())
+	files, err := m.repo.ListChanged(m.compare, m.source.Rev(), m.target.Rev(), m.ignore.Match)
 	if err != nil {
 		return err
 	}
 	m.source = m.source.Resolved(m.repo)
 	m.target = m.target.Resolved(m.repo)
-	m.headName, m.headHash = m.repo.HeadBranchName(), m.repo.HeadShort()
 
 	reviewed := map[string]bool{}
 	paths := make([]string, 0, len(files))
@@ -139,7 +182,7 @@ func (m *model) reload() error {
 		paths = append(paths, files[i].Path)
 	}
 	if m.store != nil {
-		for p := range m.store.Load(m.repo, m.source, m.target, paths) {
+		for p := range m.store.Load(m.repo, m.compare, m.source, m.target, paths) {
 			reviewed[p] = true
 		}
 	}
@@ -156,7 +199,7 @@ func (m *model) reload() error {
 func (m *model) rebuild() {
 	visible := make([]diff.FileEntry, 0, len(m.files))
 	for _, f := range m.files {
-		if !m.showAll && f.IsNoisy {
+		if !m.showAll && f.LowAttention {
 			continue
 		}
 		visible = append(visible, f)
@@ -172,6 +215,8 @@ func (m *model) reloadCmd() tea.Cmd {
 	source, target := m.source, m.target
 	repo := m.repo
 	store := m.store
+	match := m.ignore.Match
+	mode := m.compare
 	oldReviewed := map[string]bool{}
 	for _, f := range m.files {
 		if f.Reviewed {
@@ -182,7 +227,7 @@ func (m *model) reloadCmd() tea.Cmd {
 	gen := m.reloadGen
 	m.reloading = true
 	return func() tea.Msg {
-		files, err := repo.ListChanged(base, head)
+		files, err := repo.ListChanged(mode, base, head, match)
 		if err != nil {
 			return reloadMsg{gen: gen, err: err}
 		}
@@ -197,7 +242,7 @@ func (m *model) reloadCmd() tea.Cmd {
 			reviewed[p] = true
 		}
 		if store != nil {
-			for p := range store.Load(repo, source, target, paths) {
+			for p := range store.Load(repo, mode, source, target, paths) {
 				reviewed[p] = true
 			}
 		}
@@ -216,6 +261,12 @@ func (m model) treePrefixLines() int {
 		n++
 	}
 	if m.listErr != "" {
+		n++
+	}
+	if m.ignoreErr != "" {
+		n++
+	}
+	if m.notice != "" {
 		n++
 	}
 	return n
@@ -308,7 +359,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.files = msg.files
 		m.source = msg.source
 		m.target = msg.target
-		m.headName, m.headHash = m.repo.HeadBranchName(), m.repo.HeadShort()
 		m.listErr = ""
 		m.rebuild()
 		return m, nil
@@ -369,6 +419,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
+	m.notice = "" // a notice lasts until the next key
+	m.hoverRow, m.hoverCol, m.hoverChip = 0, 0, 0
 	if k == "ctrl+c" {
 		return m, tea.Quit
 	}
@@ -463,7 +515,7 @@ func (m *model) persist() {
 			reviewed[f.Path] = true
 		}
 	}
-	m.store.Save(m.repo, m.source, m.target, reviewed, paths)
+	m.store.Save(m.repo, m.compare, m.source, m.target, reviewed, paths)
 }
 
 // syncReviewed writes tree-side marks back to m.files (the tree holds a copy)

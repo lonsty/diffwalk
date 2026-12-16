@@ -46,8 +46,9 @@ func (m *model) loadCmd(path string) tea.Cmd {
 	oldPath := m.diffOldPath
 	repo := m.repo
 	width := m.diffWidth()
+	mode := m.compare
 	return func() tea.Msg {
-		raw, err := repo.FileDiff(base, head, path, oldPath, full)
+		raw, err := repo.FileDiff(mode, base, head, path, oldPath, full)
 		if err != nil {
 			return diffLoadedMsg{path: path, full: full, gen: gen, err: err}
 		}
@@ -169,6 +170,15 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 		m.diffFull = !m.diffFull
 		m.diffOff = 0
 		return m, m.loadCmd(m.diffPath)
+
+	case "c":
+		// Switch compare mode: the change list itself changes, so return to
+		// the tree after reloading it.
+		m.compare = otherCompare(m.compare)
+		m.closeDiff()
+		m.cursor, m.offset = 0, 0
+		m.notice = "compare: " + m.compareLabel()
+		return m, m.reloadCmd()
 	}
 	return m, nil
 }
@@ -280,13 +290,9 @@ func (m *model) gotoAdjacentFile(dir int) tea.Cmd {
 	return m.openDiff(list[nx])
 }
 
-// renderWithDelta formats a raw diff with delta when available, keeping the
-// hunk header line so hunk jumps can find it. Without delta the raw unified
-// diff (which has its own @@ headers) is used.
-func renderWithDelta(rawDiff string, width int) string {
-	if strings.TrimSpace(rawDiff) == "" {
-		return "(no changes)"
-	}
+// deltaArgs are the flags delta is invoked with. True colour is left on for
+// the best-looking diff; delta decides from the terminal environment.
+func deltaArgs(width int) []string {
 	args := []string{"--paging=never", "--width", fmt.Sprint(width),
 		"--file-style=omit", "--hunk-header-style=raw",
 		"--file-decoration-style=omit", "--hunk-header-decoration-style=omit",
@@ -295,7 +301,17 @@ func renderWithDelta(rawDiff string, width int) string {
 	if width >= 150 {
 		args = append(args, "--side-by-side")
 	}
-	cmd := exec.Command("delta", args...)
+	return args
+}
+
+// renderWithDelta formats a raw diff with delta when available, keeping the
+// hunk header line so hunk jumps can find it. Without delta the raw unified
+// diff (which has its own @@ headers) is used.
+func renderWithDelta(rawDiff string, width int) string {
+	if strings.TrimSpace(rawDiff) == "" {
+		return "(no changes)"
+	}
+	cmd := exec.Command("delta", deltaArgs(width)...)
 	cmd.Stdin = strings.NewReader(rawDiff)
 	out, err := cmd.Output()
 	if err != nil {
@@ -377,7 +393,7 @@ func (m model) viewDiff() string {
 		hint = "type to search  ⏎ keep  backspace delete  esc clear"
 	}
 
-	return m.scaffold(m.pageTitle("diff", detail, mode), m.headerChips(),
+	return m.scaffold(m.pageTitle("diff", detail, mode, m.compareLabel()), m.headerChips(),
 		strings.Join(view, "\n"), hint, tail)
 }
 

@@ -203,13 +203,14 @@ func TestPickerSelectBranchAndReload(t *testing.T) {
 	}
 	m.picker = newPicker(m, targetHead)
 	m.cur = pagePicker
-	// put cursor on "side"
+	// put cursor on "side" in the branch column
 	for i, it := range m.picker.branches {
 		if it.ref.Branch == "side" {
 			m.picker.bcursor = i
 		}
 	}
 	m.picker.loadCommits()
+	m.picker.col = 0
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = nm.(model)
 	if m.cur != pageTree {

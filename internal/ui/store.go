@@ -36,17 +36,24 @@ func NewReviewStore(repo *git.Repository) *ReviewStore {
 	return s
 }
 
-func rangeKey(source, target git.Ref) string {
-	return source.Rev() + ".." + target.Rev()
+// rangeKey identifies a comparison. The two-dot and three-dot modes can
+// produce different file sets for the same refs, so the mode is part of the
+// key; two-dot keeps the historical key shape so existing marks still load.
+func rangeKey(mode git.CompareMode, source, target git.Ref) string {
+	key := source.Rev() + ".." + target.Rev()
+	if mode == git.CompareThreeDot {
+		key = "3dot:" + key
+	}
+	return key
 }
 
 // Load returns the paths marked reviewed for this range whose stored
 // fingerprint matches the current one.
-func (s *ReviewStore) Load(repo *git.Repository, source, target git.Ref, files []string) map[string]bool {
+func (s *ReviewStore) Load(repo *git.Repository, mode git.CompareMode, source, target git.Ref, files []string) map[string]bool {
 	if s == nil {
 		return map[string]bool{}
 	}
-	stored := s.data[rangeKey(source, target)]
+	stored := s.data[rangeKey(mode, source, target)]
 	out := map[string]bool{}
 	for _, p := range files {
 		fp, ok := stored[p]
@@ -61,11 +68,11 @@ func (s *ReviewStore) Load(repo *git.Repository, source, target git.Ref, files [
 }
 
 // Save writes the marks for this range with fresh fingerprints.
-func (s *ReviewStore) Save(repo *git.Repository, source, target git.Ref, reviewed map[string]bool, files []string) {
+func (s *ReviewStore) Save(repo *git.Repository, mode git.CompareMode, source, target git.Ref, reviewed map[string]bool, files []string) {
 	if s == nil {
 		return
 	}
-	key := rangeKey(source, target)
+	key := rangeKey(mode, source, target)
 	entry := map[string]string{}
 	for _, p := range files {
 		if reviewed[p] {

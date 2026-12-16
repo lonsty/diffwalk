@@ -24,6 +24,7 @@ type Ref struct {
 	Branch string // branch the commit belongs to; "" means the working tree
 	Commit string // full hash; "" means the branch tip
 	Short  string // abbreviated hash for display, resolved once
+	Behind int    // commits between Commit and the branch tip; 0 when at the tip or unknown
 }
 
 // Rev is the argument handed to git.
@@ -37,20 +38,35 @@ func (r Ref) Rev() string {
 	return r.Branch
 }
 
-// Label is what a chip or list row shows: "branch@hash", or just the hash.
+// Label is what a chip, list row or debug line shows: "branch", "branch@hash"
+// with a " ~N" suffix when the commit sits N behind the branch tip, or just
+// the hash when no branch is recorded.
 func (r Ref) Label() string {
+	var out string
 	switch {
 	case r.Branch == "" && r.Commit == "":
 		return "working tree"
 	case r.Commit == "":
-		return r.Branch
-	case r.Short != "":
-		return r.Branch + "@" + r.Short
+		out = r.Branch
+	default:
+		short := r.Short
+		if short == "" {
+			short = r.Commit[:min(8, len(r.Commit))]
+		}
+		if r.Branch == "" {
+			out = short
+		} else {
+			out = r.Branch + "@" + short
+		}
 	}
-	return r.Branch + "@" + r.Commit[:min(8, len(r.Commit))]
+	if r.Behind > 0 {
+		out += " ~" + strconv.Itoa(r.Behind)
+	}
+	return out
 }
 
-// Resolved fills Short and the full Commit hash from git, once.
+// Resolved fills Short, the full Commit hash and the distance to the branch
+// tip from git, once.
 func (r Ref) Resolved(repo *Repository) Ref {
 	if r.Commit != "" {
 		if full, err := repo.Out("rev-parse", "--verify", r.Commit+"^{commit}"); err == nil && full != "" {
@@ -65,6 +81,18 @@ func (r Ref) Resolved(repo *Repository) Ref {
 	if r.Short == "" && r.Branch != "" && r.Commit == "" {
 		if s, err := repo.Out("rev-parse", "--short", r.Branch); err == nil {
 			r.Short = s
+		}
+	}
+	if r.Commit != "" && r.Branch != "" {
+		r.Behind = 0
+		// Only a commit that is actually reachable from the branch has a
+		// meaningful distance to its tip; anything else stays unknown (0).
+		if _, err := repo.Out("merge-base", "--is-ancestor", r.Commit, r.Branch); err == nil {
+			if out, err := repo.Out("rev-list", "--count", r.Commit+".."+r.Branch); err == nil {
+				if n, err := strconv.Atoi(strings.TrimSpace(out)); err == nil && n > 0 {
+					r.Behind = n
+				}
+			}
 		}
 	}
 	return r
@@ -168,6 +196,41 @@ func (r *Repository) RawOut(args ...string) (string, error) {
 
 // ---------- comparison range ----------
 
+// CompareMode selects how the two refs are compared.
+//
+// CompareTwoDot compares the two ends directly (`git diff source target`),
+// matching what an IDE shows when diffing two branches.
+// CompareThreeDot first resolves the fork point (`git merge-base`) and
+// compares that against the target, so only the target's own changes since
+// the fork are listed.
+type CompareMode int
+
+const (
+	CompareTwoDot CompareMode = iota
+	CompareThreeDot
+)
+
+func (m CompareMode) String() string {
+	switch m {
+	case CompareThreeDot:
+		return "three-dot"
+	default:
+		return "two-dot"
+	}
+}
+
+// ParseCompareMode accepts "two-dot"/"2-dot"/"2"/"two" and the three-dot
+// equivalents.
+func ParseCompareMode(s string) (CompareMode, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "two-dot", "2-dot", "two", "2", "two_dot", "2dot":
+		return CompareTwoDot, nil
+	case "three-dot", "3-dot", "three", "3", "three_dot", "3dot":
+		return CompareThreeDot, nil
+	}
+	return CompareTwoDot, fmt.Errorf("unknown compare mode %q (use two-dot or three-dot)", s)
+}
+
 // DiffRange returns the two arguments that make `git diff` compare base
 // against head.
 //
@@ -175,9 +238,15 @@ func (r *Repository) RawOut(args ...string) (string, error) {
 // what we want when head is empty. When head names a ref, both must be passed
 // or the target branch is silently ignored and the tree shows the difference
 // between the source and the checked-out files instead.
-func (r *Repository) DiffRange(base, head string) ([]string, error) {
+func (r *Repository) DiffRange(mode CompareMode, base, head string) ([]string, error) {
 	if base == "" {
 		return []string{"HEAD"}, nil // no base: working tree vs HEAD
+	}
+	if mode == CompareTwoDot {
+		if head == "" {
+			return []string{base}, nil // base vs the working tree
+		}
+		return []string{base, head}, nil
 	}
 	mb, err := r.MergeBase(base, head)
 	if err != nil {
@@ -268,10 +337,12 @@ func (r *Repository) HeadShort() string {
 
 // ---------- changed files ----------
 
-// ListChanged returns the files changed between base and head. head empty
-// means the working tree, which also contributes untracked files.
-func (r *Repository) ListChanged(base, head string) ([]diff.FileEntry, error) {
-	rng, err := r.DiffRange(base, head)
+// ListChanged returns the files changed between base and head under the
+// compare mode. head empty means the working tree, which also contributes
+// untracked files. exclude (optional, nil means no filtering) classifies each
+// path as a low-attention file: the entries are still returned, only marked.
+func (r *Repository) ListChanged(mode CompareMode, base, head string, exclude func(string) bool) ([]diff.FileEntry, error) {
+	rng, err := r.DiffRange(mode, base, head)
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +361,7 @@ func (r *Repository) ListChanged(base, head string) ([]diff.FileEntry, error) {
 
 	entries := parseNameStatusZ(statusOut)
 	for path, st := range entries {
-		st.IsNoisy = diff.IsNoisy(path)
+		st.LowAttention = exclude != nil && exclude(path)
 		entries[path] = st
 	}
 
@@ -306,9 +377,9 @@ func (r *Repository) ListChanged(base, head string) ([]diff.FileEntry, error) {
 				}
 				if _, ok := entries[p]; !ok {
 					entries[p] = diff.FileEntry{
-						Path:    p,
-						Status:  diff.Added,
-						IsNoisy: diff.IsNoisy(p),
+						Path:         p,
+						Status:       diff.Added,
+						LowAttention: exclude != nil && exclude(p),
 					}
 				}
 			}
@@ -468,10 +539,11 @@ func (r *Repository) ListCommits(ref string, n int) []CommitEntry {
 
 // ---------- file diff ----------
 
-// FileDiff returns the unified diff of one file between two refs.
-// full=true expands the context to the whole file (IDE-style "show file").
-// oldPath is the source-side path for a renamed file; pass "" otherwise.
-func (r *Repository) FileDiff(from, to, path, oldPath string, full bool) (string, error) {
+// FileDiff returns the unified diff of one file between two refs under the
+// compare mode. full=true expands the context to the whole file (IDE-style
+// "show file"). oldPath is the source-side path for a renamed file; pass ""
+// otherwise.
+func (r *Repository) FileDiff(mode CompareMode, from, to, path, oldPath string, full bool) (string, error) {
 	ctx := []string{"--unified=3"}
 	if full {
 		// larger than any real file; git clamps to the file length
@@ -487,7 +559,7 @@ func (r *Repository) FileDiff(from, to, path, oldPath string, full bool) (string
 		return string(out), nil
 	}
 
-	rng, err := r.DiffRange(from, to)
+	rng, err := r.DiffRange(mode, from, to)
 	if err != nil {
 		return "", err
 	}

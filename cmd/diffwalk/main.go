@@ -8,6 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/lonsty/diffwalk/internal/diff"
 	"github.com/lonsty/diffwalk/internal/git"
 	"github.com/lonsty/diffwalk/internal/ui"
 )
@@ -18,7 +19,7 @@ var version = "dev"
 const usage = `diffwalk — review a change set file by file in the terminal
 
 usage:
-  diffwalk [source-ref]
+  diffwalk [options] [source-ref] [target-ref]
 
   With no argument the source ref is detected:
   origin/main, origin/master, origin/HEAD, the upstream branch,
@@ -27,25 +28,43 @@ usage:
   Outside a git work tree diffwalk opens a repository picker that scans
   the current directory up to two group levels deep (group/subgroup/repo).
 
+options:
+  --compare MODE   two-dot (default): compare source and target directly,
+                   like an IDE's branch compare
+                   three-dot: compare from the merge-base to target, so
+                   only target's own changes since the fork are listed
+  -h, --help       this text
+  -v, --version    version
+
 keys:
   ?    keymap          s / t  choose source / target ref
+  c    switch compare mode (two-dot / three-dot)
   ⏎    open diff       space  mark reviewed
+  a    show low-attention files
+  i    generate the default ignore config when missing
   n/J  next file        N/K    previous file
   f    whole file vs changed hunks
   esc  back to the repository list (when opened from it)
   q    quit
 
+low-attention files (lock files, generated code, tests) follow the rules in
+$XDG_CONFIG_HOME/diffwalk/ignore (~/.config/diffwalk/ignore), using
+gitignore-style syntax; without that file the built-in defaults apply.
+
 environment:
-  DIFFWALK_BASE    initial source ref
-  DIFFWALK_THEME   dark (default) or light
-  DIFFWALK_ICONS   0 turns off Nerd Font icons
+  DIFFWALK_BASE     initial source ref
+  DIFFWALK_COMPARE  two-dot (default) or three-dot
+  DIFFWALK_THEME    dark (default) or light
+  DIFFWALK_ICONS    0 turns off Nerd Font icons
 
 diagnostics:
-  --debug-diff [source] [target]   print the resolved refs and files, no TUI
+  --debug-diff [--compare MODE] [source] [target]
+                                   print the resolved refs and files, no TUI
                                    (outside a repo: list the repositories found)
 `
 
 func main() {
+	debugArgs := make([]string, 0, len(os.Args))
 	for _, a := range os.Args[1:] {
 		switch a {
 		case "-h", "--help":
@@ -55,12 +74,31 @@ func main() {
 			fmt.Println("diffwalk " + version)
 			return
 		case "--debug-diff":
-			debugDiff(os.Args[2:])
+		default:
+			debugArgs = append(debugArgs, a)
+		}
+	}
+	for _, a := range os.Args[1:] {
+		if a == "--debug-diff" {
+			debugDiff(debugArgs)
 			return
 		}
 	}
 
 	opts := ui.OptionsFromEnv()
+	positionals, compareFlag, err := parseCompareFlag(os.Args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "diffwalk:", err)
+		os.Exit(1)
+	}
+	if compareFlag != "" {
+		mode, err := git.ParseCompareMode(compareFlag)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "diffwalk:", err)
+			os.Exit(1)
+		}
+		opts.Compare = mode
+	}
 	repo, err := git.Discover()
 	var m interface {
 		Init() tea.Cmd
@@ -85,23 +123,57 @@ func main() {
 		if base == "" {
 			base = repo.AutoBase()
 		}
-		if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
-			base = os.Args[1]
+		if len(positionals) > 0 {
+			base = positionals[0]
+		}
+		var target string
+		if len(positionals) > 1 {
+			target = positionals[1]
 		}
 		sm, err := ui.New(repo, base, opts)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "diffwalk:", err)
 			os.Exit(1)
 		}
+		if target != "" {
+			sm.SetTarget(target)
+			if err := sm.Reload(); err != nil {
+				fmt.Fprintln(os.Stderr, "diffwalk:", err)
+				os.Exit(1)
+			}
+		}
 		m = sm
 	}
 
-	// WithMouseCellMotion: clicks and wheel. Cell motion (not all motion)
-	// keeps plain hover from generating events.
-	if _, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run(); err != nil {
+	// WithMouseAllMotion delivers hover motion events for the light hover
+	// highlight; clicks and the wheel still work on terminals that fall back
+	// to cell-motion mode.
+	if _, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseAllMotion()).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "diffwalk:", err)
 		os.Exit(1)
 	}
+}
+
+// parseCompareFlag pulls --compare (with either "--compare MODE" or
+// "--compare=MODE") out of the arguments and returns the remaining
+// positionals.
+func parseCompareFlag(args []string) (positionals []string, compare string, err error) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--compare":
+			if i+1 >= len(args) {
+				return nil, "", fmt.Errorf("--compare needs a mode (two-dot or three-dot)")
+			}
+			compare = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--compare="):
+			compare = strings.TrimPrefix(a, "--compare=")
+		default:
+			positionals = append(positionals, a)
+		}
+	}
+	return positionals, compare, nil
 }
 
 // debugDiff is the diagnostic behind --debug-diff. Usage:
@@ -137,6 +209,16 @@ func debugDiff(args []string) {
 		return
 	}
 
+	args, compare, perr := parseCompareFlag(args)
+	if perr != nil {
+		fmt.Println("diffwalk:", perr)
+		os.Exit(1)
+	}
+	mode, merr := git.ParseCompareMode(compare)
+	if merr != nil {
+		fmt.Println("diffwalk:", merr)
+		os.Exit(1)
+	}
 	source, target := "", ""
 	if len(args) > 0 {
 		source = args[0]
@@ -154,6 +236,7 @@ func debugDiff(args []string) {
 	dstRef := git.Ref{Branch: target}.Resolved(repo)
 
 	fmt.Printf("repo root : %s\n", repo.Dir)
+	fmt.Printf("compare   : %s\n", mode)
 	if source != "" {
 		if mb, err := repo.MergeBase(source, target); err == nil {
 			fmt.Printf("merge-base: %s\n", mb)
@@ -163,27 +246,34 @@ func debugDiff(args []string) {
 	}
 	fmt.Printf("source    : %s  (rev %q)\n", srcRef.Label(), srcRef.Rev())
 	fmt.Printf("target    : %s  (rev %q)\n", dstRef.Label(), dstRef.Rev())
-	if rng, err := repo.DiffRange(source, target); err == nil {
+	if rng, err := repo.DiffRange(mode, source, target); err == nil {
 		fmt.Printf("git diff  : %v\n", rng)
 	} else {
 		fmt.Printf("git diff  : error: %v\n", err)
 	}
 
-	files, err := repo.ListChanged(source, target)
+	ignorePath := diff.IgnoreConfigPath()
+	rules, ierr := diff.LoadIgnoreRules(ignorePath)
+	if ierr != nil {
+		fmt.Printf("ignore    : error: %v\n", ierr)
+	} else {
+		fmt.Printf("ignore    : %s\n", ignorePath)
+	}
+	files, err := repo.ListChanged(mode, source, target, rules.Match)
 	if err != nil {
 		fmt.Printf("listChanged: error: %v\n", err)
 		os.Exit(1)
 	}
 	hidden := 0
 	for _, f := range files {
-		if f.IsNoisy {
+		if f.LowAttention {
 			hidden++
 		}
 	}
-	fmt.Printf("files     : %d (%d hidden as generated)\n", len(files), hidden)
+	fmt.Printf("files     : %d (%d low-attention)\n", len(files), hidden)
 	for _, f := range files {
 		mark := " "
-		if f.IsNoisy {
+		if f.LowAttention {
 			mark = "h"
 		}
 		status := byte('M')

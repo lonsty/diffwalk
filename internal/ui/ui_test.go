@@ -134,7 +134,6 @@ func testModel(nFiles int) model {
 
 func TestScaffoldHasStableHeight(t *testing.T) {
 	m := testModel(0)
-	m.headName, m.headHash = "master", "abc1234"
 	for _, body := range []string{"", "one", "1\n2\n3", strings.Repeat("x\n", 40)} {
 		out := m.scaffold(" title", "", body, "hint", "")
 		if got := len(strings.Split(out, "\n")); got != m.height {
@@ -151,9 +150,9 @@ func TestEmptyTreeLinesDistinguishesStates(t *testing.T) {
 		t.Fatalf("no files should say no changes:\n%s", stripANSI(lines))
 	}
 
-	m.files = []diff.FileEntry{{Path: "go.sum", IsNoisy: true}}
+	m.files = []diff.FileEntry{{Path: "go.sum", LowAttention: true}}
 	lines = strings.Join(m.emptyTreeLines(), "\n")
-	if !strings.Contains(stripANSI(lines), "only generated files changed") {
+	if !strings.Contains(stripANSI(lines), "only low-attention files changed") {
 		t.Fatalf("hidden-only should name the filter:\n%s", stripANSI(lines))
 	}
 	if strings.Contains(stripANSI(lines), "no changes") {
@@ -360,5 +359,31 @@ func TestSearchNoMatch(t *testing.T) {
 	out := m.viewDiff()
 	if !strings.Contains(stripANSI(out), "/zzz  0/0") {
 		t.Fatalf("footer should show 0/0 matches")
+	}
+}
+
+func TestRefChipShowsBranchOrRelativePosition(t *testing.T) {
+	m := testModel(0)
+	m.width = 120
+	cases := []struct {
+		name   string
+		source git.Ref
+		target git.Ref
+		want   string
+	}{
+		{"branch only", git.Ref{Branch: "origin/main"}, git.Ref{}, "‹origin/main› → ‹working tree›"},
+		{"branch tip commit", git.Ref{Branch: "main", Commit: "1c13fce123", Short: "1c13fce"}, git.Ref{Branch: "feat", Commit: "9ed9dc8"}, "‹main@1c13fce› → ‹feat@9ed9dc8›"},
+		{"behind branch tip", git.Ref{Branch: "main", Commit: "d02eb61", Short: "d02eb61", Behind: 2}, git.Ref{}, "‹main@d02eb61 ~2› → ‹working tree›"},
+		{"commit only", git.Ref{Commit: "abc1234def", Short: "abc1234"}, git.Ref{}, "‹abc1234› → ‹working tree›"},
+		{"unset source", git.Ref{}, git.Ref{}, "‹unset› → ‹working tree›"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			mm := m
+			mm.source, mm.target = c.source, c.target
+			if got := stripANSI(mm.headerChips()); got != c.want {
+				t.Fatalf("headerChips = %q, want %q", got, c.want)
+			}
+		})
 	}
 }

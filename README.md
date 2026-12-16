@@ -12,7 +12,7 @@ just the last commit.
 
 `git diff` prints everything at once. That is fine for three files and unusable
 for three hundred: there is no sense of scope, no record of what you have
-already read, and generated files drown out the real changes.
+already read, and low-attention files drown out the real changes.
 
 diffwalk adds three things:
 
@@ -22,8 +22,9 @@ diffwalk adds three things:
    or unmarks it directly. The tree dims what is done and shows `2/5` on
    directories in progress. Marks persist under `.git/diffwalk/state.json`: if
    you step away mid-review, the tree still shows where you stopped.
-3. **Noise suppression.** Lock files, generated code and `*_test.go` are hidden
-   by default and can be shown with one key.
+3. **Low-attention file filtering.** Lock files, generated code and `*_test.go`
+   are hidden by default, can be shown with one key, and follow a configurable
+   `.gitignore`-style rule file (built-in defaults; generate and edit).
 
 ## Install
 
@@ -57,8 +58,12 @@ All configuration is by environment variable.
 | Variable | Values | Default | Meaning |
 |---|---|---|---|
 | `DIFFWALK_BASE` | any ref | auto-detected | initial source ref |
+| `DIFFWALK_COMPARE` | `two-dot`, `three-dot` | `two-dot` | comparison mode |
 | `DIFFWALK_THEME` | `dark`, `light` | `dark` | colour theme |
 | `DIFFWALK_ICONS` | `0`, `1` | `1` | `0` turns off Nerd Font icons |
+
+Low-attention files are configured in a separate file, not an environment
+variable: `$XDG_CONFIG_HOME/diffwalk/ignore` (or `~/.config/diffwalk/ignore`).
 
 ## Usage
 
@@ -66,6 +71,7 @@ All configuration is by environment variable.
 diffwalk                  # auto-pick the source ref, target is the working tree
 diffwalk origin/master    # explicit source ref
 diffwalk HEAD~5           # a commit works too
+diffwalk --compare three-dot main feature/x   # compare from the merge-base to target
 diffwalk --help           # usage and the environment variables
 diffwalk --version
 ```
@@ -99,8 +105,12 @@ Discovery rules:
 ### Choosing what to compare
 
 The source and target are shown as two chips in the top right of every
-single-repository screen: `‹origin/master@f381757› → ‹feature/x@9ed9dc8›`.
-Both chips are clickable, and `s` / `t` open the same pickers.
+single-repository screen: `‹origin/master› → ‹working tree›`. A branch chip
+names the branch's latest commit. When a side is pinned to a specific commit,
+the chip shows that commit and how far it sits behind the branch's latest
+commit: `‹main@1c13fce›` for the tip, `‹main@d02eb61 ~2›` for the commit two
+places behind it. Both chips are clickable, and `s` / `t` open the same
+pickers.
 
 The source defaults to, in order: `origin/main`, `origin/master`, `origin/HEAD`,
 the current branch's upstream, then a local `main` or `master`. Repositories
@@ -108,16 +118,26 @@ with no remote fall through to the local branches, so a plain `git init` works.
 The target defaults to the **working tree**, meaning uncommitted changes on
 HEAD.
 
-Both ends are compared at their **fork point** (`git merge-base`), not at the
-branch tips. A source branch that has moved ahead does not show up as changes
-you made.
+Two comparison modes are available, and `c` switches between them in the TUI
+(the current mode is shown in the page title as `2-dot` or `3-dot`):
+
+- **two-dot (default)** — compares the two ends directly, `git diff source
+  target`. This matches what an IDE shows when comparing two branches: files
+  with the same content on both sides cancel out, and `source`'s own changes
+  appear on the `-` side.
+- **three-dot** — computes the fork point with `git merge-base source target`
+  and compares `merge-base..target`, so only the target branch's own changes
+  since the fork are listed.
+
+Pick the mode at startup with `--compare two-dot|three-dot` or the
+`DIFFWALK_COMPARE` environment variable.
 
 ### Reviewing
 
 The loop is: open a file, read it, go to the next one.
 
 ```
- diffwalk › tree › 7 files · 1 reviewed             ‹master@9bb61c1› → ‹feature/renewal@8b017d8›
+ diffwalk › tree › 7 files · 1 reviewed › 2-dot                  ‹master› → ‹feature/renewal›
 ────────────────────────────────────────────────────────────────────────────────────────
  scheduler/
  ├─  cmd/                                                                           1
@@ -142,14 +162,15 @@ The loop is: open a file, read it, go to the next one.
   progress, just the total before it starts, and dim out completely when done.
 - **Reviewed files** dim to grey. The state is the colour, with no marker
   character, so nothing shifts out of alignment.
-- **Hidden generated files** do not appear at all; `a` includes them, dimmed.
+- **Hidden low-attention files** do not appear at all; `a` includes them,
+  dimmed.
 
 Opening a file marks it reviewed. The diff page is a full screen; `n` / `N`
 move to the next and previous file without going back to the tree. In the
 sample above one file has been read, which is why `internal/` shows `1/6`.
 
 ```
- diffwalk › diff › M internal/logic/batch_field_mapper.go › changed hunks
+ diffwalk › diff › M internal/logic/batch_field_mapper.go › changed hunks › 2-dot
 ────────────────────────────────────────────────────────────────────────
    1 ⋮  1 │package logic
    2 ⋮  2 │
@@ -202,8 +223,10 @@ See [Repository picker](#repository-picker) for the status markers.
 | `Tab` | Fold or unfold the current directory |
 | `Shift+↓` / `Shift+↑` | Expand all / collapse all |
 | `g` / `G` | First / last row |
-| `a` | Include generated files |
+| `a` | Include low-attention files |
+| `i` | Generate the default ignore config (never overwrites an existing one) |
 | `s` / `t` | Choose the source / target ref |
+| `c` | Switch compare mode (two-dot direct vs three-dot from merge-base) |
 | `r` | Reload the change list |
 | `Esc` | Back to the repository list when opened from it, otherwise quit |
 | `?` | Help |
@@ -222,10 +245,14 @@ See [Repository picker](#repository-picker) for the status markers.
 | `n` / `N` | Next / previous search match (falls back to next / previous file when no search is active) |
 | `J` / `K` | Next / previous file |
 | `f` | Whole file vs changed hunks |
+| `c` | Switch compare mode and return to the tree |
 | `Esc` | Back to the tree (after leaving search), or to the repository list when opened from it |
 | `q` / `h` / `←` | Back to the tree (leaves search first) |
 
 **Ref picker**
+
+The picker opens with the **commit column** focused (the child list you act
+on); the branch column stays visible and one click or `Tab` away.
 
 | Key | Action |
 |---|---|
@@ -241,9 +268,14 @@ See [Repository picker](#repository-picker) for the status markers.
 
 **Mouse**
 
+- Hover a row, a picker column or a header chip for a light highlight; the
+  selected row uses a deeper background, so it is clear what the mouse can do
+  and what is currently selected.
 - Click a row to select it; click it again to open the diff or fold the
   directory.
-- The wheel scrolls the tree, the diff and the picker.
+- The wheel scrolls the tree and the diff. In the ref picker it acts on the
+  column under the pointer — the branch column or the commit column — without
+  moving the keyboard focus.
 - Click a ref chip in the header to pick that ref. The chips are on every
   single-repository page, so this works from the tree, the diff, the picker
   and the help screen.
@@ -260,7 +292,7 @@ short for it, and closes with `Esc`.
 branches on the left, the commits of the selected branch on the right.
 
 ```
- diffwalk › refs › source ref                     ‹master@9bb61c1› → ‹feature/renewal@8b017d8›
+ diffwalk › refs › source ref                        ‹master› → ‹feature/renewal›
  branches                                │  commits  in master
    feature/renewal                       │  * 9bb61c1  Alice Chen  3 weeks ago  initial import
  * master                                │
@@ -269,6 +301,8 @@ branches on the left, the commits of the selected branch on the right.
 - `enter` on a branch chooses **the branch** (its tip); `enter` on a commit
   chooses that commit. To compare two branches, pick each one in its own
   picker — no trip through the commit column is needed.
+- The picker opens focused on the commit column. The wheel scrolls whichever
+  column the pointer is over, and does not move the keyboard focus.
 - The value the side currently points at is marked `*`, in whichever column it
   lives — a branch, a commit, or the working-tree row. A side that names only a
   branch points at that branch's tip, so the top commit row carries the mark.
@@ -287,14 +321,16 @@ branches on the left, the commits of the selected branch on the right.
   the query instead of triggering shortcuts, so a branch name containing `s` or
   `t` can still be typed; only control keys act as commands.
 
-Every chip in the header reads `name@commit`, so the two ends are directly
-comparable. The name and the hash are coloured separately.
+Branch-only chips read `name` (that branch's latest commit); pinned commits
+read `name@hash`, plus ` ~N` when the commit is N behind the branch tip, so
+the two ends and their distance from latest are visible at a glance.
 
 ## Repository picker
 
 Shown instead of the diff view when diffwalk starts outside a git work tree.
 The list is a directory tree: intermediate group directories are collapsible
-nodes, repositories are leaves. Each repository row shows its name, current
+nodes, repositories are leaves. Directories use folder icons and repositories
+use a dedicated repository icon. Each repository row shows its name, current
 branch, and status markers (starship/p10k style, each independently coloured):
 
 | Marker | Meaning |
@@ -315,16 +351,31 @@ Selecting a repository with `Enter` enters the normal diffwalk view for it;
 active search). Review marks are stored per repository under each repository's
 own `.git/diffwalk/state.json`, so they are kept across visits.
 
-## Generated files
+## Low-attention files
 
-Hidden by default, shown dimmed with `a`.
+Lock files, generated code and test files are hidden by default and shown
+dimmed with `a`. They are called **low-attention files** rather than
+"generated": `*_test.go` is not generated, it is simply low-signal for the main
+review.
 
-| Rule | Examples |
-|---|---|
-| Exact name | `go.sum`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `uv.lock`, `Cargo.lock` |
-| Suffix | `.sum`, `.lock`, `_test.go`, `.pb.go`, `.gen.go`, `.min.js`, `.min.css` |
+The rules follow `.gitignore` and live in a global config file:
 
-The lists live in `noisyNames` and `noisySuffixes` in `internal/diff/diff.go`.
+```
+$XDG_CONFIG_HOME/diffwalk/ignore   (fallback: ~/.config/diffwalk/ignore)
+```
+
+- Without the file, built-in defaults apply (the same list as before:
+  lock files, `.sum`, `.lock`, `_test.go`, `.pb.go`, `.gen.go`, `.min.js`,
+  `.min.css`).
+- When the file exists, its rules **replace** the built-in defaults.
+- Syntax: one pattern per line; `#` comments; `!` negation; a trailing `/`
+  matches directories and everything under them; a pattern containing `/` is
+  anchored to the repository root; a pattern without `/` matches at any depth;
+  `*`, `?`, `**` wildcards; the last matching rule wins.
+- Press `i` on the tree page to generate a commented copy of the default rules
+  at that path for editing. It never overwrites an existing file.
+- If the file exists but cannot be read, the page shows `ignore config: ...`
+  and falls back to the built-in defaults.
 
 ## Design
 
@@ -343,10 +394,11 @@ repository selected yet, so it shows the scan root there instead.
 ### Status is letters, icons are file types
 
 Change status is `A` / `M` / `D` / `R`. A letter is unambiguous at a glance, while a
-pencil glyph has to be learned. Icons are used only for file types, where the
-glyph carries information the filename does not. With `DIFFWALK_ICONS=0`
-directories fall back to `▸` / `▾` and file rows lose their glyph entirely;
-nothing else changes.
+pencil glyph has to be learned. Icons are used for what the path is: file
+types in the change tree, folders and a repository icon in the repository
+picker. With `DIFFWALK_ICONS=0` directories fall back to `▸` / `▾`, file rows
+lose their glyph, and repository rows keep the same column width without any
+Nerd Font glyph; nothing else changes.
 
 ### Colours live in one place
 
@@ -396,6 +448,12 @@ mapping for mouse clicks lives in one shared viewport helper used by every
 list page, so rendering and click handling cannot disagree after scrolling or
 when status lines appear.
 
+Hover motion is delivered by `WithMouseAllMotion()` (click and wheel still work
+where the terminal falls back to cell-motion reporting). Every row keeps the
+same width whether selected, hovered or plain, so moving the highlight does not
+force a full repaint. Mouse-wheel handling in the ref picker dispatches by the
+pointer's column, never by the keyboard focus column.
+
 ## Limitations
 
 - **No jumping to a line or symbol** — this is a reviewer, not an editor.
@@ -416,7 +474,7 @@ go vet ./... && gofmt -l .                      # what CI checks
 ```
 
 The code is organised as `cmd/diffwalk` (process entry), `internal/git` (git
-command access), `internal/diff` (changed-file model, tree and noise filter)
+command access), `internal/diff` (changed-file model, tree and ignore rules)
 and `internal/ui` (bubbletea model, pages and rendering).
 
 `dev_preview.go` renders one screen offscreen, without a terminal. It sits
@@ -433,13 +491,16 @@ cd /path/to/repo
 /tmp/dwprev 110 30                      # tree
 /tmp/dwprev 110 30 down enter           # move to row 2 and open it
 /tmp/dwprev 110 30 t / f e a            # open the picker and search "fea"
+/tmp/dwprev 110 30 c                    # switch compare mode
 /tmp/dwprev 110 30 dclick:6,4           # double-click the 4th row
+/tmp/dwprev 110 30 hover:5,5            # hover the 2nd body row
 ```
 
 | Argument | Meaning |
 |---|---|
 | `<w> <h>` | terminal size in cells (default `100 30`) |
 | `click:X,Y`, `dclick:X,Y` | click at a 1-based screen cell |
+| `hover:X,Y` | hover (motion event) at a 1-based screen cell |
 | `wheelup:Y`, `wheeldown:Y` | wheel at a row |
 | anything else | sent as a key; `enter`, `esc`, `tab`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`, `shift+up`, `shift+down`, `shift+tab`, `ctrl+d`, `ctrl+u` are named, everything else is literal |
 

@@ -42,11 +42,11 @@ func TestReviewStoreSaveLoad(t *testing.T) {
 	paths := []string{"a.txt", "b.txt"}
 
 	s := NewReviewStore(repo)
-	s.Save(repo, src, dst, map[string]bool{"a.txt": true}, paths)
+	s.Save(repo, git.CompareTwoDot, src, dst, map[string]bool{"a.txt": true}, paths)
 
 	// A fresh store simulates a restart.
 	s2 := NewReviewStore(repo)
-	got := s2.Load(repo, src, dst, paths)
+	got := s2.Load(repo, git.CompareTwoDot, src, dst, paths)
 	if !got["a.txt"] || got["b.txt"] {
 		t.Fatalf("restored = %v, want only a.txt", got)
 	}
@@ -63,14 +63,14 @@ func TestReviewStoreFingerprintInvalidates(t *testing.T) {
 	paths := []string{"a.txt"}
 
 	s := NewReviewStore(repo)
-	s.Save(repo, src, dst, map[string]bool{"a.txt": true}, paths)
+	s.Save(repo, git.CompareTwoDot, src, dst, map[string]bool{"a.txt": true}, paths)
 
 	// Modify the working-tree file; the target fingerprint changes.
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("changed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	s2 := NewReviewStore(repo)
-	if got := s2.Load(repo, src, dst, paths); got["a.txt"] {
+	if got := s2.Load(repo, git.CompareTwoDot, src, dst, paths); got["a.txt"] {
 		t.Fatalf("stale mark survived content change")
 	}
 }
@@ -79,9 +79,9 @@ func TestReviewStoreRangeIsolation(t *testing.T) {
 	repo, _ := setupStoreRepo(t)
 	paths := []string{"a.txt"}
 	s := NewReviewStore(repo)
-	s.Save(repo, git.Ref{Branch: "HEAD"}, git.Ref{}, map[string]bool{"a.txt": true}, paths)
+	s.Save(repo, git.CompareTwoDot, git.Ref{Branch: "HEAD"}, git.Ref{}, map[string]bool{"a.txt": true}, paths)
 
-	got := s.Load(repo, git.Ref{Branch: "HEAD~1"}, git.Ref{}, paths)
+	got := s.Load(repo, git.CompareTwoDot, git.Ref{Branch: "HEAD~1"}, git.Ref{}, paths)
 	if got["a.txt"] {
 		t.Fatalf("marks leaked across ranges")
 	}
@@ -95,5 +95,5 @@ func TestReviewStoreReadOnlyDirDoesNotPanic(t *testing.T) {
 	}
 	defer os.Chmod(filepath.Join(dir, ".git"), 0o755)
 	s := NewReviewStore(repo)
-	s.Save(repo, git.Ref{Branch: "HEAD"}, git.Ref{}, map[string]bool{"a.txt": true}, []string{"a.txt"})
+	s.Save(repo, git.CompareTwoDot, git.Ref{Branch: "HEAD"}, git.Ref{}, map[string]bool{"a.txt": true}, []string{"a.txt"})
 }

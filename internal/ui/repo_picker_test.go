@@ -297,8 +297,8 @@ func TestRepoRowWidthStableSelected(t *testing.T) {
 	m.rps.tree = buildRepoTree(entries)
 	m.rps.refreshRows()
 	for _, r := range m.rps.rows {
-		a := m.renderRepoRow(r, false, 60)
-		b := m.renderRepoRow(r, true, 60)
+		a := m.renderRepoRow(r, false, false, 60)
+		b := m.renderRepoRow(r, true, false, 60)
 		if widthOf(stripANSI(a)) != widthOf(stripANSI(b)) {
 			t.Fatalf("row width differs selected/unselected: %d vs %d", widthOf(stripANSI(a)), widthOf(stripANSI(b)))
 		}
