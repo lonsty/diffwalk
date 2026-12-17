@@ -2,6 +2,7 @@ package ui
 
 import (
 	"os/exec"
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -164,14 +165,21 @@ func TestPickerDoubleClickBranchPicksLatestCommit(t *testing.T) {
 	}
 	// Second click within the double-click window confirms the branch tip.
 	m, cmd = clickPickerRow(m, 2, idx)
-	if cmd != nil {
-		t.Fatalf("double-click on a branch should not start a commit load")
+	if cmd == nil {
+		t.Fatalf("double-click on a branch should start an async reload")
+	}
+	if !m.reloading {
+		t.Fatalf("double-click should leave the tree reloading asynchronously")
 	}
 	if m.cur != pageTree {
 		t.Fatalf("double-click branch should close the picker, cur=%v", m.cur)
 	}
 	if m.source.Branch != "side" || m.source.Commit != "" {
 		t.Fatalf("source = %+v, want branch side tip (no pinned commit)", m.source)
+	}
+	m = runCmd(m, cmd)
+	if m.reloading {
+		t.Fatalf("reload should complete")
 	}
 }
 
@@ -200,8 +208,11 @@ func TestPickerDoubleClickBranchOnTargetCurrentPicksWorktree(t *testing.T) {
 		t.Fatalf("single click closed the picker")
 	}
 	m, cmd = clickPickerRow(m, 2, row)
-	if cmd != nil {
-		t.Fatalf("double-click should not return a commit-load command")
+	if cmd == nil {
+		t.Fatalf("double-click should start an async reload")
+	}
+	if !m.reloading {
+		t.Fatalf("double-click should leave the tree reloading asynchronously")
 	}
 	if m.cur != pageTree {
 		t.Fatalf("cur = %v, want tree", m.cur)
@@ -215,4 +226,54 @@ func setPickerEditing(t *testing.T, m model, side pickTarget) model {
 	t.Helper()
 	nm, load := m.openPicker(side)
 	return runCmd(nm.(model), load)
+}
+
+// TestPickerConfirmReloadsAsync verifies confirming a commit from the ref
+// picker closes the picker immediately, marks the tree as reloading, returns
+// a command carrying the current generation, and drops stale results.
+func TestPickerConfirmReloadsAsync(t *testing.T) {
+	m := openPickerModel(t)
+	if m.cur != pagePicker || len(m.picker.commits) == 0 {
+		t.Fatalf("picker not ready: cur=%v commits=%d", m.cur, len(m.picker.commits))
+	}
+	m.picker.col = 1
+	m.picker.ccursor = 0
+	chosen := m.picker.commits[0].ref
+	genBefore := m.reloadGen
+	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	if m.cur != pageTree {
+		t.Fatalf("cur = %v, want tree immediately after confirm", m.cur)
+	}
+	if !m.reloading {
+		t.Fatal("confirm should set reloading asynchronously")
+	}
+	if foot := footerLine(m.View()); !strings.Contains(foot, "reloading…") {
+		t.Fatalf("status bar should show reloading after confirm: %q", foot)
+	}
+	if m.reloadGen != genBefore+1 {
+		t.Fatalf("reloadGen = %d, want %d", m.reloadGen, genBefore+1)
+	}
+	if cmd == nil {
+		t.Fatal("confirm should return a reload command")
+	}
+	// A result from an older generation must be ignored.
+	nm, _ = m.Update(reloadMsg{gen: genBefore, files: nil})
+	m = nm.(model)
+	if !m.reloading || len(m.files) == 0 {
+		t.Fatal("stale reload result must be dropped while newer one is in flight")
+	}
+	// The command carries the current generation and finishes the reload.
+	msg, ok := cmd().(reloadMsg)
+	if !ok {
+		t.Fatalf("confirm command returned %T, want reloadMsg", cmd())
+	}
+	if msg.gen != m.reloadGen {
+		t.Fatalf("command gen = %d, want %d", msg.gen, m.reloadGen)
+	}
+	nm, _ = m.Update(msg)
+	m = nm.(model)
+	if m.reloading || m.source != chosen {
+		t.Fatalf("after reload: reloading=%v source=%+v want %+v", m.reloading, m.source, chosen)
+	}
 }

@@ -299,14 +299,14 @@ func (m model) openPicker(side pickTarget) (tea.Model, tea.Cmd) {
 	return m, m.picker.pendingLoadCmd()
 }
 
-// finishPick closes the picker and reloads the change list.
+// finishPick closes the picker and starts an async reload of the change list,
+// the same path as the refresh key and compare-mode toggle, so confirming a
+// ref never blocks the input loop.
 func (m model) finishPick() (tea.Model, tea.Cmd) {
 	m.cur = pageTree
 	m.cursor = 0
-	if err := m.reload(); err != nil {
-		m.listErr = err.Error()
-	}
-	return m, nil
+	m.offset = 0
+	return m, m.reloadCmd()
 }
 
 // branchDefault returns the value a double-click on branch row idx picks: the

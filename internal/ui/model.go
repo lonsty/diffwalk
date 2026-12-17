@@ -40,12 +40,13 @@ type diffLoadedMsg struct {
 }
 
 type reloadMsg struct {
-	gen      int
-	files    []diff.FileEntry
-	source   git.Ref
-	target   git.Ref
-	comments map[string]map[string]Comment
-	err      error
+	gen          int
+	files        []diff.FileEntry
+	source       git.Ref
+	target       git.Ref
+	comments     map[string]map[string]Comment
+	fingerprints map[string]string
+	err          error
 }
 
 type model struct {
@@ -54,14 +55,16 @@ type model struct {
 	theme Theme
 	store *ReviewStore
 
-	source        git.Ref         // what we diff from
-	target        git.Ref         // what we diff to (zero value = working tree)
-	compare       git.CompareMode // two-dot (direct) or three-dot (merge-base to target)
-	quick         []quickPick     // shared quick-bar entries, recomputed on reload
-	lastN         int             // n for the "last n" quick button, default 1
-	hdr           headerMode      // transient header interaction mode
-	headerEditKey int             // quick action key being edited in headerEditing
-	quickN        string          // digits typed in headerEditing mode
+	source        git.Ref           // what we diff from
+	target        git.Ref           // what we diff to (zero value = working tree)
+	compare       git.CompareMode   // two-dot (direct) or three-dot (merge-base to target)
+	fingerprints  map[string]string // path -> "source:target" content fingerprint, computed in batch on load
+	head          git.HeadInfo      // one-shot HEAD snapshot taken by refreshQuickPicks
+	quick         []quickPick       // shared quick-bar entries, recomputed on reload
+	lastN         int               // n for the "last n" quick button, default 1
+	hdr           headerMode        // transient header interaction mode
+	headerEditKey int               // quick action key being edited in headerEditing
+	quickN        string            // digits typed in headerEditing mode
 	files         []diff.FileEntry
 	tree          []*diff.TreeNode
 	rows          []diff.Row
@@ -203,7 +206,6 @@ func New(repo *git.Repository, base string, opts Options) (model, error) {
 	if err := m.reload(); err != nil {
 		return model{}, err
 	}
-	m.refreshQuickPicks()
 	return m, nil
 }
 
@@ -255,8 +257,10 @@ func (m *model) reload() error {
 	for i := range files {
 		paths = append(paths, files[i].Path)
 	}
+	fps := fingerprintsFor(m.repo, m.source, m.target, paths)
+	m.fingerprints = fps
 	if m.store != nil {
-		for p := range m.store.Load(m.repo, m.compare, m.source, m.target, paths) {
+		for p := range m.store.Load(m.compare, m.source, m.target, paths, fps) {
 			reviewed[p] = true
 		}
 		m.comments = m.store.LoadComments(m.repo, m.compare, m.source, m.target)
@@ -317,9 +321,10 @@ func (m *model) reloadCmd() tea.Cmd {
 		for p := range oldReviewed {
 			reviewed[p] = true
 		}
+		fps := fingerprintsFor(repo, source, target, paths)
 		var comments map[string]map[string]Comment
 		if store != nil {
-			for p := range store.Load(repo, mode, source, target, paths) {
+			for p := range store.Load(mode, source, target, paths, fps) {
 				reviewed[p] = true
 			}
 			comments = store.LoadComments(repo, mode, source, target)
@@ -327,7 +332,7 @@ func (m *model) reloadCmd() tea.Cmd {
 		for i := range files {
 			files[i].Reviewed = reviewed[files[i].Path]
 		}
-		return reloadMsg{gen: gen, files: files, source: source, target: target, comments: comments}
+		return reloadMsg{gen: gen, files: files, source: source, target: target, comments: comments, fingerprints: fps}
 	}
 }
 
@@ -496,6 +501,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.files = msg.files
 		m.source = msg.source
 		m.target = msg.target
+		m.fingerprints = msg.fingerprints
 		if msg.comments != nil {
 			m.comments = msg.comments
 		} else {
@@ -656,29 +662,54 @@ func (m *model) currentNode() *diff.TreeNode {
 	return m.rows[m.cursor].Node
 }
 
-// persist writes the current review marks to the store.
-func (m *model) persist() {
+// persist writes the current review marks to the store. fingerprints for the
+// whole change set are cached from the last load; only the paths whose mark
+// changed in this interaction are refreshed (a fixed single-file lookup, not
+// one per reviewed file).
+func (m *model) persist(refresh ...string) {
 	if m.store == nil {
 		return
 	}
+	if m.fingerprints == nil {
+		m.fingerprints = map[string]string{}
+	}
+	if len(refresh) > 0 {
+		for p, fp := range fingerprintsFor(m.repo, m.source, m.target, refresh) {
+			m.fingerprints[p] = fp
+		}
+	}
 	reviewed := map[string]bool{}
 	paths := make([]string, 0, len(m.files))
+	var uncached []string
 	for _, f := range m.files {
 		paths = append(paths, f.Path)
 		if f.Reviewed {
 			reviewed[f.Path] = true
+			if _, ok := m.fingerprints[f.Path]; !ok {
+				uncached = append(uncached, f.Path)
+			}
 		}
 	}
-	m.store.Save(m.repo, m.compare, m.source, m.target, reviewed, paths)
+	// A model built without a load (mostly tests) has no snapshot entries;
+	// fill those in as one batch call, never one process per reviewed file.
+	if len(uncached) > 0 {
+		for p, fp := range fingerprintsFor(m.repo, m.source, m.target, uncached) {
+			m.fingerprints[p] = fp
+		}
+	}
+	m.store.Save(m.compare, m.source, m.target, reviewed, paths, m.fingerprints)
 }
 
 // syncReviewed writes tree-side marks back to m.files (the tree holds a copy)
-// and refreshes the per-directory counters, then persists.
+// and refreshes the per-directory counters, then persists. Only the files whose
+// mark actually changed get fresh fingerprints; the rest come from the loaded
+// snapshot.
 func (m *model) syncReviewed() {
 	idx := map[string]int{}
 	for i := range m.files {
 		idx[m.files[i].Path] = i
 	}
+	var changed []string
 	var walk func([]*diff.TreeNode)
 	walk = func(ns []*diff.TreeNode) {
 		for _, n := range ns {
@@ -687,13 +718,14 @@ func (m *model) syncReviewed() {
 				continue
 			}
 			if n.File != nil {
-				if i, ok := idx[n.File.Path]; ok {
+				if i, ok := idx[n.File.Path]; ok && m.files[i].Reviewed != n.File.Reviewed {
 					m.files[i].Reviewed = n.File.Reviewed
+					changed = append(changed, n.File.Path)
 				}
 			}
 		}
 	}
 	walk(m.tree)
 	diff.Annotate(m.tree)
-	m.persist()
+	m.persist(changed...)
 }

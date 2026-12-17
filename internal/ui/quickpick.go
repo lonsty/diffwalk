@@ -70,33 +70,26 @@ const (
 // HEAD~1 when history is too short, the baseline when there is none, and the
 // last-n entry when n does not fit the history. Duplicate (source, target)
 // pairs keep the first occurrence; active is filled in by refreshQuickPicks.
-func computeQuickPicks(repo *git.Repository, lastN int) []quickPick {
+// head is the one-shot HEAD snapshot taken for this refresh; the HEAD
+// questions (branch, hash, short, commit count) are read from it instead of
+// running git again per button.
+func computeQuickPicks(repo *git.Repository, head git.HeadInfo, lastN int) []quickPick {
 	if repo == nil {
 		return nil
 	}
 	if lastN < 1 {
 		lastN = 1
 	}
-	cur := repo.HeadBranchName()
-	headHash, headShort := "", ""
-	if out, err := repo.Out("rev-parse", "--verify", "HEAD"); err == nil && out != "" {
-		headHash = out
-		if s, err := repo.Out("rev-parse", "--short", headHash); err == nil {
-			headShort = s
-		}
-	}
+	cur := head.Branch
 	// Target HEAD: a pinned commit on the checked-out branch renders as
 	// "branch@hash" with no ~N suffix at the tip; detached HEAD has no branch
 	// and renders as the short hash. Resolved fills Short and keeps Behind 0.
 	headRef := git.Ref{Branch: cur}
-	if headHash != "" {
-		headRef = git.Ref{Branch: cur, Commit: headHash, Short: headShort}.Resolved(repo)
+	if head.Hash != "" {
+		headRef = git.Ref{Branch: cur, Commit: head.Hash, Short: head.Short}.Resolved(repo)
 	}
 
-	count := 0
-	if out, err := repo.Out("rev-list", "--count", "HEAD"); err == nil {
-		count, _ = strconv.Atoi(out)
-	}
+	count := head.Count
 
 	// Each entry has a fixed key (1, 2, 3): keys must not shift when an
 	// earlier entry is unavailable or suppressed by dedup.
@@ -153,10 +146,17 @@ func computeQuickPicks(repo *git.Repository, lastN int) []quickPick {
 	return out
 }
 
-// refreshQuickPicks recomputes the cached quick bar and marks the entry whose
-// resolved refs match the model's current comparison.
+// refreshQuickPicks recomputes the cached quick bar from a single HEAD
+// snapshot and marks the entry whose resolved refs match the model's current
+// comparison.
 func (m *model) refreshQuickPicks() {
-	m.quick = computeQuickPicks(m.repo, m.lastN)
+	if m.repo == nil {
+		m.head = git.HeadInfo{}
+		m.quick = nil
+		return
+	}
+	m.head = m.repo.HeadSnapshot()
+	m.quick = computeQuickPicks(m.repo, m.head, m.lastN)
 	src := m.canonicalRev(m.source.Rev())
 	dst := m.canonicalRev(m.target.Rev())
 	for i := range m.quick {
@@ -284,11 +284,15 @@ func (m model) quickNError(arg string) string {
 		}
 		n = v
 	}
+	// Read the count fresh on Enter rather than trusting the snapshot cached at
+	// the last load: commits made in another terminal since then would make the
+	// error message wrong. This runs once per Enter, not per button.
 	out, err := m.repo.Out("rev-list", "--count", "HEAD")
 	if err != nil {
 		return "cannot read history"
 	}
-	if count, _ := strconv.Atoi(out); n >= count {
+	count, _ := strconv.Atoi(out)
+	if n >= count {
 		return "history has only " + out + " commits"
 	}
 	if rev, err := m.repo.Out("rev-parse", "--verify", "HEAD~"+strconv.Itoa(n)); err != nil || rev == "" {

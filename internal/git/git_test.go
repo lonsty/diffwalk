@@ -268,6 +268,78 @@ func TestFingerprint(t *testing.T) {
 	}
 }
 
+// TestFingerprintsMatchesSingle checks the batch lookup is equivalent to the
+// single-file one across added, modified, deleted, renamed, non-ASCII and
+// special-character paths, both for a ref and for the working tree.
+func TestFingerprintsMatchesSingle(t *testing.T) {
+	tr := newTestRepo(t)
+	tr.write("a.txt", "one\n")
+	tr.write("sub/deep/c.txt", "deep\n")
+	tr.write("中文/名字.txt", "内容\n")
+	tr.write("tab\tname.txt", "tab\n")
+	tr.write("star*.txt", "glob\n")
+	tr.write(":(x).txt", "literal colon\n")
+	tr.write("nl\nx.txt", "newline\n")
+	tr.commit("one")
+
+	// Modify one, delete one, rename one, add one untracked.
+	tr.write("a.txt", "changed\n")
+	tr.git("rm", "-q", "sub/deep/c.txt")
+	tr.git("mv", "tab\tname.txt", "tab moved.txt")
+	tr.write("untracked.txt", "new\n")
+	tr.commit("two")
+	tr.write("a.txt", "worktree edit\n")
+	tr.write("untracked.txt", "worktree untracked\n")
+	tr.write("中文/名字.txt", "改动\n")
+
+	paths := []string{
+		"a.txt",
+		"sub/deep/c.txt", // deleted in HEAD
+		"tab moved.txt",  // renamed in HEAD: absent at parent, present at HEAD
+		"tab\tname.txt",  // renamed away: absent in HEAD, present at parent
+		"中文/名字.txt",      // non-ASCII
+		"star*.txt",      // glob characters
+		":(x).txt",       // pathspec-magic-looking name
+		"nl\nx.txt",      // newline in path
+		"untracked.txt",  // untracked (working tree only)
+		"missing.txt",    // never exists
+	}
+
+	for _, rev := range []string{"HEAD", "HEAD~1", ""} {
+		got := tr.Fingerprints(rev, paths)
+		for _, p := range paths {
+			want := tr.Fingerprint(rev, p)
+			if got[p] != want {
+				t.Errorf("rev=%q path=%q: batch = %q, single = %q", rev, p, got[p], want)
+			}
+		}
+		// Every requested path is present in the result.
+		if len(got) != len(paths) {
+			t.Errorf("rev=%q result has %d entries, want %d", rev, len(got), len(paths))
+		}
+	}
+
+	// Working tree: the batch must use a fixed number of processes regardless
+	// of the path count; only newline paths take a per-file fallback.
+	var calls int
+	tr.OnCommand = func(args []string) { calls++ }
+	tr.Fingerprints("", paths)
+	if calls > 3 {
+		t.Errorf("working-tree batch started %d git processes for %d paths, want <= 3", calls, len(paths))
+	}
+	calls = 0
+	tr.Fingerprints("HEAD", paths)
+	if calls > 2 {
+		t.Errorf("ref batch started %d git processes for %d paths, want <= 2", calls, len(paths))
+	}
+	tr.OnCommand = nil
+
+	// A ref that does not resolve reports missing for every path.
+	if got := tr.Fingerprints("no-such-rev", []string{"a.txt"}); got["a.txt"] != "missing" {
+		t.Errorf("unknown rev fingerprint = %q, want missing", got["a.txt"])
+	}
+}
+
 func TestListChangedExcludeFilter(t *testing.T) {
 	tr := newTestRepo(t)
 	tr.write("main.go", "a\n")
@@ -428,4 +500,32 @@ func TestParseCompareMode(t *testing.T) {
 	if _, err := ParseCompareMode("four-dot"); err == nil {
 		t.Fatal("unknown mode should error")
 	}
+}
+
+func TestHeadSnapshot(t *testing.T) {
+	tr := newTestRepo(t)
+	if got := tr.HeadSnapshot(); got.Hash != "" || got.Short != "" || got.Count != 0 {
+		t.Fatalf("unborn snapshot = %+v, want zero hash/short/count", got)
+	}
+	tr.write("a.txt", "one\n")
+	tr.commit("one")
+	tr.write("a.txt", "two\n")
+	tr.commit("two")
+	tip := strings.TrimSpace(tr.git("rev-parse", "HEAD"))
+	short := strings.TrimSpace(tr.git("rev-parse", "--short", tip))
+	got := tr.HeadSnapshot()
+	if got.Hash != tip || got.Short != short || got.Count != 2 || got.Branch != "master" {
+		t.Fatalf("snapshot = %+v, want hash=%s short=%s count=2 branch=master", got, tip, short)
+	}
+	tr.git("checkout", "-q", "--detach", "HEAD")
+	if got := tr.HeadSnapshot(); got.Branch != "" || got.Hash != tip || got.Count != 2 {
+		t.Fatalf("detached snapshot = %+v, want empty branch with hash and count", got)
+	}
+	var calls int
+	tr.OnCommand = func([]string) { calls++ }
+	tr.HeadSnapshot()
+	if calls != 3 {
+		t.Fatalf("HeadSnapshot started %d git calls, want 3", calls)
+	}
+	tr.OnCommand = nil
 }

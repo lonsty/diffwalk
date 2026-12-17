@@ -103,6 +103,11 @@ func (r Ref) Resolved(repo *Repository) Ref {
 type Repository struct {
 	Dir     string
 	Remotes []string
+
+	// OnCommand, when set, is called with the git arguments of every command
+	// the repository starts. Tests use it to assert subprocess counts; leave
+	// nil in normal use.
+	OnCommand func(args []string)
 }
 
 // Discover locates the work tree containing the current directory.
@@ -149,6 +154,9 @@ func (r *Repository) IsRemote(name string) bool {
 
 // Cmd builds a git command that always runs from the repo root.
 func (r *Repository) Cmd(args ...string) *exec.Cmd {
+	if r.OnCommand != nil {
+		r.OnCommand(append([]string(nil), args...))
+	}
 	// --no-pager: a configured pager (delta, less, ...) can replace or swallow
 	// stdout even when it is a pipe, and this program parses that output.
 	cmd := exec.Command("git", append([]string{"--no-pager"}, args...)...)
@@ -333,6 +341,32 @@ func (r *Repository) HeadShort() string {
 		return s
 	}
 	return ""
+}
+
+// HeadInfo is a one-shot snapshot of HEAD: the checked-out branch ("" when
+// detached), the full and abbreviated hashes of HEAD, and the number of
+// commits reachable from it. It lets the quick-pick bar be rebuilt without
+// asking git the same HEAD questions once per button.
+type HeadInfo struct {
+	Branch string
+	Hash   string
+	Short  string
+	Count  int
+}
+
+// HeadSnapshot reads the HeadInfo in three fixed git calls. A repository
+// without commits yields the zero value (all entries unavailable).
+func (r *Repository) HeadSnapshot() HeadInfo {
+	info := HeadInfo{Branch: r.HeadBranchName()}
+	if out, err := r.Out("log", "-1", "--format=%H %h", "HEAD", "--"); err == nil && out != "" {
+		if hash, short, ok := strings.Cut(out, " "); ok {
+			info.Hash, info.Short = hash, short
+		}
+	}
+	if out, err := r.Out("rev-list", "--count", "HEAD"); err == nil {
+		info.Count, _ = strconv.Atoi(out)
+	}
+	return info
 }
 
 // ---------- changed files ----------
@@ -603,6 +637,119 @@ func (r *Repository) Fingerprint(rev, path string) string {
 		return "missing"
 	}
 	return out
+}
+
+// Fingerprints returns the content identifiers for paths at rev in batch: one
+// process for a ref (ls-tree) or a fixed number for the working tree
+// (hash-object --stdin-paths, plus a per-file call for paths that contain a
+// newline, which --stdin-paths cannot encode). The result maps every
+// requested path to the same value Fingerprint returns ("missing" when absent
+// at that side, "" when unreadable). It is equivalent to calling Fingerprint
+// once per path.
+func (r *Repository) Fingerprints(rev string, paths []string) map[string]string {
+	out := make(map[string]string, len(paths))
+	if len(paths) == 0 {
+		return out
+	}
+	if rev == "" {
+		return r.worktreeFingerprints(paths)
+	}
+	return r.revFingerprints(rev, paths)
+}
+
+func (r *Repository) revFingerprints(rev string, paths []string) map[string]string {
+	out := make(map[string]string, len(paths))
+	// :(literal) keeps pathspec magic, globs and leading colons in real file
+	// names from being interpreted by ls-tree.
+	args := []string{"ls-tree", "-z", rev, "--"}
+	for _, p := range paths {
+		args = append(args, ":(literal)"+p)
+	}
+	raw, err := r.RawOut(args...)
+	if err != nil {
+		// A rev that does not resolve makes every path missing, matching the
+		// single-file lookup.
+		for _, p := range paths {
+			out[p] = "missing"
+		}
+		return out
+	}
+	for _, rec := range strings.Split(raw, "\x00") {
+		if rec == "" {
+			continue
+		}
+		// "<mode> <type> <object>\t<path>"
+		tab := strings.IndexByte(rec, '\t')
+		if tab < 0 {
+			continue
+		}
+		fields := strings.Fields(rec[:tab])
+		if len(fields) < 3 {
+			continue
+		}
+		out[rec[tab+1:]] = fields[2]
+	}
+	for _, p := range paths {
+		if _, ok := out[p]; !ok {
+			out[p] = "missing"
+		}
+	}
+	return out
+}
+
+func (r *Repository) worktreeFingerprints(paths []string) map[string]string {
+	out := make(map[string]string, len(paths))
+	var batch []string
+	for _, p := range paths {
+		if !r.Exists(p) {
+			out[p] = "missing"
+			continue
+		}
+		if strings.ContainsAny(p, "\n\r") {
+			// --stdin-paths is newline-delimited and cannot carry these; a
+			// single-file call keeps them correct and is rare.
+			out[p] = r.Fingerprint("", p)
+			continue
+		}
+		batch = append(batch, p)
+	}
+	if len(batch) == 0 {
+		return out
+	}
+	hashes, err := r.hashObjectPaths(batch)
+	if err != nil {
+		// Fall back to per-file calls only if the batch form fails; one
+		// unreadable path should not fail the whole set, so filter to the
+		// paths that still exist and hash those individually.
+		for _, p := range batch {
+			out[p] = r.Fingerprint("", p)
+		}
+		return out
+	}
+	for i, p := range batch {
+		if i < len(hashes) && hashes[i] != "" {
+			out[p] = hashes[i]
+		} else {
+			out[p] = ""
+		}
+	}
+	return out
+}
+
+func (r *Repository) hashObjectPaths(paths []string) ([]string, error) {
+	cmd := r.Cmd("hash-object", "--stdin-paths")
+	cmd.Stdin = strings.NewReader(strings.Join(paths, "\n") + "\n")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	raw, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("hash-object: %s", strings.TrimSpace(stderr.String()))
+	}
+	lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+	if len(lines) != len(paths) {
+		return nil, fmt.Errorf("hash-object returned %d lines for %d paths", len(lines), len(paths))
+	}
+	return lines, nil
 }
 
 func min(a, b int) int {

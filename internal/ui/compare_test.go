@@ -168,12 +168,13 @@ func TestReviewStoreModeIsolation(t *testing.T) {
 	src, dst := git.Ref{Branch: "HEAD"}, git.Ref{}
 	paths := []string{"a.txt"}
 	s := NewReviewStore(repo)
-	s.Save(repo, git.CompareTwoDot, src, dst, map[string]bool{"a.txt": true}, paths)
+	fps := fingerprintsFor(repo, src, dst, paths)
+	s.Save(git.CompareTwoDot, src, dst, map[string]bool{"a.txt": true}, paths, fps)
 
-	if got := s.Load(repo, git.CompareThreeDot, src, dst, paths); got["a.txt"] {
+	if got := s.Load(git.CompareThreeDot, src, dst, paths, fps); got["a.txt"] {
 		t.Fatalf("two-dot mark leaked into three-dot")
 	}
-	if got := s.Load(repo, git.CompareTwoDot, src, dst, paths); !got["a.txt"] {
+	if got := s.Load(git.CompareTwoDot, src, dst, paths, fps); !got["a.txt"] {
 		t.Fatalf("two-dot mark not restored")
 	}
 }

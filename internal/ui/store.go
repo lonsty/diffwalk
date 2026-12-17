@@ -56,8 +56,10 @@ func rangeKey(mode git.CompareMode, source, target git.Ref) string {
 }
 
 // Load returns the paths marked reviewed for this range whose stored
-// fingerprint matches the current one.
-func (s *ReviewStore) Load(repo *git.Repository, mode git.CompareMode, source, target git.Ref, files []string) map[string]bool {
+// fingerprint matches the current one. fps is the per-path fingerprint
+// snapshot computed when the change list was loaded (see fingerprintsFor);
+// the store never starts git processes of its own.
+func (s *ReviewStore) Load(mode git.CompareMode, source, target git.Ref, files []string, fps map[string]string) map[string]bool {
 	if s == nil {
 		return map[string]bool{}
 	}
@@ -68,15 +70,16 @@ func (s *ReviewStore) Load(repo *git.Repository, mode git.CompareMode, source, t
 		if !ok {
 			continue
 		}
-		if fp == fingerprint(repo, source, target, p) {
+		if fp == fps[p] {
 			out[p] = true
 		}
 	}
 	return out
 }
 
-// Save writes the marks for this range with fresh fingerprints.
-func (s *ReviewStore) Save(repo *git.Repository, mode git.CompareMode, source, target git.Ref, reviewed map[string]bool, files []string) {
+// Save writes the marks for this range using the cached fingerprint snapshot,
+// so saving a mark never re-hashes every reviewed file.
+func (s *ReviewStore) Save(mode git.CompareMode, source, target git.Ref, reviewed map[string]bool, files []string, fps map[string]string) {
 	if s == nil {
 		return
 	}
@@ -84,7 +87,7 @@ func (s *ReviewStore) Save(repo *git.Repository, mode git.CompareMode, source, t
 	entry := map[string]string{}
 	for _, p := range files {
 		if reviewed[p] {
-			entry[p] = fingerprint(repo, source, target, p)
+			entry[p] = fps[p]
 		}
 	}
 	if len(entry) == 0 {
@@ -156,9 +159,21 @@ func (s *ReviewStore) write() {
 	_ = os.Rename(tmp, s.path)
 }
 
-func fingerprint(repo *git.Repository, source, target git.Ref, path string) string {
-	if repo == nil {
-		return ""
+// fingerprintsFor computes the "source:target" content fingerprints for
+// paths in batch: one git call per side regardless of how many paths there
+// are. An empty rev means the working tree.
+func fingerprintsFor(repo *git.Repository, source, target git.Ref, paths []string) map[string]string {
+	out := make(map[string]string, len(paths))
+	if repo == nil || len(paths) == 0 {
+		return out
 	}
-	return repo.Fingerprint(source.Rev(), path) + ":" + repo.Fingerprint(target.Rev(), path)
+	src := repo.Fingerprints(source.Rev(), paths)
+	dst := src
+	if target.Rev() != source.Rev() {
+		dst = repo.Fingerprints(target.Rev(), paths)
+	}
+	for _, p := range paths {
+		out[p] = src[p] + ":" + dst[p]
+	}
+	return out
 }

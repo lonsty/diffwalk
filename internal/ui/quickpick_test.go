@@ -67,7 +67,7 @@ func TestQuickPicksSetAndOrder(t *testing.T) {
 	run("remote", "add", "origin", "/nonexistent")
 	repo = git.Open(dir)
 
-	qs := computeQuickPicks(repo, 1)
+	qs := computeQuickPicks(repo, repo.HeadSnapshot(), 1)
 	labels := quickLabels(qs)
 	want := []string{"origin/main", "HEAD~1→wt", "last 1"}
 	if strings.Join(labels, "|") != strings.Join(want, "|") {
@@ -95,7 +95,7 @@ func TestQuickPicksSetAndOrder(t *testing.T) {
 
 func TestQuickPicksHideWhenHistoryShort(t *testing.T) {
 	repo, _ := quickRepo(t, 2, "work")
-	qs := computeQuickPicks(repo, 1)
+	qs := computeQuickPicks(repo, repo.HeadSnapshot(), 1)
 	// 2 commits: HEAD~1 exists, HEAD~2 does not.
 	labels := strings.Join(quickLabels(qs), "|")
 	if !strings.Contains(labels, "HEAD~1→wt") || !strings.Contains(labels, "last 1") {
@@ -103,7 +103,7 @@ func TestQuickPicksHideWhenHistoryShort(t *testing.T) {
 	}
 	// Asking for n=2 with only 2 commits keeps the editable entry visible so
 	// the user can type another n, with no source ref yet.
-	qs = computeQuickPicks(repo, 2)
+	qs = computeQuickPicks(repo, repo.HeadSnapshot(), 2)
 	for _, q := range qs {
 		if q.editing {
 			if q.source.Rev() != "" {
@@ -118,7 +118,7 @@ func TestQuickPicksHideWhenHistoryShort(t *testing.T) {
 
 func TestQuickPicksHideWithoutBaseline(t *testing.T) {
 	repo, _ := quickRepo(t, 2, "work")
-	qs := computeQuickPicks(repo, 1)
+	qs := computeQuickPicks(repo, repo.HeadSnapshot(), 1)
 	for _, q := range qs {
 		if strings.Contains(q.label, "/") || q.label == "master" || q.label == "main" {
 			t.Fatalf("no baseline exists, but quick pick %q was offered", q.label)
@@ -139,7 +139,7 @@ func TestQuickPicksDedup(t *testing.T) {
 		t.Fatalf("update-ref: %v\n%s", err, out)
 	}
 	repo = git.Open(dir)
-	qs := computeQuickPicks(repo, 1)
+	qs := computeQuickPicks(repo, repo.HeadSnapshot(), 1)
 	seen := map[[2]string]bool{}
 	for _, q := range qs {
 		key := [2]string{q.source.Rev(), q.target.Rev()}
@@ -696,4 +696,33 @@ func TestQuickNInvalidKeepsInputAndLastN(t *testing.T) {
 	if cmd == nil || m.source.Behind != 2 {
 		t.Fatalf("after correction: behind=%d cmd=%v", m.source.Behind, cmd != nil)
 	}
+}
+
+// TestQuickPicksRefreshQueriesHeadOnce guards that one refresh reads the HEAD
+// snapshot once (branch, hash+short, count) and does not ask those questions
+// per quick button.
+func TestQuickPicksRefreshQueriesHeadOnce(t *testing.T) {
+	repo, _ := quickRepo(t, 6, "work")
+	m, err := New(repo, "HEAD", OptionsFromEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.width, m.height = 120, 30
+	var headCalls []string
+	repo.OnCommand = func(args []string) {
+		line := strings.Join(args, " ")
+		switch {
+		case line == "rev-parse --abbrev-ref HEAD",
+			line == "rev-list --count HEAD",
+			strings.HasPrefix(line, "log -1 "):
+			headCalls = append(headCalls, line)
+		}
+	}
+	m.refreshQuickPicks()
+	// One snapshot reads HEAD in three calls (branch, log -1 hash/short,
+	// count); a per-button repeat would push this above three.
+	if len(headCalls) != 3 {
+		t.Fatalf("refresh started %d HEAD queries %v, want exactly 3 (one snapshot)", len(headCalls), headCalls)
+	}
+	repo.OnCommand = nil
 }
