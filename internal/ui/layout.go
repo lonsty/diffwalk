@@ -26,62 +26,19 @@ func (m model) View() string {
 	if m.width == 0 {
 		return "loading…"
 	}
-	if m.showHelp {
-		return m.viewHelp()
+	if view := m.pageSpec().View; view != nil {
+		return view(m)
 	}
-	switch m.cur {
-	case pageDiff:
-		return m.viewDiff()
-	case pagePicker:
-		return m.viewPicker()
-	case pageRepo:
-		return m.viewRepoPicker()
-	case pageClaude:
-		return m.viewClaudePicker()
-	}
-	return m.viewTree()
+	return ""
 }
 
 // statusBarText returns the feedback shown in the bottom status bar for the
-// current page, in priority order: errors, then ongoing loading, then the
-// transient notice. An empty string means the bar shows the page's hint.
+// current page, in priority order: the page's own error/loading status, then
+// the transient notice. An empty string means the bar shows the page's hint.
 func (m model) statusBarText() (text, color string) {
-	errColor := m.theme.Deleted
-	switch m.cur {
-	case pageTree:
-		if m.listErr != "" {
-			return "git failed: " + m.listErr, errColor
-		}
-		if m.ignoreErr != "" {
-			return "ignore config: " + m.ignoreErr, errColor
-		}
-		if m.reloading {
-			return "reloading…", m.theme.Dim
-		}
-	case pageRepo:
-		if m.rps.err != "" {
-			return "scan failed: " + m.rps.err, errColor
-		}
-		if m.rps.openErr != "" {
-			return m.rps.openErr, errColor
-		}
-		if m.rps.loading {
-			return "scanning repositories…", m.theme.Dim
-		}
-	case pagePicker:
-		if m.picker.commitsLoading {
-			return "loading commits…", m.theme.Dim
-		}
-	case pageClaude:
-		if m.claudePage.err != "" {
-			return m.claudePage.err, errColor
-		}
-		if m.claudePage.sending {
-			return "sending…", m.theme.Dim
-		}
-	case pageDiff:
-		if m.diffLoading {
-			return "rendering…", m.theme.Dim
+	if spec := m.pageSpec(); spec.Status != nil {
+		if text, color := spec.Status(m); text != "" {
+			return text, color
 		}
 	}
 	if m.notice != "" {

@@ -239,3 +239,227 @@ func TestTreeTailFitsViewport(t *testing.T) {
 		t.Fatalf("tail %q shows %d rows, viewport fits %d", tail, b-a+1, wantRows)
 	}
 }
+
+// TestFrameworkDrivenBySyntheticSpec checks the declaration shape the
+// framework relies on: a pageSpec can supply its own status, view, right
+// block, chips flag and quick actions without naming an existing page type.
+// (The framework's dispatch itself is exercised by the existing per-page
+// tests and TestHeaderLayoutFromSpecWithoutPageType.)
+func TestFrameworkDrivenBySyntheticSpec(t *testing.T) {
+	m := newQuickModel(t, 6)
+	m.width, m.height = 120, 30
+	ran := false
+	spec := pageSpec{
+		Title: func(model) string { return " syn" },
+		Right: func(model) string { return "RIGHT" },
+		Chips: false,
+		Hint:  func(model) string { return "hint text" },
+		Tail:  func(model) string { return " tail " },
+		Status: func(model) (string, string) {
+			return "synthetic status", "1"
+		},
+		View: func(model) string { return "SYNTHETIC VIEW" },
+		Quick: func(model) []quickAction {
+			return []quickAction{{
+				Key:   7,
+				Label: "act",
+				Run: func(mm model, _ string) (tea.Model, tea.Cmd, bool) {
+					ran = true
+					return mm, nil, true
+				},
+			}}
+		},
+		Keys: func(m model, k string) (tea.Model, tea.Cmd, bool) {
+			return m, nil, true
+		},
+	}
+	if text, _ := spec.Status(m); text != "synthetic status" {
+		t.Fatalf("synthetic status = %q", text)
+	}
+	if got := spec.View(m); got != "SYNTHETIC VIEW" {
+		t.Fatalf("synthetic view = %q", got)
+	}
+	if spec.Chips {
+		t.Fatal("synthetic Chips should be false")
+	}
+	mm := m
+	if _, _, ok := mm.runQuickActionFor(spec, 7); !ok || !ran {
+		t.Fatalf("synthetic quick action did not run: ok=%v ran=%v", ok, ran)
+	}
+	// Every built-in page declares a view and a status generator.
+	for _, page := range []page{pageTree, pageDiff, pagePicker, pageRepo, pageClaude} {
+		mm := m
+		mm.cur = page
+		mm.showHelp = false
+		sp := mm.pageSpec()
+		if sp.View == nil {
+			t.Errorf("page %v declares no View", page)
+		}
+		if sp.Status == nil {
+			t.Errorf("page %v declares no Status", page)
+		}
+	}
+	mm.showHelp = true
+	if mm.pageSpec().View == nil {
+		t.Error("help overlay declares no View")
+	}
+}
+
+// TestFrameworkDispatchesQuickActionBeforePageKeys checks a digit mapping to
+// a declared quick action is consumed by the framework before the page Keys
+// handler sees it, and a page without actions still receives the digit.
+func TestFrameworkDispatchesQuickActionBeforePageKeys(t *testing.T) {
+	m := newQuickModel(t, 6)
+	m.width, m.height = 120, 30
+	before := m.source
+	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
+	m = nm.(model)
+	if m.source == before && cmd == nil {
+		t.Fatal("framework did not dispatch quick action 2 before page keys")
+	}
+	// On diff (no declared actions) the digit falls through to the page Keys
+	// and does not touch the refs.
+	m.cur = pageDiff
+	m.diffLines = []string{"a"}
+	m.diffPlain = []string{"a"}
+	srcBefore := m.source
+	nm, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
+	m = nm.(model)
+	if m.source != srcBefore || cmd != nil {
+		t.Fatalf("digit on page without actions ran a quick action: %+v cmd=%v", m.source, cmd)
+	}
+	if _, ok := m.quickActionByKey(2); ok {
+		t.Fatal("diff page must declare no quick actions")
+	}
+}
+
+// TestChipsCapabilityFromSpec checks the header chips hover/click is enabled
+// only when the page declaration says its right block is chips.
+func TestChipsCapabilityFromSpec(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 30
+	if !m.pageSpec().Chips {
+		t.Fatal("tree page should declare Chips=true")
+	}
+	lo, _, _, _ := m.refChipZones()
+	if chip := m.hoverChipAt(tea.MouseMsg{X: lo, Y: 0}); chip != 1 {
+		t.Fatalf("tree chip hover = %d, want 1", chip)
+	}
+	// Help overlay under the tree page inherits chips from the page beneath.
+	m.showHelp = true
+	if !m.pageSpec().Chips {
+		t.Fatal("help over tree should inherit Chips=true")
+	}
+	m.showHelp = false
+	// Repository picker declares no chips.
+	rm, _ := repoPickerModel(t)
+	rm.width, rm.height = 100, 30
+	if rm.pageSpec().Chips {
+		t.Fatal("repo picker should declare Chips=false")
+	}
+	if chip := rm.hoverChipAt(tea.MouseMsg{X: 90, Y: 0}); chip != 0 {
+		t.Fatalf("repo picker chip hover = %d, want 0", chip)
+	}
+	rm.showHelp = true
+	if rm.pageSpec().Chips {
+		t.Fatal("help over repo picker should inherit Chips=false")
+	}
+}
+
+// TestStatusBarFromPageDeclaration verifies each page's error/loading text is
+// produced by its own declaration and the framework keeps the priority order.
+func TestStatusBarFromPageDeclaration(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T) model
+		want  string
+	}{
+		{
+			name: "tree reload error",
+			setup: func(t *testing.T) model {
+				_, m := newModelRepo(t)
+				m.listErr = "boom"
+				return m
+			},
+			want: "git failed: boom",
+		},
+		{
+			name: "tree ignore error",
+			setup: func(t *testing.T) model {
+				_, m := newModelRepo(t)
+				m.ignoreErr = "denied"
+				return m
+			},
+			want: "ignore config: denied",
+		},
+		{
+			name: "tree reloading",
+			setup: func(t *testing.T) model {
+				_, m := newModelRepo(t)
+				m.reloading = true
+				return m
+			},
+			want: "reloading…",
+		},
+		{
+			name: "diff rendering",
+			setup: func(t *testing.T) model {
+				_, m := newModelRepo(t)
+				m.cur = pageDiff
+				m.diffLoading = true
+				return m
+			},
+			want: "rendering…",
+		},
+		{
+			name: "picker loading commits",
+			setup: func(t *testing.T) model {
+				_, m := newModelRepo(t)
+				m.cur = pagePicker
+				m.picker.commitsLoading = true
+				return m
+			},
+			want: "loading commits…",
+		},
+		{
+			name: "claude sending",
+			setup: func(t *testing.T) model {
+				_, m := newModelRepo(t)
+				m.cur = pageClaude
+				m.claudePage.sending = true
+				return m
+			},
+			want: "sending…",
+		},
+		{
+			name: "repo scan error",
+			setup: func(t *testing.T) model {
+				m := NewRepoPicker("/no/such/dir-for-diffwalk-test", DefaultOptions())
+				m.width, m.height = 80, 20
+				m.rps.err = "nope"
+				return m
+			},
+			want: "scan failed: nope",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m := c.setup(t)
+			if got, _ := m.statusBarText(); got != c.want {
+				t.Fatalf("status = %q, want %q", got, c.want)
+			}
+		})
+	}
+	// Page status takes priority over a transient notice, and the notice
+	// shows when the page has no status.
+	_, m := newModelRepo(t)
+	m.listErr = "boom"
+	m.notice = "temp notice"
+	if got, _ := m.statusBarText(); got != "git failed: boom" {
+		t.Fatalf("status priority = %q, want page error first", got)
+	}
+	m.listErr = ""
+	if got, _ := m.statusBarText(); got != "temp notice" {
+		t.Fatalf("status with no page feedback = %q, want notice", got)
+	}
+}

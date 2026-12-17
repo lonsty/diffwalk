@@ -574,9 +574,10 @@ func (m model) headerTitle() string {
 	return spec.Title(m)
 }
 
-// tryQuickKey handles a quick-button number key on the tree page, the only
-// page that owns quick buttons for now. Other pages ignore digits (it is the
-// ref picker's search input, for example).
+// tryQuickKey handles a quick-action number key on the current page. The
+// framework calls it before page Keys, so a page that declares a quick action
+// group (the tree page today) answers digits 1-9 and other pages fall through
+// to their own key handling (the ref picker's search input, for example).
 func (m model) tryQuickKey(k string) (tea.Model, tea.Cmd, bool) {
 	if len(k) != 1 || k[0] < '1' || k[0] > '9' || m.repo == nil {
 		return m, nil, false
@@ -589,8 +590,8 @@ func (m model) tryQuickKey(k string) (tea.Model, tea.Cmd, bool) {
 	return mm.runQuickAction(key)
 }
 
-// handleQuickMouse handles hover and clicks on the header quick buttons. Only
-// the tree page draws quick buttons; other pages ignore the header quick zone.
+// handleQuickMouse handles hover and clicks on the header quick buttons from
+// the current page's declaration; pages without quick actions ignore the zone.
 func (m model) handleQuickMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd, bool) {
 	if m.repo == nil || m.showHelp {
 		return m, nil, false

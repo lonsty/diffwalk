@@ -628,8 +628,13 @@ func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 	return m.dispatchPageKey(k)
 }
 
-// dispatchPageKey routes a non-shared key to the current page declaration.
+// dispatchPageKey routes a non-shared key to the current page declaration. A
+// page's declared quick actions are dispatched by the framework first, before
+// the page's own key handling sees the digit.
 func (m model) dispatchPageKey(k string) (tea.Model, tea.Cmd) {
+	if nm, cmd, ok := m.tryQuickKey(k); ok {
+		return nm, cmd
+	}
 	if keys := m.pageSpec().Keys; keys != nil {
 		nm, cmd, _ := keys(m, k)
 		return nm, cmd

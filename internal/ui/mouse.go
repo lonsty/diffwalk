@@ -7,9 +7,10 @@ import (
 const doubleClickMs = 400
 
 // hoverChipAt returns 1 for the source chip and 2 for the target chip when
-// the pointer is on a title-bar chip, 0 otherwise.
+// the pointer is on a title-bar chip, 0 otherwise. A page declares whether
+// its right block is ref chips (spec.Chips).
 func (m model) hoverChipAt(msg tea.MouseMsg) int {
-	if m.cur == pageRepo || m.repo == nil || msg.Y != 0 {
+	if m.repo == nil || msg.Y != 0 || !m.pageSpec().Chips {
 		return 0
 	}
 	// Quick actions sit to the left of the chips on the same row; ignore
@@ -93,16 +94,17 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	// zones are measured first: the input changes the quick block width and
 	// with it the chip columns.
 	isPress := msg.Action == tea.MouseActionPress
+	chips := m.repo != nil && m.pageSpec().Chips
 	var srcLo, srcHi, dstLo, dstHi int
-	if isPress && m.cur != pageRepo && m.repo != nil && msg.Y == 0 {
+	if isPress && chips && msg.Y == 0 {
 		srcLo, srcHi, dstLo, dstHi = m.refChipZones()
 	}
 	if isPress {
 		m.resetTransient()
 	}
-	// The ref chips are on every page's title bar, so a click on them is
-	// handled before any page-specific logic. The repo picker has no chips.
-	if m.cur != pageRepo && m.repo != nil && isPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
+	// The ref chips are on the title bar of every page that declares them, so
+	// a click on them is handled before any page-specific logic.
+	if chips && isPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
 		if msg.X >= srcLo && msg.X < srcHi {
 			return m.openPicker(targetSource)
 		}

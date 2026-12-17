@@ -8,21 +8,29 @@ import (
 )
 
 // pageSpec declares the page-owned chrome and interactions: the left title,
-// the rightmost header block, the quick action group, the footer hint and tail
-// generators. The framework (scaffold, header layout, quick action dispatch)
+// the rightmost header block (ref chips or a summary), the quick action
+// group, the footer hint and tail generators, the status-bar feedback, the
+// view renderer and the key/mouse handlers. The framework (scaffold, header
+// layout, status bar, view dispatch, quick action dispatch, mouse routing)
 // reads these instead of switching on the page type, so a page changes its
-// header/footer/shortcuts by editing its own declaration.
+// header/footer/status/view/shortcuts by editing its own declaration.
 type pageSpec struct {
 	Title func(m model) string
 	Right func(m model) string
-	Quick func(m model) []quickAction
-	Hint  func(m model) string
-	Tail  func(m model) string
+	// Chips marks the right block as the clickable source/target ref chips.
+	// Pages without refs (the repository picker) leave it false; the
+	// framework skips chip hover and clicks for them.
+	Chips  bool
+	Quick  func(m model) []quickAction
+	Hint   func(m model) string
+	Tail   func(m model) string
+	Status func(m model) (text, color string)
+	View   func(m model) string
 	// QuickOff marks a page that shows the quick block read-only or not at
 	// all (help overlay). QuickOff pages do not dispatch quick actions.
 	QuickOff bool
 	// Keys handles page-specific keys; the framework handles shared ones
-	// (help toggle, header input, global quit) first.
+	// (help toggle, header input, global quit, quick action keys) first.
 	Keys func(m model, k string) (tea.Model, tea.Cmd, bool)
 	// Hover is the page's non-header hover hit test; it runs after the
 	// shared header (chips / quick) hover handling.
@@ -35,8 +43,14 @@ type pageSpec struct {
 // pageSpec returns the declaration for the current page (help overlay wins).
 func (m model) pageSpec() pageSpec {
 	if m.showHelp {
-		return helpPageSpec()
+		return helpPageSpec(m)
 	}
+	return m.underlyingPageSpec()
+}
+
+// underlyingPageSpec returns the declaration of the page under any overlay:
+// the help screen inherits its right block and chip capability from this.
+func (m model) underlyingPageSpec() pageSpec {
 	switch m.cur {
 	case pageDiff:
 		return diffPageSpec()
@@ -52,17 +66,22 @@ func (m model) pageSpec() pageSpec {
 
 // ---- shared pieces ----
 
-// helpPageSpec is the help overlay: title "help", right block inherited from
-// the page underneath (titleRight), no quick block, scroll-aware hint/tail.
-func helpPageSpec() pageSpec {
+// summaryRight is the right block of pages without ref chips: the scan root
+// of the repository picker (and the help overlay over it).
+func summaryRight(m model) string {
+	return fg(m.theme.Dim, shortHome(m.startDir))
+}
+
+// helpPageSpec is the help overlay: title "help", the right block and chip
+// capability inherited from the page underneath, no quick block, scroll-aware
+// hint/tail, and the help keymap as its view.
+func helpPageSpec(m model) pageSpec {
+	base := m.underlyingPageSpec()
 	return pageSpec{
-		Title: func(m model) string { return m.pageTitle("help") },
-		Right: func(m model) string {
-			if m.cur == pageRepo || m.repo == nil {
-				return fg(m.theme.Dim, shortHome(m.startDir))
-			}
-			return m.headerChips()
-		},
+		Title:    func(m model) string { return m.pageTitle("help") },
+		Right:    base.Right,
+		Chips:    base.Chips,
+		View:     func(m model) string { return m.viewHelp() },
 		Quick:    func(m model) []quickAction { return nil },
 		QuickOff: true,
 		Hint: func(m model) string {
@@ -98,6 +117,21 @@ func treePageSpec() pageSpec {
 			return m.pageTitle("tree", stats, m.compareLabel())
 		},
 		Right: func(m model) string { return m.headerChips() },
+		Chips: true,
+		View:  func(m model) string { return m.viewTree() },
+		Status: func(m model) (string, string) {
+			errColor := m.theme.Deleted
+			if m.listErr != "" {
+				return "git failed: " + m.listErr, errColor
+			}
+			if m.ignoreErr != "" {
+				return "ignore config: " + m.ignoreErr, errColor
+			}
+			if m.reloading {
+				return "reloading…", m.theme.Dim
+			}
+			return "", ""
+		},
 		Quick: func(m model) []quickAction {
 			if m.repo == nil {
 				return nil
@@ -118,11 +152,7 @@ func treePageSpec() pageSpec {
 		Keys: func(m model, k string) (tea.Model, tea.Cmd, bool) {
 			// Quick action keys are dispatched by the framework before page
 			// keys; "?" and esc/q are shared; everything else is the tree's.
-			if nm, cmd, ok := m.tryQuickKey(k); ok {
-				return nm, cmd, true
-			}
-			if k == "esc" && m.fromPicker {
-				nm, cmd := m.backToRepoPicker()
+			if nm, cmd, ok := m.backToRepoPickerKey(k); ok {
 				return nm, cmd, true
 			}
 			switch k {
@@ -152,6 +182,14 @@ func diffPageSpec() pageSpec {
 			return m.pageTitle("diff", m.diffDetail(), m.diffMode(), m.compareLabel())
 		},
 		Right: func(m model) string { return m.headerChips() },
+		Chips: true,
+		View:  func(m model) string { return m.viewDiff() },
+		Status: func(m model) (string, string) {
+			if m.diffLoading {
+				return "rendering…", m.theme.Dim
+			}
+			return "", ""
+		},
 		Quick: func(m model) []quickAction { return nil },
 		Hint: func(m model) string {
 			if m.editor.open {
@@ -197,8 +235,7 @@ func diffPageSpec() pageSpec {
 			}
 			switch k {
 			case "esc":
-				if m.fromPicker {
-					nm, cmd := m.backToRepoPicker()
+				if nm, cmd, ok := m.backToRepoPickerKey(k); ok {
 					return nm, cmd, true
 				}
 				m.closeDiff()
@@ -236,6 +273,14 @@ func pickerPageSpec() pageSpec {
 			return m.pageTitle("refs", which+" ref")
 		},
 		Right: func(m model) string { return m.headerChips() },
+		Chips: true,
+		View:  func(m model) string { return m.viewPicker() },
+		Status: func(m model) (string, string) {
+			if m.picker.commitsLoading {
+				return "loading commits…", m.theme.Dim
+			}
+			return "", ""
+		},
 		Quick: func(m model) []quickAction { return nil },
 		Hint: func(m model) string {
 			return "↑↓ move  ⇥ switch column  / search  ⏎ pick  esc cancel"
@@ -275,7 +320,22 @@ func repoPickerPageSpec() pageSpec {
 			total := repoCount(m.rps.tree)
 			return m.pageTitle("repos", fmt.Sprintf("%d repos", total))
 		},
-		Right: func(m model) string { return fg(m.theme.Dim, shortHome(m.startDir)) },
+		Right: summaryRight,
+		Chips: false,
+		View:  func(m model) string { return m.viewRepoPicker() },
+		Status: func(m model) (string, string) {
+			errColor := m.theme.Deleted
+			if m.rps.err != "" {
+				return "scan failed: " + m.rps.err, errColor
+			}
+			if m.rps.openErr != "" {
+				return m.rps.openErr, errColor
+			}
+			if m.rps.loading {
+				return "scanning repositories…", m.theme.Dim
+			}
+			return "", ""
+		},
 		Quick: func(m model) []quickAction { return nil },
 		Hint: func(m model) string {
 			return "↑↓ move  ⏎ open  tab fold  r rescan  ? help  q quit"
@@ -314,10 +374,22 @@ func claudePageSpec() pageSpec {
 			return m.pageTitle("claude", fmt.Sprintf("%d sessions", len(m.claudePage.sessions)))
 		},
 		Right: func(m model) string {
-			if m.cur == pageRepo || m.repo == nil {
-				return fg(m.theme.Dim, shortHome(m.startDir))
+			if m.repo == nil {
+				return summaryRight(m)
 			}
 			return m.headerChips()
+		},
+		Chips: true,
+		View:  func(m model) string { return m.viewClaudePicker() },
+		Status: func(m model) (string, string) {
+			errColor := m.theme.Deleted
+			if m.claudePage.err != "" {
+				return m.claudePage.err, errColor
+			}
+			if m.claudePage.sending {
+				return "sending…", m.theme.Dim
+			}
+			return "", ""
 		},
 		Quick: func(m model) []quickAction { return nil },
 		Hint: func(m model) string {
@@ -344,6 +416,18 @@ func claudePageSpec() pageSpec {
 			return nm, cmd, true
 		},
 	}
+}
+
+// backToRepoPickerKey is the shared "esc returns to the repository picker
+// when this model was entered from it" rule used by the pages inside a
+// selected repository. It reports handled=false when the model was started
+// directly, leaving the key to the page.
+func (m model) backToRepoPickerKey(k string) (tea.Model, tea.Cmd, bool) {
+	if k != "esc" || !m.fromPicker {
+		return m, nil, false
+	}
+	nm, cmd := m.backToRepoPicker()
+	return nm, cmd, true
 }
 
 // handleTreeMouse is the tree page's non-header mouse logic: wheel scroll,
