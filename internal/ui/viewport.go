@@ -9,7 +9,7 @@ package ui
 // the list rows. Screen coordinates follow bubbletea's 0-based MouseMsg.Y,
 // where the frame contributes its own fixed header lines:
 //
-//	Y=0 title, Y=1 rule, Y=2.. body line 0.., last-1 rule, last footer
+//	Y=0 header, Y=1 rule, Y=2.. body line 0.., last-1 rule, last footer
 type viewport struct {
 	height int // body rows available for everything inside the frame
 	prefix int // body lines drawn above the first list row
@@ -68,7 +68,7 @@ func (v viewport) top(offset, cursor, total int) int {
 }
 
 // bodyLineAt converts a bubbletea MouseMsg.Y to a body line index, or -1 when
-// the click is outside the body. The frame has two header rows (title, rule).
+// the click is outside the body. The frame has two header rows (header, rule).
 func (m model) bodyLineAt(y int) int {
 	line := y - 2
 	if line < 0 || line >= m.bodyHeight() {

@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	hdrH  = 2 // title + rule
+	hdrH  = 2 // header (title + quick block + refs) + rule
 	footH = 2 // rule + footer
 )
 
@@ -155,24 +155,30 @@ func (m model) scaffold(title, right, body, hint, tail string) string {
 	} else {
 		hintLine = fill(hintLine, m.width)
 	}
-	return m.bar(title, right) + "\n" +
+	return m.headerRow(title, right) + "\n" +
 		m.rule() + "\n" +
 		strings.Join(lines, "\n") + "\n" +
 		m.rule() + "\n" +
 		hintLine
 }
 
+// headerRow lays the header out from the shared three-block layout.
+func (m model) headerRow(title, right string) string {
+	// right is derived from state so mouse zones and rendering agree; the
+	// argument is kept for pages that still pass it.
+	return m.renderHeaderWithTitle(title)
+}
+
 // refChipZones returns the 0-based column ranges occupied by the two ref chips
-// in the rendered title bar, so a click on the row can open the matching
-// picker. bar() lays the title out as fill(left, width-rw-1) + right + " ",
-// so the right-hand text (chips and arrow) ends one column before the last
-// cell. Recomputed on every render because it depends on rendered widths.
+// in the rendered header row, so a click on the row can open the matching
+// picker. Chips are the rightmost block; the quick block (when shown) sits to
+// their left.
 func (m model) refChipZones() (srcLo, srcHi, dstLo, dstHi int) {
 	src := m.refChip(m.source, "source")
 	arrow := fg(m.theme.Dim, " → ")
 	dst := m.refChip(m.target, "target")
 	rw := vw(src) + vw(arrow) + vw(dst)
-	start := m.width - 1 - rw // 0-based column where the right block begins
+	start := m.width - 1 - rw // chips end one column before the last cell
 	return start, start + vw(src),
 		start + vw(src) + vw(arrow), start + vw(src) + vw(arrow) + vw(dst)
 }

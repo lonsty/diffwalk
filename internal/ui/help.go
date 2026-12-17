@@ -25,6 +25,7 @@ func (m model) helpLines() []string {
 		row("g G", "first / last row"),
 		row("a", "include low-attention files"),
 		row("i", "generate default ignore config"),
+		row("¹ ² ³", "tree header quick buttons: baseline, HEAD~1 to working tree, last n commits"),
 		row("s t", "choose source / target ref"),
 		row("c", "switch compare mode (2-dot direct / 3-dot from merge-base)"),
 		row("y", "export unresolved comments to clipboard and .git/diffwalk/comments.md"),

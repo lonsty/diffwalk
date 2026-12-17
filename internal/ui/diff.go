@@ -167,6 +167,7 @@ func (m model) diffWidth() int {
 }
 
 func (m *model) closeDiff() {
+	m.resetTransient()
 	m.cur = pageTree
 	m.diffRaw, m.diffLoading = "", false
 	m.diffLines = nil
@@ -835,7 +836,8 @@ func (m model) viewDiff() string {
 		hint = "type to search  ⏎ keep  backspace delete  esc clear"
 	}
 
-	return m.scaffold(m.pageTitle("diff", detail, mode, m.compareLabel()), m.headerChips(),
+	title := m.pageTitle("diff", detail, mode, m.compareLabel())
+	return m.scaffold(title, m.headerChips(),
 		strings.Join(view, "\n"), hint, tail)
 }
 

@@ -118,6 +118,22 @@ with no remote fall through to the local branches, so a plain `git init` works.
 The target defaults to the **working tree**, meaning uncommitted changes on
 HEAD.
 
+On the tree page the one-line header has three blocks: the page title on the
+left, three quiet link-style **quick buttons** with superscript keys (`¹` the
+default baseline such as `origin/master` to the working tree, `²` `HEAD~1` to
+the working tree, `³` the latest `n` commits with `n` defaulting to 1), and
+the ref chips on the right, separated by ` │ `. Press the digit or click a
+button: `³` opens a small input in the header where you type `n` and press
+Enter (Esc cancels). Applying a range reloads the change list; other pages
+(diff, ref picker, help) do not show or respond to quick buttons. Buttons whose
+refs do not exist are omitted, duplicate ranges are dropped, and the button
+matching the current range is shown bold white. As the terminal narrows the
+quick buttons drop from right to left, then the whole block disappears, and
+only then is the title clipped; the chips stay visible. The chips read
+`branch@hash ~N` for a pinned commit and `branch@hash` for `HEAD`. The
+repository picker has no quick buttons; its header shows the scan summary
+instead.
+
 Two comparison modes are available, and `c` switches between them in the TUI
 (the current mode is shown in the page title as `2-dot` or `3-dot`):
 
@@ -290,6 +306,7 @@ See [Repository picker](#repository-picker) for the status markers.
 | `Tab` | Fold or unfold the current directory |
 | `Shift+↓` / `Shift+↑` | Expand all / collapse all |
 | `g` / `G` | First / last row |
+| `1`–`3` | Tree header quick buttons: `1` baseline to working tree, `2` `HEAD~1` to working tree, `3` last `n` commits (type `n` + Enter) |
 | `a` | Include low-attention files |
 | `i` | Generate the default ignore config (never overwrites an existing one) |
 | `s` / `t` | Choose the source / target ref |

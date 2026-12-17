@@ -57,6 +57,10 @@ type model struct {
 	source  git.Ref         // what we diff from
 	target  git.Ref         // what we diff to (zero value = working tree)
 	compare git.CompareMode // two-dot (direct) or three-dot (merge-base to target)
+	quick   []quickPick     // shared quick-bar entries, recomputed on reload
+	lastN   int             // n for the "last n" quick button, default 1
+	hdr     headerMode      // transient header interaction mode
+	quickN  string          // digits typed in headerQuickN mode
 	files   []diff.FileEntry
 	tree    []*diff.TreeNode
 	rows    []diff.Row
@@ -125,9 +129,10 @@ type model struct {
 	// Mouse hover feedback: hoverRow is 1-based (0 = nothing hovered),
 	// hoverCol is the picker column under the pointer, hoverChip is 1 for the
 	// source chip and 2 for the target chip (0 = none).
-	hoverRow  int
-	hoverCol  int
-	hoverChip int
+	hoverRow   int
+	hoverCol   int
+	hoverChip  int
+	hoverQuick int // 1-based quick-bar button under the pointer, 0 = none
 
 	// Status feedback: notice is the temporary one-line message shown in the
 	// bottom status bar (see setNotice); noticeGen invalidates earlier expiry
@@ -191,10 +196,12 @@ func New(repo *git.Repository, base string, opts Options) (model, error) {
 		store:    NewReviewStore(repo),
 		dispatch: &statusDispatch{},
 	}
+	m.lastN = 1
 	m.loadIgnore()
 	if err := m.reload(); err != nil {
 		return model{}, err
 	}
+	m.refreshQuickPicks()
 	return m, nil
 }
 
@@ -258,6 +265,7 @@ func (m *model) reload() error {
 	m.files = files
 	m.listErr = ""
 	m.rebuild()
+	m.refreshQuickPicks()
 	return nil
 }
 
@@ -493,6 +501,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.listErr = ""
 		m.rebuild()
+		m.refreshQuickPicks()
 		return m, nil
 
 	case diffLoadedMsg:
@@ -516,6 +525,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleClaudeSent(msg)
 
 	case tea.MouseMsg:
+		if nm, cmd, ok := m.handleQuickMouse(msg); ok {
+			return nm, cmd
+		}
 		return m.handleMouse(msg)
 
 	case noticeExpiredMsg:
@@ -580,17 +592,30 @@ func (m model) dispatchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 	m.setNotice("") // a notice lasts until the next key
-	m.hoverRow, m.hoverCol, m.hoverChip = 0, 0, 0
+	m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
 	if k == "ctrl+c" {
 		return m, tea.Quit
 	}
 	if m.showHelp {
+		m.resetTransient()
 		return m.updateHelp(k)
+	}
+	if m.hdr != headerIdle {
+		nm, cmd, handled := m.handleHeaderKey(k)
+		if handled {
+			return nm, cmd
+		}
+		// Not consumed by the header input: it blurred the mode and the key
+		// continues to the page as usual with the updated model.
+		if next, ok := nm.(model); ok {
+			m = next
+		}
 	}
 	if m.cur == pageClaude {
 		return m.updateClaudePicker(k)
 	}
 	if k == "?" && !(m.cur == pageDiff && m.searchMode) {
+		m.resetTransient()
 		m.showHelp = true
 		m.helpOff = 0
 		return m, nil
@@ -630,6 +655,9 @@ func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 		return m.updateDiff(k)
 	}
 
+	if nm, cmd, ok := m.tryQuickKey(k); ok {
+		return nm, cmd
+	}
 	if k == "esc" && m.fromPicker {
 		return m.backToRepoPicker()
 	}

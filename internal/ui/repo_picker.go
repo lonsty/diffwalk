@@ -231,6 +231,7 @@ func (m model) openRepo(path string) (tea.Model, tea.Cmd) {
 }
 
 func (m model) backToRepoPicker() (tea.Model, tea.Cmd) {
+	m.resetTransient()
 	m.closeDiff() // resets diff state and sets cur = pageTree
 	m.cur = pageRepo
 	m.showHelp = false

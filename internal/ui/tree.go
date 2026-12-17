@@ -103,6 +103,7 @@ func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 	case "Y":
 		return m.openClaudePicker()
 	}
+
 	return m, nil
 }
 
@@ -146,7 +147,10 @@ func (m model) viewTree() string {
 	root := " " + bold(fg(m.theme.Accent, m.projectName()+"/"))
 	lines = append(lines, fill(root, w))
 	if len(m.rows) == 0 && m.listErr == "" {
-		lines = append(lines, centerBlock(m.emptyTreeLines(), w, max(1, bodyH-1))...)
+		// The block sits below everything already drawn; give it the rest of
+		// the body so extra prefix lines cannot push the frame out of shape.
+		remaining := max(1, bodyH-len(lines))
+		lines = append(lines, centerBlock(m.emptyTreeLines(), w, remaining)...)
 	}
 	for i := start; i < len(m.rows) && len(lines) < bodyH; i++ {
 		lines = append(lines, m.renderRow(m.rows[i], i == m.cursor, m.hoverRow == i+1, w))
@@ -161,7 +165,7 @@ func (m model) viewTree() string {
 		stats += fmt.Sprintf(" (%d low-attention)", lowAttention)
 	}
 
-	hint := "↑↓ move  ⏎ open  space reviewed  a low-attention  c compare  s/t ref  ? help"
+	hint := "↑↓ move  ⏎ open  space reviewed  ¹²³ quick  a low-attention  c compare  s/t ref  ? help"
 	pos := ""
 	if len(m.rows) > 0 {
 		bodyEnd := min(start+bodyH, len(m.rows))

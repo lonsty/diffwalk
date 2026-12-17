@@ -40,6 +40,8 @@ keys:
   ?    keymap          s / t  choose source / target ref
   c    switch compare mode (two-dot / three-dot)
   ⏎    open diff       space  mark reviewed
+  ¹²³  tree header quick buttons: baseline, HEAD~1 to working tree, last n commits
+       (on ³ type n then Enter)
   a    show low-attention files
   i    generate the default ignore config when missing
   n/J  next file        N/K    previous file

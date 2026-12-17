@@ -14,6 +14,15 @@ func (m model) hoverChipAt(msg tea.MouseMsg) int {
 	if m.cur == pageRepo || m.repo == nil || msg.Y != 0 {
 		return 0
 	}
+	// Quick buttons sit to the left of the chips on the same row on the tree
+	// page; ignore points that fall in the quick block.
+	if m.cur == pageTree && !m.showHelp {
+		for _, z := range m.quickZones() {
+			if msg.X >= z[0] && msg.X < z[1] {
+				return 0
+			}
+		}
+	}
 	lo, hi, dlo, dhi := m.refChipZones()
 	switch {
 	case msg.X >= lo && msg.X < hi:
@@ -24,15 +33,37 @@ func (m model) hoverChipAt(msg tea.MouseMsg) int {
 	return 0
 }
 
+// quickButtonAt returns the shortcut key (1, 2 or 3) of the quick button
+// under the pointer, 0 when the pointer is elsewhere or off a button. Quick
+// buttons live in the header row (Y=0) between the page title and the ref
+// chips on every single-repository page. The help page shows them read-only;
+// the repository picker has none.
+func (m model) quickButtonAt(msg tea.MouseMsg) int {
+	if m.cur != pageTree || m.repo == nil || m.showHelp || msg.Y != 0 {
+		return 0
+	}
+	zones := m.quickZones()
+	for i, z := range zones {
+		if msg.X >= z[0] && msg.X < z[1] {
+			return m.quick[i].key
+		}
+	}
+	return 0
+}
+
 // updateHover recomputes the hover state from a motion event. It only
 // changes which row/chip is highlighted; it never performs an action.
 func (m model) updateHover(msg tea.MouseMsg) model {
-	m.hoverRow, m.hoverCol, m.hoverChip = 0, 0, 0
+	m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
 	if m.showHelp {
 		return m
 	}
 	if chip := m.hoverChipAt(msg); chip != 0 {
 		m.hoverChip = chip
+		return m
+	}
+	if an := m.quickButtonAt(msg); an != 0 {
+		m.hoverQuick = an
 		return m
 	}
 	if m.cur == pageClaude {
@@ -89,15 +120,26 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	// A press clears any stale hover; the next motion event re-establishes it.
-	m.hoverRow, m.hoverCol, m.hoverChip = 0, 0, 0
+	m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
+	// Any press that reaches this point is outside the quick-button block
+	// (handleQuickMouse consumed those), so it blurs any header input. Header
+	// zones are measured first: the input changes the quick block width and
+	// with it the chip columns.
+	isPress := msg.Action == tea.MouseActionPress
+	var srcLo, srcHi, dstLo, dstHi int
+	if isPress && m.cur != pageRepo && m.repo != nil && msg.Y == 0 {
+		srcLo, srcHi, dstLo, dstHi = m.refChipZones()
+	}
+	if isPress {
+		m.resetTransient()
+	}
 	// The ref chips are on every page's title bar, so a click on them is
 	// handled before any page-specific logic. The repo picker has no chips.
-	if m.cur != pageRepo && m.repo != nil && msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
-		lo, hi, dlo, dhi := m.refChipZones()
-		if msg.X >= lo && msg.X < hi {
+	if m.cur != pageRepo && m.repo != nil && isPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
+		if msg.X >= srcLo && msg.X < srcHi {
 			return m.openPicker(targetSource)
 		}
-		if msg.X >= dlo && msg.X < dhi {
+		if msg.X >= dstLo && msg.X < dstHi {
 			return m.openPicker(targetHead)
 		}
 		return m, nil
@@ -236,6 +278,8 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	// handleMouse is reached from handleKey-free paths only on the tree page
+	//; quick-button clicks for the other pages are handled in handleMouseQuick.
 	vp := m.treeViewport()
 	row := m.listIndexAt(msg.Y, vp, m.treeTop(), len(m.rows))
 	if row < 0 {

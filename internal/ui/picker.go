@@ -290,6 +290,7 @@ func (p *pickerState) applyCommits(msg commitsLoadedMsg) {
 // openPicker switches to the picker for one side and starts any async commit
 // load it needs.
 func (m model) openPicker(side pickTarget) (tea.Model, tea.Cmd) {
+	m.resetTransient()
 	m.picker = newPicker(m, side)
 	m.showHelp = false
 	m.cur = pagePicker

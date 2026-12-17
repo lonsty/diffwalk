@@ -29,6 +29,9 @@ func TestViewportTreeClickMatchesDrawnRow(t *testing.T) {
 		vp := m.treeViewport()
 		top := vp.top(m.offset, m.cursor, len(m.rows))
 		for screenY := 0; screenY < m.height; screenY++ {
+			if screenY == 0 {
+				continue // header row: quick buttons and ref chips, not list rows
+			}
 			before := m
 			after := clickScreenRow(before, screenY)
 			want := before.listIndexAt(screenY, vp, top, len(before.rows))
@@ -86,9 +89,10 @@ func TestRenderedSelectedMatchesClick(t *testing.T) {
 		nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
 		m = nm.(model)
 	}
+	// The first tree row is screen line 3 (title, rule, root).
 	selY := -1
 	for i, ln := range strings.Split(m.View(), "\n") {
-		if strings.Contains(ln, "\x1b[48;5;") {
+		if i >= 3 && strings.Contains(ln, "\x1b[48;5;") {
 			selY = i
 			break
 		}
