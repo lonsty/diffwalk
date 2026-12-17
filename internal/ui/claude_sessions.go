@@ -63,6 +63,7 @@ func (m model) openClaudePicker() (tea.Model, tea.Cmd) {
 	m.claudePage.err = ""
 	m.claudePage.clickRow = -1
 	m.claudePage.lastClk = 0
+	m.resetTransient()
 	m.cur = pageClaude
 	return m, nil
 }

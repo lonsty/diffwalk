@@ -81,7 +81,9 @@ func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 		m.showAll = !m.showAll
 		m.rebuild()
 	case "i":
-		m.generateIgnoreConfig()
+		// Arm the confirmation; handleKey writes the config when i is
+		// pressed again.
+		m.pendingConfirm = confirmIgnoreConfig
 
 	case "c":
 		m.compare = otherCompare(m.compare)
@@ -182,7 +184,7 @@ func (m model) emptyTreeLines() []string {
 	return []string{
 		fg(m.theme.Body, head),
 		fg(m.theme.Dim, "locked, generated and test files are filtered by the ignore rules"),
-		fg(m.theme.Faint, "a include them · i generate default ignore config · s or t pick another ref"),
+		fg(m.theme.Faint, "a include them · i generate default ignore config (press twice) · s or t pick another ref"),
 	}
 }
 

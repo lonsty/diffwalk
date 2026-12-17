@@ -147,7 +147,54 @@ type model struct {
 	noticeGen int
 	dispatch  *statusDispatch
 
+	// Confirmation state for destructive or file-writing actions: the first
+	// press arms the action (status bar shows the confirmation prompt), a
+	// second press of the same key performs it; any other key cancels.
+	pendingConfirm confirmKind
+
 	quit bool
+}
+
+// confirmKind is the action waiting for a second confirming keypress.
+type confirmKind int
+
+const (
+	confirmNone confirmKind = iota
+	confirmDeleteComment
+	confirmIgnoreConfig
+)
+
+// prompt is the confirmation text shown in the status bar while armed.
+func (c confirmKind) prompt() string {
+	switch c {
+	case confirmDeleteComment:
+		return "delete comment? d confirm · any other key cancel"
+	case confirmIgnoreConfig:
+		return "write default ignore config? i confirm · any other key cancel"
+	}
+	return ""
+}
+
+// cancelNotice is the status-bar text shown when a confirmation is cancelled.
+func (c confirmKind) cancelNotice() string {
+	switch c {
+	case confirmDeleteComment:
+		return "delete cancelled"
+	case confirmIgnoreConfig:
+		return "ignore generation cancelled"
+	}
+	return ""
+}
+
+// confirmKey is the key that performs the armed action.
+func (c confirmKind) confirmKey() string {
+	switch c {
+	case confirmDeleteComment:
+		return "d"
+	case confirmIgnoreConfig:
+		return "i"
+	}
+	return ""
 }
 
 // statusTTL is how long a temporary status message stays on screen before it
@@ -580,6 +627,7 @@ func (m model) dispatchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// syncViewport/row geometry for long bursts.
 		mm := m
 		var cmd tea.Cmd
+		armed := m.pendingConfirm
 		for _, r := range msg.Runes {
 			one := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}
 			tm, c := mm.handleKey(one.String())
@@ -592,6 +640,12 @@ func (m model) dispatchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if mm.quit {
 				break
 			}
+			// A confirmation armed by one rune must be confirmed by a
+			// separate keypress: stop replaying the batch so a batched
+			// repeat or paste ("dd", "ii") cannot arm and confirm at once.
+			if armed == confirmNone && mm.pendingConfirm != confirmNone {
+				break
+			}
 		}
 		return mm, cmd
 	}
@@ -599,6 +653,38 @@ func (m model) dispatchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
+	// While an action waits for confirmation the next key either confirms it
+	// or cancels it; the cancelling key is consumed so it cannot also trigger
+	// page navigation on top of the cancel.
+	if m.pendingConfirm != confirmNone {
+		armed := m.pendingConfirm
+		m.pendingConfirm = confirmNone
+		m.setNotice("")
+		m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
+		if k == "ctrl+c" {
+			return m, tea.Quit
+		}
+		if k != armed.confirmKey() {
+			m.setNotice(armed.cancelNotice())
+			return m, nil
+		}
+		if m.hdr != headerIdle {
+			m.leaveHeaderMode()
+		}
+		switch armed {
+		case confirmDeleteComment:
+			if !m.deleteCommentAtCursor() {
+				m.setNotice("no comment on this line")
+				return m, nil
+			}
+			m.rebuildDiffDisplay()
+			m.ensureDiffCursorVisible(m.diffVisibleRows())
+			m.setNotice("comment deleted")
+		case confirmIgnoreConfig:
+			m.generateIgnoreConfig()
+		}
+		return m, nil
+	}
 	m.setNotice("") // a notice lasts until the next key
 	m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
 	if k == "ctrl+c" {

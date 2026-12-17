@@ -90,6 +90,7 @@ func wrapCommentLines(text string, width int) []string {
 // openDiff switches to the diff page and starts an async load.
 // Marking reviewed is immediate so the tree reflects it on return.
 func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
+	m.resetTransient()
 	m.cur = pageDiff
 	m.clickRow, m.lastClick = -1, 0
 	m.diffPath = n.Path
@@ -447,17 +448,21 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 		m.diffCur = m.logicalLine(max(0, len(m.diffLines)-1))
 		m.ensureDiffCursorVisible(rows)
 
-	case "n", "J":
+	// n/N navigate search matches only (vim/less convention); when there is
+	// no active search match they do nothing. File switching is J/K only.
+	case "n":
 		if len(m.searchQuery) > 0 && len(m.searchHits) > 0 {
 			m.jumpMatch(1)
-			return m, nil
 		}
-		return m, m.gotoAdjacentFile(1)
-	case "N", "K":
+		return m, nil
+	case "N":
 		if len(m.searchQuery) > 0 && len(m.searchHits) > 0 {
 			m.jumpMatch(-1)
-			return m, nil
 		}
+		return m, nil
+	case "J":
+		return m, m.gotoAdjacentFile(1)
+	case "K":
 		return m, m.gotoAdjacentFile(-1)
 
 	case "/":
@@ -545,13 +550,13 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "d":
-		if !m.deleteCommentAtCursor() {
+		if _, ok := m.commentOnLine(m.diffCur); !ok {
 			m.setNotice("no comment on this line")
 			return m, nil
 		}
-		m.rebuildDiffDisplay()
-		m.ensureDiffCursorVisible(m.diffVisibleRows())
-		m.setNotice("comment deleted")
+		// Arm the confirmation; handleKey performs the delete when d is
+		// pressed again.
+		m.pendingConfirm = confirmDeleteComment
 		return m, nil
 
 	case "y":
@@ -577,6 +582,7 @@ func (m *model) openCommentEditor() {
 	if c, exists := m.commentFor(mt.old, mt.new); exists {
 		text = c.Text
 	}
+	m.resetTransient()
 	m.editor = commentEditor{open: true, path: m.diffPath, old: mt.old, new: mt.new, quote: mt.quote}
 	m.editor.setText(text)
 	// Keep the cursor line visible above the editor panel.

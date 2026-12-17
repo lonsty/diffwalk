@@ -182,9 +182,10 @@ The loop is: open a file, read it, go to the next one.
 - **Hidden low-attention files** do not appear at all; `a` includes them,
   dimmed.
 
-Opening a file marks it reviewed. The diff page is a full screen; `n` / `N`
-move to the next and previous file without going back to the tree. In the
-sample above one file has been read, which is why `internal/` shows `1/6`.
+Opening a file marks it reviewed. The diff page is a full screen; `J` / `K`
+move to the next and previous file without going back to the tree, and `n` /
+`N` jump between search matches when a search is active. In the sample above
+one file has been read, which is why `internal/` shows `1/6`.
 
 ```
  diff › M internal/logic/batch_field_mapper.go › changed hunks › [2-dot]               s ‹master› → t ‹feature/renewal›
@@ -242,7 +243,7 @@ comment adds no extra row: its code line gets a `CommentLine` highlight
 background to show a comment exists there. Use `m` to edit an existing comment
 on the cursor line. Press `x` to mark the comment resolved (folded by default, or
 shown as a dimmed `✓ review comment · resolved` card when unfolded) or reopen
-it, and `d` to delete it. Resolved comments stay visible and persisted but are
+it, and `d` twice to delete it (the status bar asks for confirmation first). Resolved comments stay visible and persisted but are
 skipped by export and send; the footer shows `N comments (M unresolved)` when
 some are resolved. The diff footer shows the comment count. Comments are anchored by file path and line numbers (new-side
 line, or old-side line for deletions), so they stay attached across terminal
@@ -309,7 +310,7 @@ See [Repository picker](#repository-picker) for the status markers.
 | `g` / `G` | First / last row |
 | `1`–`3` | Tree header quick buttons: `1` baseline to working tree, `2` `HEAD~1` to working tree, `3` last `n` commits (type `n` + Enter) |
 | `a` | Include low-attention files |
-| `i` | Generate the default ignore config (never overwrites an existing one) |
+| `i` | Generate the default ignore config (press twice to confirm; never overwrites an existing one) |
 | `s` / `t` | Choose the source / target ref |
 | `c` | Switch compare mode (two-dot direct vs three-dot from merge-base) |
 | `y` | Export unresolved comments to the clipboard and `.git/diffwalk/comments.md` |
@@ -329,13 +330,13 @@ See [Repository picker](#repository-picker) for the status markers.
 | `g` / `G` | Top / bottom |
 | `[` / `]` | Previous / next hunk |
 | `/` | Search in the diff |
-| `n` / `N` | Next / previous search match (falls back to next / previous file when no search is active) |
+| `n` / `N` | Next / previous search match (no-op without an active search match) |
 | `J` / `K` | Next / previous file |
 | `f` | Whole file vs changed hunks |
 | `m` | Comment on the current line (or double-click an uncommented line; double-clicking a commented line toggles its fold) |
 | `z` | Fold all comments in the file / unfold all (double-click a commented line or card for one; folded comments leave no extra row and highlight the code line) |
 | `x` | Mark the comment under the cursor resolved / reopened |
-| `d` | Delete the comment under the cursor |
+| `d` | Delete the comment under the cursor (press twice to confirm) |
 | `y` | Export unresolved comments to the clipboard and `.git/diffwalk/comments.md` |
 | `Y` | Send unresolved comments to a running Claude Code session |
 | `c` | Switch compare mode and return to the tree |
@@ -545,8 +546,9 @@ $XDG_CONFIG_HOME/diffwalk/ignore   (fallback: ~/.config/diffwalk/ignore)
   matches directories and everything under them; a pattern containing `/` is
   anchored to the repository root; a pattern without `/` matches at any depth;
   `*`, `?`, `**` wildcards; the last matching rule wins.
-- Press `i` on the tree page to generate a commented copy of the default rules
-  at that path for editing. It never overwrites an existing file.
+- Press `i` twice on the tree page to generate a commented copy of the default
+  rules at that path for editing (the status bar asks for confirmation first).
+  It never overwrites an existing file.
 - If the file exists but cannot be read, the page shows `ignore config: ...`
   and falls back to the built-in defaults.
 

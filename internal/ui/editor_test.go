@@ -419,12 +419,26 @@ func TestCommentResolveAndDelete(t *testing.T) {
 	if c, _ := m.commentFor(0, 2); !c.Resolved || c.Text != "edited while resolved" {
 		t.Fatalf("edit lost resolved state: %+v", c)
 	}
-	// d deletes the comment.
+	// d arms the delete confirmation; a second d deletes the comment.
 	m.rebuildDiffDisplay()
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
 	m = nm.(model)
+	if _, ok := m.commentFor(0, 2); !ok {
+		t.Fatal("first d must not delete the comment")
+	}
+	if m.pendingConfirm != confirmDeleteComment {
+		t.Fatalf("pendingConfirm = %v, want confirmDeleteComment", m.pendingConfirm)
+	}
+	if !strings.Contains(stripANSI(m.View()), "delete comment?") {
+		t.Fatalf("status bar should show the delete confirmation prompt:\n%s", stripANSI(m.View()))
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = nm.(model)
 	if _, ok := m.commentFor(0, 2); ok {
-		t.Fatal("d should delete the comment")
+		t.Fatal("second d should delete the comment")
+	}
+	if m.pendingConfirm != confirmNone {
+		t.Fatalf("pendingConfirm = %v after delete", m.pendingConfirm)
 	}
 	if m.commentCount() != 0 {
 		t.Fatalf("commentCount = %d, want 0", m.commentCount())

@@ -43,8 +43,7 @@ keys:
   ¹²³  tree header quick buttons: baseline, HEAD~1 to working tree, last n commits
        (on ³ type n then Enter)
   a    show low-attention files
-  i    generate the default ignore config when missing
-  n/J  next file        N/K    previous file
+  i    generate the default ignore config when missing (press twice)
   f    whole file vs changed hunks
   y    export unresolved comments to the clipboard and .git/diffwalk/comments.md
   Y    send unresolved comments to a running Claude Code session
@@ -57,7 +56,9 @@ diff page keys:
   m            comment on the current line (or double-click an uncommented line)
   z            fold all comments in the file / unfold all (double-click a commented line or card for one)
   x            mark the comment under the cursor resolved / reopened
-  d            delete the comment under the cursor
+  d            delete the comment under the cursor (press twice to confirm)
+  J / K        next / previous file
+  n / N        next / previous search match (no-op without an active search)
   y            export unresolved comments (OSC 52 clipboard + comments.md copy)
   Y            pick a running Claude Code session and send unresolved comments
   ?            keymap

@@ -245,6 +245,7 @@ func (m *model) runQuickActionFor(spec pageSpec, key int) (tea.Model, tea.Cmd, b
 		if a.Key != key {
 			continue
 		}
+		m.pendingConfirm = confirmNone
 		if a.Editable {
 			m.enterHeaderMode(key)
 			return *m, nil, true
@@ -325,6 +326,7 @@ func (m model) runLastN(arg string) (tea.Model, tea.Cmd, bool) {
 // enterHeaderMode enters a transient header interaction for action key and
 // resets its input.
 func (m *model) enterHeaderMode(key int) {
+	m.pendingConfirm = confirmNone
 	m.hdr = headerEditing
 	m.headerEditKey = key
 	m.quickN = ""
@@ -341,6 +343,7 @@ func (m *model) leaveHeaderMode() {
 // opening a modal call it so no mode can leak into the new context.
 func (m *model) resetTransient() {
 	m.leaveHeaderMode()
+	m.pendingConfirm = confirmNone
 }
 
 // headerEditing reports whether a header input is active.

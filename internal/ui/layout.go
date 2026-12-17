@@ -33,9 +33,15 @@ func (m model) View() string {
 }
 
 // statusBarText returns the feedback shown in the bottom status bar for the
-// current page, in priority order: the page's own error/loading status, then
-// the transient notice. An empty string means the bar shows the page's hint.
+// current page, in priority order: an armed confirmation prompt, the page's
+// own error/loading status, then the transient notice. The confirmation prompt
+// comes first so a second press never happens without the user seeing what it
+// will do, even while a page-level error is showing. An empty string means the
+// bar shows the page's hint.
 func (m model) statusBarText() (text, color string) {
+	if m.pendingConfirm != confirmNone {
+		return m.pendingConfirm.prompt(), m.theme.Body
+	}
 	if spec := m.pageSpec(); spec.Status != nil {
 		if text, color := spec.Status(m); text != "" {
 			return text, color
