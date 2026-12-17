@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -17,12 +16,29 @@ import (
 type headerMode int
 
 const (
-	headerIdle   headerMode = iota
-	headerQuickN            // inline input for the "last n" button
+	headerIdle    headerMode = iota
+	headerEditing            // inline argument input for an editable quick action
 )
 
-// quickPick is one button in the shared quick bar: a named pair of refs that
-// can be applied with one key or click.
+// quickAction is one button in a page's quick action group: a fixed key, a
+// label, whether it is currently active, and what running it does. Editable
+// actions take an inline argument (Prefix/Default) typed into the header.
+type quickAction struct {
+	Key      int
+	Label    string
+	Active   bool
+	Editable bool
+	Prefix   string
+	Default  string
+	// Validate returns a user-facing error for an invalid inline argument, or
+	// "" when the argument is acceptable. Editable actions use it to keep the
+	// input open while the user corrects the value.
+	Validate func(m model, arg string) string
+	Run      func(m model, arg string) (tea.Model, tea.Cmd, bool)
+}
+
+// quickPick is one tree-page ref quick button before it is wrapped into a
+// quickAction: availability, dedup and active are computed here.
 type quickPick struct {
 	key     int // fixed shortcut digit: 1 baseline, 2 HEAD~1→wt, 3 last n
 	label   string
@@ -160,7 +176,7 @@ func (m model) canonicalRev(rev string) string {
 	return rev
 }
 
-// quickEntry returns the button for key (1, 2, 3), or nil.
+// quickEntry returns the cached ref quick button for key (1, 2, 3), or nil.
 func (m model) quickEntry(key int) *quickPick {
 	for i := range m.quick {
 		if m.quick[i].key == key {
@@ -170,19 +186,83 @@ func (m model) quickEntry(key int) *quickPick {
 	return nil
 }
 
-// applyQuickPick selects the button for key: sets both ends, resets the cursor
-// and starts an async reload. The last-n button opens its n input instead.
+// treeQuickActions converts the tree page's cached ref quick buttons into the
+// generic quick action group declared by the tree page spec.
+func treeQuickActions(m model) []quickAction {
+	out := make([]quickAction, 0, len(m.quick))
+	for i := range m.quick {
+		q := m.quick[i]
+		a := quickAction{
+			Key:      q.key,
+			Label:    q.label,
+			Active:   q.active,
+			Editable: q.editing,
+		}
+		if q.editing {
+			a.Prefix = "last "
+			a.Default = "1"
+			a.Validate = func(mm model, arg string) string { return mm.quickNError(arg) }
+			a.Run = func(mm model, arg string) (tea.Model, tea.Cmd, bool) {
+				return mm.runLastN(arg)
+			}
+		} else {
+			a.Run = func(mm model, _ string) (tea.Model, tea.Cmd, bool) {
+				return mm, mm.applyQuickRef(q.source, q.target, q.label), true
+			}
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// quickActionByKey looks up the current page's declared action for key.
+func (m model) quickActionByKey(key int) (quickAction, bool) {
+	spec := m.pageSpec()
+	if spec.QuickOff || spec.Quick == nil {
+		return quickAction{}, false
+	}
+	for _, a := range spec.Quick(m) {
+		if a.Key == key {
+			return a, true
+		}
+	}
+	return quickAction{}, false
+}
+
+// runQuickAction executes the current page's action for key, or opens the
+// inline input when the action is editable.
+func (m *model) runQuickAction(key int) (tea.Model, tea.Cmd, bool) {
+	return m.runQuickActionFor(m.pageSpec(), key)
+}
+
+// runQuickActionFor dispatches key against an explicit spec's action group, so
+// the framework stays independent of the page type.
+func (m *model) runQuickActionFor(spec pageSpec, key int) (tea.Model, tea.Cmd, bool) {
+	if spec.QuickOff || spec.Quick == nil {
+		return *m, nil, false
+	}
+	for _, a := range spec.Quick(*m) {
+		if a.Key != key {
+			continue
+		}
+		if a.Editable {
+			m.enterHeaderMode(key)
+			return *m, nil, true
+		}
+		m.leaveHeaderMode()
+		return a.Run(*m, "")
+	}
+	return *m, nil, false
+}
+
+// applyQuickPick runs the current page's action for key (used by tests and
+// the tree ref buttons).
 func (m *model) applyQuickPick(key int) tea.Cmd {
-	q := m.quickEntry(key)
-	if q == nil {
-		return nil
+	nm, cmd, _ := m.runQuickAction(key)
+	if mm, ok := nm.(model); ok {
+		*m = mm
 	}
-	if q.editing {
-		m.enterHeaderMode(headerQuickN)
-		return nil
-	}
-	m.leaveHeaderMode()
-	return m.applyQuickRef(q.source, q.target, q.label)
+	return cmd
 }
 
 // applyQuickRef applies a resolved pair of refs and reloads asynchronously.
@@ -193,15 +273,63 @@ func (m *model) applyQuickRef(source, target git.Ref, label string) tea.Cmd {
 	return m.reloadCmd()
 }
 
-// enterHeaderMode enters a transient header interaction and resets its input.
-func (m *model) enterHeaderMode(mode headerMode) {
-	m.hdr = mode
+// quickNError validates the last-n argument without mutating the model,
+// returning a user-facing error or "".
+func (m model) quickNError(arg string) string {
+	n := 1
+	if arg != "" {
+		v, err := strconv.Atoi(arg)
+		if err != nil || v < 1 || v > quickMaxN {
+			return "invalid commit count: " + arg
+		}
+		n = v
+	}
+	out, err := m.repo.Out("rev-list", "--count", "HEAD")
+	if err != nil {
+		return "cannot read history"
+	}
+	if count, _ := strconv.Atoi(out); n >= count {
+		return "history has only " + out + " commits"
+	}
+	if rev, err := m.repo.Out("rev-parse", "--verify", "HEAD~"+strconv.Itoa(n)); err != nil || rev == "" {
+		return "HEAD~" + strconv.Itoa(n) + " does not exist"
+	}
+	return ""
+}
+
+// runLastN recomputes the ref quick picks and applies HEAD~n. An invalid
+// argument leaves lastN untouched so the cached quick picks never lose the
+// editable last-n entry.
+func (m model) runLastN(arg string) (tea.Model, tea.Cmd, bool) {
+	if msg := m.quickNError(arg); msg != "" {
+		m.setNotice(msg)
+		return m, nil, true
+	}
+	n := 1
+	if arg != "" {
+		n, _ = strconv.Atoi(arg)
+	}
+	m.lastN = n
+	m.refreshQuickPicks()
+	if q := m.quickEntry(quickLastN); q != nil && q.source.Rev() != "" {
+		return m, m.applyQuickRef(q.source, q.target, q.label), true
+	}
+	m.setNotice("HEAD~" + strconv.Itoa(n) + " does not exist")
+	return m, nil, true
+}
+
+// enterHeaderMode enters a transient header interaction for action key and
+// resets its input.
+func (m *model) enterHeaderMode(key int) {
+	m.hdr = headerEditing
+	m.headerEditKey = key
 	m.quickN = ""
 }
 
 // leaveHeaderMode returns to headerIdle, discarding any in-progress input.
 func (m *model) leaveHeaderMode() {
 	m.hdr = headerIdle
+	m.headerEditKey = 0
 	m.quickN = ""
 }
 
@@ -219,13 +347,14 @@ func (m model) headerEditing() bool { return m.hdr != headerIdle }
 // the page as a normal shortcut.
 func (m model) handleHeaderKey(k string) (tea.Model, tea.Cmd, bool) {
 	switch m.hdr {
-	case headerQuickN:
+	case headerEditing:
 		return m.handleQuickNKey(k)
 	}
 	return m, nil, false
 }
 
-// handleQuickNKey handles keys in headerQuickN mode.
+// handleQuickNKey handles keys while an editable quick action's inline input
+// is open.
 func (m model) handleQuickNKey(k string) (tea.Model, tea.Cmd, bool) {
 	switch {
 	case k == "esc":
@@ -237,31 +366,25 @@ func (m model) handleQuickNKey(k string) (tea.Model, tea.Cmd, bool) {
 		}
 		return m, nil, true
 	case k == "enter":
-		n := 1
-		if m.quickN != "" {
-			v, err := strconv.Atoi(m.quickN)
-			if err != nil || v < 1 || v > quickMaxN {
-				m.setNotice("invalid commit count: " + m.quickN)
+		key := m.headerEditKey
+		arg := m.quickN
+		a, ok := m.quickActionByKey(key)
+		if !ok {
+			m.leaveHeaderMode()
+			return m, nil, true
+		}
+		if arg == "" {
+			arg = a.Default
+		}
+		if a.Validate != nil {
+			if msg := a.Validate(m, arg); msg != "" {
+				// Keep the input open so the user can correct the value.
+				m.setNotice(msg)
 				return m, nil, true
 			}
-			n = v
 		}
 		m.leaveHeaderMode()
-		m.lastN = n
-		// Resolve HEAD~n against the current history before applying.
-		if out, err := m.repo.Out("rev-list", "--count", "HEAD"); err != nil {
-			m.setNotice("cannot read history")
-			return m, nil, true
-		} else if count, _ := strconv.Atoi(out); n >= count {
-			m.setNotice("history has only " + out + " commits")
-			return m, nil, true
-		}
-		m.refreshQuickPicks()
-		if q := m.quickEntry(quickLastN); q != nil && q.source.Rev() != "" {
-			return m, m.applyQuickRef(q.source, q.target, q.label), true
-		}
-		m.setNotice("HEAD~" + strconv.Itoa(n) + " does not exist")
-		return m, nil, true
+		return a.Run(m, arg)
 	case len(k) == 1 && k[0] >= '0' && k[0] <= '9':
 		if len(m.quickN) < 3 {
 			m.quickN += k
@@ -281,21 +404,19 @@ type quickBarSegment struct {
 	text  string
 }
 
-func quickBarSegments(quick []quickPick, editing bool, typed string) []quickBarSegment {
-	out := make([]quickBarSegment, len(quick))
-	for i, q := range quick {
-		label := q.label
-		if q.editing && editing {
-			label = q.label
-			// Show the typed value (or the default) with a cursor.
-			if typed == "" {
-				label = "last 1"
-			} else {
-				label = "last " + typed
+func quickBarSegments(actions []quickAction, editKey int, typed string) []quickBarSegment {
+	out := make([]quickBarSegment, len(actions))
+	for i, a := range actions {
+		label := a.Label
+		if a.Editable && a.Key == editKey {
+			val := typed
+			if val == "" {
+				val = a.Default
 			}
-			label += "▏"
+			label = a.Prefix + val + "▏"
 		}
-		out[i] = quickBarSegment{key: q.keyLabel(), label: label, text: q.keyLabel() + " " + label}
+		key := superscriptDigits[a.Key]
+		out[i] = quickBarSegment{key: key, label: label, text: key + " " + label}
 	}
 	return out
 }
@@ -316,29 +437,46 @@ type headerLayout struct {
 	quickStart int // 0-based column of the first quick button, -1 if none
 }
 
-// headerRight is the rightmost block of the header: ref chips on
-// single-repository pages, the scan root on the repository picker.
+// headerRight is the rightmost block of the current page's header, from its
+// declaration.
 func (m model) headerRight() string {
-	if m.cur == pageRepo {
-		return fg(m.theme.Dim, shortHome(m.startDir))
+	spec := m.pageSpec()
+	if spec.Right == nil {
+		return ""
 	}
-	return m.headerChips()
+	return spec.Right(m)
 }
 
-// computeHeader lays out the header for the current width and state.
+// computeHeader lays out the header for the current width and state using the
+// current page's declaration.
 func (m model) computeHeader(title string) headerLayout {
-	right := m.headerRight()
+	return m.computeHeaderFor(m.pageSpec(), title)
+}
+
+// computeHeaderFor lays out the header from an explicit spec; the framework
+// never inspects the page type here.
+func (m model) computeHeaderFor(spec pageSpec, title string) headerLayout {
+	right := ""
+	if spec.Right != nil {
+		right = spec.Right(m)
+	}
 	hl := headerLayout{title: title, right: right, quickStart: -1}
 	rw := vw(right)
 	sep := fg(m.theme.Faint, " │ ")
 	sepW := vw(sep)
 
-	// Quick buttons belong to the tree page only: other pages may grow their
-	// own actions later, and the generic per-page quick-action model is a
-	// separate change.
+	// Quick buttons come from the page declaration; pages without declared
+	// actions get an empty block.
 	var segs []quickBarSegment
-	if m.repo != nil && m.cur == pageTree && !m.showHelp {
-		segs = quickBarSegments(m.quick, m.hdr == headerQuickN, m.quickN)
+	var actions []quickAction
+	if !spec.QuickOff && spec.Quick != nil && m.repo != nil {
+		if actions = spec.Quick(m); len(actions) > 0 {
+			editKey := 0
+			if m.hdr == headerEditing {
+				editKey = m.headerEditKey
+			}
+			segs = quickBarSegments(actions, editKey, m.quickN)
+		}
 	}
 	hl.segs = segs
 
@@ -359,7 +497,7 @@ func (m model) computeHeader(title string) headerLayout {
 	}
 	hl.shown = shown
 	if shown > 0 {
-		hl.quick = m.renderQuickSegs(segs[:shown])
+		hl.quick = m.renderQuickSegs(segs[:shown], actions[:shown])
 		hl.rightBlock = hl.quick + sep + right
 	} else {
 		hl.rightBlock = right
@@ -392,7 +530,7 @@ func (m model) quickZones() [][2]int {
 // superscript keycap, dim label, fixed gaps, neutral white/grey only. The
 // active label is bold white, hover brightens a dim label to white; neither
 // uses a background block or underline.
-func (m model) renderQuickSegs(segs []quickBarSegment) string {
+func (m model) renderQuickSegs(segs []quickBarSegment, actions []quickAction) string {
 	var line strings.Builder
 	for i, s := range segs {
 		if i > 0 {
@@ -400,8 +538,8 @@ func (m model) renderQuickSegs(segs []quickBarSegment) string {
 		}
 		keyStyle := bold(fg(m.theme.Body, s.key))
 		labelStyle := fg(m.theme.Dim, s.label)
-		active := i < len(m.quick) && m.quick[i].active
-		hovered := m.hoverQuick == m.quick[i].key
+		active := i < len(actions) && actions[i].Active
+		hovered := i < len(actions) && m.hoverQuick == actions[i].Key
 		if active {
 			labelStyle = bold(fg(m.theme.Body, s.label))
 		} else if hovered {
@@ -410,13 +548,6 @@ func (m model) renderQuickSegs(segs []quickBarSegment) string {
 		line.WriteString(keyStyle + " " + labelStyle)
 	}
 	return line.String()
-}
-
-// renderHeader renders the header row: left title, optional quick block, ref
-// chips on the right, with the narrow-screen fallback described on
-// headerLayout.
-func (m model) renderHeader() string {
-	return m.renderHeaderWithTitle(m.headerTitle())
 }
 
 // renderHeaderWithTitle is renderHeader with an explicit left title; pages
@@ -429,50 +560,35 @@ func (m model) renderHeaderWithTitle(title string) string {
 	return fill(left, max(0, w-rbw-1)) + hl.rightBlock + " "
 }
 
-// headerTitle is the left block of the header: the page title and its stats.
+// headerTitle is the left block of the header: the page title and its stats,
+// from the current page declaration.
 func (m model) headerTitle() string {
-	if m.showHelp {
-		return m.pageTitle("help")
+	spec := m.pageSpec()
+	if spec.Title == nil {
+		return ""
 	}
-	switch m.cur {
-	case pageRepo:
-		total := repoCount(m.rps.tree)
-		return m.pageTitle("repos", fmt.Sprintf("%d repos", total))
-	case pageDiff:
-		return m.pageTitle("diff", m.diffDetail(), m.diffMode(), m.compareLabel())
-	case pagePicker:
-		which := "source"
-		if m.picker.editing == targetHead {
-			which = "target"
-		}
-		return m.pageTitle("refs", which+" ref")
-	}
-	files, reviewed, lowAttention := m.counts()
-	stats := fmt.Sprintf("%d files · %d reviewed", files, reviewed)
-	if m.showAll && lowAttention > 0 {
-		stats += fmt.Sprintf(" (%d low-attention)", lowAttention)
-	}
-	return m.pageTitle("tree", stats, m.compareLabel())
+	return spec.Title(m)
 }
 
 // tryQuickKey handles a quick-button number key on the tree page, the only
 // page that owns quick buttons for now. Other pages ignore digits (it is the
 // ref picker's search input, for example).
 func (m model) tryQuickKey(k string) (tea.Model, tea.Cmd, bool) {
-	if len(k) != 1 || k[0] < '1' || k[0] > '9' || m.repo == nil || m.cur != pageTree {
+	if len(k) != 1 || k[0] < '1' || k[0] > '9' || m.repo == nil {
 		return m, nil, false
 	}
 	key := int(k[0] - '0')
-	if m.quickEntry(key) == nil {
+	if _, ok := m.quickActionByKey(key); !ok {
 		return m, nil, false
 	}
-	return m, m.applyQuickPick(key), true
+	mm := &m
+	return mm.runQuickAction(key)
 }
 
 // handleQuickMouse handles hover and clicks on the header quick buttons. Only
 // the tree page draws quick buttons; other pages ignore the header quick zone.
 func (m model) handleQuickMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd, bool) {
-	if m.cur != pageTree || m.repo == nil || m.showHelp {
+	if m.repo == nil || m.showHelp {
 		return m, nil, false
 	}
 	btn := m.quickButtonAt(msg)
@@ -490,7 +606,6 @@ func (m model) handleQuickMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd, bool) {
 		return m, nil, false
 	}
 	m.hoverQuick = 0
-	key := btn
-	// applyQuickPick enters or leaves header mode as needed.
-	return m, m.applyQuickPick(key), true
+	mm := &m
+	return mm.runQuickAction(btn)
 }

@@ -135,7 +135,7 @@ func testModel(nFiles int) model {
 func TestScaffoldHasStableHeight(t *testing.T) {
 	m := testModel(0)
 	for _, body := range []string{"", "one", "1\n2\n3", strings.Repeat("x\n", 40)} {
-		out := m.scaffold(" title", "", body, "hint", "")
+		out := m.scaffold(body)
 		if got := len(strings.Split(out, "\n")); got != m.height {
 			t.Fatalf("body %q: %d lines, want %d", body, got, m.height)
 		}

@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"fmt"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -136,9 +135,19 @@ func (m model) updateHelp(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// helpTotalLines is the help keymap length, reusing the count viewHelp
+// already computed when available.
+func (m model) helpTotalLines() int {
+	if m.helpTotal > 0 {
+		return m.helpTotal
+	}
+	return len(m.helpLines())
+}
+
 func (m model) viewHelp() string {
 	bodyH := m.bodyHeight()
 	lines := m.helpLines()
+	m.helpTotal = len(lines)
 	maxOff := max(0, len(lines)-bodyH)
 	off := clamp(m.helpOff, 0, maxOff)
 	end := min(off+bodyH, len(lines))
@@ -149,14 +158,7 @@ func (m model) viewHelp() string {
 		view = append(view, "")
 	}
 
-	hint := "esc close"
-	tail := ""
-	if len(lines) > bodyH {
-		hint = "↑↓ scroll  esc close"
-		tail = fmt.Sprintf("%d-%d/%d ", off+1, end, len(lines))
-	}
-	return m.scaffold(m.pageTitle("help"), m.titleRight(),
-		strings.Join(view, "\n"), hint, tail)
+	return m.scaffold(strings.Join(view, "\n"))
 }
 
 func badge(th Theme, s string) string { return fg(th.Dim, "── "+s+" ") }

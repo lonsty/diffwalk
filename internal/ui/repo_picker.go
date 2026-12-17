@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -356,7 +355,6 @@ func (m model) viewRepoPicker() string {
 	w := m.width
 	p := &m.rps
 	vp := m.repoViewport()
-	capH := vp.listRows()
 	start := vp.clamp(p.offset, len(p.rows))
 
 	lines := make([]string, 0, bodyH)
@@ -376,18 +374,7 @@ func (m model) viewRepoPicker() string {
 		lines = append(lines, "")
 	}
 
-	total := repoCount(p.tree)
-	stats := fmt.Sprintf("%d repos", total)
-	title := m.pageTitle("repos", stats)
-
-	right := fg(m.theme.Dim, shortHome(p.root))
-	hint := "↑↓ move  ⏎ open  tab fold  r rescan  ? help  q quit"
-	pos := ""
-	if len(p.rows) > 0 {
-		bodyEnd := min(start+capH, len(p.rows))
-		pos = fmt.Sprintf(" %d/%d · rows %d-%d ", p.cursor+1, len(p.rows), start+1, bodyEnd)
-	}
-	return m.scaffold(title, right, strings.Join(lines, "\n"), hint, pos)
+	return m.scaffold(strings.Join(lines, "\n"))
 }
 
 func (m model) renderRepoRow(r repoRow, selected, hovered bool, width int) string {

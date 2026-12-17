@@ -653,3 +653,47 @@ func TestHeaderInputBlursOnOtherKeyAndPageSwitch(t *testing.T) {
 		t.Fatal("opening picker must clear header input")
 	}
 }
+
+func TestQuickNInvalidKeepsInputAndLastN(t *testing.T) {
+	m := newQuickModel(t, 3)
+	m.lastN = 1
+	m.refreshQuickPicks()
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'3'}})
+	m = nm.(model)
+	for _, r := range []rune("99") {
+		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = nm.(model)
+	}
+	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	if cmd != nil {
+		t.Fatal("invalid n must not reload")
+	}
+	// Input stays open so the user can correct it.
+	if !m.headerEditing() || m.quickN != "99" {
+		t.Fatalf("invalid n should keep input open: edit=%v n=%q", m.headerEditing(), m.quickN)
+	}
+	// lastN is untouched and the editable action survives reload.
+	if m.lastN != 1 {
+		t.Fatalf("lastN = %d, want 1", m.lastN)
+	}
+	m.refreshQuickPicks()
+	if m.quickEntry(quickLastN) == nil || m.quickEntry(quickLastN).source.Rev() == "" {
+		t.Fatalf("last-n action lost after invalid n: %v", quickLabels(m.quick))
+	}
+	// Backspace twice and type 2, Enter applies.
+	for i := 0; i < 2; i++ {
+		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+		m = nm.(model)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
+	m = nm.(model)
+	nm, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	if m.headerEditing() {
+		t.Fatal("valid enter should close input")
+	}
+	if cmd == nil || m.source.Behind != 2 {
+		t.Fatalf("after correction: behind=%d cmd=%v", m.source.Behind, cmd != nil)
+	}
+}

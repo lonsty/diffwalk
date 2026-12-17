@@ -810,35 +810,7 @@ func (m model) viewDiff() string {
 		view = append(view, m.viewEditor(edRows, boxW)...)
 	}
 
-	detail := m.diffDetail()
-	mode := m.diffMode()
-
-	tail := ""
-	if s, _ := statOf(m.diffFile, m.theme); s != "" {
-		tail = stripANSI(s) + "  "
-	}
-	if n := m.commentCount(); n > 0 {
-		if u := m.unresolvedCommentCount(); u != n {
-			tail += fmt.Sprintf("%d comments (%d unresolved)  ", n, u)
-		} else {
-			tail += fmt.Sprintf("%d comments  ", n)
-		}
-	}
-	if m.searchMode || m.searchQuery != "" {
-		tail += fmt.Sprintf(" /%s  %d/%d  ", m.searchQuery, matchDisplay(m.searchHits, m.searchIdx), len(m.searchHits))
-	}
-	tail += fmt.Sprintf("%d/%d ", min(m.diffOff+1, len(m.diffDisplay)), len(m.diffDisplay))
-
-	hint := "↑↓ n/N file  f file  m comment  z fold all  x resolve  d delete  y export  Y send  ← back"
-	if m.editor.open {
-		hint = "enter save  shift+enter newline  esc cancel"
-	} else if m.searchMode {
-		hint = "type to search  ⏎ keep  backspace delete  esc clear"
-	}
-
-	title := m.pageTitle("diff", detail, mode, m.compareLabel())
-	return m.scaffold(title, m.headerChips(),
-		strings.Join(view, "\n"), hint, tail)
+	return m.scaffold(strings.Join(view, "\n"))
 }
 
 // renderCommentCardRow renders one row of an inline comment card. Cards mimic

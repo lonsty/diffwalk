@@ -632,12 +632,5 @@ func (m model) viewPicker() string {
 		body = append(body, leftLines[i]+sep+rightLines[i])
 	}
 
-	which := "source"
-	if p.editing == targetHead {
-		which = "target"
-	}
-	hint := "↑↓ move  ⇥ switch column  / search  ⏎ pick  esc cancel"
-
-	return m.scaffold(m.pageTitle("refs", which+" ref"), m.headerChips(),
-		strings.Join(body, "\n"), hint, "")
+	return m.scaffold(strings.Join(body, "\n"))
 }

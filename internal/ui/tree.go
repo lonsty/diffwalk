@@ -159,22 +159,7 @@ func (m model) viewTree() string {
 		lines = append(lines, "")
 	}
 
-	files, reviewed, lowAttention := m.counts()
-	stats := fmt.Sprintf("%d files · %d reviewed", files, reviewed)
-	if m.showAll && lowAttention > 0 {
-		stats += fmt.Sprintf(" (%d low-attention)", lowAttention)
-	}
-
-	hint := "↑↓ move  ⏎ open  space reviewed  ¹²³ quick  a low-attention  c compare  s/t ref  ? help"
-	pos := ""
-	if len(m.rows) > 0 {
-		bodyEnd := min(start+bodyH, len(m.rows))
-		pos = fmt.Sprintf(" %d/%d · rows %d-%d ", m.cursor+1, len(m.rows), start+1, bodyEnd)
-	}
-
-	title := m.pageTitle("tree", stats, m.compareLabel())
-	return m.scaffold(title, m.headerChips(),
-		strings.Join(lines, "\n"), hint, pos)
+	return m.scaffold(strings.Join(lines, "\n"))
 }
 
 // emptyTreeLines explains why the tree has no rows. "Nothing changed" and

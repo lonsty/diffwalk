@@ -208,16 +208,7 @@ func (m model) viewClaudePicker() string {
 		lines = append(lines, "")
 	}
 
-	stats := fmt.Sprintf("%d sessions", len(s.sessions))
-	title := m.pageTitle("claude", stats)
-	right := m.titleRight()
-	hint := "↑↓ move  ⏎ send  r rescan  esc cancel"
-	pos := ""
-	if len(s.sessions) > 0 {
-		end := min(start+vp.listRows(), len(s.sessions))
-		pos = fmt.Sprintf(" %d/%d · rows %d-%d ", s.cursor+1, len(s.sessions), start+1, end)
-	}
-	return m.scaffold(title, right, strings.Join(lines, "\n"), hint, pos)
+	return m.scaffold(strings.Join(lines, "\n"))
 }
 
 func (m model) renderClaudeRow(sess claude.Session, selected, hovered bool, width int) string {

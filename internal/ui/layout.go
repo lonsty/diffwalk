@@ -122,7 +122,19 @@ func (m model) pageTitle(segs ...string) string {
 // The body is forced to exactly bodyHeight() lines. A page that returned one
 // line too many would push the lower rule and footer down, which is visible
 // as a jump when switching pages.
-func (m model) scaffold(title, right, body, hint, tail string) string {
+func (m model) scaffold(body string) string {
+	spec := m.pageSpec()
+	title := ""
+	if spec.Title != nil {
+		title = spec.Title(m)
+	}
+	hint, tail := "", ""
+	if spec.Hint != nil {
+		hint = spec.Hint(m)
+	}
+	if spec.Tail != nil {
+		tail = spec.Tail(m)
+	}
 	bodyH := m.bodyHeight()
 	lines := strings.Split(body, "\n")
 	if len(lines) != bodyH {
@@ -155,18 +167,11 @@ func (m model) scaffold(title, right, body, hint, tail string) string {
 	} else {
 		hintLine = fill(hintLine, m.width)
 	}
-	return m.headerRow(title, right) + "\n" +
+	return m.renderHeaderWithTitle(title) + "\n" +
 		m.rule() + "\n" +
 		strings.Join(lines, "\n") + "\n" +
 		m.rule() + "\n" +
 		hintLine
-}
-
-// headerRow lays the header out from the shared three-block layout.
-func (m model) headerRow(title, right string) string {
-	// right is derived from state so mouse zones and rendering agree; the
-	// argument is kept for pages that still pass it.
-	return m.renderHeaderWithTitle(title)
 }
 
 // refChipZones returns the 0-based column ranges occupied by the two ref chips
@@ -181,15 +186,6 @@ func (m model) refChipZones() (srcLo, srcHi, dstLo, dstHi int) {
 	start := m.width - 1 - rw // chips end one column before the last cell
 	return start, start + vw(src),
 		start + vw(src) + vw(arrow), start + vw(src) + vw(arrow) + vw(dst)
-}
-
-// titleRight is what the title bar shows on the right: the scan root on the
-// repo picker page (no repository is selected yet), ref chips elsewhere.
-func (m model) titleRight() string {
-	if m.cur == pageRepo || m.repo == nil {
-		return fg(m.theme.Dim, shortHome(m.startDir))
-	}
-	return m.headerChips()
 }
 
 // headerChips renders both ends. When the picker is open, the side being

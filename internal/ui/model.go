@@ -54,21 +54,22 @@ type model struct {
 	theme Theme
 	store *ReviewStore
 
-	source  git.Ref         // what we diff from
-	target  git.Ref         // what we diff to (zero value = working tree)
-	compare git.CompareMode // two-dot (direct) or three-dot (merge-base to target)
-	quick   []quickPick     // shared quick-bar entries, recomputed on reload
-	lastN   int             // n for the "last n" quick button, default 1
-	hdr     headerMode      // transient header interaction mode
-	quickN  string          // digits typed in headerQuickN mode
-	files   []diff.FileEntry
-	tree    []*diff.TreeNode
-	rows    []diff.Row
-	cursor  int
-	offset  int
-	width   int
-	height  int
-	showAll bool
+	source        git.Ref         // what we diff from
+	target        git.Ref         // what we diff to (zero value = working tree)
+	compare       git.CompareMode // two-dot (direct) or three-dot (merge-base to target)
+	quick         []quickPick     // shared quick-bar entries, recomputed on reload
+	lastN         int             // n for the "last n" quick button, default 1
+	hdr           headerMode      // transient header interaction mode
+	headerEditKey int             // quick action key being edited in headerEditing
+	quickN        string          // digits typed in headerEditing mode
+	files         []diff.FileEntry
+	tree          []*diff.TreeNode
+	rows          []diff.Row
+	cursor        int
+	offset        int
+	width         int
+	height        int
+	showAll       bool
 
 	// Low-attention files: rules loaded from the global ignore config, the
 	// last load error (shown on the tree page), and a one-line notice for the
@@ -122,6 +123,7 @@ type model struct {
 	picker    pickerState
 	showHelp  bool
 	helpOff   int
+	helpTotal int // cached helpLines length for the current render
 	clickRow  int // row index of last click, for double-click detection
 	clickCol  int // column of last click; left and right rows must not collide
 	lastClick int64
@@ -611,61 +613,22 @@ func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 			m = next
 		}
 	}
-	if m.cur == pageClaude {
-		return m.updateClaudePicker(k)
-	}
 	if k == "?" && !(m.cur == pageDiff && m.searchMode) {
 		m.resetTransient()
 		m.showHelp = true
 		m.helpOff = 0
 		return m, nil
 	}
+	return m.dispatchPageKey(k)
+}
 
-	switch m.cur {
-	case pageRepo:
-		return m.updateRepoPicker(k)
-	case pagePicker:
-		return m.updatePicker(k)
-	case pageDiff:
-		// While typing a search query, printable characters belong to the
-		// query rather than to shortcuts.
-		if m.searchMode && len(k) == 1 && k[0] >= 0x20 && k[0] < 0x7f {
-			m.searchQuery += k
-			m.refreshSearch(true)
-			return m, nil
-		}
-		if k == "esc" && (m.searchMode || m.searchQuery != "") {
-			m.searchMode = false
-			m.searchQuery = ""
-			m.searchHits = nil
-			m.searchIdx = 0
-			return m, nil
-		}
-		switch k {
-		case "esc":
-			if m.fromPicker {
-				return m.backToRepoPicker()
-			}
-			m.closeDiff()
-			return m, nil
-		case "q", "h", "left":
-			m.closeDiff()
-			return m, nil
-		}
-		return m.updateDiff(k)
-	}
-
-	if nm, cmd, ok := m.tryQuickKey(k); ok {
+// dispatchPageKey routes a non-shared key to the current page declaration.
+func (m model) dispatchPageKey(k string) (tea.Model, tea.Cmd) {
+	if keys := m.pageSpec().Keys; keys != nil {
+		nm, cmd, _ := keys(m, k)
 		return nm, cmd
 	}
-	if k == "esc" && m.fromPicker {
-		return m.backToRepoPicker()
-	}
-	switch k {
-	case "esc", "q":
-		return m, tea.Quit
-	}
-	return m.updateTree(k)
+	return m, nil
 }
 
 // projectName is the repository directory name, or a fallback for models
