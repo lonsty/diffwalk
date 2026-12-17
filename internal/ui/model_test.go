@@ -9,6 +9,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/lonsty/diffwalk/internal/claude"
+	"github.com/lonsty/diffwalk/internal/diff"
 	"github.com/lonsty/diffwalk/internal/git"
 )
 
@@ -226,8 +228,8 @@ func TestMouseWheelAndDoubleClick(t *testing.T) {
 	m.cursor = 0
 	nm, _ := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, X: 1, Y: 5})
 	m = nm.(model)
-	if m.cursor == 0 {
-		t.Fatalf("wheel down should move the cursor")
+	if m.cursor != 0 {
+		t.Fatalf("wheel down moved the tree cursor to %d, want 0", m.cursor)
 	}
 
 	// Double-click on the first file row opens the diff.
@@ -248,9 +250,136 @@ func TestMouseWheelAndDoubleClick(t *testing.T) {
 func TestMouseWheelDoesNotKeepCursorOutOfView(t *testing.T) {
 	_, m := newModelRepo(t)
 	m.height = 10
+	// Fill the tree with rows so the wheel can scroll past the viewport.
+	for i := 0; i < 20; i++ {
+		name := "f" + itoa(i) + ".txt"
+		m.rows = append(m.rows, diff.Row{Node: &diff.TreeNode{Name: name, Path: name}})
+	}
+	m.cursor = 0
+	m.offset = 0
 	nm, _ := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, X: 1, Y: 5})
 	m = nm.(model)
-	if m.offset != m.calcViewport() {
-		t.Fatalf("viewport not synced after wheel: offset=%d calc=%d", m.offset, m.calcViewport())
+	if m.offset == 0 {
+		t.Fatalf("wheel down did not scroll the tree viewport")
+	}
+	if m.cursor != 0 {
+		t.Fatalf("wheel down moved cursor to %d, want 0", m.cursor)
+	}
+	if got := m.treeTop(); got != m.offset {
+		t.Fatalf("treeTop = %d, offset = %d", got, m.offset)
+	}
+	// An unrelated message (a notice expiring) must not snap the view back to
+	// the scrolled-away cursor.
+	m.noticeGen = 1
+	nm, _ = m.Update(noticeExpiredMsg{gen: 1})
+	m = nm.(model)
+	if m.offset == 0 {
+		t.Fatalf("expiring notice reset the scrolled tree viewport")
+	}
+	// Keyboard movement brings the cursor back into view.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m = nm.(model)
+	if m.cursor != 1 {
+		t.Fatalf("j cursor = %d, want 1", m.cursor)
+	}
+	if pos := m.cursor; pos < m.offset || pos >= m.offset+m.treeViewport().listRows() {
+		t.Fatalf("keyboard move left cursor out of view: cursor=%d offset=%d", m.cursor, m.offset)
+	}
+}
+
+func TestWheelScrollsEveryPageWithoutMovingCursor(t *testing.T) {
+	// Ref picker: wheel over each column scrolls only that column's offset.
+	m := openPickerModel(t)
+	for i := 0; i < 30; i++ {
+		m.picker.branches = append(m.picker.branches, refItem{kind: refBranch, ref: refItemBranch("zzz" + itoa(i))})
+	}
+	m.picker.commits = nil
+	for i := 0; i < 30; i++ {
+		m.picker.commits = append(m.picker.commits, refItem{kind: refCommit, ref: refItemBranch("c" + itoa(i))})
+	}
+	m.width, m.height = 100, 12
+	m.picker.col = 1
+	m.picker.coffset, m.picker.boffset = 0, 0
+	leftW, _ := m.pickerColumns()
+	nm, _ := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, X: leftW + 4, Y: 4})
+	m = nm.(model)
+	if m.picker.coffset != 3 {
+		t.Fatalf("commit column wheel scroll: coffset = %d, want 3", m.picker.coffset)
+	}
+	if m.picker.ccursor != 0 {
+		t.Fatalf("commit wheel moved ccursor to %d, want 0", m.picker.ccursor)
+	}
+	if m.picker.boffset != 0 || m.picker.bcursor != 0 || m.picker.col != 1 {
+		t.Fatalf("commit wheel changed branch state: boffset=%d bcursor=%d col=%d", m.picker.boffset, m.picker.bcursor, m.picker.col)
+	}
+	beforeCC := m.picker.ccursor
+	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, X: 2, Y: 4})
+	m = nm.(model)
+	if m.picker.boffset != 3 {
+		t.Fatalf("branch column wheel scroll: boffset = %d, want 3", m.picker.boffset)
+	}
+	if m.picker.bcursor != 0 || m.picker.ccursor != beforeCC || m.picker.col != 1 {
+		t.Fatalf("branch wheel moved a cursor or focus: bcursor=%d ccursor=%d col=%d", m.picker.bcursor, m.picker.ccursor, m.picker.col)
+	}
+	// Click on a visible row maps to the scrolled window.
+	before := m
+	vp := m.pickerViewport()
+	top := vp.clamp(m.picker.coffset, len(m.picker.commits))
+	want := before.listIndexAt(4, vp, top, len(before.picker.commits))
+	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: leftW + 4, Y: 4})
+	m = nm.(model)
+	if want >= 0 && m.picker.ccursor != want {
+		t.Fatalf("click after wheel selected %d, want %d", m.picker.ccursor, want)
+	}
+
+	// Repo picker: wheel scrolls offset, cursor stays.
+	rm, _ := repoPickerModel(t)
+	rm.width, rm.height = 100, 10
+	rm.rps.rows = nil
+	for i := 0; i < 20; i++ {
+		rm.rps.rows = append(rm.rps.rows, repoRow{Node: &repoNode{Name: "r" + itoa(i), IsDir: true, Expanded: true}})
+	}
+	rm.rps.cursor = 0
+	rm.rps.offset = 0
+	nm, _ = rm.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, X: 5, Y: 5})
+	rm = nm.(model)
+	if rm.rps.offset != 3 || rm.rps.cursor != 0 {
+		t.Fatalf("repo wheel: offset=%d cursor=%d, want 3/0", rm.rps.offset, rm.rps.cursor)
+	}
+
+	// Claude picker: wheel scrolls offset, cursor stays.
+	cm := claudeTestModel(t)
+	cm.claudePage.discover = func(string) []claude.Session {
+		var out []claude.Session
+		for i := 0; i < 20; i++ {
+			out = append(out, claude.Session{PID: i + 1, SessionID: "s" + itoa(i), Name: "s" + itoa(i), Socket: "/tmp/x.sock", Token: "t"})
+		}
+		return out
+	}
+	cm.claudePage.alive = func(claude.Session) bool { return true }
+	nm, _ = cm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'Y'}})
+	cm = nm.(model)
+	cm.width, cm.height = 100, 10
+	cm.claudePage.cursor, cm.claudePage.offset = 0, 0
+	nm, _ = cm.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, X: 5, Y: 5})
+	cm = nm.(model)
+	if cm.claudePage.offset != 3 || cm.claudePage.cursor != 0 {
+		t.Fatalf("claude wheel: offset=%d cursor=%d, want 3/0", cm.claudePage.offset, cm.claudePage.cursor)
+	}
+
+	// Help page: wheel scrolls the help viewport.
+	hm := testModel(0)
+	hm.width, hm.height = 80, 10
+	hm.showHelp = true
+	hm.helpOff = 0
+	nm, _ = hm.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, X: 5, Y: 5})
+	hm = nm.(model)
+	if hm.helpOff != 3 {
+		t.Fatalf("help wheel: helpOff = %d, want 3", hm.helpOff)
+	}
+	nm, _ = hm.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelUp, X: 5, Y: 5})
+	hm = nm.(model)
+	if hm.helpOff != 0 {
+		t.Fatalf("help wheel up: helpOff = %d, want 0", hm.helpOff)
 	}
 }

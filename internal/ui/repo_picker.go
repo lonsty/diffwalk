@@ -125,20 +125,10 @@ func (p *repoPickerState) refreshRows() {
 }
 
 // repoPrefixLines is the number of body lines rendered above the first
-// repository row: the scan root, plus the scanning / scan-error / open-error
-// status lines when present.
+// repository row: the scan root line. Loading and error feedback live in the
+// bottom status bar.
 func (m model) repoPrefixLines() int {
-	n := 1 // scan root
-	if m.rps.loading {
-		n++
-	}
-	if m.rps.err != "" {
-		n++
-	}
-	if m.rps.openErr != "" {
-		n++
-	}
-	return n
+	return 1 // scan root
 }
 
 // repoViewport describes the repo picker page's visible window.
@@ -182,7 +172,7 @@ func NewRepoPicker(root string, opts Options) model {
 	if opts.Theme.Name == "" {
 		opts.Theme = DefaultOptions().Theme
 	}
-	m := model{opts: opts, theme: opts.Theme, cur: pageRepo, startDir: root}
+	m := model{opts: opts, theme: opts.Theme, cur: pageRepo, startDir: root, dispatch: &statusDispatch{}}
 	m.rps = repoPickerState{root: root}
 	m.loadIgnore()
 	return m
@@ -235,6 +225,7 @@ func (m model) openRepo(path string) (tea.Model, tea.Cmd) {
 	nm.startDir = m.startDir
 	nm.fromPicker = true
 	nm.rps = m.rps
+	nm.dispatch = m.dispatch // share the bound status sender across pages
 	nm.offset = 0
 	return nm, nil
 }
@@ -365,20 +356,11 @@ func (m model) viewRepoPicker() string {
 	p := &m.rps
 	vp := m.repoViewport()
 	capH := vp.listRows()
-	start := vp.top(p.offset, p.cursor, len(p.rows))
+	start := vp.clamp(p.offset, len(p.rows))
 
 	lines := make([]string, 0, bodyH)
 	rootLine := " " + bold(fg(m.theme.Accent, shortHome(p.root)+"/"))
 	lines = append(lines, fill(rootLine, w))
-	if p.loading {
-		lines = append(lines, fill("   "+fg(m.theme.Dim, "scanning repositories…"), w))
-	}
-	if p.err != "" {
-		lines = append(lines, fill("   "+fg(m.theme.Deleted, "scan failed: ")+fg(m.theme.Body, p.err), w))
-	}
-	if p.openErr != "" {
-		lines = append(lines, fill("   "+fg(m.theme.Deleted, p.openErr), w))
-	}
 	if len(p.rows) == 0 && !p.loading && p.err == "" {
 		lines = append(lines, centerBlock([]string{
 			fg(m.theme.Body, "no repositories found"),
@@ -505,18 +487,20 @@ func (m model) handleRepoMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	p := &m.rps
 	isPress := msg.Action == tea.MouseActionPress
 	if isPress && msg.Button == tea.MouseButtonWheelDown {
-		p.cursor = min(p.cursor+3, max(0, len(p.rows)-1))
+		vp := m.repoViewport()
+		p.offset = vp.scroll(p.offset, len(p.rows), 3)
 		return m, nil
 	}
 	if isPress && msg.Button == tea.MouseButtonWheelUp {
-		p.cursor = max(0, p.cursor-3)
+		vp := m.repoViewport()
+		p.offset = vp.scroll(p.offset, len(p.rows), -3)
 		return m, nil
 	}
 	if !isPress || msg.Button != tea.MouseButtonLeft {
 		return m, nil
 	}
 	vp := m.repoViewport()
-	top := vp.top(p.offset, p.cursor, len(p.rows))
+	top := vp.clamp(p.offset, len(p.rows))
 	row := m.listIndexAt(msg.Y, vp, top, len(p.rows))
 	if row < 0 {
 		return m, nil

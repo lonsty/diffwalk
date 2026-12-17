@@ -12,6 +12,7 @@ type diffLineMeta struct {
 	new          int
 	commentable  bool
 	continuation bool // wrapped visual line of the previous long code line
+	groupEnd     bool // last visual row of a wrapped code line group
 	quote        string
 }
 
@@ -29,22 +30,52 @@ func parseDiffMeta(plain []string, width int) []diffLineMeta {
 	if len(plain) == 0 {
 		return nil
 	}
+	var out []diffLineMeta
+	sideBySide := false
 	for _, ln := range plain {
 		if strings.HasPrefix(ln, "│") {
-			return parseSideBySideMeta(plain, width)
-		}
-	}
-	hasUnified := false
-	for _, ln := range plain {
-		if _, ok := parseUnifiedMeta(ln); ok {
-			hasUnified = true
+			sideBySide = true
 			break
 		}
 	}
-	if hasUnified {
-		return parseUnifiedMetaLines(plain)
+	if sideBySide {
+		out = parseSideBySideMeta(plain, width)
+	} else {
+		hasUnified := false
+		for _, ln := range plain {
+			if _, ok := parseUnifiedMeta(ln); ok {
+				hasUnified = true
+				break
+			}
+		}
+		if hasUnified {
+			out = parseUnifiedMetaLines(plain)
+		} else {
+			out = parseRawUnifiedMeta(plain)
+		}
 	}
-	return parseRawUnifiedMeta(plain)
+	markGroupEnds(out)
+	return out
+}
+
+// markGroupEnds marks the last visual row of every wrapped code line group.
+// A side-by-side code line that wraps becomes one numbered row followed by
+// zero or more continuation rows sharing its anchor; only the group's last row
+// carries groupEnd so an inline comment card is attached once, below the whole
+// wrapped line. Rows that do not wrap are their own group end.
+func markGroupEnds(meta []diffLineMeta) {
+	for i := range meta {
+		if !meta[i].commentable {
+			continue
+		}
+		meta[i].groupEnd = true
+		if i+1 < len(meta) {
+			n := meta[i+1]
+			if n.continuation && n.old == meta[i].old && n.new == meta[i].new {
+				meta[i].groupEnd = false
+			}
+		}
+	}
 }
 
 // parseUnifiedMeta parses one delta unified line: old ⋮ new │code.
@@ -249,6 +280,82 @@ func parseHunkStart(line string) (oldLine, newLine int) {
 		}
 	}
 	return
+}
+
+// sameCommentLine reports whether rendered rows a and b are the same logical
+// code line: the same row, or rows of one wrapped line group (side-by-side
+// continuations inherit their anchor). Selection and comment actions treat a
+// wrapped line as one unit.
+func (m model) sameCommentLine(a, b int) bool {
+	if a == b {
+		return true
+	}
+	if a < 0 || b < 0 || a >= len(m.diffMeta) || b >= len(m.diffMeta) {
+		return false
+	}
+	ma, mb := m.diffMeta[a], m.diffMeta[b]
+	if !ma.commentable || !mb.commentable {
+		return false
+	}
+	if ma.old != mb.old || ma.new != mb.new {
+		return false
+	}
+	return ma.continuation || mb.continuation
+}
+
+// logicalLine returns the first rendered row of the wrapped group row belongs
+// to. Rows outside a wrapped group map to themselves. Keyboard movement and
+// clicks normalize the diff cursor through this so a wrapped line counts as
+// one logical line, matching the whole-group selection highlight.
+func (m model) logicalLine(i int) int {
+	if i < 0 || i >= len(m.diffMeta) {
+		return i
+	}
+	mi := m.diffMeta[i]
+	if !mi.commentable {
+		return i
+	}
+	for i > 0 {
+		prev := m.diffMeta[i-1]
+		// A continuation row directly follows the row it continues and shares
+		// its anchor, so walking back while the current row is a continuation
+		// lands on the numbered row that starts the group.
+		if !mi.continuation || !prev.commentable || prev.old != mi.old || prev.new != mi.new {
+			break
+		}
+		i--
+		mi = prev
+	}
+	return i
+}
+
+// logicalLineByDelta returns the rendered row one logical line above (dir<0)
+// or below (dir>0) row, landing on the first row of that line's group. It
+// returns row itself when no further logical line exists.
+func (m model) logicalLineByDelta(row, dir int) int {
+	if len(m.diffMeta) == 0 {
+		return row
+	}
+	row = clamp(row, 0, len(m.diffMeta)-1)
+	if dir < 0 {
+		prev := m.logicalLine(row)
+		if prev <= 0 {
+			return prev
+		}
+		return m.logicalLine(prev - 1)
+	}
+	// Step past the current group's continuation rows, then land on the next
+	// row whatever it is (a numbered line, a hunk header, or a non-commentable
+	// line); the next group's first row is itself.
+	i := m.logicalLine(row)
+	for i+1 < len(m.diffMeta) && m.diffMeta[i+1].commentable && m.diffMeta[i+1].continuation &&
+		m.diffMeta[i+1].old == m.diffMeta[i].old && m.diffMeta[i+1].new == m.diffMeta[i].new {
+		i++
+	}
+	if i+1 < len(m.diffMeta) {
+		return i + 1
+	}
+	return i
 }
 
 // anchorKey identifies a comment's line: the new-side line number when it has

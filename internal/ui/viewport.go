@@ -24,27 +24,47 @@ func (v viewport) listRows() int {
 	return n
 }
 
+// clamp keeps a scroll offset inside the list: the window never scrolls past
+// the end and a small list pins at 0. It does not move the offset to follow a
+// cursor; rendering and mouse hit-testing use it directly, so a wheel scroll
+// can move the viewport while the selected row stays put.
+func (v viewport) clamp(offset, total int) int {
+	rows := v.listRows()
+	maxTop := total - rows
+	if maxTop < 0 {
+		maxTop = 0
+	}
+	if offset < 0 {
+		return 0
+	}
+	if offset > maxTop {
+		return maxTop
+	}
+	return offset
+}
+
+// scroll returns offset moved by delta rows, clamped to the list. It changes
+// only the viewport; no cursor is moved.
+func (v viewport) scroll(offset, total, delta int) int {
+	return v.clamp(offset+delta, total)
+}
+
 // top returns the first visible list index for cursor, clamped so the list
-// never scrolls past its end and a small list pins at 0.
+// never scrolls past its end and a small list pins at 0. Keyboard navigation
+// uses it to keep the cursor in view; plain scrolling uses scroll/clamp.
 func (v viewport) top(offset, cursor, total int) int {
 	rows := v.listRows()
 	if total <= rows {
 		return 0
 	}
-	start := offset
+	start := v.clamp(offset, total)
 	if cursor < start {
 		start = cursor
 	}
 	if cursor >= start+rows {
 		start = cursor - rows + 1
 	}
-	if maxTop := total - rows; start > maxTop {
-		start = maxTop
-	}
-	if start < 0 {
-		start = 0
-	}
-	return start
+	return v.clamp(start, total)
 }
 
 // bodyLineAt converts a bubbletea MouseMsg.Y to a body line index, or -1 when

@@ -979,7 +979,7 @@ func (m model) exportText() (string, bool) {
 func (m *model) exportComments() {
 	text, ok := m.exportText()
 	if !ok {
-		m.notice = "no comments to export"
+		m.setNotice("no comments to export")
 		return
 	}
 	n := m.unresolvedCommentCount()
@@ -991,14 +991,14 @@ func (m *model) exportComments() {
 	path, err := m.writeCommentsCopy(text)
 	m.exported = text
 	if err != nil {
-		m.notice = fmt.Sprintf("exported %d comments to clipboard; copy failed: %v", n, err)
+		m.setNotice(fmt.Sprintf("exported %d comments to clipboard; copy failed: %v", n, err))
 		return
 	}
 	note := fmt.Sprintf("exported %d comments", n)
 	if skipped := m.resolvedCommentCount(); skipped > 0 {
 		note += fmt.Sprintf(" (%d resolved skipped)", skipped)
 	}
-	m.notice = note + " → " + shortHome(path)
+	m.setNotice(note + " → " + shortHome(path))
 }
 
 // commentAtCursor reports the comment and metadata for the current diff line.
@@ -1029,7 +1029,7 @@ func (m model) updateCommentEditor(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if cancelled {
 		m.editor = commentEditor{}
 		m.ensureDiffCursorVisible(m.diffVisibleRows())
-		m.notice = "comment cancelled"
+		m.setNotice("comment cancelled")
 		return m, nil
 	}
 	m.syncEditorScroll()

@@ -373,20 +373,32 @@ on); the branch column stays visible and one click or `Tab` away.
   and what is currently selected.
 - Click a row to select it; click it again to open the diff or fold the
   directory.
-- The wheel scrolls the tree, the diff and the Claude session picker. In the
-  ref picker it acts on the column under the pointer — the branch column or the
-  commit column — without moving the keyboard focus.
+- The wheel scrolls the viewport on every list page (tree, diff, ref picker,
+  repository picker, Claude session picker, help) without moving the cursor
+  or selection; keyboard navigation (or clicking a row) moves the cursor and
+  brings it back into view. In the ref picker the wheel scrolls the column
+  under the pointer — the branch column or the commit column — without
+  moving either cursor or the keyboard focus.
 - Click a diff line to move the line cursor there; click a session in the
   Claude picker to select it, or double-click to send.
 - Click a ref chip in the header to pick that ref. The chips are on every
   single-repository page, so this works from the tree, the diff, the picker
   and the help screen.
-- In the picker, click a branch to load its commits; double-click a commit to
-  choose it.
+- In the picker, click a branch to load its commits; double-click a branch to
+  choose it directly (its latest commit, or the working tree when editing the
+  target on the checked-out branch); double-click a commit to choose it.
 - Hold your terminal's bypass modifier (usually `Shift`) to select text.
 
 The help screen (`?`) shows the same keymap, scrolls when the terminal is too
 short for it, and closes with `Esc`.
+
+The bottom line of every page is the status bar. While a tree, diff, ref or
+session list is loading, or when an operation or error happens (reload failed,
+ignore config unreadable, export result, comment saved/deleted/resolved, and so
+on), the status bar shows that feedback instead of the key hint and the page
+body never gains an extra line. Short-lived operation messages disappear on
+their own after about 3 seconds; errors stay until a later successful action
+clears them. The right-hand position/count readout stays visible.
 
 ## The ref picker
 
@@ -404,7 +416,8 @@ branches on the left, the commits of the selected branch on the right.
   chooses that commit. To compare two branches, pick each one in its own
   picker — no trip through the commit column is needed.
 - The picker opens focused on the commit column. The wheel scrolls whichever
-  column the pointer is over, and does not move the keyboard focus.
+  column the pointer is over, without moving that column's cursor or the
+  keyboard focus.
 - The value the side currently points at is marked `*`, in whichever column it
   lives — a branch, a commit, or the working-tree row. A side that names only a
   branch points at that branch's tip, so the top commit row carries the mark.
@@ -583,8 +596,7 @@ cache, so fast movement across branches never runs `git log` on the input path.
 Batched key-repeat messages replay the state update directly and sync the
 viewport once at the end, keeping bursts linear. Screen-row-to-list-index
 mapping for mouse clicks lives in one shared viewport helper used by every
-list page, so rendering and click handling cannot disagree after scrolling or
-when status lines appear.
+list page, so rendering and click handling cannot disagree after scrolling.
 
 Hover motion is delivered by `WithMouseAllMotion()` (click and wheel still work
 where the terminal falls back to cell-motion reporting). Every row keeps the

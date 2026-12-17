@@ -193,7 +193,7 @@ func (m *model) applyDiffLoaded(text []string, raw string) {
 	m.diffPlain = plainTexts(text)
 	m.diffMeta = parseDiffMeta(m.diffPlain, m.diffWidth())
 	m.diffHunks = findHunks(text)
-	m.diffCur = clamp(m.diffCur, 0, max(0, len(m.diffLines)-1))
+	m.diffCur = m.logicalLine(clamp(m.diffCur, 0, max(0, len(m.diffLines)-1)))
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
 	m.refreshSearch(true)
@@ -223,6 +223,12 @@ func (m *model) rebuildDiffDisplay() {
 		if comment == nil || folded {
 			// A folded comment adds no rows; the code row is highlighted to
 			// show that a comment exists on it.
+			continue
+		}
+		// A wrapped code line spans several display rows (side-by-side
+		// continuation rows inherit its anchor); the card is attached once,
+		// below the last row of the group, never under every continuation.
+		if !m.diffMeta[i].groupEnd {
 			continue
 		}
 		rows := commentCardRows(comment.Text, false, cardW)
@@ -377,40 +383,48 @@ func (m *model) ensureDiffCursorVisible(rows int) {
 	m.diffOff = clamp(m.diffOff, 0, max(0, len(m.diffDisplay)-rows))
 }
 
-// moveDiffCursor moves the current line cursor by delta code lines and keeps
-// it visible.
+// moveDiffCursor moves the current line cursor by delta logical lines and
+// keeps it visible. A wrapped code line (numbered row plus side-by-side
+// continuation rows) counts as one logical line, so j/k step over the whole
+// group instead of landing on continuation rows the highlight already covers.
 func (m *model) moveDiffCursor(delta int) {
 	if len(m.diffLines) == 0 {
 		m.diffCur = 0
 		return
 	}
-	m.diffCur = clamp(m.diffCur+delta, 0, len(m.diffLines)-1)
+	m.diffCur = clamp(m.diffCur, 0, len(m.diffLines)-1)
+	if delta != 0 {
+		step, n := 1, delta
+		if delta < 0 {
+			step, n = -1, -delta
+		}
+		for i := 0; i < n; i++ {
+			next := m.logicalLineByDelta(m.diffCur, step)
+			if next == m.diffCur {
+				break
+			}
+			m.diffCur = next
+		}
+	}
+	m.diffCur = m.logicalLine(m.diffCur)
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
 }
 
-// scrollDiff moves the viewport by n display rows (mouse wheel) without
-// losing the cursor: the cursor is pulled back into the visible window.
+// scrollDiff moves the viewport by n display rows (mouse wheel). The line
+// cursor stays where it is: wheel scrolling browses the diff without changing
+// the selected line, and only keyboard navigation brings the cursor back into
+// view.
 func (m *model) scrollDiff(n int) {
-	rows := m.diffVisibleRows()
 	m.diffOff += n
 	m.clampDiffOff()
-	m.pullCursorIntoViewport(rows)
 }
 
-// pullCursorIntoViewport keeps diffCur visible after an explicit viewport
-// scroll (e.g. mouse wheel): move the cursor to the nearest visible line
-// only when it left the window.
-func (m *model) pullCursorIntoViewport(rows int) {
-	if len(m.diffDisplay) == 0 || len(m.diffCodePos) == 0 {
-		return
-	}
-	pos := m.diffCodePos[clamp(m.diffCur, 0, len(m.diffCodePos)-1)]
-	if pos < m.diffOff {
-		m.diffCur = m.diffDisplay[m.diffOff].codeIdx
-	} else if pos >= m.diffOff+rows {
-		end := min(len(m.diffDisplay)-1, m.diffOff+rows-1)
-		m.diffCur = m.diffDisplay[end].codeIdx
-	}
+// diffTop returns the first display row drawn in the diff viewport. Rendering
+// and mouse hit-testing both use it, so a wheel scroll that leaves the cursor
+// outside the window can never make clicks map to the wrong row.
+func (m model) diffTop() int {
+	rows := m.diffVisibleRows()
+	return clamp(m.diffOff, 0, max(0, len(m.diffDisplay)-rows))
 }
 
 func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
@@ -429,7 +443,7 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 		m.diffCur = 0
 		m.ensureDiffCursorVisible(rows)
 	case "G", "end":
-		m.diffCur = max(0, len(m.diffLines)-1)
+		m.diffCur = m.logicalLine(max(0, len(m.diffLines)-1))
 		m.ensureDiffCursorVisible(rows)
 
 	case "n", "J":
@@ -491,7 +505,7 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 		m.compare = otherCompare(m.compare)
 		m.closeDiff()
 		m.cursor, m.offset = 0, 0
-		m.notice = "compare: " + m.compareLabel()
+		m.setNotice("compare: " + m.compareLabel())
 		return m, m.reloadCmd()
 
 	case "m":
@@ -501,13 +515,13 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 	case "z":
 		folded, ok := m.toggleAllCommentFold()
 		if !ok {
-			m.notice = "no comments in this file"
+			m.setNotice("no comments in this file")
 			return m, nil
 		}
 		if folded {
-			m.notice = "all comments folded"
+			m.setNotice("all comments folded")
 		} else {
-			m.notice = "all comments unfolded"
+			m.setNotice("all comments unfolded")
 		}
 		return m, nil
 
@@ -517,26 +531,26 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 		}
 		resolved, ok := m.toggleCommentResolved()
 		if !ok {
-			m.notice = "no comment on this line"
+			m.setNotice("no comment on this line")
 			return m, nil
 		}
 		m.rebuildDiffDisplay()
 		m.ensureDiffCursorVisible(m.diffVisibleRows())
 		if resolved {
-			m.notice = "comment resolved"
+			m.setNotice("comment resolved")
 		} else {
-			m.notice = "comment reopened"
+			m.setNotice("comment reopened")
 		}
 		return m, nil
 
 	case "d":
 		if !m.deleteCommentAtCursor() {
-			m.notice = "no comment on this line"
+			m.setNotice("no comment on this line")
 			return m, nil
 		}
 		m.rebuildDiffDisplay()
 		m.ensureDiffCursorVisible(m.diffVisibleRows())
-		m.notice = "comment deleted"
+		m.setNotice("comment deleted")
 		return m, nil
 
 	case "y":
@@ -555,7 +569,7 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 func (m *model) openCommentEditor() {
 	mt, ok := m.commentAtCursor()
 	if !ok {
-		m.notice = "this line cannot be commented"
+		m.setNotice("this line cannot be commented")
 		return
 	}
 	text := ""
@@ -577,9 +591,9 @@ func (m *model) saveEditor() {
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
 	if body == "" {
-		m.notice = "comment removed"
+		m.setNotice("comment removed")
 	} else {
-		m.notice = "comment saved"
+		m.setNotice("comment saved")
 	}
 }
 
@@ -601,7 +615,7 @@ func (m *model) jumpHunk(dir int) {
 		if m.diffHunks[next] <= cur {
 			return
 		}
-		m.diffCur = m.diffHunks[next]
+		m.diffCur = m.logicalLine(m.diffHunks[next])
 	} else {
 		prev := 0
 		for i := len(m.diffHunks) - 1; i >= 0; i-- {
@@ -613,7 +627,7 @@ func (m *model) jumpHunk(dir int) {
 		if m.diffHunks[prev] >= cur {
 			return
 		}
-		m.diffCur = m.diffHunks[prev]
+		m.diffCur = m.logicalLine(m.diffHunks[prev])
 	}
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
 }
@@ -656,7 +670,7 @@ func (m *model) scrollToLine(line int) {
 		return
 	}
 	line = clamp(line, 0, len(m.diffLines)-1)
-	m.diffCur = line
+	m.diffCur = m.logicalLine(line)
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
 }
 
@@ -775,7 +789,7 @@ func (m model) viewDiff() string {
 				view = append(view, m.renderCommentCardRow(d, boxW, hovered))
 				continue
 			}
-			selected := d.codeIdx == m.diffCur
+			selected := m.sameCommentLine(d.codeIdx, m.diffCur)
 			hovered := m.hoverRow == dispIdx+1
 			if selected || hovered || d.foldedComment {
 				line = fitWidth(line, w)
@@ -813,18 +827,12 @@ func (m model) viewDiff() string {
 		tail += fmt.Sprintf(" /%s  %d/%d  ", m.searchQuery, matchDisplay(m.searchHits, m.searchIdx), len(m.searchHits))
 	}
 	tail += fmt.Sprintf("%d/%d ", min(m.diffOff+1, len(m.diffDisplay)), len(m.diffDisplay))
-	if m.diffLoading {
-		tail = "rendering…  " + tail
-	}
 
 	hint := "↑↓ n/N file  f file  m comment  z fold all  x resolve  d delete  y export  Y send  ← back"
 	if m.editor.open {
 		hint = "enter save  shift+enter newline  esc cancel"
 	} else if m.searchMode {
 		hint = "type to search  ⏎ keep  backspace delete  esc clear"
-	}
-	if m.notice != "" && m.cur == pageDiff {
-		hint = m.notice
 	}
 
 	return m.scaffold(m.pageTitle("diff", detail, mode, m.compareLabel()), m.headerChips(),

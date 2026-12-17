@@ -651,3 +651,152 @@ func TestDoubleClickOnCommentedLineTogglesFold(t *testing.T) {
 		t.Fatalf("m should open the existing comment: open=%v text=%q", m.editor.open, m.editor.text())
 	}
 }
+
+// sideRow builds one delta side-by-side row at width 40 (mid separator at
+// column 20), matching the layout TestParseDiffMetaSideBySide uses.
+func sideRow(oldTxt, newTxt, left, right string) string {
+	mid := 20
+	leftW := mid - 6
+	l := left
+	if len(l) < leftW {
+		l += strings.Repeat(" ", leftW-len(l))
+	}
+	if len(l) > leftW {
+		l = l[:leftW]
+	}
+	r := right
+	pad4 := func(s string) string {
+		for len(s) < 4 {
+			s = " " + s
+		}
+		return s
+	}
+	return "│" + pad4(oldTxt) + "│" + l + "│" + pad4(newTxt) + "│" + r
+}
+
+func wrappedSideBySideLines() []string {
+	return []string{
+		"@@ -1,2 +1,2 @@",
+		sideRow("1", "1", "a", "a"),
+		sideRow("", "2", "", "first"),
+		sideRow("", "", "", "second"),
+		sideRow("", "", "", "third"),
+	}
+}
+
+func TestWrappedCommentCardAppearsOnce(t *testing.T) {
+	lines := wrappedSideBySideLines()
+	m := diffModelWithLines(t, lines)
+	m.width = 41 // diffWidth = 40, side-by-side mid = 20
+	m.height = 30
+	m.applyDiffLoaded(lines, "")
+	// The added line 2 spans meta rows 2..4 (numbered + 2 continuations).
+	for _, i := range []int{2, 3, 4} {
+		if !m.diffMeta[i].commentable || m.diffMeta[i].new != 2 {
+			t.Fatalf("row %d meta = %+v, want commentable new=2", i, m.diffMeta[i])
+		}
+	}
+	if m.diffMeta[2].groupEnd || m.diffMeta[3].groupEnd || !m.diffMeta[4].groupEnd {
+		t.Fatalf("groupEnd = [%v %v %v], want [false false true]",
+			m.diffMeta[2].groupEnd, m.diffMeta[3].groupEnd, m.diffMeta[4].groupEnd)
+	}
+	m.setComment(0, 2, "first", "wrapped note")
+	m.rebuildDiffDisplay()
+	headers := 0
+	headerRow := -1
+	for i, d := range m.diffDisplay {
+		if d.isComment && d.cardRow == 0 {
+			headers++
+			headerRow = i
+		}
+	}
+	if headers != 1 {
+		t.Fatalf("card headers = %d, want 1", headers)
+	}
+	// The single card sits directly after the group's last display row.
+	if headerRow != 5 {
+		t.Fatalf("card header display row = %d, want 5 (after group rows 2..4)", headerRow)
+	}
+	// Selection highlights the whole wrapped group when the cursor is on any
+	// of its rows.
+	m.diffCur = 2
+	if !m.sameCommentLine(2, 4) || !m.sameCommentLine(4, 2) || m.sameCommentLine(2, 1) {
+		t.Fatalf("sameCommentLine wrong for wrapped group")
+	}
+	// Fold the comment: every row of the group carries the folded comment
+	// highlight.
+	m.diffCur = 1
+	m.foldedComments = map[string]bool{"n:2": true}
+	m.rebuildDiffDisplay()
+	out := m.viewDiff()
+	bg := "\x1b[48;5;" + m.theme.CommentLine + "m"
+	plainLines := strings.Split(out, "\n")
+	highlighted := 0
+	for _, ln := range plainLines {
+		if strings.Contains(ln, bg) && strings.HasPrefix(stripANSI(ln), "│") {
+			highlighted++
+		}
+	}
+	if highlighted != 3 {
+		t.Fatalf("folded comment highlighted %d rows, want 3 (whole wrapped group):\n%s", highlighted, stripANSI(out))
+	}
+	// Comment actions from a continuation row target the same comment.
+	m.diffCur = 4
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	m = nm.(model)
+	if c, ok := m.commentFor(0, 2); !ok || !c.Resolved {
+		t.Fatalf("x on continuation row: comment = %+v ok=%v, want resolved", c, ok)
+	}
+	m.diffCur = 3
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	if !m.editor.open || m.editor.old != 0 || m.editor.new != 2 {
+		t.Fatalf("m on continuation row opened editor old=%d new=%d open=%v", m.editor.old, m.editor.new, m.editor.open)
+	}
+}
+
+// TestWrappedGroupIsOneLogicalCursorStep guards that keyboard movement and
+// clicks treat a wrapped side-by-side line as one logical line: the cursor
+// lands on the group's first row and j/k step over the whole group, while the
+// selection highlight still covers every row of it.
+func TestWrappedGroupIsOneLogicalCursorStep(t *testing.T) {
+	lines := append(wrappedSideBySideLines(), sideRow("3", "3", "z", "z"))
+	m := diffModelWithLines(t, lines)
+	m.width = 41
+	m.height = 30
+	m.applyDiffLoaded(lines, "")
+	if got := m.logicalLine(4); got != 2 {
+		t.Fatalf("logicalLine(4) = %d, want 2", got)
+	}
+	if got := m.logicalLine(2); got != 2 {
+		t.Fatalf("logicalLine(2) = %d, want 2", got)
+	}
+	m.diffCur = 1
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	m = nm.(model)
+	if m.diffCur != 2 {
+		t.Fatalf("j onto wrapped line cursor = %d, want 2", m.diffCur)
+	}
+	// The highlight covers the full group.
+	if !m.sameCommentLine(2, m.diffCur) || !m.sameCommentLine(3, m.diffCur) || !m.sameCommentLine(4, m.diffCur) {
+		t.Fatal("cursor on wrapped line should highlight the whole group")
+	}
+	// j again skips the continuation rows and lands on the next logical line.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	m = nm.(model)
+	if m.diffCur != 5 {
+		t.Fatalf("j off wrapped line cursor = %d, want 5", m.diffCur)
+	}
+	// k returns to the group start, not a continuation row.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}})
+	m = nm.(model)
+	if m.diffCur != 2 {
+		t.Fatalf("k back onto wrapped line cursor = %d, want 2", m.diffCur)
+	}
+	// Clicking a continuation row normalizes the cursor to the group start.
+	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 5, Y: 2 + 3})
+	m = nm.(model)
+	if m.diffCur != 2 {
+		t.Fatalf("click on continuation row cursor = %d, want 2", m.diffCur)
+	}
+}

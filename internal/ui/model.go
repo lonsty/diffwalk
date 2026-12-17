@@ -2,6 +2,7 @@ package ui
 
 import (
 	"io"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -128,7 +129,52 @@ type model struct {
 	hoverCol  int
 	hoverChip int
 
+	// Status feedback: notice is the temporary one-line message shown in the
+	// bottom status bar (see setNotice); noticeGen invalidates earlier expiry
+	// timers when a newer notice replaces it. dispatch is shared with the
+	// running program so expiry timers can post noticeExpiredMsg back into the
+	// event loop.
+	noticeGen int
+	dispatch  *statusDispatch
+
 	quit bool
+}
+
+// statusTTL is how long a temporary status message stays on screen before it
+// disappears on its own.
+const statusTTL = 3 * time.Second
+
+// statusDispatch posts expiry messages back into the running tea.Program.
+type statusDispatch struct {
+	send func(tea.Msg)
+}
+
+// noticeExpiredMsg clears the notice it was scheduled for, unless a newer
+// notice has replaced it in the meantime.
+type noticeExpiredMsg struct{ gen int }
+
+// BindStatusSender wires the running program's Send method so temporary status
+// messages can expire on their own. Tests leave it unbound and deliver
+// noticeExpiredMsg directly. The receiver is a value because dispatch is a
+// shared pointer: every model copy (including the one stored by tea.Program)
+// sees the sender.
+func (m model) BindStatusSender(send func(tea.Msg)) {
+	if m.dispatch != nil {
+		m.dispatch.send = send
+	}
+}
+
+// setNotice replaces the transient status-bar message. Setting a new message
+// resets the auto-dismiss timer; clearing it invalidates any pending timer.
+func (m *model) setNotice(text string) {
+	m.notice = text
+	m.noticeGen++
+	if text == "" || m.dispatch == nil || m.dispatch.send == nil {
+		return
+	}
+	gen := m.noticeGen
+	send := m.dispatch.send
+	time.AfterFunc(statusTTL, func() { send(noticeExpiredMsg{gen: gen}) })
 }
 
 // New builds the TUI model for a repository and initial source ref.
@@ -137,12 +183,13 @@ func New(repo *git.Repository, base string, opts Options) (model, error) {
 		opts.Theme = DefaultOptions().Theme
 	}
 	m := model{
-		repo:    repo,
-		opts:    opts,
-		theme:   opts.Theme,
-		source:  git.Ref{Branch: base},
-		compare: opts.Compare,
-		store:   NewReviewStore(repo),
+		repo:     repo,
+		opts:     opts,
+		theme:    opts.Theme,
+		source:   git.Ref{Branch: base},
+		compare:  opts.Compare,
+		store:    NewReviewStore(repo),
+		dispatch: &statusDispatch{},
 	}
 	m.loadIgnore()
 	if err := m.reload(); err != nil {
@@ -275,22 +322,10 @@ func (m *model) reloadCmd() tea.Cmd {
 }
 
 // treePrefixLines is the number of body lines above the first file row in
-// the tree view: the project root, plus the reloading / error notice lines.
+// the tree view: the project root line. Status feedback lives in the bottom
+// status bar, so it never shifts the rows.
 func (m model) treePrefixLines() int {
-	n := 1 // project root
-	if m.reloading {
-		n++
-	}
-	if m.listErr != "" {
-		n++
-	}
-	if m.ignoreErr != "" {
-		n++
-	}
-	if m.notice != "" {
-		n++
-	}
-	return n
+	return 1 // project root
 }
 
 // treeViewport describes the tree page's visible window.
@@ -302,6 +337,13 @@ func (m model) treeViewport() viewport {
 // mutating anything.
 func (m model) calcViewport() int {
 	return m.treeViewport().top(m.offset, m.cursor, len(m.rows))
+}
+
+// treeTop returns the first visible tree row from the stored scroll offset
+// alone, without following the cursor. Rendering and mouse hit-testing use
+// it so a wheel scroll can move the viewport while the cursor stays put.
+func (m model) treeTop() int {
+	return m.treeViewport().clamp(m.offset, len(m.rows))
 }
 
 // syncViewport persists the viewport after the cursor or size changed.
@@ -325,19 +367,81 @@ func (m model) Init() tea.Cmd {
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	nm, cmd := m.update(msg)
 	if mm, ok := nm.(model); ok {
-		switch mm.cur {
-		case pageTree:
-			mm.syncViewport()
-		case pageRepo:
-			mm.syncRepoViewport()
-		case pagePicker:
-			mm.syncPickerViewport()
-		case pageClaude:
-			mm.syncClaudeViewport()
-		}
+		mm.syncAfter(m, msg)
 		nm = mm
 	}
 	return nm, cmd
+}
+
+// syncAfter reconciles the list viewports with the state change produced by
+// one message. A wheel scroll moves only the viewport, and an unrelated
+// message (a notice expiring, an async load landing) must not snap the view
+// back to a cursor the user scrolled away from. The cursor is only pulled
+// back into view when it actually moved (keyboard navigation, click, resize),
+// or when the list length changed.
+func (m *model) syncAfter(before model, msg tea.Msg) {
+	if isWheelMsg(msg) {
+		m.clampViewports()
+		return
+	}
+	resized := m.width != before.width || m.height != before.height
+	switch m.cur {
+	case pageTree:
+		if resized || m.cursor != before.cursor || len(m.rows) != len(before.rows) {
+			m.syncViewport()
+		} else {
+			m.offset = m.treeViewport().clamp(m.offset, len(m.rows))
+		}
+	case pageRepo:
+		if resized || m.rps.cursor != before.rps.cursor || len(m.rps.rows) != len(before.rps.rows) {
+			m.syncRepoViewport()
+		} else {
+			m.rps.offset = m.repoViewport().clamp(m.rps.offset, len(m.rps.rows))
+		}
+	case pagePicker:
+		nb, nc := len(m.picker.visibleBranches()), len(m.picker.commits)
+		ob, oc := len(before.picker.visibleBranches()), len(before.picker.commits)
+		if resized || m.picker.bcursor != before.picker.bcursor || m.picker.ccursor != before.picker.ccursor ||
+			nb != ob || nc != oc {
+			m.syncPickerViewport()
+		} else {
+			vp := m.pickerViewport()
+			m.picker.boffset = vp.clamp(m.picker.boffset, nb)
+			m.picker.coffset = vp.clamp(m.picker.coffset, nc)
+		}
+	case pageClaude:
+		if resized || m.claudePage.cursor != before.claudePage.cursor || len(m.claudePage.sessions) != len(before.claudePage.sessions) {
+			m.syncClaudeViewport()
+		} else {
+			m.claudePage.offset = m.claudeViewport().clamp(m.claudePage.offset, len(m.claudePage.sessions))
+		}
+	}
+}
+
+// isWheelMsg reports whether msg is a mouse-wheel press.
+func isWheelMsg(msg tea.Msg) bool {
+	mm, ok := msg.(tea.MouseMsg)
+	if !ok || mm.Action != tea.MouseActionPress {
+		return false
+	}
+	return mm.Button == tea.MouseButtonWheelUp || mm.Button == tea.MouseButtonWheelDown
+}
+
+// clampViewports keeps every list page's scroll offset inside its list without
+// moving it to follow the cursor.
+func (m *model) clampViewports() {
+	vp := m.treeViewport()
+	m.offset = vp.clamp(m.offset, len(m.rows))
+
+	rvp := m.repoViewport()
+	m.rps.offset = rvp.clamp(m.rps.offset, len(m.rps.rows))
+
+	pvp := m.pickerViewport()
+	m.picker.boffset = pvp.clamp(m.picker.boffset, len(m.picker.visibleBranches()))
+	m.picker.coffset = pvp.clamp(m.picker.coffset, len(m.picker.commits))
+
+	cvp := m.claudeViewport()
+	m.claudePage.offset = cvp.clamp(m.claudePage.offset, len(m.claudePage.sessions))
 }
 
 func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -414,6 +518,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseMsg:
 		return m.handleMouse(msg)
 
+	case noticeExpiredMsg:
+		if msg.gen == m.noticeGen {
+			m.setNotice("")
+		}
+		return m, nil
+
 	case tea.KeyMsg:
 		return m.dispatchKey(msg)
 	}
@@ -436,7 +546,7 @@ func (m model) dispatchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if msg.Type == tea.KeyCtrlC {
 			return m, tea.Quit
 		}
-		m.notice = ""
+		m.setNotice("")
 		m.hoverRow, m.hoverCol, m.hoverChip = 0, 0, 0
 		return m.updateCommentEditor(msg)
 	}
@@ -463,16 +573,13 @@ func (m model) dispatchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				break
 			}
 		}
-		mm.syncViewport()
-		mm.syncRepoViewport()
-		mm.syncPickerViewport()
 		return mm, cmd
 	}
 	return m.handleKey(msg.String())
 }
 
 func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
-	m.notice = "" // a notice lasts until the next key
+	m.setNotice("") // a notice lasts until the next key
 	m.hoverRow, m.hoverCol, m.hoverChip = 0, 0, 0
 	if k == "ctrl+c" {
 		return m, tea.Quit

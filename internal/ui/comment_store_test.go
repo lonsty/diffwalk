@@ -473,7 +473,8 @@ func TestDiffCursorHalfPageBoundsAndWheel(t *testing.T) {
 	if m.diffCur != 60 {
 		t.Fatalf("pgdown at end cursor = %d, want clamped 60", m.diffCur)
 	}
-	// Wheel scrolls the viewport and pulls the cursor into view.
+	// Wheel scrolls the viewport only: the selected line stays put even when
+	// it leaves the visible window.
 	m.diffCur = 0
 	m.diffOff = 0
 	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, X: 10, Y: 10})
@@ -482,10 +483,25 @@ func TestDiffCursorHalfPageBoundsAndWheel(t *testing.T) {
 		t.Fatalf("wheel diffOff = %d, want 3", m.diffOff)
 	}
 	if m.diffCur != 0 {
-		// Cursor line 0 left the window, so it is pulled to the top visible line.
-		if m.diffCur != m.diffDisplay[m.diffOff].codeIdx {
-			t.Fatalf("wheel cursor = %d, want top visible %d", m.diffCur, m.diffDisplay[m.diffOff].codeIdx)
-		}
+		t.Fatalf("wheel moved the line cursor to %d, want 0", m.diffCur)
+	}
+	// Scrolling back up restores the view; the cursor still has not moved.
+	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelUp, X: 10, Y: 10})
+	m = nm.(model)
+	if m.diffOff != 0 || m.diffCur != 0 {
+		t.Fatalf("wheel up: off=%d cursor=%d, want 0/0", m.diffOff, m.diffCur)
+	}
+	// Keyboard movement still keeps the cursor visible: scroll down so the
+	// cursor is out of view, then press j to move it and pull the view back.
+	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, X: 10, Y: 10})
+	m = nm.(model)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	m = nm.(model)
+	if m.diffCur != 1 {
+		t.Fatalf("j cursor = %d, want 1", m.diffCur)
+	}
+	if pos := m.diffCodePos[m.diffCur]; pos < m.diffOff || pos >= m.diffOff+m.diffVisibleRows() {
+		t.Fatalf("keyboard move left cursor out of view: pos=%d off=%d rows=%d", pos, m.diffOff, m.diffVisibleRows())
 	}
 }
 

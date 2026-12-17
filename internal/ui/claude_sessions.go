@@ -51,7 +51,7 @@ func (m model) claudeSessions() []claude.Session {
 // openClaudePicker opens the session picker when there are comments to send.
 func (m model) openClaudePicker() (tea.Model, tea.Cmd) {
 	if m.unresolvedCommentCount() == 0 {
-		m.notice = "no comments to send"
+		m.setNotice("no comments to send")
 		return m, nil
 	}
 	if !m.claudePage.sending {
@@ -189,14 +189,11 @@ func (m model) viewClaudePicker() string {
 	w := m.width
 	s := &m.claudePage
 	vp := m.claudeViewport()
-	start := vp.top(s.offset, s.cursor, len(s.sessions))
+	start := vp.clamp(s.offset, len(s.sessions))
 
 	lines := make([]string, 0, bodyH)
 	root := " " + bold(fg(m.theme.Accent, "running Claude sessions"))
 	lines = append(lines, fill(root, w))
-	if s.err != "" {
-		lines = append(lines, fill("   "+fg(m.theme.Deleted, s.err), w))
-	}
 	if len(s.sessions) == 0 {
 		lines = append(lines, centerBlock([]string{
 			fg(m.theme.Body, "no running Claude sessions"),
@@ -212,9 +209,6 @@ func (m model) viewClaudePicker() string {
 	}
 
 	stats := fmt.Sprintf("%d sessions", len(s.sessions))
-	if s.sending {
-		stats = "sending…"
-	}
 	title := m.pageTitle("claude", stats)
 	right := m.titleRight()
 	hint := "↑↓ move  ⏎ send  r rescan  esc cancel"
@@ -254,18 +248,20 @@ func (m model) handleClaudeMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	s := &m.claudePage
 	isPress := msg.Action == tea.MouseActionPress
 	if isPress && msg.Button == tea.MouseButtonWheelDown {
-		s.cursor = min(s.cursor+3, max(0, len(s.sessions)-1))
+		vp := m.claudeViewport()
+		s.offset = vp.scroll(s.offset, len(s.sessions), 3)
 		return m, nil
 	}
 	if isPress && msg.Button == tea.MouseButtonWheelUp {
-		s.cursor = max(0, s.cursor-3)
+		vp := m.claudeViewport()
+		s.offset = vp.scroll(s.offset, len(s.sessions), -3)
 		return m, nil
 	}
 	if !isPress || msg.Button != tea.MouseButtonLeft {
 		return m, nil
 	}
 	vp := m.claudeViewport()
-	top := vp.top(s.offset, s.cursor, len(s.sessions))
+	top := vp.clamp(s.offset, len(s.sessions))
 	row := m.listIndexAt(msg.Y, vp, top, len(s.sessions))
 	if row < 0 {
 		return m, nil
@@ -295,7 +291,7 @@ func (m model) handleClaudeSent(msg claudeSentMsg) (tea.Model, tea.Cmd) {
 		m.cur = m.prevPage
 	}
 	if msg.err != nil {
-		m.notice = fmt.Sprintf("send to %s failed: %v", msg.name, msg.err)
+		m.setNotice(fmt.Sprintf("send to %s failed: %v", msg.name, msg.err))
 		return m, nil
 	}
 	// The copy path is part of the send contract; report it in the notice.
@@ -303,7 +299,7 @@ func (m model) handleClaudeSent(msg claudeSentMsg) (tea.Model, tea.Cmd) {
 	if p := m.commentsCopyPath(); p != "" {
 		note += " · copy: " + shortHome(p)
 	}
-	m.notice = note
+	m.setNotice(note)
 	return m, nil
 }
 
@@ -314,7 +310,7 @@ func (m model) hoverClaudeAt(msg tea.MouseMsg) model {
 		return m
 	}
 	vp := m.claudeViewport()
-	top := vp.top(s.offset, s.cursor, len(s.sessions))
+	top := vp.clamp(s.offset, len(s.sessions))
 	if idx := m.listIndexAt(msg.Y, vp, top, len(s.sessions)); idx >= 0 {
 		m.hoverRow = idx + 1
 	}

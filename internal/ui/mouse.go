@@ -8,21 +8,6 @@ import (
 
 const doubleClickMs = 400
 
-// wheelBranch moves the branch-column cursor by delta without changing the
-// keyboard focus column, and returns the command that loads the newly
-// selected branch's commits.
-func (m model) wheelBranch(delta int) (tea.Model, tea.Cmd) {
-	p := &m.picker
-	next := p.bcursor + delta
-	vis := len(p.visibleBranches())
-	if next < 0 || next >= vis {
-		return m, nil
-	}
-	p.bcursor = next
-	p.wantCommit = ""
-	return m, p.loadCommits()
-}
-
 // hoverChipAt returns 1 for the source chip and 2 for the target chip when
 // the pointer is on a title-bar chip, 0 otherwise.
 func (m model) hoverChipAt(msg tea.MouseMsg) int {
@@ -56,7 +41,7 @@ func (m model) updateHover(msg tea.MouseMsg) model {
 	switch m.cur {
 	case pageRepo:
 		vp := m.repoViewport()
-		top := vp.top(m.rps.offset, m.rps.cursor, len(m.rps.rows))
+		top := vp.clamp(m.rps.offset, len(m.rps.rows))
 		if idx := m.listIndexAt(msg.Y, vp, top, len(m.rps.rows)); idx >= 0 {
 			m.hoverRow = idx + 1
 		}
@@ -65,12 +50,12 @@ func (m model) updateHover(msg tea.MouseMsg) model {
 		leftW, _ := m.pickerColumns()
 		vp := m.pickerViewport()
 		if msg.X < leftW {
-			top := vp.top(p.boffset, p.bcursor, len(p.visibleBranches()))
+			top := vp.clamp(p.boffset, len(p.visibleBranches()))
 			if idx := m.listIndexAt(msg.Y, vp, top, len(p.visibleBranches())); idx >= 0 {
 				m.hoverRow, m.hoverCol = idx+1, 0
 			}
 		} else if msg.X >= leftW+3 {
-			top := vp.top(p.coffset, p.ccursor, len(p.commits))
+			top := vp.clamp(p.coffset, len(p.commits))
 			if idx := m.listIndexAt(msg.Y, vp, top, len(p.commits)); idx >= 0 {
 				m.hoverRow, m.hoverCol = idx+1, 1
 			}
@@ -78,15 +63,13 @@ func (m model) updateHover(msg tea.MouseMsg) model {
 	case pageDiff:
 		if !m.editor.open {
 			vp := m.diffViewport()
-			top := vp.top(m.diffOff, m.diffCur, len(m.diffDisplay))
-			if idx := m.listIndexAt(msg.Y, vp, top, len(m.diffDisplay)); idx >= 0 {
+			if idx := m.listIndexAt(msg.Y, vp, m.diffTop(), len(m.diffDisplay)); idx >= 0 {
 				m.hoverRow = idx + 1
 			}
 		}
 	default:
 		vp := m.treeViewport()
-		top := vp.top(m.offset, m.cursor, len(m.rows))
-		if idx := m.listIndexAt(msg.Y, vp, top, len(m.rows)); idx >= 0 {
+		if idx := m.listIndexAt(msg.Y, vp, m.treeTop(), len(m.rows)); idx >= 0 {
 			m.hoverRow = idx + 1
 		}
 	}
@@ -96,6 +79,14 @@ func (m model) updateHover(msg tea.MouseMsg) model {
 func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if msg.Action == tea.MouseActionMotion {
 		return m.updateHover(msg), nil
+	}
+	if m.showHelp {
+		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonWheelDown {
+			m.scrollHelp(3)
+		} else if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonWheelUp {
+			m.scrollHelp(-3)
+		}
+		return m, nil
 	}
 	// A press clears any stale hover; the next motion event re-establishes it.
 	m.hoverRow, m.hoverCol, m.hoverChip = 0, 0, 0
@@ -123,8 +114,8 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		p := &m.picker
 		leftW, _ := m.pickerColumns()
 		vp := m.pickerViewport()
-		btop := vp.top(p.boffset, p.bcursor, len(p.visibleBranches()))
-		ctop := vp.top(p.coffset, p.ccursor, len(p.commits))
+		btop := vp.clamp(p.boffset, len(p.visibleBranches()))
+		ctop := vp.clamp(p.coffset, len(p.commits))
 		// 0-based X: columns [0, leftW) are the branch column, then " │ "
 		// and the commit column starts at leftW+3.
 		onLeft := msg.X < leftW
@@ -133,26 +124,40 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		switch {
 		case isPress && msg.Button == tea.MouseButtonWheelUp:
 			if onLeft {
-				return m.wheelBranch(-1)
-			}
-			c := &p.ccursor
-			if *c > 0 {
-				*c--
+				p.boffset = vp.scroll(p.boffset, len(p.visibleBranches()), -3)
+			} else {
+				p.coffset = vp.scroll(p.coffset, len(p.commits), -3)
 			}
 		case isPress && msg.Button == tea.MouseButtonWheelDown:
 			if onLeft {
-				return m.wheelBranch(1)
-			}
-			c := &p.ccursor
-			if *c < len(p.commits)-1 {
-				*c++
+				p.boffset = vp.scroll(p.boffset, len(p.visibleBranches()), 3)
+			} else {
+				p.coffset = vp.scroll(p.coffset, len(p.commits), 3)
 			}
 		case isPress && msg.Button == tea.MouseButtonLeft:
 			if onLeft {
 				p.col = 0
 				if idx := m.listIndexAt(msg.Y, vp, btop, len(p.visibleBranches())); idx >= 0 {
+					double := idx == m.clickRow && m.clickCol == 0 &&
+						m.lastClick > 0 &&
+						time.Since(time.UnixMilli(m.lastClick)) < doubleClickMs*time.Millisecond
 					p.bcursor = idx
+					p.wantCommit = ""
 					m.clickRow, m.clickCol, m.lastClick = idx, 0, time.Now().UnixMilli()
+					if double {
+						// Double-click on a branch picks that branch's default
+						// value directly: the working tree when editing the
+						// target and the branch is checked out, otherwise the
+						// branch tip (its latest commit).
+						m.clickRow, m.lastClick = -1, 0
+						chosen := p.branchDefault(idx)
+						if p.editing == targetSource {
+							m.source = chosen
+						} else {
+							m.target = chosen
+						}
+						return m.finishPick()
+					}
 					return m, p.loadCommits()
 				}
 			} else {
@@ -188,13 +193,12 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && !m.editor.open {
 			vp := m.diffViewport()
-			top := vp.top(m.diffOff, m.diffCur, len(m.diffDisplay))
-			idx := m.listIndexAt(msg.Y, vp, top, len(m.diffDisplay))
+			idx := m.listIndexAt(msg.Y, vp, m.diffTop(), len(m.diffDisplay))
 			if idx < 0 || idx >= len(m.diffDisplay) {
 				return m, nil
 			}
 			d := m.diffDisplay[idx]
-			m.diffCur = d.codeIdx
+			m.diffCur = m.logicalLine(d.codeIdx)
 			m.ensureDiffCursorVisible(m.diffVisibleRows())
 			// A double-click on a code line without a comment opens the
 			// comment editor, as on GitHub's diff view. A double-click on a
@@ -219,11 +223,13 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 
 	if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonWheelDown {
-		m.cursor = min(m.cursor+3, max(0, len(m.rows)-1))
+		vp := m.treeViewport()
+		m.offset = vp.scroll(m.offset, len(m.rows), 3)
 		return m, nil
 	}
 	if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonWheelUp {
-		m.cursor = max(0, m.cursor-3)
+		vp := m.treeViewport()
+		m.offset = vp.scroll(m.offset, len(m.rows), -3)
 		return m, nil
 	}
 	if msg.Action != tea.MouseActionPress || msg.Button != tea.MouseButtonLeft {
@@ -231,8 +237,7 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 
 	vp := m.treeViewport()
-	top := vp.top(m.offset, m.cursor, len(m.rows))
-	row := m.listIndexAt(msg.Y, vp, top, len(m.rows))
+	row := m.listIndexAt(msg.Y, vp, m.treeTop(), len(m.rows))
 	if row < 0 {
 		return m, nil
 	}

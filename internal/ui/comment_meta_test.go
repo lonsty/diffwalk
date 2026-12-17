@@ -94,6 +94,22 @@ func TestParseDiffMetaSideBySide(t *testing.T) {
 	if meta[5].quote != "new" {
 		t.Fatalf("continuation quote = %q, want inherited %q", meta[5].quote, "new")
 	}
+	// The wrapped added line spans rows 3..5 (numbered row + two
+	// continuations): only the last row of the group is groupEnd.
+	if !meta[1].groupEnd || !meta[2].groupEnd {
+		t.Fatalf("unwrapped rows 1 and 2 should be groupEnd: %v %v", meta[1].groupEnd, meta[2].groupEnd)
+	}
+	for _, i := range []int{3, 4} {
+		if meta[i].groupEnd {
+			t.Fatalf("row %d should not be groupEnd (group continues)", i)
+		}
+	}
+	if !meta[5].groupEnd {
+		t.Fatalf("last continuation row 5 should be groupEnd")
+	}
+	if meta[6].groupEnd != true {
+		t.Fatalf("row 6 (next code line) should be groupEnd")
+	}
 }
 
 func pad4(s string) string {

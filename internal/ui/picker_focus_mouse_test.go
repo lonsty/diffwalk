@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"os/exec"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -54,55 +55,164 @@ func TestPickerTargetDefaultsToWorkingTreeRow(t *testing.T) {
 
 func TestPickerWheelFollowsPointerColumnWithoutChangingFocus(t *testing.T) {
 	m := openPickerModel(t)
-	// Need at least two branches and two commits.
-	m.picker.branches = append(m.picker.branches,
-		refItem{kind: refBranch, ref: refItemBranch("zzz-one")}, refItem{kind: refBranch, ref: refItemBranch("zzz-two")})
-	m.picker.commits = append(m.picker.commits, m.picker.commits[0], m.picker.commits[0])
+	// Need many branches and commits so each column can scroll.
+	for i := 0; i < 20; i++ {
+		m.picker.branches = append(m.picker.branches,
+			refItem{kind: refBranch, ref: refItemBranch("zzz-one-" + itoa(i))})
+	}
+	m.picker.commits = nil
+	for i := 0; i < 20; i++ {
+		m.picker.commits = append(m.picker.commits,
+			refItem{kind: refCommit, ref: refItemBranch("c" + itoa(i))})
+	}
+	m.width, m.height = 100, 12
 	leftW, _ := m.pickerColumns()
-	bodyY := 2 + 1 // title, rule, body starts with the column header at row 2; first data row at Y=3
+	bodyY := pickerBodyY()
 
-	// Pointer over the commit column: wheel scrolls commits, branch cursor and
-	// keyboard focus stay put even if focus is elsewhere.
+	// Pointer over the commit column: the wheel scrolls the commit list, not
+	// the cursor; branch state and keyboard focus stay put even if focus is
+	// elsewhere.
 	m.picker.col = 0
-	m.picker.bcursor = 0
-	m.picker.ccursor = 0
+	m.picker.bcursor, m.picker.ccursor = 0, 0
+	m.picker.boffset, m.picker.coffset = 0, 0
 	nm, _ := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, X: leftW + 4, Y: bodyY})
 	m = nm.(model)
-	if m.picker.ccursor != 1 {
-		t.Fatalf("wheel over commit column: ccursor = %d, want 1", m.picker.ccursor)
-	}
-	if m.picker.bcursor != 0 || m.picker.col != 0 {
-		t.Fatalf("commit-column wheel changed branch cursor/focus: bcursor=%d col=%d", m.picker.bcursor, m.picker.col)
-	}
-
-	// Pointer over the branch column: wheel scrolls branches and loads their
-	// commits, without touching the focused commit cursor.
-	m.picker.col = 1
-	m.picker.commits = append(m.picker.commits, m.picker.commits[0], m.picker.commits[0])
-	m.picker.ccursor = 0
-	nm, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, X: 2, Y: bodyY})
-	m = runCmd(nm.(model), cmd)
-	if m.picker.bcursor != 1 {
-		t.Fatalf("wheel over branch column: bcursor = %d, want 1", m.picker.bcursor)
-	}
-	if m.picker.col != 1 {
-		t.Fatalf("branch-column wheel changed keyboard focus col to %d", m.picker.col)
+	if m.picker.coffset != 3 {
+		t.Fatalf("wheel over commit column: coffset = %d, want 3", m.picker.coffset)
 	}
 	if m.picker.ccursor != 0 {
-		t.Fatalf("branch-column wheel changed commit cursor to %d", m.picker.ccursor)
+		t.Fatalf("wheel over commit column moved ccursor to %d, want 0", m.picker.ccursor)
+	}
+	if m.picker.bcursor != 0 || m.picker.boffset != 0 || m.picker.col != 0 {
+		t.Fatalf("commit-column wheel changed branch state/focus: bcursor=%d boffset=%d col=%d", m.picker.bcursor, m.picker.boffset, m.picker.col)
 	}
 
-	// Wheel up in the branch column moves back.
-	nm, cmd = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelUp, X: 2, Y: bodyY})
-	m = runCmd(nm.(model), cmd)
-	if m.picker.bcursor != 0 {
-		t.Fatalf("wheel up over branch column: bcursor = %d, want 0", m.picker.bcursor)
+	// Pointer over the branch column: the wheel scrolls the branch list
+	// without moving either cursor, changing focus or loading commits.
+	m.picker.col = 1
+	m.picker.ccursor, m.picker.coffset = 0, 0
+	nm, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, X: 2, Y: bodyY})
+	m = nm.(model)
+	if cmd != nil {
+		t.Fatal("branch-column wheel should not load commits or move the branch cursor")
+	}
+	if m.picker.boffset != 3 {
+		t.Fatalf("wheel over branch column: boffset = %d, want 3", m.picker.boffset)
+	}
+	if m.picker.bcursor != 0 || m.picker.col != 1 || m.picker.ccursor != 0 {
+		t.Fatalf("branch-column wheel moved a cursor or focus: bcursor=%d ccursor=%d col=%d", m.picker.bcursor, m.picker.ccursor, m.picker.col)
 	}
 
-	// Clamps at the edges without panicking.
+	// Wheel up scrolls back; clamps at the edges without panicking.
+	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelUp, X: 2, Y: bodyY})
+	m = nm.(model)
+	if m.picker.boffset != 0 {
+		t.Fatalf("wheel up over branch column: boffset = %d, want 0", m.picker.boffset)
+	}
 	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelUp, X: leftW + 4, Y: bodyY})
 	m = nm.(model)
-	if m.picker.ccursor != 0 {
-		t.Fatalf("wheel up at top: ccursor = %d, want 0", m.picker.ccursor)
+	if m.picker.coffset != 0 {
+		t.Fatalf("wheel up over commit column: coffset = %d, want 0", m.picker.coffset)
 	}
+}
+
+// pickerBodyY returns the 0-based screen Y of the first data row in the ref
+// picker body (title, rule, column header above it).
+func pickerBodyY() int { return 3 }
+
+func clickPickerRow(m model, x, row int) (model, tea.Cmd) {
+	nm, cmd := m.Update(tea.MouseMsg{
+		Action: tea.MouseActionPress, Button: tea.MouseButtonLeft,
+		X: x, Y: pickerBodyY() + row,
+	})
+	return nm.(model), cmd
+}
+
+func TestPickerDoubleClickBranchPicksLatestCommit(t *testing.T) {
+	repo, m := newModelRepo(t)
+	// Create another branch so the clicked branch is not the checked-out one.
+	branchCmd := exec.Command("git", "branch", "side")
+	branchCmd.Dir = repo.Dir
+	if out, err := branchCmd.CombinedOutput(); err != nil {
+		t.Fatalf("branch side: %v\n%s", err, out)
+	}
+	m.width, m.height = 100, 30
+	nm, load := m.openPicker(targetSource)
+	m = runCmd(nm.(model), load)
+	idx := -1
+	for i, b := range m.picker.visibleBranches() {
+		if b.ref.Branch == "side" {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		t.Fatalf("branch side not listed")
+	}
+	m.picker.boffset = 0
+	// Single click only selects the branch and loads its commits.
+	m, cmd := clickPickerRow(m, 2, idx)
+	if m.cur != pagePicker {
+		t.Fatalf("single click should keep the picker open, cur=%v", m.cur)
+	}
+	if m.picker.bcursor != idx || m.picker.col != 0 {
+		t.Fatalf("single click: bcursor=%d col=%d, want %d/0", m.picker.bcursor, m.picker.col, idx)
+	}
+	m = runCmd(m, cmd)
+	if len(m.picker.commits) == 0 {
+		t.Fatalf("single click should load commits for the branch")
+	}
+	// Second click within the double-click window confirms the branch tip.
+	m, cmd = clickPickerRow(m, 2, idx)
+	if cmd != nil {
+		t.Fatalf("double-click on a branch should not start a commit load")
+	}
+	if m.cur != pageTree {
+		t.Fatalf("double-click branch should close the picker, cur=%v", m.cur)
+	}
+	if m.source.Branch != "side" || m.source.Commit != "" {
+		t.Fatalf("source = %+v, want branch side tip (no pinned commit)", m.source)
+	}
+}
+
+func TestPickerDoubleClickBranchOnTargetCurrentPicksWorktree(t *testing.T) {
+	m := openPickerModel(t)
+	m = setPickerEditing(t, m, targetHead)
+	// The checked-out branch is master; find its row.
+	idx := -1
+	for i, b := range m.picker.visibleBranches() {
+		if b.ref.Branch == m.picker.curBranch {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		t.Fatalf("current branch %q not listed", m.picker.curBranch)
+	}
+	// Put the cursor on the row first so the viewport shows it.
+	m.picker.bcursor = idx
+	m.picker.col = 0
+	m.picker.boffset = m.pickerViewport().top(0, idx, len(m.picker.visibleBranches()))
+	row := idx - m.picker.boffset
+	m, cmd := clickPickerRow(m, 2, row)
+	m = runCmd(m, cmd)
+	if m.cur != pagePicker {
+		t.Fatalf("single click closed the picker")
+	}
+	m, cmd = clickPickerRow(m, 2, row)
+	if cmd != nil {
+		t.Fatalf("double-click should not return a commit-load command")
+	}
+	if m.cur != pageTree {
+		t.Fatalf("cur = %v, want tree", m.cur)
+	}
+	if m.target.Branch != "" || m.target.Commit != "" {
+		t.Fatalf("target = %+v, want zero Ref (working tree)", m.target)
+	}
+}
+
+func setPickerEditing(t *testing.T, m model, side pickTarget) model {
+	t.Helper()
+	nm, load := m.openPicker(side)
+	return runCmd(nm.(model), load)
 }

@@ -42,6 +42,54 @@ func (m model) View() string {
 	return m.viewTree()
 }
 
+// statusBarText returns the feedback shown in the bottom status bar for the
+// current page, in priority order: errors, then ongoing loading, then the
+// transient notice. An empty string means the bar shows the page's hint.
+func (m model) statusBarText() (text, color string) {
+	errColor := m.theme.Deleted
+	switch m.cur {
+	case pageTree:
+		if m.listErr != "" {
+			return "git failed: " + m.listErr, errColor
+		}
+		if m.ignoreErr != "" {
+			return "ignore config: " + m.ignoreErr, errColor
+		}
+		if m.reloading {
+			return "reloading…", m.theme.Dim
+		}
+	case pageRepo:
+		if m.rps.err != "" {
+			return "scan failed: " + m.rps.err, errColor
+		}
+		if m.rps.openErr != "" {
+			return m.rps.openErr, errColor
+		}
+		if m.rps.loading {
+			return "scanning repositories…", m.theme.Dim
+		}
+	case pagePicker:
+		if m.picker.commitsLoading {
+			return "loading commits…", m.theme.Dim
+		}
+	case pageClaude:
+		if m.claudePage.err != "" {
+			return m.claudePage.err, errColor
+		}
+		if m.claudePage.sending {
+			return "sending…", m.theme.Dim
+		}
+	case pageDiff:
+		if m.diffLoading {
+			return "rendering…", m.theme.Dim
+		}
+	}
+	if m.notice != "" {
+		return m.notice, m.theme.Accent
+	}
+	return "", ""
+}
+
 // bar lays out left and right text on one line.
 func (m model) bar(left, right string) string {
 	w := m.width
@@ -96,7 +144,12 @@ func (m model) scaffold(title, right, body, hint, tail string) string {
 		lines[i] = trimWidth(ln, m.width)
 	}
 
-	hintLine := fg(m.theme.Dim, " "+hint)
+	var hintLine string
+	if status, statusColor := m.statusBarText(); status != "" {
+		hintLine = fg(statusColor, " "+status)
+	} else {
+		hintLine = fg(m.theme.Dim, " "+hint)
+	}
 	if tail != "" {
 		hintLine = m.bar(hintLine, fg(m.theme.Dim, tail))
 	} else {

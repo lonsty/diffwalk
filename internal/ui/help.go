@@ -79,9 +79,9 @@ func (m model) helpLines() []string {
 		row("esc q", "back without sending"),
 		sec("mouse"),
 		row("click", "select; click again to open or fold"),
-		row("double-click", "open an uncommented line's editor, or fold/unfold a commented line or card"),
+		row("double-click", "open an uncommented line's editor, fold/unfold a commented line or card, or pick a branch's default ref"),
 		row("hover", "highlight rows and ref chips (lighter than selection)"),
-		row("wheel", "scroll the tree or the diff; in the ref picker it acts on the column under the pointer"),
+		row("wheel", "scroll the viewport on any page without moving the cursor; in the ref picker it scrolls the column under the pointer"),
 		row("header", "click a ref chip to pick that ref"),
 		row("shift+drag", "select text with the terminal"),
 	}, m.repoStatusLegend()...)
@@ -102,6 +102,14 @@ func (m model) repoStatusLegend() []string {
 		row("@h", "detached HEAD"),
 		row("(no commits)", "repository has no commits yet"),
 	}
+}
+
+// scrollHelp moves the help viewport by delta rows without touching any page
+// state.
+func (m *model) scrollHelp(delta int) {
+	bodyH := m.bodyHeight()
+	maxOff := max(0, len(m.helpLines())-bodyH)
+	m.helpOff = clamp(m.helpOff+delta, 0, maxOff)
 }
 
 // updateHelp scrolls the keymap.

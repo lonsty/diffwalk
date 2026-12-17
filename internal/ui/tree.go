@@ -86,7 +86,7 @@ func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 	case "c":
 		m.compare = otherCompare(m.compare)
 		m.cursor, m.offset = 0, 0
-		m.notice = "compare: " + m.compareLabel()
+		m.setNotice("compare: " + m.compareLabel())
 		return m, m.reloadCmd()
 
 	case "s":
@@ -139,29 +139,14 @@ func (m model) viewTree() string {
 	bodyH := m.bodyHeight()
 	w := m.width
 
-	vp := m.treeViewport()
-	start := vp.top(m.offset, m.cursor, len(m.rows))
+	start := m.treeTop()
 
 	lines := make([]string, 0, bodyH)
 	// project root line
 	root := " " + bold(fg(m.theme.Accent, m.projectName()+"/"))
 	lines = append(lines, fill(root, w))
-	if m.reloading {
-		lines = append(lines, fill("   "+fg(m.theme.Dim, "reloading…"), w))
-	}
-	if m.listErr != "" {
-		lines = append(lines, fill("   "+fg(m.theme.Deleted, "git failed: ")+
-			fg(m.theme.Body, m.listErr), w))
-	}
-	if m.ignoreErr != "" {
-		lines = append(lines, fill("   "+fg(m.theme.Deleted, "ignore config: ")+
-			fg(m.theme.Body, m.ignoreErr), w))
-	}
-	if m.notice != "" {
-		lines = append(lines, fill("   "+fg(m.theme.Accent, m.notice), w))
-	}
 	if len(m.rows) == 0 && m.listErr == "" {
-		lines = append(lines, centerBlock(m.emptyTreeLines(), w, bodyH-1)...)
+		lines = append(lines, centerBlock(m.emptyTreeLines(), w, max(1, bodyH-1))...)
 	}
 	for i := start; i < len(m.rows) && len(lines) < bodyH; i++ {
 		lines = append(lines, m.renderRow(m.rows[i], i == m.cursor, m.hoverRow == i+1, w))
@@ -234,18 +219,18 @@ func (m model) counts() (files, reviewed, lowAttention int) {
 func (m *model) generateIgnoreConfig() {
 	path := diff.IgnoreConfigPath()
 	if path == "" {
-		m.notice = "cannot locate the ignore config path"
+		m.setNotice("cannot locate the ignore config path")
 		return
 	}
 	switch err := diff.WriteDefaultIgnoreFile(path); {
 	case err == nil:
 		m.ignore, m.ignoreErr = diff.DefaultIgnoreRules(), ""
 		m.rebuild()
-		m.notice = "ignore rules written to " + shortHome(path)
+		m.setNotice("ignore rules written to " + shortHome(path))
 	case errors.Is(err, os.ErrExist):
-		m.notice = "ignore rules already exist: " + shortHome(path)
+		m.setNotice("ignore rules already exist: " + shortHome(path))
 	default:
-		m.notice = "could not write ignore rules: " + err.Error()
+		m.setNotice("could not write ignore rules: " + err.Error())
 	}
 }
 

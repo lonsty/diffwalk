@@ -51,6 +51,7 @@ keys:
 
 diff page keys:
   ↑↓ / j k     move the line cursor
+  wheel        scroll any list viewport without moving its cursor
   m            comment on the current line (or double-click an uncommented line)
   z            fold all comments in the file / unfold all (double-click a commented line or card for one)
   x            mark the comment under the cursor resolved / reopened
@@ -58,6 +59,14 @@ diff page keys:
   y            export unresolved comments (OSC 52 clipboard + comments.md copy)
   Y            pick a running Claude Code session and send unresolved comments
   ?            keymap
+
+ref picker mouse:
+  click branch   show its commits
+  dbl-click      pick the branch's latest commit (or the working tree for the current target branch)
+  dbl-click commit  pick that commit
+
+status feedback (loading, operation results and errors) is shown in the
+bottom status bar; temporary messages disappear after about 3 seconds.
 
 comment editor keys:
   enter        save (empty text deletes the comment)
@@ -174,7 +183,14 @@ func main() {
 	// from Enter. Terminals that do not support them ignore the sequences; the
 	// paired disable restores the terminal state on exit.
 	fmt.Print(ui.KeyboardEnable)
-	_, runErr := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseAllMotion()).Run()
+	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseAllMotion())
+	// Wire the program's Send into the model's status dispatcher so temporary
+	// status-bar notices (e.g. export results) dismiss themselves after a few
+	// seconds even when the user does nothing.
+	if b, ok := m.(interface{ BindStatusSender(func(tea.Msg)) }); ok {
+		b.BindStatusSender(p.Send)
+	}
+	_, runErr := p.Run()
 	// Mouse motion reports can already be queued in the tty input buffer when
 	// the program stops reading but before the terminal has processed the
 	// mouse-off sequences. Discard them so the shell does not echo a report

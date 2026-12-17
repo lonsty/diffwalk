@@ -308,6 +308,21 @@ func (m model) finishPick() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// branchDefault returns the value a double-click on branch row idx picks: the
+// working tree when editing the target on the checked-out branch, otherwise
+// the branch itself (its latest commit, same as pressing Enter on that row).
+func (p *pickerState) branchDefault(idx int) git.Ref {
+	vis := p.visibleBranches()
+	if idx < 0 || idx >= len(vis) {
+		return git.Ref{}
+	}
+	it := vis[idx]
+	if p.editing == targetHead && it.ref.Branch == p.curBranch {
+		return git.Ref{}
+	}
+	return it.ref
+}
+
 // pickerViewport describes the picker page's visible window. The body has a
 // one-line column header above the data rows.
 func (m model) pickerViewport() viewport {
@@ -499,11 +514,12 @@ func (m model) viewPicker() string {
 	vis := p.visibleBranches()
 
 	// View must not mutate state (the receiver is a copy); offsets are synced
-	// in Update by syncPickerViewport. Use the computed tops for drawing so
-	// the rows on screen always match what the mouse handler maps back.
+	// in Update only when the cursor moves. Draw from the clamped stored
+	// offsets so rendering and mouse handling map the same rows after a wheel
+	// scroll that leaves a cursor outside the window.
 	vp := m.pickerViewport()
-	btop := vp.top(p.boffset, p.bcursor, len(vis))
-	ctop := vp.top(p.coffset, p.ccursor, len(p.commits))
+	btop := vp.clamp(p.boffset, len(vis))
+	ctop := vp.clamp(p.coffset, len(p.commits))
 
 	leftLines := make([]string, 0, bodyH)
 	if len(vis) == 0 {
