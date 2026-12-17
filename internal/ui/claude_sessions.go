@@ -74,17 +74,10 @@ func (m model) closeClaudePicker() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// claudeViewport describes the picker page's visible window: a root/header
-// line plus the session rows.
+// claudeViewport describes the picker page's visible window: session rows
+// fill the body (the heading is not repeated there).
 func (m model) claudeViewport() viewport {
-	prefix := 0 // the "running Claude sessions" header line
-	if len(m.claudePage.sessions) > 0 {
-		prefix = 1
-		if m.claudePage.err != "" {
-			prefix++
-		}
-	}
-	return viewport{height: m.bodyHeight(), prefix: prefix}
+	return viewport{height: m.bodyHeight(), prefix: 0}
 }
 
 func (m *model) syncClaudeViewport() {
@@ -192,14 +185,14 @@ func (m model) viewClaudePicker() string {
 	start := vp.clamp(s.offset, len(s.sessions))
 
 	lines := make([]string, 0, bodyH)
-	root := " " + bold(fg(m.theme.Accent, "running Claude sessions"))
-	lines = append(lines, fill(root, w))
 	if len(s.sessions) == 0 {
-		lines = append(lines, centerBlock([]string{
+		// The explanation starts at body line 0 so the first body line is
+		// the empty-state text rather than a blank row.
+		lines = append(lines, centerLines([]string{
 			fg(m.theme.Body, "no running Claude sessions"),
 			fg(m.theme.Dim, "only sessions already open in Claude Code can receive comments"),
 			fg(m.theme.Faint, "r rescan · esc back"),
-		}, w, max(1, bodyH-len(lines)))...)
+		}, w)...)
 	}
 	for i := start; i < len(s.sessions) && len(lines) < bodyH; i++ {
 		lines = append(lines, m.renderClaudeRow(s.sessions[i], i == s.cursor, m.hoverRow == i+1, w))

@@ -98,9 +98,9 @@ func TestRefChipHoverLightHighlight(t *testing.T) {
 func TestRepoPickerHoverUsesHoverBg(t *testing.T) {
 	m, _ := repoPickerModel(t)
 	m.width, m.height = 100, 20
-	// body rows start at Y=3 (title, rule, scan root); hover row 2 so it is
-	// not the selected row.
-	nm, _ := m.Update(tea.MouseMsg{Action: tea.MouseActionMotion, Button: tea.MouseButtonNone, X: 5, Y: 4})
+	// body rows start at Y=2 (title, rule); hover row 2 so it is not the
+	// selected row.
+	nm, _ := m.Update(tea.MouseMsg{Action: tea.MouseActionMotion, Button: tea.MouseButtonNone, X: 5, Y: 3})
 	m = nm.(model)
 	if m.hoverRow != 2 {
 		t.Fatalf("repo picker hoverRow = %d, want 2", m.hoverRow)

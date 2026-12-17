@@ -153,7 +153,7 @@ Pick the mode at startup with `--compare two-dot|three-dot` or the
 The loop is: open a file, read it, go to the next one.
 
 ```
- diffwalk › tree › 7 files · 1 reviewed › 2-dot                  ‹master› → ‹feature/renewal›
+ tree › 7 files · 1 reviewed › [2-dot]                  ¹ master   ² HEAD~1→wt   ³ last 1 │ s ‹master› → t ‹feature/renewal›
 ────────────────────────────────────────────────────────────────────────────────────────
  scheduler/
  ├─  cmd/                                                                           1
@@ -170,14 +170,15 @@ The loop is: open a file, read it, go to the next one.
  │     │  └─  M keyword.go                                                     +5 -1
  │     └─  A db_renewal.go                                                         +5
 ────────────────────────────────────────────────────────────────────────────────────────
- ↑↓ move  ⏎ open  space toggle reviewed  s source  t target  ? help     7/13 · rows 1-13
+ ↑↓ move  ⏎ open  Space reviewed  a show hidden  c compare  s/t ref  ? help     7/13 · rows 1-13
 ```
 
 - **Status letters**: `A` added (green), `M` modified (yellow), `D` deleted (red).
 - **Directories** show `reviewed/total` on the right when a review is in
   progress, just the total before it starts, and dim out completely when done.
-- **Reviewed files** dim to grey. The state is the colour, with no marker
-  character, so nothing shifts out of alignment.
+- **Reviewed files** dim to grey and carry a fixed-width `✓` marker column, so
+  the read state stays distinguishable from filtered low-attention files
+  without shifting the columns.
 - **Hidden low-attention files** do not appear at all; `a` includes them,
   dimmed.
 
@@ -186,7 +187,7 @@ move to the next and previous file without going back to the tree. In the
 sample above one file has been read, which is why `internal/` shows `1/6`.
 
 ```
- diffwalk › diff › M internal/logic/batch_field_mapper.go › changed hunks › 2-dot
+ diff › M internal/logic/batch_field_mapper.go › changed hunks › [2-dot]               s ‹master› → t ‹feature/renewal›
 ────────────────────────────────────────────────────────────────────────
    1 ⋮  1 │package logic
    2 ⋮  2 │
@@ -203,7 +204,7 @@ sample above one file has been read, which is why `internal/` shows `1/6`.
      ⋮ 11 │        return out
    6 ⋮ 12 │}
 ────────────────────────────────────────────────────────────────────────
- ↑↓ scroll  n/N file  f whole file/hunks  ← back                    +8 -2   1/15
+ ↑↓ move  m comment  y export  Y send  ? help                         +8 -2   1/15
 ```
 
 `f` switches between **changed hunks only** (three lines of context) and the
@@ -413,9 +414,13 @@ The bottom line of every page is the status bar. While a tree, diff, ref or
 session list is loading, or when an operation or error happens (reload failed,
 ignore config unreadable, export result, comment saved/deleted/resolved, and so
 on), the status bar shows that feedback instead of the key hint and the page
-body never gains an extra line. Short-lived operation messages disappear on
-their own after about 3 seconds; errors stay until a later successful action
-clears them. The right-hand position/count readout stays visible.
+body never gains an extra line. Key hints use keycaps (bold key, dim
+description); while the tree's `n` input is open the footer shows the input
+hint (`type n  ⏎ apply  Esc cancel`). Short-lived operation messages use the
+neutral body colour, disappear on their own after about 3 seconds; errors stay
+until a later successful action clears them. The right-hand position/count
+readout stays visible (including the ref picker's focused-column
+`cursor/total` and filter count).
 
 ## The ref picker
 
@@ -423,7 +428,7 @@ clears them. The right-hand position/count readout stays visible.
 branches on the left, the commits of the selected branch on the right.
 
 ```
- diffwalk › refs › source ref                        ‹master› → ‹feature/renewal›
+ refs › source ref                                        s ‹master› → t ‹feature/renewal›
  branches                                │  commits  in master
    feature/renewal                       │  * 9bb61c1  Alice Chen  3 weeks ago  initial import
  * master                                │
@@ -555,9 +560,12 @@ title bar, rule, body, rule, footer. The body is forced to exactly
 `bodyHeight()` lines, so the lower rule and footer land on the same screen row
 on every page. Switching pages never makes the frame jump.
 
-Only the body differs between pages. On single-repository pages the right side
-of the title bar carries the two ref chips; the repository picker has no
-repository selected yet, so it shows the scan root there instead.
+Only the body differs between pages. The title bar starts with the page
+context rather than the app name; single-repository pages carry the two ref
+chips (each with its `s`/`t` shortcut keycap) on the right, while the
+repository picker shows the scan root there instead. The footer is a
+btop-style keycap bar with the primary keys for the current page; the full
+keymap is on `?`.
 
 ### Status is letters, icons are file types
 

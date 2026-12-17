@@ -25,7 +25,7 @@ func TestPageSpecChromeMatchesExpected(t *testing.T) {
 	if len(spec.Quick(m)) == 0 {
 		t.Fatalf("tree quick actions = %d, want > 0", len(spec.Quick(m)))
 	}
-	if !strings.Contains(spec.Hint(m), "¹²³ quick") {
+	if !strings.Contains(stripANSI(spec.Hint(m)), "reviewed") {
 		t.Fatalf("tree hint = %q", spec.Hint(m))
 	}
 	if !strings.Contains(spec.Tail(m), "rows ") {
@@ -59,7 +59,7 @@ func TestPageSpecChromeMatchesExpected(t *testing.T) {
 	if len(spec.Quick(m)) != 0 {
 		t.Fatalf("picker quick actions = %d, want 0", len(spec.Quick(m)))
 	}
-	if spec.Hint(m) == "" || spec.Tail(m) != "" {
+	if !strings.Contains(stripANSI(spec.Hint(m)), "pick") || strings.TrimSpace(stripANSI(spec.Tail(m))) == "" {
 		t.Fatalf("picker hint=%q tail=%q", spec.Hint(m), spec.Tail(m))
 	}
 

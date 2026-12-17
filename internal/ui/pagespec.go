@@ -78,7 +78,7 @@ func summaryRight(m model) string {
 func helpPageSpec(m model) pageSpec {
 	base := m.underlyingPageSpec()
 	return pageSpec{
-		Title:    func(m model) string { return m.pageTitle("help") },
+		Title:    func(m model) string { return m.pageTitle(pageTitleSeg{text: "help"}) },
 		Right:    base.Right,
 		Chips:    base.Chips,
 		View:     func(m model) string { return m.viewHelp() },
@@ -86,9 +86,9 @@ func helpPageSpec(m model) pageSpec {
 		QuickOff: true,
 		Hint: func(m model) string {
 			if m.helpTotalLines() > m.bodyHeight() {
-				return "↑↓ scroll  esc close"
+				return hintGroup(m.keyHint("↑↓", "scroll"), m.keyHint("esc", "close"))
 			}
-			return "esc close"
+			return m.keyHint("esc", "close")
 		},
 		Tail: func(m model) string {
 			lines, bodyH := m.helpTotalLines(), m.bodyHeight()
@@ -112,9 +112,11 @@ func treePageSpec() pageSpec {
 			files, reviewed, lowAttention := m.counts()
 			stats := fmt.Sprintf("%d files · %d reviewed", files, reviewed)
 			if m.showAll && lowAttention > 0 {
-				stats += fmt.Sprintf(" (%d low-attention)", lowAttention)
+				stats += fmt.Sprintf(" · %d low-attention", lowAttention)
+			} else if !m.showAll && lowAttention > 0 {
+				stats += fmt.Sprintf(" · %d hidden", lowAttention)
 			}
-			return m.pageTitle("tree", stats, m.compareLabel())
+			return m.pageTitle(pageTitleSeg{text: "tree"}, pageTitleSeg{text: stats}, pageTitleSeg{text: m.modeBadge(m.compareLabel()), raw: true})
 		},
 		Right: func(m model) string { return m.headerChips() },
 		Chips: true,
@@ -139,7 +141,22 @@ func treePageSpec() pageSpec {
 			return treeQuickActions(m)
 		},
 		Hint: func(m model) string {
-			return "↑↓ move  ⏎ open  space reviewed  ¹²³ quick  a low-attention  c compare  s/t ref  ? help"
+			if m.headerEditing() {
+				return hintGroup(m.keyHint("type n", ""), m.keyHint("⏎", "apply"), m.keyHint("esc", "cancel"))
+			}
+			show := "show hidden"
+			if m.showAll {
+				show = "hide hidden"
+			}
+			return hintGroup(
+				m.keyHint("↑↓", "move"),
+				m.keyHint("⏎", "open"),
+				m.keyHint("Space", "reviewed"),
+				m.keyHint("a", show),
+				m.keyHint("c", "compare"),
+				m.keyHint("s/t", "ref"),
+				m.keyHint("?", "help"),
+			)
 		},
 		Tail: func(m model) string {
 			if len(m.rows) == 0 {
@@ -179,7 +196,7 @@ func treePageSpec() pageSpec {
 func diffPageSpec() pageSpec {
 	return pageSpec{
 		Title: func(m model) string {
-			return m.pageTitle("diff", m.diffDetail(), m.diffMode(), m.compareLabel())
+			return m.pageTitle(pageTitleSeg{text: "diff"}, pageTitleSeg{text: m.diffDetail(), body: true}, pageTitleSeg{text: m.diffMode(), body: true}, pageTitleSeg{text: m.modeBadge(m.compareLabel()), raw: true})
 		},
 		Right: func(m model) string { return m.headerChips() },
 		Chips: true,
@@ -193,12 +210,18 @@ func diffPageSpec() pageSpec {
 		Quick: func(m model) []quickAction { return nil },
 		Hint: func(m model) string {
 			if m.editor.open {
-				return "enter save  shift+enter newline  esc cancel"
+				return hintGroup(m.keyHint("⏎", "save"), m.keyHint("shift+⏎", "newline"), m.keyHint("esc", "cancel"))
 			}
 			if m.searchMode {
-				return "type to search  ⏎ keep  backspace delete  esc clear"
+				return hintGroup(m.keyHint("type", "to search"), m.keyHint("⌫", "delete"), m.keyHint("⏎", "keep"), m.keyHint("esc", "clear"))
 			}
-			return "↑↓ n/N file  f file  m comment  z fold all  x resolve  d delete  y export  Y send  ← back"
+			return hintGroup(
+				m.keyHint("↑↓", "move"),
+				m.keyHint("m", "comment"),
+				m.keyHint("y", "export"),
+				m.keyHint("Y", "send"),
+				m.keyHint("?", "help"),
+			)
 		},
 		Tail: func(m model) string {
 			tail := ""
@@ -270,7 +293,7 @@ func pickerPageSpec() pageSpec {
 			if m.picker.editing == targetHead {
 				which = "target"
 			}
-			return m.pageTitle("refs", which+" ref")
+			return m.pageTitle(pageTitleSeg{text: "refs"}, pageTitleSeg{text: which + " ref"})
 		},
 		Right: func(m model) string { return m.headerChips() },
 		Chips: true,
@@ -283,9 +306,25 @@ func pickerPageSpec() pageSpec {
 		},
 		Quick: func(m model) []quickAction { return nil },
 		Hint: func(m model) string {
-			return "↑↓ move  ⇥ switch column  / search  ⏎ pick  esc cancel"
+			return hintGroup(
+				m.keyHint("↑↓", "move"),
+				m.keyHint("Tab", "column"),
+				m.keyHint("/", "search"),
+				m.keyHint("⏎", "pick"),
+				m.keyHint("s/t", "side"),
+				m.keyHint("esc", "cancel"),
+			)
 		},
-		Tail: func(m model) string { return "" },
+		Tail: func(m model) string {
+			total, cursor := len(m.picker.commits), m.picker.ccursor
+			if m.picker.col == 0 {
+				total, cursor = len(m.picker.visibleBranches()), m.picker.bcursor
+			}
+			if total == 0 {
+				return " 0/0 "
+			}
+			return fmt.Sprintf(" %d/%d ", cursor+1, total)
+		},
 		Keys: func(m model, k string) (tea.Model, tea.Cmd, bool) {
 			nm, cmd := m.updatePicker(k)
 			return nm, cmd, true
@@ -318,7 +357,7 @@ func repoPickerPageSpec() pageSpec {
 	return pageSpec{
 		Title: func(m model) string {
 			total := repoCount(m.rps.tree)
-			return m.pageTitle("repos", fmt.Sprintf("%d repos", total))
+			return m.pageTitle(pageTitleSeg{text: "repos"}, pageTitleSeg{text: fmt.Sprintf("%d repos", total)})
 		},
 		Right: summaryRight,
 		Chips: false,
@@ -338,7 +377,14 @@ func repoPickerPageSpec() pageSpec {
 		},
 		Quick: func(m model) []quickAction { return nil },
 		Hint: func(m model) string {
-			return "↑↓ move  ⏎ open  tab fold  r rescan  ? help  q quit"
+			return hintGroup(
+				m.keyHint("↑↓", "move"),
+				m.keyHint("⏎", "open"),
+				m.keyHint("Tab", "fold"),
+				m.keyHint("r", "rescan"),
+				m.keyHint("?", "help"),
+				m.keyHint("q", "quit"),
+			)
 		},
 		Tail: func(m model) string {
 			if len(m.rps.rows) == 0 {
@@ -371,15 +417,15 @@ func repoPickerPageSpec() pageSpec {
 func claudePageSpec() pageSpec {
 	return pageSpec{
 		Title: func(m model) string {
-			return m.pageTitle("claude", fmt.Sprintf("%d sessions", len(m.claudePage.sessions)))
+			return m.pageTitle(pageTitleSeg{text: "claude"}, pageTitleSeg{text: fmt.Sprintf("%d sessions", len(m.claudePage.sessions))})
 		},
 		Right: func(m model) string {
-			if m.repo == nil {
+			if m.repo == nil || m.repo.Dir == "" {
 				return summaryRight(m)
 			}
-			return m.headerChips()
+			return fg(m.theme.Dim, shortHome(m.repo.Dir))
 		},
-		Chips: true,
+		Chips: false,
 		View:  func(m model) string { return m.viewClaudePicker() },
 		Status: func(m model) (string, string) {
 			errColor := m.theme.Deleted
@@ -393,7 +439,12 @@ func claudePageSpec() pageSpec {
 		},
 		Quick: func(m model) []quickAction { return nil },
 		Hint: func(m model) string {
-			return "↑↓ move  ⏎ send  r rescan  esc cancel"
+			return hintGroup(
+				m.keyHint("↑↓", "move"),
+				m.keyHint("⏎", "send"),
+				m.keyHint("r", "rescan"),
+				m.keyHint("esc", "cancel"),
+			)
 		},
 		Tail: func(m model) string {
 			if len(m.claudePage.sessions) == 0 {

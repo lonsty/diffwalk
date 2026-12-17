@@ -284,7 +284,7 @@ func TestEditorRenderingKeepsFrameHeight(t *testing.T) {
 		t.Fatalf("frame height = %d, want %d", got, m.height)
 	}
 	plain := stripANSI(out)
-	if !strings.Contains(plain, "comment") || !strings.Contains(plain, "enter save") {
+	if !strings.Contains(plain, "comment") || !strings.Contains(plain, "⏎ save") {
 		t.Fatalf("editor panel missing:\n%s", plain)
 	}
 }

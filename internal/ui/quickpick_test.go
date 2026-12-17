@@ -508,7 +508,7 @@ func TestHeaderNarrowFallbackOrder(t *testing.T) {
 	// Wide: all three quick buttons, chips, and title are present.
 	m.width = 120
 	hdr := stripANSI(strings.Split(m.View(), "\n")[0])
-	for _, s := range []string{"¹ ", "² ", "³ ", "‹", "diffwalk"} {
+	for _, s := range []string{"¹ ", "² ", "³ ", "‹", "tree"} {
 		if !strings.Contains(hdr, s) {
 			t.Fatalf("wide header missing %q: %q", s, hdr)
 		}
@@ -538,7 +538,7 @@ func TestHeaderNarrowFallbackOrder(t *testing.T) {
 			if strings.Contains(hdr, "…") && w > 40 {
 				// title length varies; clipping happens only once it no longer fits
 			}
-			if !strings.Contains(hdr, "diffwalk") && !strings.Contains(hdr, "…") && w > 40 {
+			if !strings.Contains(hdr, "tree") && !strings.Contains(hdr, "…") && w > 40 {
 				t.Fatalf("w=%d title vanished before clipping: %q", w, hdr)
 			}
 			seenClip = strings.Contains(hdr, "…") || seenClip

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -616,6 +617,12 @@ func (m model) viewPicker() string {
 		lc += fg(m.theme.Accent, " /"+p.filter+"_")
 	} else if p.filter != "" {
 		lc += fg(m.theme.Dim, " /"+p.filter)
+	}
+	if p.filter != "" {
+		lc += fg(m.theme.Faint, fmt.Sprintf(" %d/%d", len(vis), len(p.branches)))
+	}
+	if vw(lc) > leftW {
+		lc = clip(lc, leftW)
 	}
 	rc := fg(m.theme.Dim, " commits")
 	if p.col == 1 {

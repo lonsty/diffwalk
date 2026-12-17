@@ -129,7 +129,7 @@ func TestEditorBoxCompleteBordersNoInternalHint(t *testing.T) {
 		t.Fatalf("frame height = %d, want %d", got, m.height)
 	}
 	plain := stripANSI(out)
-	if strings.Count(plain, "enter save") != 1 {
+	if strings.Count(plain, "⏎ save") != 1 {
 		t.Fatalf("save hint should appear only in the footer, got %d:\n%s", strings.Count(plain, "enter save"), plain)
 	}
 	lines := strings.Split(out, "\n")

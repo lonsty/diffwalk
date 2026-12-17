@@ -374,11 +374,11 @@ func TestRefChipShowsBranchOrRelativePosition(t *testing.T) {
 		target git.Ref
 		want   string
 	}{
-		{"branch only", git.Ref{Branch: "origin/main"}, git.Ref{}, "‹origin/main› → ‹working tree›"},
-		{"branch tip commit", git.Ref{Branch: "main", Commit: "1c13fce123", Short: "1c13fce"}, git.Ref{Branch: "feat", Commit: "9ed9dc8"}, "‹main@1c13fce› → ‹feat@9ed9dc8›"},
-		{"behind branch tip", git.Ref{Branch: "main", Commit: "d02eb61", Short: "d02eb61", Behind: 2}, git.Ref{}, "‹main@d02eb61 ~2› → ‹working tree›"},
-		{"commit only", git.Ref{Commit: "abc1234def", Short: "abc1234"}, git.Ref{}, "‹abc1234› → ‹working tree›"},
-		{"unset source", git.Ref{}, git.Ref{}, "‹unset› → ‹working tree›"},
+		{"branch only", git.Ref{Branch: "origin/main"}, git.Ref{}, "s ‹origin/main› → t ‹working tree›"},
+		{"branch tip commit", git.Ref{Branch: "main", Commit: "1c13fce123", Short: "1c13fce"}, git.Ref{Branch: "feat", Commit: "9ed9dc8"}, "s ‹main@1c13fce› → t ‹feat@9ed9dc8›"},
+		{"behind branch tip", git.Ref{Branch: "main", Commit: "d02eb61", Short: "d02eb61", Behind: 2}, git.Ref{}, "s ‹main@d02eb61 ~2› → t ‹working tree›"},
+		{"commit only", git.Ref{Commit: "abc1234def", Short: "abc1234"}, git.Ref{}, "s ‹abc1234› → t ‹working tree›"},
+		{"unset source", git.Ref{}, git.Ref{}, "s ‹unset› → t ‹working tree›"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

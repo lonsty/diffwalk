@@ -267,20 +267,20 @@ func TestClaudePickerMouseAndHover(t *testing.T) {
 	m.claudePage.alive = func(claude.Session) bool { return true }
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'Y'}})
 	m = nm.(model)
-	// Hover second row: title=0, rule=1, body root=2, first session=3.
-	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionMotion, Button: tea.MouseButtonNone, X: 5, Y: 4})
+	// Hover second row: title=0, rule=1, first session=2, second=3.
+	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionMotion, Button: tea.MouseButtonNone, X: 5, Y: 3})
 	m = nm.(model)
 	if m.hoverRow != 2 {
 		t.Fatalf("hoverRow = %d, want 2", m.hoverRow)
 	}
 	// Click third row selects it.
-	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 5, Y: 5})
+	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 5, Y: 4})
 	m = nm.(model)
 	if m.claudePage.cursor != 2 {
 		t.Fatalf("clicked cursor = %d, want 2", m.claudePage.cursor)
 	}
 	// Double-click sends.
-	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 5, Y: 5})
+	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 5, Y: 4})
 	m = nm.(model)
 	if m.cur != pageClaude || !m.claudePage.sending {
 		t.Fatalf("double-click should start send: cur=%v sending=%v", m.cur, m.claudePage.sending)

@@ -71,11 +71,12 @@ func TestChipZonesMatchRenderedColumns(t *testing.T) {
 	}
 	closes = closes[len(closes)-2:]
 	lo, hi, dlo, dhi := m.refChipZones()
-	if lo != opens[0] || hi != closes[0]+1 {
-		t.Errorf("source zone [%d,%d), rendered chip [%d,%d]", lo, hi, opens[0], closes[0]+1)
+	// Each zone covers the shortcut keycap ("s " / "t ") plus the chip.
+	if lo != opens[0]-2 || hi != closes[0]+1 {
+		t.Errorf("source zone [%d,%d), rendered keycap+chip [%d,%d]", lo, hi, opens[0]-2, closes[0]+1)
 	}
-	if dlo != opens[1] || dhi != closes[1]+1 {
-		t.Errorf("target zone [%d,%d), rendered chip [%d,%d]", dlo, dhi, opens[1], closes[1]+1)
+	if dlo != opens[1]-2 || dhi != closes[1]+1 {
+		t.Errorf("target zone [%d,%d), rendered keycap+chip [%d,%d]", dlo, dhi, opens[1]-2, closes[1]+1)
 	}
 }
 

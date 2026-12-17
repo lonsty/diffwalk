@@ -108,8 +108,8 @@ func TestStatusBarRepoAndClaudeFeedback(t *testing.T) {
 	if strings.Contains(bodyFirstLine(out), "scan failed") {
 		t.Fatalf("repo body must not contain scan failed: %q", bodyFirstLine(out))
 	}
-	if m.repoPrefixLines() != 1 {
-		t.Fatalf("repoPrefixLines = %d, want 1", m.repoPrefixLines())
+	if m.repoPrefixLines() != 0 {
+		t.Fatalf("repoPrefixLines = %d, want 0", m.repoPrefixLines())
 	}
 
 	// Scanning indicator in the footer while a scan is running.

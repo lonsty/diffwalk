@@ -258,6 +258,11 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 	}
 
 	n := r.Node
+	if !n.IsDir && n.File != nil && n.File.Reviewed {
+		b.add(fg(m.theme.Reviewed, "✓ "))
+	} else {
+		b.add("  ")
+	}
 	if n.IsDir {
 		icon := iconDirOpen
 		if !n.Expanded {

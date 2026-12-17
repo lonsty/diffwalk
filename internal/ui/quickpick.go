@@ -559,7 +559,16 @@ func (m model) renderQuickSegs(segs []quickBarSegment, actions []quickAction) st
 func (m model) renderHeaderWithTitle(title string) string {
 	hl := m.computeHeader(title)
 	w := m.width
+	if w <= 0 {
+		return ""
+	}
 	rbw := vw(hl.rightBlock)
+	if rbw > w-1 {
+		// The right block alone is wider than the header: clip it to the
+		// header width and drop the title, so the row never wraps and breaks
+		// the fixed frame height.
+		return trimWidth(hl.rightBlock, w-1) + " "
+	}
 	left := clip(hl.title, max(0, w-rbw-2))
 	return fill(left, max(0, w-rbw-1)) + hl.rightBlock + " "
 }

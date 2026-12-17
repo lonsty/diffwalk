@@ -124,10 +124,10 @@ func (p *repoPickerState) refreshRows() {
 }
 
 // repoPrefixLines is the number of body lines rendered above the first
-// repository row: the scan root line. Loading and error feedback live in the
-// bottom status bar.
+// repository row. The scan root lives in the header, so the body starts with
+// the tree; loading and error feedback live in the bottom status bar.
 func (m model) repoPrefixLines() int {
-	return 1 // scan root
+	return 0
 }
 
 // repoViewport describes the repo picker page's visible window.
@@ -358,14 +358,14 @@ func (m model) viewRepoPicker() string {
 	start := vp.clamp(p.offset, len(p.rows))
 
 	lines := make([]string, 0, bodyH)
-	rootLine := " " + bold(fg(m.theme.Accent, shortHome(p.root)+"/"))
-	lines = append(lines, fill(rootLine, w))
 	if len(p.rows) == 0 && !p.loading && p.err == "" {
-		lines = append(lines, centerBlock([]string{
+		// The explanation starts at body line 0 so the first body line is
+		// the empty-state text rather than a blank row.
+		lines = append(lines, centerLines([]string{
 			fg(m.theme.Body, "no repositories found"),
 			fg(m.theme.Dim, "scanned "+shortHome(p.root)+" up to two group levels deep"),
 			fg(m.theme.Faint, "r rescan · q quit"),
-		}, w, max(1, bodyH-len(lines)))...)
+		}, w)...)
 	}
 	for i := start; i < len(p.rows) && len(lines) < bodyH; i++ {
 		lines = append(lines, m.renderRepoRow(p.rows[i], i == p.cursor, m.hoverRow == i+1, w))
