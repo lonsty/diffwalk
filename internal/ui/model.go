@@ -812,6 +812,12 @@ func (m model) dispatchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if armed == confirmNone && mm.pendingConfirm != confirmNone {
 				break
 			}
+			// A batch that started with an armed confirmation gets only its
+			// first rune: the rest could arm and confirm another deletion
+			// after an action keeps the mode open (e.g. "dddd").
+			if armed != confirmNone {
+				break
+			}
 		}
 		return mm, cmd
 	}
@@ -839,6 +845,15 @@ func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 		}
 		switch armed {
 		case confirmDeleteComment:
+			if m.cur == pageDiff && m.reattachID != "" && !m.showHelp {
+				id := m.reattachID
+				if !m.deleteCommentByID(m.diffPath, id) {
+					m.setNotice("cannot delete outdated comment")
+					return m, nil
+				}
+				m.finishOutdatedAction(id, "deleted "+id)
+				return m, nil
+			}
 			if !m.deleteCommentAtCursor() {
 				m.setNotice("no comment on this line")
 				return m, nil

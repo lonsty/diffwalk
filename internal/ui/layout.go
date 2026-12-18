@@ -46,7 +46,11 @@ func (m model) statusBarText() (text, color string) {
 		return "discard unsaved comment? Esc confirm · any other key keep editing", m.theme.Body
 	}
 	if m.reattachID != "" {
-		return "reattach " + m.reattachSummary() + " › move to a line and Enter · Esc cancel", m.theme.Body
+		prompt := "outdated " + m.reattachSummary() + " › Enter attach · s skip · x resolve · d delete · Esc cancel"
+		if m.notice != "" {
+			prompt = "outdated " + m.reattachSummary() + " · " + m.notice
+		}
+		return prompt, m.theme.Body
 	}
 	if spec := m.pageSpec(); spec.Status != nil {
 		if text, color := spec.Status(m); text != "" {

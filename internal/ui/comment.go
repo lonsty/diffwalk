@@ -1216,13 +1216,186 @@ func (m *model) startReattach() bool {
 	return true
 }
 
-// reattachSummary returns the one-line prompting text for reattach mode.
+// deleteCommentByID removes the comment with the given id from path, cleaning
+// up per-view and derived state and persisting the store. It reports whether
+// the comment existed.
+func (m *model) deleteCommentByID(path, id string) bool {
+	byFile := m.comments[path]
+	if byFile == nil {
+		return false
+	}
+	if _, ok := byFile[id]; !ok {
+		return false
+	}
+	delete(byFile, id)
+	if len(byFile) == 0 {
+		delete(m.comments, path)
+	}
+	delete(m.foldedComments, foldKey(path, id))
+	if m.outdatedComments != nil && m.outdatedComments[path] != nil {
+		delete(m.outdatedComments[path], id)
+		if len(m.outdatedComments[path]) == 0 {
+			delete(m.outdatedComments, path)
+		}
+	}
+	m.persistComments()
+	return true
+}
+
+// resolveCommentByID marks the comment with the given id in path resolved and
+// persists the store. The outdated mark is intentionally kept: a resolved
+// outdated comment stays hidden rather than re-attaching to its stale line.
+func (m *model) resolveCommentByID(path, id string) bool {
+	byFile := m.comments[path]
+	if byFile == nil {
+		return false
+	}
+	c, ok := byFile[id]
+	if !ok {
+		return false
+	}
+	c.Resolved = true
+	byFile[id] = c
+	delete(m.foldedComments, foldKey(path, id))
+	m.persistComments()
+	return true
+}
+
+// currentOutdatedIndex returns the 0-based position of id in the current
+// file's unresolved outdated list and the total count. idx is -1 when id is
+// not in the list (e.g. a reload just changed its state).
+func (m model) currentOutdatedIndex(id string) (idx, total int) {
+	ids := m.outdatedTargets(m.diffPath)
+	for i, tid := range ids {
+		if tid == id {
+			return i, len(ids)
+		}
+	}
+	return -1, len(ids)
+}
+
+// reattachSummary returns the one-line prompting text for the mode: comment
+// id, position in the file's outdated list, and a body summary.
 func (m model) reattachSummary() string {
+	idx, total := m.currentOutdatedIndex(m.reattachID)
+	pos := ""
+	if total > 0 && idx >= 0 {
+		pos = " (" + itoa(idx+1) + "/" + itoa(total) + ")"
+	}
 	c, ok := m.commentByID(m.diffPath, m.reattachID)
 	if !ok {
-		return m.reattachID
+		return m.reattachID + pos
 	}
-	return m.reattachID + " \"" + commentSummary(c.Text) + "\""
+	return m.reattachID + pos + " \"" + commentSummary(c.Text) + "\""
+}
+
+// outdatedLocationLabel renders the original anchor of a comment for the
+// outdated processing card: "was new N" for target-side anchors, "was old N"
+// for source-side (deleted-line) anchors.
+func outdatedLocationLabel(c Comment) string {
+	if c.New > 0 {
+		return "was new " + itoa(c.New)
+	}
+	if c.Old > 0 {
+		return "was old " + itoa(c.Old)
+	}
+	return ""
+}
+
+// reattachInfoCardHeight returns the number of body rows the bottom info card
+// occupies while the outdated processing mode is active (0 outside the mode or
+// while the diff is loading, when viewDiff renders no card).
+func (m model) reattachInfoCardHeight() int {
+	if m.reattachID == "" || m.diffPath == "" || m.diffLoading {
+		return 0
+	}
+	return len(m.reattachInfoCardLines(m.commentCardWidth()))
+}
+
+// reattachInfoCardLines renders the fixed bottom info card for the current
+// outdated comment: id + position + original line label in the header, the
+// original code quote, and the wrapped comment body. Its height is capped so
+// the code viewport keeps at least 3 rows when the body allows it.
+func (m model) reattachInfoCardLines(width int) []string {
+	if m.reattachID == "" || m.diffPath == "" {
+		return nil
+	}
+	c, ok := m.commentByID(m.diffPath, m.reattachID)
+	if !ok {
+		return nil
+	}
+	bodyH := m.bodyHeight()
+	maxH := bodyH - 3
+	if maxH < 1 {
+		maxH = 1
+	}
+	if bodyH >= 2 && maxH > bodyH-1 {
+		maxH = bodyH - 1
+	}
+	inner := commentContentWidth(width)
+	idx, total := m.currentOutdatedIndex(c.ID)
+	pos := ""
+	if total > 0 && idx >= 0 {
+		pos = " (" + itoa(idx+1) + "/" + itoa(total) + ")"
+	}
+	title := fg(m.theme.CommentMeta, commentIcon(m.opts.Icons)+" "+c.ID+pos)
+	if lbl := outdatedLocationLabel(c); lbl != "" {
+		title += fg(m.theme.Dim, " · "+lbl)
+	}
+	top := m.commentBoxTop(title, "", width)
+	if maxH == 1 {
+		return []string{top}
+	}
+	var content []string
+	if c.Quote != "" {
+		quote := strings.ReplaceAll(c.Quote, "\t", "    ")
+		for _, ln := range wrapCommentLines("orig: "+quote, inner) {
+			content = append(content, fitWidth(fg(m.theme.Dim, ln), inner))
+		}
+	}
+	for _, ln := range wrapCommentLines(c.Text, inner) {
+		content = append(content, fitWidth(fg(m.theme.CommentFg, ln), inner))
+	}
+	avail := maxH - 2
+	if avail < 0 {
+		avail = 0
+	}
+	if len(content) > avail {
+		content = content[:avail]
+	}
+	lines := make([]string, 0, len(content)+2)
+	lines = append(lines, top)
+	for _, row := range content {
+		lines = append(lines, m.commentBoxRow(row, inner, width, m.theme.CommentBg))
+	}
+	lines = append(lines, m.commentBoxBottom(width))
+	return lines
+}
+
+// finishOutdatedAction advances the outdated processing mode after the current
+// comment was reattached, resolved or deleted. It selects the next remaining
+// unresolved outdated comment after the acted one in id order (wrapping to the
+// smallest id), keeping the mode open, or exits the mode when none remain.
+func (m *model) finishOutdatedAction(id, notice string) {
+	m.pendingConfirm = confirmNone
+	m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
+	targets := m.outdatedTargets(m.diffPath)
+	if len(targets) > 0 {
+		actedNum := commentIDNum(id)
+		next := targets[0]
+		for _, tid := range targets {
+			if commentIDNum(tid) > actedNum {
+				next = tid
+				break
+			}
+		}
+		m.reattachID = next
+	} else {
+		m.reattachID = ""
+	}
+	m.rebuildDiffDisplay()
+	m.ensureDiffCursorVisible(m.diffVisibleRows())
+	m.setNotice(notice)
 }
 
 // reattachCurrent moves the comment identified by m.reattachID onto the line
@@ -1257,9 +1430,10 @@ func (m *model) reattachCurrent() (ok bool, targetLine string) {
 	return true, commentLocationShort(&c)
 }
 
-// updateReattachKey handles keys while reattach mode is active. Only cursor
-// movement, Enter (confirm) and Esc (cancel) are handled; every other key is
-// consumed without triggering page shortcuts or opening the editor.
+// updateReattachKey handles keys while the outdated processing mode is
+// active: cursor movement, Enter (reattach), s/S/Tab (skip), x (resolve),
+// d (delete with confirmation) and Esc (exit). Every other key is consumed
+// without triggering page shortcuts or opening the editor.
 func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 	bodyH := m.bodyHeight()
 	rows := m.diffVisibleRows()
@@ -1279,11 +1453,11 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 		m.diffCur = m.logicalLine(max(0, len(m.diffLines)-1))
 		m.ensureDiffCursorVisible(rows)
 	case "enter":
-		if _, ok := m.commentAtCursor(); !ok {
+		mt, ok := m.commentAtCursor()
+		if !ok {
 			m.setNotice("this line cannot be commented")
 			return m, nil
 		}
-		mt, _ := m.commentAtCursor()
 		if m.anyOtherCommentAtAnchor(m.diffPath, mt.old, mt.new, m.reattachID) {
 			m.setNotice("target line already has a comment")
 			return m, nil
@@ -1294,12 +1468,51 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 			m.setNotice("cannot reattach here")
 			return m, nil
 		}
-		m.reattachID = ""
+		m.finishOutdatedAction(id, "reattached "+id+" to "+loc)
+	case "s", "tab":
+		targets := m.outdatedTargets(m.diffPath)
+		if len(targets) == 0 {
+			m.finishOutdatedAction(m.reattachID, "no outdated comment")
+			return m, nil
+		}
+		idx, _ := m.currentOutdatedIndex(m.reattachID)
+		oldID := m.reattachID
+		next := 0
+		if idx >= 0 {
+			next = (idx + 1) % len(targets)
+		}
+		m.reattachID = targets[next]
 		m.rebuildDiffDisplay()
-		m.ensureDiffCursorVisible(rows)
-		m.setNotice("reattached " + id + " to " + loc)
+		m.ensureDiffCursorVisible(m.diffVisibleRows())
+		m.setNotice("skipped " + oldID)
+	case "S", "shift+tab":
+		targets := m.outdatedTargets(m.diffPath)
+		if len(targets) == 0 {
+			m.finishOutdatedAction(m.reattachID, "no outdated comment")
+			return m, nil
+		}
+		idx, _ := m.currentOutdatedIndex(m.reattachID)
+		oldID := m.reattachID
+		prev := len(targets) - 1
+		if idx >= 0 {
+			prev = (idx - 1 + len(targets)) % len(targets)
+		}
+		m.reattachID = targets[prev]
+		m.rebuildDiffDisplay()
+		m.ensureDiffCursorVisible(m.diffVisibleRows())
+		m.setNotice("skipped " + oldID)
+	case "x":
+		id := m.reattachID
+		if !m.resolveCommentByID(m.diffPath, id) {
+			m.setNotice("cannot resolve outdated comment")
+			return m, nil
+		}
+		m.finishOutdatedAction(id, "resolved "+id)
+	case "d":
+		m.pendingConfirm = confirmDeleteComment
 	case "esc":
 		m.reattachID = ""
+		m.pendingConfirm = confirmNone
 		m.setNotice("reattach cancelled")
 	}
 	return m, nil

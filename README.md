@@ -318,13 +318,24 @@ when the file is loaded:
 Files with unresolved outdated comments show a warning `!N` after the comment
 count in the tree, and the diff footer shows `K outdated`. After a reload turns
 an active comment outdated, the status bar reports `N comment(s) outdated · m
-reattach`. Press `m` in the diff page to reattach the oldest unresolved outdated
-comment in the current file: move the cursor to any commentable line and press
-`Enter` to move the comment there (its id and resolved state are kept, the line
-text is refreshed and it becomes active again); `Esc` cancels. Reattaching onto
-a line that already has another comment is refused. Press `r` on the diff page
-to reload the current file and recheck comment state. Outdated comments are
-never auto-relocated or auto-resolved; you decide where they belong.
+reattach`. Press `m` in the diff page to enter the outdated processing mode:
+a fixed bottom info card shows the current comment's id, position (`i/n`),
+original line label (`was new N` / `was old N`), original code quote and comment
+body, while the code area above keeps at least 3 rows. Process the comment with:
+
+- `Enter` — reattach it to the cursor line (same validation as before);
+- `s` / `Tab` — skip to the next unresolved outdated comment (`S` / `Shift+Tab`
+  goes back, wrapping at the ends);
+- `x` — mark it resolved (stays hidden as outdated, leaves `!N` / `K outdated`);
+- `d` twice — delete it (the status bar asks for confirmation first);
+- `Esc` — leave the mode without changing anything.
+
+After a reattach, resolve or delete, the next unresolved outdated comment in the
+file is loaded immediately and the mode stays open; when none remain the mode
+exits with a result notice. Skipping never changes comment state. Press `r` on
+the diff page to reload the current file and recheck comment state. Outdated
+comments are never auto-relocated or auto-resolved; you decide whether to
+reattach, resolve or delete each one.
 
 Press `y` on the diff page or the tree page to export every active unresolved
 comment in the current range. The export is compact Markdown ordered by path
@@ -409,7 +420,7 @@ See [Repository picker](#repository-picker) for the status markers.
 | `J` / `K` | Next / previous file |
 | `f` | Whole file vs changed hunks |
 | `i` | Comment on the current line (or double-click an uncommented line; double-clicking a commented line toggles its fold) |
-| `m` | Reattach the oldest unresolved outdated comment in this file to the cursor line (`Enter` confirm, `Esc` cancel) |
+| `m` | Process outdated comments in this file (`Enter` reattach, `s`/`Tab` skip, `x` resolve, `d` twice delete, `Esc` cancel) |
 | `r` | Reload the current file and recheck comment state |
 | `}` / `{` | Next / previous comment in the file (unfolds a folded comment) |
 | `z` | Fold all comments in the file / unfold all (double-click a commented line or card for one; folded comments leave no extra row and highlight the code line) |

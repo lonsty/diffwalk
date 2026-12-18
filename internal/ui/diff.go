@@ -434,9 +434,10 @@ func (m model) diffViewport() viewport {
 
 // diffVisibleRows is how many body rows the diff content may use. The
 // comment editor is inline in the display list, so it never shrinks the
-// viewport.
+// viewport; the outdated processing mode reserves the fixed bottom info card
+// out of the body height instead.
 func (m model) diffVisibleRows() int {
-	return max(1, m.bodyHeight())
+	return max(1, m.bodyHeight()-m.reattachInfoCardHeight())
 }
 
 // clampDiffOff keeps diffOff inside the display list for the current viewport.
@@ -628,7 +629,8 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 			m.setNotice("no outdated comment in this file")
 			return m, nil
 		}
-		m.setNotice("reattach " + m.reattachSummary() + " › move to a line and Enter · Esc cancel")
+		m.rebuildDiffDisplay()
+		m.ensureDiffCursorVisible(m.diffVisibleRows())
 
 	case "r":
 		m.reattachID = ""
@@ -1031,6 +1033,18 @@ func (m model) viewDiff() string {
 		for len(view) < diffRows {
 			view = append(view, "")
 		}
+	}
+	// The outdated processing mode pins its info card to the bottom of the
+	// body; the code viewport above already excludes those rows.
+	if m.reattachID != "" && !m.diffLoading {
+		card := m.reattachInfoCardLines(boxW)
+		if len(card) > bodyH {
+			card = card[:bodyH]
+		}
+		if len(view)+len(card) > bodyH {
+			view = view[:max(0, bodyH-len(card))]
+		}
+		view = append(view, card...)
 	}
 	return m.scaffold(strings.Join(view, "\n"))
 }

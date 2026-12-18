@@ -222,7 +222,17 @@ func diffPageSpec() pageSpec {
 				return hintGroup(m.keyHint("type", "to search"), m.keyHint("⌫", "delete"), m.keyHint("⏎", "keep"), m.keyHint("esc", "clear"))
 			}
 			if m.reattachID != "" {
-				return hintGroup(m.keyHint("↑↓", "move"), m.keyHint("⏎", "reattach"), m.keyHint("esc", "cancel"))
+				if m.pendingConfirm == confirmDeleteComment {
+					return hintGroup(m.keyHint("d", "confirm"), m.keyHint("other", "cancel"))
+				}
+				return hintGroup(
+					m.keyHint("↑↓", "move"),
+					m.keyHint("⏎", "attach"),
+					m.keyHint("s", "skip"),
+					m.keyHint("x", "resolve"),
+					m.keyHint("d", "delete"),
+					m.keyHint("esc", "cancel"),
+				)
 			}
 			return hintGroup(
 				m.keyHint("↑↓", "move"),

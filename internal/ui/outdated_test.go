@@ -280,12 +280,13 @@ func TestReattachModeFlow(t *testing.T) {
 		t.Fatalf("reattachID = %q, want c1", m.reattachID)
 	}
 	text, _ := m.statusBarText()
-	if !strings.Contains(text, "reattach c1") || !strings.Contains(text, "Esc cancel") {
+	if !strings.Contains(text, "outdated c1 (1/1)") || !strings.Contains(text, "Esc cancel") {
 		t.Fatalf("status bar = %q", text)
 	}
 
-	// Page shortcuts are isolated while in reattach mode.
-	for _, r := range []rune{'i', 'x', 'd', 'y', 'Y', 'z'} {
+	// Page shortcuts are isolated while in reattach mode; x/d act on the
+	// outdated comment itself.
+	for _, r := range []rune{'i', 'z', 'y', 'Y'} {
 		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
 		m = nm.(model)
 	}
@@ -296,6 +297,40 @@ func TestReattachModeFlow(t *testing.T) {
 	if _, ok := m.commentByID("a.txt", "c1"); !ok {
 		t.Fatal("comment must survive ignored shortcuts")
 	}
+	// d arms a deletion confirmation; a non-d key cancels without deleting.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = nm.(model)
+	if m.pendingConfirm != confirmDeleteComment {
+		t.Fatalf("d should arm delete confirmation, got %v", m.pendingConfirm)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	m = nm.(model)
+	if m.pendingConfirm != confirmNone || m.reattachID != "c1" {
+		t.Fatalf("cancel d: confirm=%v reattach=%q", m.pendingConfirm, m.reattachID)
+	}
+	if _, ok := m.commentByID("a.txt", "c1"); !ok {
+		t.Fatal("cancelled delete must keep the comment")
+	}
+	// x resolves the outdated comment and exits the mode (last one).
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	m = nm.(model)
+	if m.reattachID != "" || !strings.Contains(m.notice, "resolved c1") {
+		t.Fatalf("x should resolve and exit mode: reattach=%q notice=%q", m.reattachID, m.notice)
+	}
+	if c, _ := m.commentByID("a.txt", "c1"); !c.Resolved || !m.isOutdated("a.txt", "c1") {
+		t.Fatalf("resolved outdated comment = %+v outdated=%v", c, m.isOutdated("a.txt", "c1"))
+	}
+	if m.outdatedUnresolvedCount() != 0 || m.fileOutdatedCount("a.txt") != 0 {
+		t.Fatal("resolved outdated comment must leave outdated counts")
+	}
+	// Reopen for the remaining flow assertions (clear resolved and outdated).
+	c, _ = m.commentByID("a.txt", "c1")
+	c.Resolved = false
+	m.comments["a.txt"]["c1"] = c
+	m.outdatedComments = map[string]map[string]bool{"a.txt": {"c1": true}}
+	m.rebuildDiffDisplay()
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
 
 	// Esc cancels without changing the comment.
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
@@ -590,5 +625,337 @@ func gitRun(t *testing.T, dir string, args ...string) {
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+// outdatedModeModel builds a model with n unresolved outdated comments on
+// a.txt, all anchored to the active line new 2 (with distinct offsets via
+// old lines) so multiple outdated comments can coexist.
+func outdatedModeModel(t *testing.T, counts int) model {
+	t.Helper()
+	m := diffModelWithLines(t, unifiedLines())
+	m.width = 100
+	m.height = 30
+	m.comments = map[string]map[string]Comment{"a.txt": {}}
+	m.outdatedComments = map[string]map[string]bool{"a.txt": {}}
+	for i := 0; i < counts; i++ {
+		id := "c" + itoa(i+1)
+		m.comments["a.txt"][id] = Comment{
+			ID:    id,
+			Old:   i + 1,
+			New:   0,
+			Quote: "old line " + itoa(i+1),
+			Text:  "fix note " + itoa(i+1),
+		}
+		m.outdatedComments["a.txt"][id] = true
+	}
+	m.rebuildDiffDisplay()
+	return m
+}
+
+func TestOutdatedModeInfoCardContent(t *testing.T) {
+	m := outdatedModeModel(t, 2)
+	m.width, m.height = 100, 30
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	if m.reattachID != "c1" {
+		t.Fatalf("reattachID = %q", m.reattachID)
+	}
+	card := m.reattachInfoCardLines(m.commentCardWidth())
+	joined := stripANSI(strings.Join(card, "\n"))
+	for _, want := range []string{"c1", "1/2", "was old 1", "orig: old line 1", "fix note 1"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("info card missing %q:\n%s", want, joined)
+		}
+	}
+	// The report includes was new for new-side anchors.
+	if got := outdatedLocationLabel(Comment{Old: 0, New: 12}); got != "was new 12" {
+		t.Fatalf("label = %q", got)
+	}
+	if got := outdatedLocationLabel(Comment{Old: 4, New: 0}); got != "was old 4" {
+		t.Fatalf("label = %q", got)
+	}
+	// The card is pinned at the bottom of the rendered body and the code
+	// viewport shrinks accordingly.
+	body := stripANSI(m.viewDiff())
+	if !strings.Contains(body, "fix note 1") || !strings.Contains(body, "orig: old line 1") {
+		t.Fatalf("view missing info card:\n%s", body)
+	}
+	if m.diffVisibleRows() >= m.bodyHeight() {
+		t.Fatalf("info card should shrink the code viewport: rows=%d body=%d", m.diffVisibleRows(), m.bodyHeight())
+	}
+	rows := strings.Split(body, "\n")
+	if len(rows) != m.height {
+		t.Fatalf("view height = %d, want %d", len(rows), m.height)
+	}
+	// Scrolling keeps the card at the same bottom position.
+	before := rows[len(rows)-6]
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlD})
+	m = nm.(model)
+	after := strings.Split(stripANSI(m.viewDiff()), "\n")
+	if len(after) != len(rows) || after[len(after)-6] != before {
+		t.Fatalf("info card moved while scrolling:\nbefore=%q\nafter=%q", before, after[len(after)-6])
+	}
+}
+
+func TestOutdatedModeInfoCardSmallHeight(t *testing.T) {
+	m := outdatedModeModel(t, 1)
+	m.width, m.height = 100, 8
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	// bodyHeight = 8-4 = 4; info card capped so code keeps at least 1 row.
+	if got := m.diffVisibleRows(); got < 1 {
+		t.Fatalf("diffVisibleRows = %d", got)
+	}
+	body := strings.Split(stripANSI(m.viewDiff()), "\n")
+	if len(body) != m.height {
+		t.Fatalf("view height = %d, want %d", len(body), m.height)
+	}
+}
+
+func TestOutdatedModeSkipCycles(t *testing.T) {
+	m := outdatedModeModel(t, 3)
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	if m.reattachID != "c1" {
+		t.Fatalf("start = %q", m.reattachID)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	m = nm.(model)
+	if m.reattachID != "c2" || !strings.Contains(m.notice, "skipped c1") {
+		t.Fatalf("skip next: id=%q notice=%q", m.reattachID, m.notice)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	m = nm.(model)
+	if m.reattachID != "c3" {
+		t.Fatalf("tab = %q", m.reattachID)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	m = nm.(model)
+	if m.reattachID != "c1" {
+		t.Fatalf("skip should wrap to c1, got %q", m.reattachID)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'S'}})
+	m = nm.(model)
+	if m.reattachID != "c3" {
+		t.Fatalf("S should wrap back to c3, got %q", m.reattachID)
+	}
+	// Skipping never changes comment state.
+	for i := 1; i <= 3; i++ {
+		c, ok := m.commentByID("a.txt", "c"+itoa(i))
+		if !ok || c.Resolved || !m.isOutdated("a.txt", "c"+itoa(i)) {
+			t.Fatalf("skip changed c%d: %+v outdated=%v", i, c, m.isOutdated("a.txt", "c"+itoa(i)))
+		}
+	}
+}
+
+func TestOutdatedModeResolveAdvances(t *testing.T) {
+	m := outdatedModeModel(t, 2)
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	m = nm.(model)
+	if m.reattachID != "c2" {
+		t.Fatalf("after resolve next id = %q, want c2", m.reattachID)
+	}
+	if !strings.Contains(m.notice, "resolved c1") {
+		t.Fatalf("notice = %q", m.notice)
+	}
+	c, _ := m.commentByID("a.txt", "c1")
+	if !c.Resolved || !m.isOutdated("a.txt", "c1") {
+		t.Fatalf("c1 = %+v outdated=%v", c, m.isOutdated("a.txt", "c1"))
+	}
+	if m.fileOutdatedCount("a.txt") != 1 {
+		t.Fatalf("fileOutdatedCount = %d", m.fileOutdatedCount("a.txt"))
+	}
+	// Resolve the last one: mode exits.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	m = nm.(model)
+	if m.reattachID != "" || !strings.Contains(m.notice, "resolved c2") {
+		t.Fatalf("after last resolve: id=%q notice=%q", m.reattachID, m.notice)
+	}
+}
+
+func TestOutdatedModeDeleteConfirmAndAdvance(t *testing.T) {
+	m := outdatedModeModel(t, 2)
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = nm.(model)
+	if m.pendingConfirm != confirmDeleteComment || m.reattachID != "c1" {
+		t.Fatalf("first d: confirm=%v id=%q", m.pendingConfirm, m.reattachID)
+	}
+	if _, ok := m.commentByID("a.txt", "c1"); !ok {
+		t.Fatal("first d must not delete")
+	}
+	// Cancel path keeps the comment and the mode.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	m = nm.(model)
+	if m.pendingConfirm != confirmNone || m.reattachID != "c1" {
+		t.Fatalf("cancel: confirm=%v id=%q", m.pendingConfirm, m.reattachID)
+	}
+	// Confirm path deletes c1 and advances to c2.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = nm.(model)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = nm.(model)
+	if _, ok := m.commentByID("a.txt", "c1"); ok {
+		t.Fatal("second d should delete c1")
+	}
+	if m.reattachID != "c2" || !strings.Contains(m.notice, "deleted c1") {
+		t.Fatalf("after delete: id=%q notice=%q", m.reattachID, m.notice)
+	}
+	// Delete last: exits mode.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = nm.(model)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = nm.(model)
+	if m.reattachID != "" || m.commentCount() != 0 {
+		t.Fatalf("after last delete: id=%q count=%d", m.reattachID, m.commentCount())
+	}
+}
+
+func TestOutdatedModeReattachAdvancesAndExits(t *testing.T) {
+	m := outdatedModeModel(t, 2)
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	m.diffCur = 1 // context line new 1
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	if m.reattachID != "c2" {
+		t.Fatalf("after reattach next id = %q, want c2", m.reattachID)
+	}
+	if !strings.Contains(m.notice, "reattached c1 to new 1") {
+		t.Fatalf("notice = %q", m.notice)
+	}
+	// Reattach the last one: mode exits.
+	m.diffCur = 3 // context line new 3
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	if m.reattachID != "" {
+		t.Fatalf("mode should exit after last reattach, id=%q", m.reattachID)
+	}
+	if m.outdatedUnresolvedCount() != 0 {
+		t.Fatalf("outdated remaining = %d", m.outdatedUnresolvedCount())
+	}
+	// After exiting, the code viewport is back to full body height.
+	if m.diffVisibleRows() != m.bodyHeight() {
+		t.Fatalf("rows=%d body=%d", m.diffVisibleRows(), m.bodyHeight())
+	}
+}
+
+func TestOutdatedModeFooterHints(t *testing.T) {
+	m := outdatedModeModel(t, 2)
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	hint := stripANSI(m.pageSpec().Hint(m))
+	for _, want := range []string{"attach", "skip", "resolve", "delete", "cancel"} {
+		if !strings.Contains(hint, want) {
+			t.Fatalf("footer hint missing %q: %q", want, hint)
+		}
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = nm.(model)
+	hint = stripANSI(m.pageSpec().Hint(m))
+	if !strings.Contains(hint, "confirm") || !strings.Contains(hint, "cancel") {
+		t.Fatalf("confirm footer hint = %q", hint)
+	}
+}
+
+func TestOutdatedModeNoticePrecedenceAndNextOrder(t *testing.T) {
+	m := outdatedModeModel(t, 3)
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	// Skip to c2, resolve it: the next target is c3 (the next after the acted
+	// comment), not the oldest remaining c1.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	m = nm.(model)
+	if m.reattachID != "c2" {
+		t.Fatalf("skip = %q", m.reattachID)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	m = nm.(model)
+	if m.reattachID != "c3" {
+		t.Fatalf("after resolving c2 next = %q, want c3", m.reattachID)
+	}
+	// The result notice is visible in the status bar while the mode stays open.
+	text, _ := m.statusBarText()
+	if !strings.Contains(text, "resolved c2") {
+		t.Fatalf("status bar missing result notice: %q", text)
+	}
+	// After resolving the last id order wraps to c1.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	m = nm.(model)
+	if m.reattachID != "c1" {
+		t.Fatalf("after resolving c3 wraps to c1, got %q", m.reattachID)
+	}
+	// Conflict rejection notice is visible too.
+	m.comments["a.txt"]["c9"] = Comment{ID: "c9", New: 1, Old: 1, Text: "active"}
+	m.outdatedComments = map[string]map[string]bool{"a.txt": {"c1": true}}
+	m.rebuildDiffDisplay()
+	m.diffCur = 1 // context line new 1 with c9
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	text, _ = m.statusBarText()
+	if !strings.Contains(text, "already has a comment") {
+		t.Fatalf("status bar missing conflict notice: %q", text)
+	}
+}
+
+func TestOutdatedModeBatchedRepeatCannotDoubleDelete(t *testing.T) {
+	m := outdatedModeModel(t, 2)
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	// Arm delete with a single key.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = nm.(model)
+	// A batched repeat of "dd" must delete only the current comment (one
+	// confirmation); the next one must stay armed, not be deleted silently.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("dd")})
+	m = nm.(model)
+	if _, ok := m.commentByID("a.txt", "c1"); ok {
+		t.Fatal("c1 should be deleted by the confirmed key")
+	}
+	if _, ok := m.commentByID("a.txt", "c2"); !ok {
+		t.Fatal("c2 must not be deleted by a batched repeat")
+	}
+	if m.reattachID != "c2" {
+		t.Fatalf("mode should advance to c2, got %q", m.reattachID)
+	}
+}
+
+func TestOutdatedModeSkipWhenCurrentNoLongerOutdated(t *testing.T) {
+	m := outdatedModeModel(t, 3)
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	// Simulate a reload that made c1 active while the mode still shows it.
+	delete(m.outdatedComments["a.txt"], "c1")
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	m = nm.(model)
+	if m.reattachID != "c2" {
+		t.Fatalf("skip from missing current should land on first target c2, got %q", m.reattachID)
+	}
+	// Same for S: wraps to the last target c3.
+	m.reattachID = "c1"
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'S'}})
+	m = nm.(model)
+	if m.reattachID != "c3" {
+		t.Fatalf("S from missing current should land on last target c3, got %q", m.reattachID)
+	}
+}
+
+func TestOutdatedModeLoadingHidesInfoCardHeight(t *testing.T) {
+	m := outdatedModeModel(t, 1)
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	if m.reattachInfoCardHeight() == 0 {
+		t.Fatal("info card height should be non-zero in mode")
+	}
+	m.diffLoading = true
+	if got := m.reattachInfoCardHeight(); got != 0 {
+		t.Fatalf("info card height while loading = %d, want 0", got)
+	}
+	if got := m.diffVisibleRows(); got != m.bodyHeight() {
+		t.Fatalf("rows while loading = %d, want body %d", got, m.bodyHeight())
 	}
 }
