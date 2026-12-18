@@ -166,13 +166,13 @@ const (
 	iconDirShut = "" // nf-fa-folder
 	iconDefault = "" // nf-fa-file
 	iconRepo    = "" // nf-cod-repo
-	iconComment = "" // nf-fa-comments; status-zone comment count
+	iconComment = "󰆉" // nf-md-comment_text_outline; status-zone comment count
 )
 
 // commentIcon returns the glyph prefixing a file's comment count: the Nerd
-// Font comments glyph when icons are on, a plain diamond otherwise (so
-// DIFFWALK_ICONS=0 emits no PUA codepoint). It is always rendered with a
-// space before the count, like every other icon in the tree.
+// Font md-comment_text_outline glyph when icons are on, a plain diamond
+// otherwise (so DIFFWALK_ICONS=0 emits no PUA codepoint). It is always
+// rendered with a space before the count, like every other icon in the tree.
 func commentIcon(useIcons bool) string {
 	if useIcons {
 		return iconComment

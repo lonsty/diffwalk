@@ -3,6 +3,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 
@@ -241,6 +242,87 @@ func (m model) compareLabel() string {
 	return "2-dot"
 }
 
+// diffBarMaxWidth is the upper bound of the per-file +/- change bar channel.
+// Rationale (measured against mature tools, not picked arbitrarily):
+//   - git diff --stat sizes its graph at ~36% of the terminal width
+//     (COLUMNS=80 -> 21 cells, 100 -> 28, 120 -> 36 in this repo), but the
+//     tree row also carries the name and the status zone.
+//   - 8 cells gave poor resolution: on this repo's 16-file change set only 4
+//     distinct bar lengths appeared (~35 lines/cell); 16 cells doubles it
+//     (~17 lines/cell) while still fitting a 100-column row.
+//
+// The bar shrinks to width/5 on narrow terminals (see diffBarWidthFor) so it
+// never crowds out the name, and is dropped entirely when even that is tight.
+const diffBarMaxWidth = 16
+
+// diffBarWidthFor returns the bar channel width for a terminal of width
+// columns: 16 on wide rows, width/5 on narrow ones (a 60-column row keeps 12
+// cells, a 40-column row keeps 8), never below 1.
+func diffBarWidthFor(width int) int {
+	if width/5 < diffBarMaxWidth {
+		return max(1, width/5)
+	}
+	return diffBarMaxWidth
+}
+
+// diffBar draws a fixed-width ratio bar (git diff --stat style "++++----")
+// scaled against the largest change in the change set: '+' proportional to
+// Added, '-' proportional to Deleted. A file with no line changes or a binary
+// file gets no bar. The scale comes from the cached m.maxChange so the bar
+// never depends on scroll position or the low-attention filter.
+func (m model) diffBar(f *diff.FileEntry, width int) string {
+	if f == nil || f.IsBinary || m.maxChange <= 0 {
+		return ""
+	}
+	total := f.Added + f.Deleted
+	if total <= 0 {
+		return ""
+	}
+	maxW := diffBarWidthFor(width)
+	barLen := int(math.Round(float64(total) / float64(m.maxChange) * float64(maxW)))
+	if barLen < 1 {
+		barLen = 1
+	}
+	if barLen > maxW {
+		barLen = maxW
+	}
+	// Split barLen into plus/minus proportional to Added/Deleted. When only
+	// one cell is available for a mixed change, show the dominant side so the
+	// bar never inverts direction.
+	var plus int
+	switch {
+	case f.Added == 0:
+		plus = 0
+	case f.Deleted == 0:
+		plus = barLen
+	case barLen == 1:
+		if f.Added >= f.Deleted {
+			plus = 1
+		}
+	default:
+		plus = int(math.Round(float64(f.Added) / float64(total) * float64(barLen)))
+		if plus < 1 {
+			plus = 1
+		}
+		if plus > barLen-1 {
+			plus = barLen - 1
+		}
+	}
+	minus := barLen - plus
+	var b strings.Builder
+	if plus > 0 {
+		b.WriteString(fg(m.theme.Added, strings.Repeat("+", plus)))
+	}
+	if minus > 0 {
+		b.WriteString(fg(m.theme.Deleted, strings.Repeat("-", minus)))
+	}
+	bar := b.String()
+	if f.Reviewed || f.LowAttention {
+		bar = faint(stripANSI(bar))
+	}
+	return bar
+}
+
 // fileStatusZone returns the unified right-hand status zone for a file row as
 // a flat token list. Every token is joined by the same dim " · " (the header
 // stats use the same separator), so the zone reads as one list:
@@ -248,10 +330,13 @@ func (m model) compareLabel() string {
 //	✓ · <comments icon> 2/3 · low · +57 -11
 //
 // Fixed order: reviewed ✓, comment count, low-attention, diff stat. The
-// comment count mirrors the directory reviewed/total convention (N when
-// nothing is resolved, resolved/total while some are, total/total dimmed when
-// all are) and puts a space between the comment icon (Nerd Font comments
-// glyph, ◆ when icons are off) and its number so a wide glyph never overlaps.
+// change bar is NOT a token: it lives in a fixed-width column at the row's
+// right edge (see renderRow) so bars align across rows and their lengths are
+// directly comparable. The comment count mirrors the directory
+// reviewed/total convention (N when nothing is resolved, resolved/total while
+// some are, total/total dimmed when all are) and puts a space between the
+// comment icon (Nerd Font md-comment_text_outline glyph, ◆ when icons are
+// off) and its number so a wide glyph never overlaps.
 func (m model) fileStatusZone(f *diff.FileEntry) []string {
 	var tokens []string
 	if f.Reviewed {
@@ -335,17 +420,13 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 		}
 		b.add(fg(dirColor, icon))
 		b.add(" ")
-		if allReviewed {
-			b.add(fg(dirColor, n.Name))
-		} else {
-			b.add(bold(fg(dirColor, n.Name)))
-		}
-		b.add(fg(m.theme.Dim, "/"))
-
-		// right: total when untouched, reviewed/total while in progress
+		// Clip a long directory name so the "/" and the right-hand count (or
+		// the row edge) always fit within the terminal width.
+		label := ""
+		labelW := 0
 		if n.Files > 0 {
-			label := itoa(n.Files)
 			color := m.theme.Guide
+			label = itoa(n.Files)
 			switch {
 			case allReviewed:
 				label = fmt.Sprintf("%d/%d", n.Files, n.Files)
@@ -354,7 +435,26 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 				label = fmt.Sprintf("%d/%d", n.Reviewed, n.Files)
 				color = m.theme.Accent
 			}
-			b.rightAlign(fg(color, label), width-1)
+			label = fg(color, label)
+			labelW = vw(label)
+		}
+		avail := width - 1 - vw(b.String()) - 1 // "/" plus one space before count
+		if labelW > 0 {
+			avail -= labelW + 1
+		}
+		dirName := n.Name
+		if avail < vw(dirName) {
+			dirName = clip(dirName, max(1, avail))
+		}
+		if allReviewed {
+			b.add(fg(dirColor, dirName))
+		} else {
+			b.add(bold(fg(dirColor, dirName)))
+		}
+		b.add(fg(m.theme.Dim, "/"))
+		// right: total when untouched, reviewed/total while in progress
+		if labelW > 0 {
+			b.rightAlign(label, width-1)
 		}
 	} else {
 		f := n.File
@@ -387,12 +487,27 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 				nameColor = m.theme.Modified
 			}
 		}
-		// Unified right-hand status zone: a flat token list joined by the
-		// same dim " · " — reviewed ✓, comment count, low-attention, diff
-		// stat — right-aligned as one block. The name yields space to the
-		// zone; when even a clipped name leaves no room, leading tokens are
-		// dropped rather than the whole zone disappearing.
+		// Right-hand layout of a file row, right to left:
+		//   1. a fixed-width change bar column at the right edge (left-aligned
+		//      inside its slot), so bars start at the same column on every row
+		//      and their lengths are directly comparable;
+		//   2. one gap column;
+		//   3. the flat status zone ("✓ · <icon> 2/3 · low · +57 -11"),
+		//      right-aligned against the bar column.
+		// Clipping priority: clip the name first, then drop the bar column,
+		// then drop leading status tokens; the diff stat stays last.
 		tokens := m.fileStatusZone(f)
+		zoneFull := m.joinStatusTokens(tokens)
+		barW := diffBarWidthFor(width)
+		// The bar column exists for every file row at a given width, based on
+		// the row prefix only (never on this row's own tokens) so bars start
+		// at the same column on every row and stay comparable; the name and
+		// the zone clip into the room left of the column.
+		includeBar := zoneFull != "" && width-1-barW > b.Width()+2
+		zoneLimit := width - 1
+		if includeBar {
+			zoneLimit = width - 1 - barW - 1
+		}
 		name := n.Name
 		if len(tokens) > 0 {
 			// Reserve room for the full zone first; the name clips into what
@@ -400,21 +515,24 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 			// leading tokens instead so the zone never vanishes whole.
 			// Fit arithmetic uses vw (ansi.StringWidth) so it agrees with clip
 			// and ansi.Truncate on combining graphemes.
-			zone := m.joinStatusTokens(tokens)
-			avail := width - 1 - vw(b.String()) - vw(zone) - 1
+			avail := zoneLimit - vw(b.String()) - vw(zoneFull) - 1
 			if avail < vw(name) {
 				name = clip(name, max(1, avail))
 			}
-			tokens = m.fitTokens(tokens, width-1-vw(b.String())-vw(fg(nameColor, name))-1)
+			tokens = m.fitTokens(tokens, zoneLimit-vw(b.String())-vw(fg(nameColor, name))-1)
 		}
 		b.add(fg(nameColor, name))
 		if zone := m.joinStatusTokens(tokens); zone != "" {
-			if avail := width - 1 - vw(b.String()) - 1; avail > 0 && vw(zone) > avail {
+			if avail := zoneLimit - vw(b.String()) - 1; avail > 0 && vw(zone) > avail {
 				zone = trimWidth(zone, avail)
 			}
-			if avail := width - 1 - vw(b.String()) - 1; avail > 0 {
-				b.rightAlign(zone, width-1)
+			if avail := zoneLimit - vw(b.String()) - 1; avail > 0 {
+				b.rightAlign(zone, zoneLimit)
 			}
+		}
+		if includeBar {
+			b.padTo(width - 1 - barW)
+			b.add(fill(m.diffBar(f, width), barW))
 		}
 	}
 

@@ -66,6 +66,7 @@ type model struct {
 	headerEditKey int               // quick action key being edited in headerEditing
 	quickN        string            // digits typed in headerEditing mode
 	files         []diff.FileEntry
+	maxChange     int // largest Added+Deleted across all files (incl. hidden low-attention), for the diff bar scale
 	tree          []*diff.TreeNode
 	rows          []diff.Row
 	cursor        int
@@ -316,10 +317,28 @@ func (m *model) reload() error {
 		files[i].Reviewed = reviewed[files[i].Path]
 	}
 	m.files = files
+	m.maxChange = maxChangeOf(files)
 	m.listErr = ""
 	m.rebuild()
 	m.refreshQuickPicks()
 	return nil
+}
+
+// maxChangeOf returns the largest line-change total (added+deleted) in the
+// whole change set, including hidden low-attention files, so toggling "a" or
+// scrolling does not change any row's diff bar width. The result is cached on
+// the model at load time and never recomputed while rendering.
+func maxChangeOf(files []diff.FileEntry) int {
+	max := 0
+	for i := range files {
+		if files[i].IsBinary {
+			continue
+		}
+		if t := files[i].Added + files[i].Deleted; t > max {
+			max = t
+		}
+	}
+	return max
 }
 
 // rebuild filters by showAll, then rebuilds the tree and its annotations.
@@ -546,6 +565,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.files = msg.files
+		m.maxChange = maxChangeOf(msg.files)
 		m.source = msg.source
 		m.target = msg.target
 		m.fingerprints = msg.fingerprints

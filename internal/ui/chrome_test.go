@@ -458,3 +458,189 @@ func TestTreeStatusZoneDeepNarrow(t *testing.T) {
 		}
 	}
 }
+
+// TestTreeDiffBarProportional verifies the per-file +/- change bar: channel
+// width 16 on wide rows (width/5 on narrow rows), proportional to
+// Added/Deleted against maxChange, binary files get no bar.
+func TestTreeDiffBarProportional(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 120, 30
+	m.opts.Icons = false
+	full := &diff.FileEntry{Path: "a.go", Status: diff.Modified, Added: 8, Deleted: 0}
+	mixed := &diff.FileEntry{Path: "b.go", Status: diff.Modified, Added: 4, Deleted: 4}
+	addOnly := &diff.FileEntry{Path: "c.go", Status: diff.Added, Added: 16}
+	delOnly := &diff.FileEntry{Path: "d.go", Status: diff.Deleted, Deleted: 16}
+	bin := &diff.FileEntry{Path: "e.bin", Status: diff.Modified, IsBinary: true}
+	m.maxChange = 16
+	const w = 100 // wide row -> 16-cell bar
+	if got := stripANSI(m.diffBar(full, w)); got != "++++++++" {
+		t.Fatalf("full (50%% of max) bar = %q, want 8 pluses of 16", got)
+	}
+	if got := stripANSI(m.diffBar(mixed, w)); got != "++++----" {
+		t.Fatalf("mixed bar = %q, want ++++----", got)
+	}
+	if got := stripANSI(m.diffBar(addOnly, w)); got != "++++++++++++++++" {
+		t.Fatalf("max added bar = %q, want 16 pluses", got)
+	}
+	if got := stripANSI(m.diffBar(delOnly, w)); got != "----------------" {
+		t.Fatalf("max deleted bar = %q, want 16 minuses", got)
+	}
+	if got := m.diffBar(bin, w); got != "" {
+		t.Fatalf("binary file must not get a bar: %q", got)
+	}
+	if got := m.diffBar(&diff.FileEntry{Path: "x.go"}, w); got != "" {
+		t.Fatalf("zero-change file must not get a bar: %q", got)
+	}
+	// Very small change still gets at least one cell.
+	m.maxChange = 1000
+	if got := stripANSI(m.diffBar(full, w)); len([]rune(got)) != 1 {
+		t.Fatalf("tiny change bar = %q, want one cell", got)
+	}
+	// Narrow terminal shrinks the channel: width 60 -> 12 cells, 40 -> 8.
+	if got := diffBarWidthFor(60); got != 12 {
+		t.Fatalf("diffBarWidthFor(60) = %d, want 12", got)
+	}
+	if got := diffBarWidthFor(40); got != 8 {
+		t.Fatalf("diffBarWidthFor(40) = %d, want 8", got)
+	}
+	if got := diffBarWidthFor(200); got != diffBarMaxWidth {
+		t.Fatalf("diffBarWidthFor(200) = %d, want %d", got, diffBarMaxWidth)
+	}
+	// The bar is not a status token: it sits in a fixed-width column at the
+	// row's right edge, left-aligned, so bars align across rows and their
+	// lengths are directly comparable.
+	m.maxChange = 16
+	zone := m.fileStatusZone(full)
+	if len(zone) == 0 || strings.Contains(stripANSI(m.joinStatusTokens(zone)), "++++") {
+		t.Fatalf("bar must not be a status-zone token: %v", zone)
+	}
+	row := diff.Row{Node: &diff.TreeNode{Name: "a.go", Path: "a.go", File: full}, Last: true}
+	line := stripANSI(m.renderRow(row, false, false, 100))
+	trimmed := strings.TrimRight(line, " ")
+	if !strings.HasSuffix(trimmed, "++++++++") {
+		t.Fatalf("bar should be left-aligned in the right-edge column: %q", trimmed)
+	}
+	if strings.Index(trimmed, "++++++++") != len(trimmed)-8 {
+		t.Fatalf("bar start should be fixed at width-1-barW: %q", trimmed)
+	}
+	// Shorter bar starts at the same column as the full one.
+	shortRow := diff.Row{Node: &diff.TreeNode{Name: "b.go", Path: "b.go", File: mixed}, Last: true}
+	shortLine := strings.TrimRight(stripANSI(m.renderRow(shortRow, false, false, 100)), " ")
+	if idx := strings.Index(shortLine, "++++----"); idx != len(trimmed)-8 {
+		t.Fatalf("short bar should start at the same column: %d vs %d (%q)", idx, len(trimmed)-8, shortLine)
+	}
+}
+
+// TestMaxChangeCacheIncludesHiddenLowAttention verifies maxChange is
+// computed over all files (including hidden low-attention) so toggling "a"
+// does not change any bar width.
+func TestMaxChangeCacheIncludesHiddenLowAttention(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 30
+	m.files = []diff.FileEntry{
+		{Path: "big.lock", LowAttention: true, Status: diff.Modified, Added: 40, Deleted: 0},
+		{Path: "small.go", Status: diff.Modified, Added: 4, Deleted: 0},
+	}
+	m.maxChange = maxChangeOf(m.files)
+	if m.maxChange != 40 {
+		t.Fatalf("maxChange = %d, want 40 (includes low-attention)", m.maxChange)
+	}
+	before := m.renderRow(diff.Row{Node: &diff.TreeNode{Name: "small.go", Path: "small.go", File: &m.files[1]}, Last: true}, false, false, m.width)
+	m.showAll = true
+	after := m.renderRow(diff.Row{Node: &diff.TreeNode{Name: "small.go", Path: "small.go", File: &m.files[1]}, Last: true}, false, false, m.width)
+	if stripANSI(before) != stripANSI(after) {
+		t.Fatalf("bar width must not change with the low-attention filter:\n%q\n%q", stripANSI(before), stripANSI(after))
+	}
+}
+
+// TestTreeStatusZoneDropsBarFirstOnNarrow verifies the clipping priority on
+// narrow rows: the name clips first and the right-edge bar column is dropped
+// before the status tokens, with the diff stat kept last.
+func TestTreeStatusZoneDropsBarFirstOnNarrow(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.opts.Icons = false
+	m.maxChange = 60
+	f := &diff.FileEntry{Path: "a.go", Status: diff.Modified, Added: 30, Deleted: 30, Reviewed: true}
+	m.comments = map[string]map[string]Comment{f.Path: {"n:1": {New: 1, Text: "c"}}}
+	row := diff.Row{Node: &diff.TreeNode{Name: "a.go", Path: "a.go", File: f}, Last: true}
+	// Wide row keeps both the bar column and the tokens.
+	wide := stripANSI(m.renderRow(row, false, false, 60))
+	if !strings.Contains(wide, "++") || !strings.Contains(wide, "✓") || !strings.Contains(wide, "+30 -30") {
+		t.Fatalf("wide row should show bar and zone: %q", wide)
+	}
+	// Very narrow row drops the bar column before the stat token survives.
+	tiny := strings.TrimRight(stripANSI(m.renderRow(row, false, false, 14)), " ")
+	if strings.Contains(tiny, "++") && strings.Contains(tiny, "+30 -30") {
+		t.Fatalf("w=14 should not fit both bar and stat: %q", tiny)
+	}
+	// At a moderate width both bar and stat fit, with the stat right-aligned
+	// against the bar column (constant position across rows).
+	narrow := strings.TrimRight(stripANSI(m.renderRow(row, false, false, 24)), " ")
+	if !strings.Contains(narrow, "+30 -30") {
+		t.Fatalf("diff stat should survive on a narrow row: %q", narrow)
+	}
+	// The status tokens themselves keep their order and last-token rule.
+	tokens := m.fileStatusZone(f)
+	if len(tokens) == 0 || !strings.Contains(stripANSI(tokens[len(tokens)-1]), "+30") {
+		t.Fatalf("diff stat should be the last status token: %v", tokens)
+	}
+}
+
+// TestCommentIconGlyph checks the chosen Nerd Font comment glyph and the
+// non-icon fallback.
+func TestCommentIconGlyph(t *testing.T) {
+	if got := commentIcon(true); got != "\U000f0189" {
+		t.Fatalf("commentIcon(true) = %q, want nf-md-comment_text_outline U+F0189", got)
+	}
+	if got := commentIcon(false); got != "◆" {
+		t.Fatalf("commentIcon(false) = %q, want ◆", got)
+	}
+}
+
+// TestDiffBarColumnConsistentAcrossRows guards the review finding: at a given
+// terminal width the bar column is present for every file row (its visibility
+// must not depend on each row's own status tokens), so bars stay aligned and
+// comparable. Also covers the single-cell direction fix and directory name
+// clipping.
+func TestDiffBarColumnConsistentAcrossRows(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.opts.Icons = false
+	m.maxChange = 40
+	bare := &diff.FileEntry{Path: "bare.go", Status: diff.Modified, Added: 30, Deleted: 10}
+	rich := &diff.FileEntry{Path: "rich.go", Status: diff.Modified, Added: 30, Deleted: 10, Reviewed: true}
+	m.comments = map[string]map[string]Comment{"rich.go": {"n:1": {New: 1, Text: "c"}}}
+	rows := []diff.Row{
+		{Node: &diff.TreeNode{Name: "bare.go", Path: "bare.go", File: bare}, Last: true},
+		{Node: &diff.TreeNode{Name: "rich.go", Path: "rich.go", File: rich}, Last: true},
+	}
+	for _, w := range []int{50, 60, 100} {
+		barStart := w - 1 - diffBarWidthFor(w)
+		lineBare := stripANSI(m.renderRow(rows[0], false, false, w))
+		lineRich := stripANSI(m.renderRow(rows[1], false, false, w))
+		// Measure column by rune index, not byte index: "✓" / "◆" are multi-byte.
+		gotBare := len([]rune(lineBare[:strings.Index(lineBare, "+++")]))
+		gotRich := len([]rune(lineRich[:strings.Index(lineRich, "+++")]))
+		if (gotBare >= 0) != (gotRich >= 0) {
+			t.Fatalf("w=%d bar visibility differs: bare=%q rich=%q", w, lineBare, lineRich)
+		}
+		if gotBare >= 0 && (gotBare != barStart || gotRich != barStart) {
+			t.Fatalf("w=%d bar column start differs: bare=%d rich=%d want %d", w, gotBare, gotRich, barStart)
+		}
+	}
+	// A mixed change that scales to a single cell shows the dominant side.
+	m.maxChange = 1000
+	f := &diff.FileEntry{Path: "a.go", Status: diff.Modified, Added: 10, Deleted: 1}
+	if got := stripANSI(m.diffBar(f, 100)); got != "+" {
+		t.Fatalf("one-cell mixed bar = %q, want + (dominant side)", got)
+	}
+	g := &diff.FileEntry{Path: "b.go", Status: diff.Modified, Added: 1, Deleted: 10}
+	if got := stripANSI(m.diffBar(g, 100)); got != "-" {
+		t.Fatalf("one-cell mixed bar = %q, want - (dominant side)", got)
+	}
+	// Long directory names are clipped within a narrow width.
+	dirRow := diff.Row{Node: &diff.TreeNode{Name: "verylongdirectoryname", Path: "verylongdirectoryname", IsDir: true, Expanded: true, Files: 2, Reviewed: 1}, Last: true}
+	line := stripANSI(m.renderRow(dirRow, false, false, 20))
+	if vw(line) > 20 {
+		t.Fatalf("long directory name overflowed width 20: vw=%d %q", vw(line), strings.TrimRight(line, " "))
+	}
+}

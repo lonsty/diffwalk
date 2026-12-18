@@ -239,6 +239,7 @@ func (m model) backToRepoPicker() (tea.Model, tea.Cmd) {
 	// and the help header cannot show the previous repository's refs.
 	m.source, m.target = git.Ref{}, git.Ref{}
 	m.files, m.tree, m.rows = nil, nil, nil
+	m.maxChange = 0
 	m.store = nil
 	m.listErr = ""
 	m.reloading = false
