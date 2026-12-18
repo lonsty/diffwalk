@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -475,5 +476,126 @@ func TestJumpCommentUnfoldKeepsCursorVisible(t *testing.T) {
 	rows := m.diffVisibleRows()
 	if pos < m.diffOff || pos >= m.diffOff+rows {
 		t.Fatalf("cursor row %d not visible in window [%d,%d)", pos, m.diffOff, m.diffOff+rows)
+	}
+}
+
+// mouseCmdKind classifies the message a tea.Cmd produces into the mouse
+// reporting toggles the editor drives. bubbletea keeps those message types
+// unexported, so the command's formatted message name is the stable probe.
+func mouseCmdKind(t *testing.T, cmd tea.Cmd) string {
+	t.Helper()
+	if cmd == nil {
+		return ""
+	}
+	msg := cmd()
+	if msg == nil {
+		return ""
+	}
+	switch name := strings.TrimPrefix(fmt.Sprintf("%T", msg), "tea."); {
+	case strings.Contains(name, "disableMouse"):
+		return "disable"
+	case strings.Contains(name, "enableMouseAllMotion"):
+		return "enable"
+	default:
+		return name
+	}
+}
+
+// TestEditorTogglesMouseReporting verifies the comment editor gives the
+// terminal its native mouse selection back while open and restores the
+// app's mouse reporting on every close path.
+func TestEditorTogglesMouseReporting(t *testing.T) {
+	// Save path (Enter).
+	{
+		m := diffModelWithLines(t, unifiedLines())
+		m.diffCur = 3
+		nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+		m = nm.(model)
+		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("note")})
+		m = nm.(model)
+		nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		m = nm.(model)
+		if m.editor.open {
+			t.Fatal("Enter should save and close the editor")
+		}
+		if got := mouseCmdKind(t, cmd); got != "enable" {
+			t.Fatalf("saving the editor should restore mouse reporting, got %q", got)
+		}
+	}
+	// Cancel path (untouched Esc).
+	{
+		m := diffModelWithLines(t, unifiedLines())
+		m.diffCur = 3
+		nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+		m = nm.(model)
+		if got := mouseCmdKind(t, cmd); got != "disable" {
+			t.Fatalf("opening the editor should disable mouse reporting, got %q", got)
+		}
+		nm, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+		m = nm.(model)
+		if m.editor.open {
+			t.Fatal("Esc on an untouched editor should close it")
+		}
+		if got := mouseCmdKind(t, cmd); got != "enable" {
+			t.Fatalf("cancelling the editor should restore mouse reporting, got %q", got)
+		}
+	}
+	// Discard-confirm path (dirty, Esc, Esc).
+	{
+		m := diffModelWithLines(t, unifiedLines())
+		m.diffCur = 3
+		nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+		m = nm.(model)
+		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("draft")})
+		m = nm.(model)
+		nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+		m = nm.(model)
+		if !m.editor.confirmDiscard {
+			t.Fatal("first Esc on a dirty editor should arm the discard confirmation")
+		}
+		if cmd != nil && mouseCmdKind(t, cmd) != "" {
+			t.Fatalf("arming the discard confirmation must not toggle mouse reporting: %s", mouseCmdKind(t, cmd))
+		}
+		nm, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+		m = nm.(model)
+		if m.editor.open {
+			t.Fatal("second Esc should discard and close the editor")
+		}
+		if got := mouseCmdKind(t, cmd); got != "enable" {
+			t.Fatalf("discarding should restore mouse reporting, got %q", got)
+		}
+	}
+	// Not-commentable line: no editor, no mouse toggle.
+	{
+		m := diffModelWithLines(t, unifiedLines())
+		m.diffCur = 0 // hunk header
+		nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+		m = nm.(model)
+		if m.editor.open {
+			t.Fatal("hunk header must not open the editor")
+		}
+		if mouseCmdKind(t, cmd) != "" {
+			t.Fatalf("rejected comment must not toggle mouse reporting, got %q", mouseCmdKind(t, cmd))
+		}
+	}
+	// Double-click opens the editor and disables mouse reporting too.
+	{
+		m := diffModelWithLines(t, unifiedLines())
+		m.width, m.height = 100, 30
+		m.cur = pageDiff
+		m.diffCur = 3
+		m.rebuildDiffDisplay()
+		idx := m.diffCodePos[1]
+		y := 2 + idx
+		nm, _ := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 2, Y: y})
+		m = nm.(model)
+		nm, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 2, Y: y})
+		m = nm.(model)
+		if !m.editor.open {
+			t.Fatalf("double-click should open the editor (diffCur=%d y=%d)", m.diffCur, y)
+		}
+		if got := mouseCmdKind(t, cmd); got != "disable" {
+			t.Fatalf("double-click opening the editor should disable mouse reporting, got %q", got)
+		}
 	}
 }

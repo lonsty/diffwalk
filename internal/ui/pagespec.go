@@ -633,7 +633,7 @@ func (m model) handleDiffMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			m.toggleCommentFoldAt(d.comment.Old, d.comment.New)
 			return m, nil
 		}
-		m.openCommentEditor()
+		return m, m.openCommentEditor()
 	}
 	return m, nil
 }

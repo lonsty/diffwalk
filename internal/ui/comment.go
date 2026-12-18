@@ -1058,7 +1058,7 @@ func (m model) updateCommentEditor(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.editor = commentEditor{}
 		m.ensureDiffCursorVisible(m.diffVisibleRows())
 		m.setNotice("comment cancelled")
-		return m, nil
+		return m, enableMouseCmd()
 	}
 	if msg.Type == tea.KeyEsc && m.editor.dirty() {
 		m.editor.confirmDiscard = true
@@ -1066,14 +1066,13 @@ func (m model) updateCommentEditor(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	saved, cancelled := m.editor.handleKey(msg, m.editorContentWidth())
 	if saved {
-		m.saveEditor()
-		return m, nil
+		return m, m.saveEditor()
 	}
 	if cancelled {
 		m.editor = commentEditor{}
 		m.ensureDiffCursorVisible(m.diffVisibleRows())
 		m.setNotice("comment cancelled")
-		return m, nil
+		return m, enableMouseCmd()
 	}
 	m.syncEditorScroll()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())

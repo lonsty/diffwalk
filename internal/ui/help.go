@@ -84,7 +84,7 @@ func (m model) helpLines() []string {
 		row("hover", "highlight rows and ref chips (lighter than selection)"),
 		row("wheel", "scroll the viewport on any page without moving the cursor; in the ref picker it scrolls the column under the pointer"),
 		row("header", "click a ref chip to pick that ref"),
-		row("shift+drag", "select text with the terminal"),
+		row("shift+drag", "select text with the terminal (while the comment editor is open, just drag: mouse reporting is off)"),
 	}, m.repoStatusLegend()...)
 }
 

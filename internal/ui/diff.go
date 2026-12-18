@@ -517,8 +517,7 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 		return m, m.reloadCmd()
 
 	case "i":
-		m.openCommentEditor()
-		return m, nil
+		return m, m.openCommentEditor()
 
 	case "}":
 		m.jumpComment(1)
@@ -642,14 +641,24 @@ func (m *model) jumpComment(dir int) {
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
 }
 
+// disableMouseCmd turns off terminal mouse reporting while the comment editor
+// is open so the terminal's native text selection works; enableMouseCmd
+// restores the app's all-motion reporting when the editor closes.
+func disableMouseCmd() tea.Cmd { return func() tea.Msg { return tea.DisableMouse() } }
+
+func enableMouseCmd() tea.Cmd { return func() tea.Msg { return tea.EnableMouseAllMotion() } }
+
 // openCommentEditor opens the editor for the current diff line. Lines without
 // line numbers (hunk headers, markers, wrapped continuation? continuations
-// are commentable) are rejected with a notice.
-func (m *model) openCommentEditor() {
+// are commentable) are rejected with a notice. While the editor is open the
+// program does not listen for mouse reports, so the terminal's own text
+// selection works; closing the editor re-enables them (see saveEditor and
+// updateCommentEditor).
+func (m *model) openCommentEditor() tea.Cmd {
 	mt, ok := m.commentAtCursor()
 	if !ok {
 		m.setNotice("this line cannot be commented")
-		return
+		return nil
 	}
 	text := ""
 	if c, exists := m.commentFor(mt.old, mt.new); exists {
@@ -661,10 +670,12 @@ func (m *model) openCommentEditor() {
 	// Keep the cursor line visible above the editor panel.
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
 	m.syncEditorScroll()
+	return disableMouseCmd()
 }
 
-// saveEditor writes or deletes the comment from the editor's text.
-func (m *model) saveEditor() {
+// saveEditor writes or deletes the comment from the editor's text and
+// re-enables mouse reporting for the closed editor.
+func (m *model) saveEditor() tea.Cmd {
 	body := strings.TrimSpace(m.editor.text())
 	m.setComment(m.editor.old, m.editor.new, m.editor.quote, body)
 	m.editor = commentEditor{}
@@ -675,6 +686,7 @@ func (m *model) saveEditor() {
 	} else {
 		m.setNotice("comment saved")
 	}
+	return enableMouseCmd()
 }
 
 // jumpHunk moves the cursor to the next/prev hunk start, clamped at the

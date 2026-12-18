@@ -644,3 +644,132 @@ func TestDiffBarColumnConsistentAcrossRows(t *testing.T) {
 		t.Fatalf("long directory name overflowed width 20: vw=%d %q", vw(line), strings.TrimRight(line, " "))
 	}
 }
+
+// TestTreeRootRowNeutralStyle verifies the project root line no longer uses
+// the accent colour: the name is bold body text and the slash is dim.
+func TestTreeRootRowNeutralStyle(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 30
+	m.opts.Icons = false
+	body := strings.Split(m.viewTree(), "\n")
+	root := body[2] // header, rule, then body
+	if !strings.Contains(root, bold(fg(m.theme.Body, m.projectName()))) {
+		t.Fatalf("root name should be bold body colour: %q", root)
+	}
+	if !strings.Contains(root, fg(m.theme.Dim, "/")) {
+		t.Fatalf("root slash should be dim: %q", root)
+	}
+	if strings.Contains(root, fg(m.theme.Accent, "")) {
+		t.Fatalf("root row must not use the accent colour: %q", root)
+	}
+}
+
+// TestTreeDirCountNeutralProgression verifies the directory count uses a
+// neutral three-step progression (dim -> bold body -> reviewed) and never the
+// accent colour.
+func TestTreeDirCountNeutralProgression(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.opts.Icons = false
+	width := 100
+
+	untouched := diff.Row{Node: &diff.TreeNode{Name: "a", Path: "a", IsDir: true, Expanded: true, Files: 3}, Last: true}
+	line := m.renderRow(untouched, false, false, width)
+	if !strings.Contains(line, fg(m.theme.Dim, "3")) {
+		t.Fatalf("untouched count should be dim: %q", line)
+	}
+	if strings.Contains(line, fg(m.theme.Accent, "")) {
+		t.Fatalf("untouched count must not use accent: %q", line)
+	}
+
+	partial := diff.Row{Node: &diff.TreeNode{Name: "a", Path: "a", IsDir: true, Expanded: true, Files: 3, Reviewed: 1}, Last: true}
+	line = m.renderRow(partial, false, false, width)
+	if !strings.Contains(line, bold(fg(m.theme.Body, "1/3"))) {
+		t.Fatalf("in-progress count should be bold body: %q", line)
+	}
+	if strings.Contains(line, fg(m.theme.Accent, "")) {
+		t.Fatalf("in-progress count must not use accent: %q", line)
+	}
+
+	done := diff.Row{Node: &diff.TreeNode{Name: "a", Path: "a", IsDir: true, Expanded: true, Files: 3, Reviewed: 3}, Last: true}
+	line = m.renderRow(done, false, false, width)
+	if !strings.Contains(line, fg(m.theme.Reviewed, "3/3")) {
+		t.Fatalf("completed count should be reviewed dim: %q", line)
+	}
+	if strings.Contains(line, fg(m.theme.Accent, "")) {
+		t.Fatalf("completed count must not use accent: %q", line)
+	}
+}
+
+// rightTextEnd returns the column index (0-based) of the last non-space cell
+// in a plain (ANSI-stripped) row.
+func rightTextEnd(line string) int {
+	trimmed := strings.TrimRight(line, " ")
+	return vw(trimmed) - 1
+}
+
+// TestTreeDirCountAlignsWithFileStatusZone verifies directory counts share
+// the file status zone's right edge: the bar slot sits at the row's right
+// edge, and directory counts end where the file tokens end.
+func TestTreeDirCountAlignsWithFileStatusZone(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.opts.Icons = false
+	m.maxChange = 40
+	file := &diff.FileEntry{Path: "a.go", Status: diff.Modified, Added: 20, Deleted: 20}
+	fileRow := diff.Row{Node: &diff.TreeNode{Name: "a.go", Path: "a.go", File: file}, Last: true}
+	dirRow := diff.Row{Node: &diff.TreeNode{Name: "dir", Path: "dir", IsDir: true, Expanded: true, Files: 2, Reviewed: 1}, Last: true}
+	for _, w := range []int{40, 60, 100} {
+		fileLine := stripANSI(m.renderRow(fileRow, false, false, w))
+		dirLine := stripANSI(m.renderRow(dirRow, false, false, w))
+		// The file row ends with its bar at the right edge; the tokens end
+		// just before the slot.
+		bar := m.diffBar(file, w)
+		if bar == "" {
+			t.Fatalf("w=%d expected a bar", w)
+		}
+		if !strings.HasSuffix(strings.TrimRight(fileLine, " "), stripANSI(bar)) {
+			t.Fatalf("w=%d file row should end with its bar: %q", w, fileLine)
+		}
+		tokenEnd := rightTextEnd(fileLine) - diffBarWidthFor(w) - 1
+		dirEnd := rightTextEnd(dirLine)
+		if dirEnd != tokenEnd {
+			t.Fatalf("w=%d dir count ends at %d, file status zone ends at %d\nfile=%q\ndir =%q", w, dirEnd, tokenEnd, fileLine, dirLine)
+		}
+		if dirEnd >= w-1 {
+			t.Fatalf("w=%d dir count should leave the bar slot blank, ended at %d", w, dirEnd)
+		}
+	}
+}
+
+// TestTreeDirCountNarrowFallbackToRowEdge verifies that when the file-row
+// geometry at this width keeps no bar slot, a directory row's count falls back
+// to the row edge and the row stays within the width. The slot decision is
+// made from the file-row prefix (dir prefix + 2 for the status letter), so a
+// directory and a file row at the same depth always agree.
+func TestTreeDirCountNarrowFallbackToRowEdge(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.opts.Icons = false
+	dirRow := diff.Row{
+		Depth: 3, Last: true, More: []bool{true, true, true},
+		Node: &diff.TreeNode{Name: "dir", Path: "a/b/c/dir", IsDir: true, Expanded: true, Files: 2, Reviewed: 1},
+	}
+	// Rails (3*3), branch (3), icon cell (2: glyph + space), slash (1).
+	dirPrefix := 3*3 + 3 + 2 + 1
+	for w := dirPrefix + 4; w < dirPrefix+30; w++ {
+		_, _, hasSlot := treeRowRightEdge(w, dirPrefix+2)
+		dirLine := stripANSI(m.renderRow(dirRow, false, false, w))
+		if vw(dirLine) != w {
+			t.Fatalf("w=%d dir row width = %d, want %d: %q", w, vw(dirLine), w, dirLine)
+		}
+		if hasSlot {
+			continue
+		}
+		if strings.Contains(dirLine, "…") {
+			continue // name clipped: the count still holds the edge (same as file rows)
+		}
+		if got := rightTextEnd(dirLine); got != w-2 {
+			t.Fatalf("w=%d dir count should end one space before the row edge (%d), got %d: %q", w, w-2, got, dirLine)
+		}
+		return
+	}
+	t.Fatal("no narrow width without the bar slot found")
+}

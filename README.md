@@ -175,7 +175,11 @@ The loop is: open a file, read it, go to the next one.
 
 - **Status letters**: `A` added (green), `M` modified (yellow), `D` deleted (red).
 - **Directories** show `reviewed/total` on the right when a review is in
-  progress, just the total before it starts, and dim out completely when done.
+  progress, just the total before it starts, and dim out completely when done;
+  the count uses neutral tones (dim → bold body → reviewed) and shares the file
+  rows' text right edge, leaving the change-bar slot blank when it is shown.
+  The project root line at the top is neutral bold body text, not the accent
+  colour, because it is context rather than a clickable entry.
 - **Files carry a right-hand status zone** plus a **change bar column** at
   the row's right edge: a fixed-width slot (left-aligned `++++----`, up to 16 cells
   on wide rows and about a fifth of the width on narrow ones, scaled against
@@ -425,7 +429,9 @@ on); the branch column stays visible and one click or `Tab` away.
 - In the picker, click a branch to load its commits; double-click a branch to
   choose it directly (its latest commit, or the working tree when editing the
   target on the checked-out branch); double-click a commit to choose it.
-- Hold your terminal's bypass modifier (usually `Shift`) to select text.
+- Hold your terminal's bypass modifier (usually `Shift`) to select text. While
+  the comment editor is open mouse reporting is turned off, so you can drag to
+  select and copy normally; closing the editor restores mouse reporting.
 
 The help screen (`?`) shows the same keymap, scrolls when the terminal is too
 short for it, and closes with `Esc`.

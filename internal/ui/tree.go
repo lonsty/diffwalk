@@ -146,8 +146,9 @@ func (m model) viewTree() string {
 	start := m.treeTop()
 
 	lines := make([]string, 0, bodyH)
-	// project root line
-	root := " " + bold(fg(m.theme.Accent, m.projectName()+"/"))
+	// project root line: neutral bold name + dim slash (the root is context,
+	// not a clickable entry, so it stays off the accent colour)
+	root := " " + bold(fg(m.theme.Body, m.projectName())) + fg(m.theme.Dim, "/")
 	lines = append(lines, fill(root, w))
 	if len(m.rows) == 0 && m.listErr == "" {
 		// The block sits below everything already drawn; give it the rest of
@@ -263,6 +264,24 @@ func diffBarWidthFor(width int) int {
 		return max(1, width/5)
 	}
 	return diffBarMaxWidth
+}
+
+// treeRowRightEdge computes the shared right-hand geometry for a tree row whose
+// left prefix (rails, icon, status letter and name) is prefixW columns wide.
+// It returns the column where the row's right-aligned text ends (textLimit),
+// the change-bar slot width (barW) and whether the slot exists (hasSlot). A
+// file row keeps the fixed-width bar slot at the right edge and right-aligns
+// its status zone against the slot; a directory row reserves the same slot as
+// blank space so its count shares the file rows' text right edge. Callers
+// pass the file-row prefix width (directory rows add the 2-column status
+// letter slot) so both row kinds take the same branch. When the row is too
+// narrow to keep the slot, the text falls back to the row's edge.
+func treeRowRightEdge(width, prefixW int) (textLimit, barW int, hasSlot bool) {
+	barW = diffBarWidthFor(width)
+	if width-1-barW > prefixW+2 {
+		return width - 1 - barW - 1, barW, true
+	}
+	return width - 1, 0, false
 }
 
 // diffBar draws a fixed-width ratio bar (git diff --stat style "++++----")
@@ -425,20 +444,36 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 		label := ""
 		labelW := 0
 		if n.Files > 0 {
-			color := m.theme.Guide
+			// Neutral progression: weak when untouched, bold body while in
+			// progress, reviewed-dim when complete. No accent colour: the
+			// count is state, not a clickable entry.
+			color := m.theme.Dim
 			label = itoa(n.Files)
+			boldLabel := false
 			switch {
 			case allReviewed:
 				label = fmt.Sprintf("%d/%d", n.Files, n.Files)
 				color = m.theme.Reviewed
 			case n.Reviewed > 0:
 				label = fmt.Sprintf("%d/%d", n.Reviewed, n.Files)
-				color = m.theme.Accent
+				color = m.theme.Body
+				boldLabel = true
 			}
 			label = fg(color, label)
+			if boldLabel {
+				label = bold(label)
+			}
 			labelW = vw(label)
 		}
-		avail := width - 1 - vw(b.String()) - 1 // "/" plus one space before count
+		// The directory count shares the file rows' text right edge: when a
+		// file row at this width keeps the change-bar slot, reserve the same
+		// slot as blank space on the directory row too. Slot existence is
+		// decided from the file-row prefix (icon + space + status letter +
+		// space = this row's prefix plus 2), so directory and file rows can
+		// never disagree about whether the slot exists; like the file rows,
+		// the name clips (down to one column) rather than dropping the slot.
+		countLimit, _, _ := treeRowRightEdge(width, b.Width()+2)
+		avail := countLimit - vw(b.String()) - 1 // "/" plus one space before count
 		if labelW > 0 {
 			avail -= labelW + 1
 		}
@@ -454,7 +489,7 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 		b.add(fg(m.theme.Dim, "/"))
 		// right: total when untouched, reviewed/total while in progress
 		if labelW > 0 {
-			b.rightAlign(label, width-1)
+			b.rightAlign(label, countLimit)
 		}
 	} else {
 		f := n.File
@@ -498,16 +533,14 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 		// then drop leading status tokens; the diff stat stays last.
 		tokens := m.fileStatusZone(f)
 		zoneFull := m.joinStatusTokens(tokens)
-		barW := diffBarWidthFor(width)
 		// The bar column exists for every file row at a given width, based on
 		// the row prefix only (never on this row's own tokens) so bars start
 		// at the same column on every row and stay comparable; the name and
-		// the zone clip into the room left of the column.
-		includeBar := zoneFull != "" && width-1-barW > b.Width()+2
-		zoneLimit := width - 1
-		if includeBar {
-			zoneLimit = width - 1 - barW - 1
-		}
+		// the zone clip into the room left of the column. A row without any
+		// status tokens does not paint the slot (but the shared geometry above
+		// still counts the slot for alignment).
+		zoneLimit, barW, hasSlot := treeRowRightEdge(width, b.Width())
+		includeBar := hasSlot && zoneFull != ""
 		name := n.Name
 		if len(tokens) > 0 {
 			// Reserve room for the full zone first; the name clips into what
