@@ -215,6 +215,14 @@ move to the next and previous file without going back to the tree, and `n` /
 `N` jump between search matches when a search is active. In the sample above
 one file has been read, which is why `internal/` shows `1/6`.
 
+A reviewed mark is tied to the file's source/target content fingerprint:
+reloading the change list (`r`, `R` fetch, or switching refs/mode) and
+refreshing/opening a file in the diff page recheck the fingerprint. If the
+file's content changed since it was marked reviewed (for example an agent
+edited it), the file turns unreviewed again — the diff page reports
+`review invalidated` when that happens; unchanged files keep their mark, and
+switching comparison range or mode does not carry marks across.
+
 ```
  diff › M internal/logic/batch_field_mapper.go › changed hunks › [2-dot]               s ‹master› → t ‹feature/renewal›
 ────────────────────────────────────────────────────────────────────────

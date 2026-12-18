@@ -121,14 +121,24 @@ func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
 	m.searchQuery = ""
 	m.searchHits = nil
 	m.searchIdx = 0
-	if n.File != nil && !n.File.Reviewed {
-		n.File.Reviewed = true
-		m.syncReviewed()
-	}
-	return m.loadCmd(n.Path)
+	// Marking a file reviewed happens once the load confirms its content
+	// fingerprint; see applyDiffFingerprint. A file whose content changed
+	// since it was marked reviewed is invalidated instead of re-marked.
+	m.diffOpened = true
+	return m.loadCmdMode(n.Path, true)
 }
 
+// loadCmd starts a refresh load for path; refresh loads never auto-mark a
+// file reviewed.
 func (m *model) loadCmd(path string) tea.Cmd {
+	m.diffOpened = false
+	return m.loadCmdMode(path, false)
+}
+
+// loadCmdMode starts an async diff load. opened marks the load as one
+// triggered by opening a file (rather than refresh / full-file toggle), which
+// lets applyDiffFingerprint mark an unreviewed file reviewed.
+func (m *model) loadCmdMode(path string, opened bool) tea.Cmd {
 	full := m.diffFull
 	m.diffGen++
 	gen := m.diffGen
@@ -141,15 +151,20 @@ func (m *model) loadCmd(path string) tea.Cmd {
 	source, target := m.source, m.target
 	files := m.files
 	comments := copyComments(m.comments)
+	scope := m.rangeKey()
 	return func() tea.Msg {
 		raw, err := repo.FileDiff(mode, base, head, path, oldPath, full)
 		if err != nil {
-			return diffLoadedMsg{path: path, full: full, gen: gen, err: err}
+			return diffLoadedMsg{path: path, full: full, gen: gen, scope: scope, opened: opened, err: err}
 		}
+		fp := fingerprintsFor(repo, source, target, []string{path})[path]
 		return diffLoadedMsg{
 			path: path, full: full, gen: gen, raw: raw,
-			text:     strings.Split(renderWithDelta(raw, width, themeName), "\n"),
-			outdated: computeOutdated(repo, source, target, files, comments),
+			text:        strings.Split(renderWithDelta(raw, width, themeName), "\n"),
+			outdated:    computeOutdated(repo, source, target, files, comments),
+			fingerprint: fp,
+			opened:      opened,
+			scope:       scope,
 		}
 	}
 }
@@ -200,7 +215,7 @@ func (m model) diffWidth() int {
 func (m *model) closeDiff() {
 	m.resetTransient()
 	m.cur = pageTree
-	m.diffRaw, m.diffLoading = "", false
+	m.diffRaw, m.diffLoading, m.diffOpened = "", false, false
 	m.diffLines = nil
 	m.diffPlain = nil
 	m.diffMeta = nil
@@ -593,6 +608,7 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 		m.diffFull = !m.diffFull
 		m.diffOff = 0
 		m.diffCur = 0
+		m.diffFile = m.fileAt(m.diffPath)
 		return m, m.loadCmd(m.diffPath)
 
 	case "c":

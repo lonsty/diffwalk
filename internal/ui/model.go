@@ -31,13 +31,21 @@ const (
 // ---------- async messages ----------
 
 type diffLoadedMsg struct {
-	path     string
-	full     bool
-	gen      int
-	raw      string
-	text     []string
-	outdated map[string]map[string]bool
-	err      error
+	path        string
+	full        bool
+	gen         int
+	raw         string
+	text        []string
+	outdated    map[string]map[string]bool
+	fingerprint string
+	// opened marks a diff load triggered by opening a file (openDiff) rather
+	// than a refresh (r / f / rerender). Only an opened load may auto-mark an
+	// unreviewed file as reviewed; refreshes only invalidate changed marks.
+	opened bool
+	// scope is the comparison range the load was started for. A result whose
+	// scope no longer matches the model's range is dropped.
+	scope string
+	err   error
 }
 
 type reloadMsg struct {
@@ -45,6 +53,7 @@ type reloadMsg struct {
 	files        []diff.FileEntry
 	source       git.Ref
 	target       git.Ref
+	scope        string
 	comments     map[string]map[string]Comment
 	outdated     map[string]map[string]bool
 	fingerprints map[string]string
@@ -69,6 +78,7 @@ type model struct {
 	target         git.Ref           // what we diff to (zero value = working tree)
 	compare        git.CompareMode   // two-dot (direct) or three-dot (merge-base to target)
 	fingerprints   map[string]string // path -> "source:target" content fingerprint, computed in batch on load
+	rangeScope     string            // rangeKey of the currently loaded change list
 	head           git.HeadInfo      // one-shot HEAD snapshot taken by refreshQuickPicks
 	status         git.RepoStatus    // repository status summary for the tree root line
 	statusOK       bool              // status was read successfully (Err false)
@@ -112,6 +122,7 @@ type model struct {
 	diffCodePos  []int // code line index -> display row index
 	diffFull     bool  // whole file vs changed hunks only
 	diffLoading  bool
+	diffOpened   bool   // the pending diff load was triggered by opening a file
 	listErr      string // the change list failed to load; shown on the tree
 	diffGen      int    // guards against stale async results
 	reloadGen    int
@@ -327,16 +338,26 @@ func (m *model) reload() error {
 
 	reviewed := map[string]bool{}
 	paths := make([]string, 0, len(files))
-	for _, f := range m.files {
-		if f.Reviewed {
-			reviewed[f.Path] = true
-		}
-	}
 	for i := range files {
 		paths = append(paths, files[i].Path)
 	}
 	fps := fingerprintsFor(m.repo, m.source, m.target, paths)
+	scope := rangeKey(m.compare, m.source, m.target)
+	oldScope := m.rangeScope
+	oldFps := m.fingerprints
+	sameRange := oldScope != "" && oldScope == scope
+	// Carry in-memory marks only when the range/mode and the file's content
+	// fingerprint are both unchanged; a changed file is no longer reviewed.
+	for _, f := range m.files {
+		if !f.Reviewed {
+			continue
+		}
+		if sameRange && oldFps[f.Path] != "" && oldFps[f.Path] == fps[f.Path] {
+			reviewed[f.Path] = true
+		}
+	}
 	m.fingerprints = fps
+	m.rangeScope = scope
 	if m.store != nil {
 		for p := range m.store.Load(m.compare, m.source, m.target, paths, fps) {
 			reviewed[p] = true
@@ -394,10 +415,15 @@ func (m *model) reloadCmd() tea.Cmd {
 	store := m.store
 	match := m.ignore.Match
 	mode := m.compare
+	oldScope := m.rangeScope
+	// Snapshot the in-memory reviewed marks and their fingerprints: they are
+	// only carried over when the range and content are unchanged.
 	oldReviewed := map[string]bool{}
+	oldFps := map[string]string{}
 	for _, f := range m.files {
 		if f.Reviewed {
 			oldReviewed[f.Path] = true
+			oldFps[f.Path] = m.fingerprints[f.Path]
 		}
 	}
 	m.reloadGen++
@@ -415,11 +441,15 @@ func (m *model) reloadCmd() tea.Cmd {
 		for i := range files {
 			paths = append(paths, files[i].Path)
 		}
+		fps := fingerprintsFor(repo, source, target, paths)
+		scope := rangeKey(mode, source, target)
+		sameRange := oldScope != "" && oldScope == scope
 		reviewed := map[string]bool{}
 		for p := range oldReviewed {
-			reviewed[p] = true
+			if sameRange && oldFps[p] != "" && oldFps[p] == fps[p] {
+				reviewed[p] = true
+			}
 		}
-		fps := fingerprintsFor(repo, source, target, paths)
 		var comments map[string]map[string]Comment
 		if store != nil {
 			for p := range store.Load(mode, source, target, paths, fps) {
@@ -431,7 +461,7 @@ func (m *model) reloadCmd() tea.Cmd {
 			files[i].Reviewed = reviewed[files[i].Path]
 		}
 		outdated := computeOutdated(repo, source, target, files, comments)
-		return reloadMsg{gen: gen, files: files, source: source, target: target, comments: comments, outdated: outdated, fingerprints: fps, status: st, statusOK: !st.Err}
+		return reloadMsg{gen: gen, files: files, source: source, target: target, scope: scope, comments: comments, outdated: outdated, fingerprints: fps, status: st, statusOK: !st.Err}
 	}
 }
 
@@ -645,7 +675,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.maxChange = maxChangeOf(msg.files)
 		m.source = msg.source
 		m.target = msg.target
+		m.rangeScope = msg.scope
 		m.fingerprints = msg.fingerprints
+		// A reload changes the range/files; any in-flight diff load was
+		// started against the previous state and must be dropped.
+		m.diffGen++
 		if msg.statusOK {
 			m.status, m.statusOK = msg.status, true
 		}
@@ -658,6 +692,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.listErr = ""
 		m.rebuild()
 		m.refreshQuickPicks()
+		// If the diff page is showing a file, reload it for the new state so
+		// a dropped in-flight load cannot leave the page stuck loading.
+		if m.cur == pageDiff && m.diffPath != "" {
+			m.diffFile = m.fileAt(m.diffPath)
+			m.diffLoading = true
+			return m, m.loadCmdMode(m.diffPath, m.diffOpened)
+		}
 		return m, nil
 
 	case fetchMsg:
@@ -666,6 +707,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case diffLoadedMsg:
 		if msg.gen != m.diffGen {
 			return m, nil // superseded by a newer request
+		}
+		if msg.scope != "" && msg.scope != m.rangeKey() {
+			// Started for a different range: drop it and stop showing loading.
+			m.diffLoading = false
+			return m, nil
 		}
 		m.diffLoading = false
 		if msg.err != nil {
@@ -681,6 +727,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.outdated != nil {
 			m.applyOutdated(msg.outdated)
 		}
+		m.applyDiffFingerprint(msg.path, msg.fingerprint, msg.opened)
+		m.diffOpened = false
 		return m, nil
 
 	case claudeSentMsg:
@@ -885,7 +933,98 @@ func (m *model) currentNode() *diff.TreeNode {
 	return m.rows[m.cursor].Node
 }
 
-// persist writes the current review marks to the store. fingerprints for the
+// applyDiffFingerprint reconciles the reviewed mark of the freshly loaded diff
+// file with its current content fingerprint.
+//
+// If the file is currently reviewed and its content fingerprint changed since
+// the mark was recorded, the mark is invalidated: the file turns unreviewed,
+// its fingerprints snapshot takes the new value, and a notice explains why.
+// Otherwise, opening a file marks it reviewed (the existing "open means
+// reviewed" behaviour), and the fingerprint snapshot records the loaded
+// content so the next refresh can detect a change.
+func (m *model) applyDiffFingerprint(path, fp string, opened bool) {
+	if path == "" || fp == "" {
+		return
+	}
+	idx := m.fileIndex(path)
+	if idx < 0 {
+		return
+	}
+	oldFP := m.fingerprints[path]
+	if m.files[idx].Reviewed {
+		if oldFP != "" && oldFP != fp {
+			m.files[idx].Reviewed = false
+			m.fingerprints[path] = fp
+			m.setTreeNodeReviewed(path, false)
+			m.persist()
+			m.setNotice("review invalidated · " + path + " changed")
+		} else if oldFP == "" {
+			m.fingerprints[path] = fp
+		}
+		return
+	}
+	if !opened {
+		// A refresh (r / f / rerender) must not re-mark a file reviewed; it
+		// only keeps the fingerprint snapshot current so a later open sees
+		// the right baseline.
+		m.fingerprints[path] = fp
+		return
+	}
+	// An unreviewed file opened in the diff page is marked reviewed with the
+	// fingerprint of the content now on screen.
+	m.files[idx].Reviewed = true
+	m.fingerprints[path] = fp
+	m.setTreeNodeReviewed(path, true)
+	m.persist()
+}
+
+// setTreeNodeReviewed updates one file node in the tree without rebuilding
+// the whole tree, keeping the cursor/offset stable.
+func (m *model) setTreeNodeReviewed(path string, reviewed bool) {
+	var walk func([]*diff.TreeNode)
+	walk = func(ns []*diff.TreeNode) {
+		for _, n := range ns {
+			if n.IsDir {
+				walk(n.Children)
+				continue
+			}
+			if n.File != nil && n.File.Path == path {
+				n.File.Reviewed = reviewed
+			}
+		}
+	}
+	walk(m.tree)
+	diff.Annotate(m.tree)
+	if m.diffFile != nil && m.diffFile.Path == path {
+		m.diffFile = m.fileAt(path)
+	}
+}
+
+// rangeKey returns the comparison range key of the model's current refs and
+// mode.
+func (m model) rangeKey() string {
+	return rangeKey(m.compare, m.source, m.target)
+}
+
+// fileAt returns a pointer to the FileEntry for path in m.files, or nil.
+func (m *model) fileAt(path string) *diff.FileEntry {
+	if i := m.fileIndex(path); i >= 0 {
+		return &m.files[i]
+	}
+	return nil
+}
+
+// fileIndex returns the index of path in m.files, or -1.
+func (m model) fileIndex(path string) int {
+	for i := range m.files {
+		if m.files[i].Path == path {
+			return i
+		}
+	}
+	return -1
+}
+
+// persist(refresh ...string) writes the current review marks to the store. fingerprints for the
 // whole change set are cached from the last load; only the paths whose mark
 // changed in this interaction are refreshed (a fixed single-file lookup, not
 // one per reviewed file).
