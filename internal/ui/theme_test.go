@@ -78,3 +78,69 @@ func TestMain(m *testing.M) {
 	terminalIsDark = func() bool { return true }
 	os.Exit(m.Run())
 }
+
+func TestColorHelpersSupportTrueColorHex(t *testing.T) {
+	if got := sgrBgOpen("236"); got != "\033[48;5;236m" {
+		t.Fatalf("256-colour sgrBgOpen = %q", got)
+	}
+	if got := sgrBgOpen("#161b22"); got != "\033[48;2;22;27;34m" {
+		t.Fatalf("hex sgrBgOpen = %q", got)
+	}
+	if got := sgrBgOpen("bogus"); got != "" {
+		t.Fatalf("invalid sgrBgOpen = %q, want empty", got)
+	}
+	if got := sgrBgOpen("#zzzzzz"); got != "" {
+		t.Fatalf("invalid hex sgrBgOpen = %q, want empty", got)
+	}
+	if got := bgc("#f6f8fa", "x"); got != "\033[48;2;246;248;250mx\033[49m" {
+		t.Fatalf("bgc hex = %q", got)
+	}
+	if got := fg("#79c0ff", "x"); got != "\033[38;2;121;192;255mx\033[39m" {
+		t.Fatalf("fg hex = %q", got)
+	}
+	if got := fg("252", "x"); got != "\033[38;5;252mx\033[39m" {
+		t.Fatalf("fg 256 = %q", got)
+	}
+	// applyBg must honor a hex highlight colour and re-assert it after resets.
+	line := "\033[38;5;252mhi\033[0m!"
+	got := applyBg(line, "#161b22")
+	want := "\033[48;2;22;27;34m\033[38;5;252mhi\033[0m\033[48;2;22;27;34m!\033[49m"
+	if got != want {
+		t.Fatalf("applyBg hex = %q, want %q", got, want)
+	}
+	// An invalid background leaves the row unchanged.
+	if got := applyBg(line, "bogus"); got != line {
+		t.Fatalf("applyBg invalid changed line: %q", got)
+	}
+}
+
+func TestCommentBackgroundsUseGitHubThemeColours(t *testing.T) {
+	if got := themes["dark"].CommentBg; got != "#161b22" {
+		t.Fatalf("dark CommentBg = %q, want #161b22", got)
+	}
+	if got := themes["dark"].CommentHoverBg; got != "#21262d" {
+		t.Fatalf("dark CommentHoverBg = %q, want #21262d", got)
+	}
+	if got := themes["light"].CommentBg; got != "#f6f8fa" {
+		t.Fatalf("light CommentBg = %q, want #f6f8fa", got)
+	}
+	if got := themes["light"].CommentHoverBg; got != "#eaeef2" {
+		t.Fatalf("light CommentHoverBg = %q, want #eaeef2", got)
+	}
+	// Comment borders follow delta 0.24's bright box decoration colour so a
+	// comment card stands out among the diff rows.
+	if got := themes["dark"].CommentBorder; got != "#388bfd" {
+		t.Fatalf("dark CommentBorder = %q, want #388bfd", got)
+	}
+	if got := themes["light"].CommentBorder; got != "#0550ae" {
+		t.Fatalf("light CommentBorder = %q, want #0550ae", got)
+	}
+	for name, th := range themes {
+		if th.CommentFg == "" || th.CommentCursorBg == "" || th.CommentCursorFg == "" {
+			t.Errorf("%s: comment fg/cursor colours must be set", name)
+		}
+		if th.CommentHoverBg == th.CommentBg {
+			t.Errorf("%s: hover comment background must differ from CommentBg", name)
+		}
+	}
+}

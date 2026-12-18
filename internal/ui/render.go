@@ -69,20 +69,15 @@ func withHover(line string, selected, hovered bool, th Theme) string {
 	return applyBg(line, bg)
 }
 
-// sgrBgOpen returns the SGR sequence that sets the 256-colour background bg,
-// or "" when bg is not a 256-colour index. A background that cannot be
-// represented is left alone rather than emitting a malformed SGR that the
-// terminal would ignore.
+// sgrBgOpen returns the SGR sequence that sets the background bg, accepting a
+// 256-colour index or a "#rrggbb" true-colour value, or "" when bg cannot be
+// represented. An invalid background is left alone rather than emitting a
+// malformed SGR that the terminal would ignore.
 func sgrBgOpen(bg string) string {
 	if bg == "" {
 		return ""
 	}
-	for _, r := range bg {
-		if r < '0' || r > '9' {
-			return ""
-		}
-	}
-	return "\033[48;5;" + bg + "m"
+	return sgrBgOpenSeq(bg)
 }
 
 // applyBg wraps line in the 256-colour background bg and keeps that background

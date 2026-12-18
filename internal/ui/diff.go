@@ -26,6 +26,11 @@ type diffDisplay struct {
 	// foldedComment marks a code row whose comment is folded; folded comments
 	// add no rows and are shown by highlighting the code line instead.
 	foldedComment bool
+	// isEditor marks an inline comment editor row rendered directly below the
+	// code line being edited; cardRow/cardRows carry its visible row index
+	// and total height. Editor rows replace the line's comment card while
+	// the editor is open.
+	isEditor bool
 }
 
 // commentCardRows is the card height for a comment at the current width: a
@@ -224,9 +229,24 @@ func (m *model) rebuildDiffDisplay() {
 			row.foldedComment = folded
 		}
 		m.diffDisplay = append(m.diffDisplay, row)
-		if comment == nil || folded {
-			// A folded comment adds no rows; the code row is highlighted to
-			// show that a comment exists on it.
+		// The inline editor follows the edited code line (its group's last
+		// visual row) and replaces that line's comment card while open.
+		editing := m.editor.open && i < len(m.diffMeta) && m.diffMeta[i].old == m.editor.old && m.diffMeta[i].new == m.editor.new
+		if editing && m.diffMeta[i].groupEnd {
+			rows := m.editorHeight()
+			for r := 0; r < rows; r++ {
+				m.diffDisplay = append(m.diffDisplay, diffDisplay{
+					codeIdx:  i,
+					isEditor: true,
+					cardRow:  r,
+					cardRows: rows,
+				})
+			}
+			continue
+		}
+		if editing || comment == nil || folded {
+			// The editor occupies the anchor once its group ends; a folded
+			// comment adds no rows and highlights the code line instead.
 			continue
 		}
 		// A wrapped code line spans several display rows (side-by-side
@@ -351,11 +371,11 @@ func (m model) diffViewport() viewport {
 	return viewport{height: m.diffVisibleRows(), prefix: 0}
 }
 
-// diffVisibleRows is how many body rows the diff content may use, leaving
-// room for the comment editor when it is open.
+// diffVisibleRows is how many body rows the diff content may use. The
+// comment editor is inline in the display list, so it never shrinks the
+// viewport.
 func (m model) diffVisibleRows() int {
-	diffRows, _ := m.splitForEditor()
-	return max(1, diffRows)
+	return max(1, m.bodyHeight())
 }
 
 // clampDiffOff keeps diffOff inside the display list for the current viewport.
@@ -383,6 +403,25 @@ func (m *model) ensureDiffCursorVisible(rows int) {
 	}
 	if pos >= m.diffOff+rows {
 		m.diffOff = pos - rows + 1
+	}
+	// With the inline editor open below diffCur, keep the edited code line
+	// and the editor's active input row visible; the editor box sits directly
+	// under the code line's group, so scroll just enough for the cursor row.
+	if m.editor.open && m.diffCur < len(m.diffMeta) && m.diffMeta[m.diffCur].old == m.editor.old && m.diffMeta[m.diffCur].new == m.editor.new {
+		edH := m.editorHeight()
+		if curAbs, ok := m.editorCursorAbsRow(edH); ok {
+			if curAbs >= m.diffOff+rows {
+				m.diffOff = curAbs - rows + 1
+			}
+			if curAbs < m.diffOff {
+				m.diffOff = curAbs
+			}
+			// Keep the edited code line above the editor when both fit;
+			// otherwise the cursor row wins.
+			if m.diffOff > pos && curAbs-pos < rows {
+				m.diffOff = pos
+			}
+		}
 	}
 	m.diffOff = clamp(m.diffOff, 0, max(0, len(m.diffDisplay)-rows))
 }
@@ -667,9 +706,9 @@ func (m *model) openCommentEditor() tea.Cmd {
 	m.resetTransient()
 	m.editor = commentEditor{open: true, path: m.diffPath, old: mt.old, new: mt.new, quote: mt.quote}
 	m.editor.setText(text)
-	// Keep the cursor line visible above the editor panel.
-	m.ensureDiffCursorVisible(m.diffVisibleRows())
-	m.syncEditorScroll()
+	// The editor is an inline row below the target line; rebuild and keep the
+	// edited line plus the editor cursor visible.
+	m.rebuildEditorDisplay()
 	return disableMouseCmd()
 }
 
@@ -852,7 +891,7 @@ func findHunks(lines []string) []int {
 
 func (m model) viewDiff() string {
 	bodyH := m.bodyHeight()
-	diffRows, edRows := m.splitForEditor()
+	diffRows := m.diffVisibleRows()
 	w := m.diffWidth() // diff render width (delta width)
 	boxW := m.commentCardWidth()
 
@@ -882,8 +921,12 @@ func (m model) viewDiff() string {
 		for dispIdx := m.diffOff; dispIdx < end; dispIdx++ {
 			d := m.diffDisplay[dispIdx]
 			line := m.diffLines[d.codeIdx]
-			if m.searchQuery != "" && !d.isComment {
+			if m.searchQuery != "" && !d.isComment && !d.isEditor {
 				line = m.highlightLine(line, d.codeIdx)
+			}
+			if d.isEditor {
+				view = append(view, m.renderEditorRow(d, boxW))
+				continue
 			}
 			if d.isComment {
 				hovered := m.hoverRow == dispIdx+1
@@ -906,70 +949,67 @@ func (m model) viewDiff() string {
 			view = append(view, "")
 		}
 	}
-	if edRows > 0 {
-		view = append(view, m.viewEditor(edRows, boxW)...)
-	}
-
 	return m.scaffold(strings.Join(view, "\n"))
 }
 
+// commentBoxTop renders the rounded top border of a comment card or editor
+// box: the left/right border colour, a styled title segment, an optional
+// location label, and the dashed rule filling up to the corner.
+func (m model) commentBoxTop(title, loc string, width int) string {
+	bc := m.theme.CommentBorder
+	label := fg(bc, "╭─ ") + title
+	if loc != "" {
+		label += fg(m.theme.Dim, "  "+loc)
+	}
+	label += fg(bc, " ")
+	used := vw(stripANSI(label))
+	rule := max(0, width-used-1)
+	return trimWidth(label+fg(bc, strings.Repeat("─", rule)+"╮"), width)
+}
+
+// commentBoxBottom renders the rounded bottom border of a card/editor box.
+func (m model) commentBoxBottom(width int) string {
+	rule := strings.Repeat("─", max(0, width-2))
+	return trimWidth(fg(m.theme.CommentBorder, "╰"+rule+"╯"), width)
+}
+
+// commentBoxRow wraps one interior row in the side borders and fills the
+// whole interior (one column of padding on each side) with bg. content must
+// already fit inner columns.
+func (m model) commentBoxRow(content string, inner, width int, bg string) string {
+	row := fg(m.theme.CommentBorder, "│") + bgc(bg, " "+content+" ") + fg(m.theme.CommentBorder, "│")
+	return trimWidth(row, width)
+}
+
 // renderCommentCardRow renders one row of an inline comment card. Cards mimic
-// GitHub's PR review comment box: a complete rounded border, a header with a
-// pencil icon and the line label, wrapped body lines on a background that
-// fills the interior between the borders, and a rounded bottom border. Folded
-// comments collapse to a single bordered summary row.
+// GitHub's PR review comment box: a complete rounded border, a header with the
+// shared comment icon and line label, wrapped body lines on the theme's
+// comment background filling the interior between the borders, and a rounded
+// bottom border. Folded comments add no rows (their code line is highlighted
+// instead).
 func (m model) renderCommentCardRow(d diffDisplay, width int, hovered bool) string {
 	c := d.comment
 	if c == nil {
 		return ""
 	}
-	bc := m.theme.CommentBorder
 	bg := m.theme.CommentBg
 	if hovered {
-		bg = m.theme.HoverBg
+		bg = m.theme.CommentHoverBg
 	}
 	inner := commentContentWidth(width)
-	if d.folded {
-		summary := commentSummary(c.Text)
-		avail := max(0, inner-4) // "▸ " + "✎ " prefix
-		if vw(summary) > avail {
-			if avail > 0 {
-				summary = clipPlain(summary, avail-1) + "…"
-			} else {
-				summary = ""
-			}
-		}
-		marker := fg(m.theme.Accent, "✎ ")
-		textStyle := fg(m.theme.Body, summary)
-		if c.Resolved {
-			marker = fg(m.theme.Added, "✓ ")
-			textStyle = fg(m.theme.Dim, summary)
-		}
-		content := fg(m.theme.CommentFold, "▸ ") + marker + textStyle
-		pad := max(0, inner-vw(stripANSI(content)))
-		content += strings.Repeat(" ", pad)
-		row := fg(bc, "│") + bgc(bg, " "+content+" ") + fg(bc, "│")
-		return trimWidth(row, width)
-	}
 	switch d.cardRow {
 	case 0:
-		// Top border: ╭─ ✎ review comment · new 2 ──────╮
-		marker := fg(m.theme.CommentMeta, "✎ review comment")
+		// Top border: ╭─ 󰆉 new 2 ──────╮ (resolved: ✓ resolved · new 2)
+		loc := commentLocationShort(c)
+		var marker string
 		if c.Resolved {
-			marker = fg(m.theme.Added, "✓ review comment") + fg(m.theme.Dim, "  resolved")
+			marker = fg(m.theme.Added, "✓ resolved") + fg(m.theme.Dim, " · "+loc)
+		} else {
+			marker = fg(m.theme.CommentMeta, commentIcon(m.opts.Icons)+" "+loc)
 		}
-		label := fg(bc, "╭─ ") +
-			marker +
-			fg(m.theme.Dim, "  "+commentLocation(c)) +
-			fg(bc, " ")
-		used := vw(stripANSI(label))
-		rule := max(0, width-used-1)
-		line := label + fg(bc, strings.Repeat("─", rule)+"╮")
-		return trimWidth(line, width)
+		return m.commentBoxTop(marker, "", width)
 	case d.cardRows - 1:
-		// Bottom border: ╰───────╯
-		rule := strings.Repeat("─", max(0, width-2))
-		return trimWidth(fg(bc, "╰"+rule+"╯"), width)
+		return m.commentBoxBottom(width)
 	default:
 		lines := wrapCommentLines(c.Text, inner)
 		idx := d.cardRow - 1
@@ -977,29 +1017,25 @@ func (m model) renderCommentCardRow(d diffDisplay, width int, hovered bool) stri
 		if idx >= 0 && idx < len(lines) {
 			text = lines[idx]
 		}
-		textColor := m.theme.Body
+		textColor := m.theme.CommentFg
 		if c.Resolved {
 			textColor = m.theme.Dim
 		}
 		body := fitWidth(fg(textColor, text), inner)
-		row := fg(bc, "│") + bgc(bg, " "+body+" ") + fg(bc, "│")
-		return trimWidth(row, width)
+		return m.commentBoxRow(body, inner, width, bg)
 	}
 }
 
-// commentLocation is the short "new 42 · old 40" label in a card header.
-func commentLocation(c *Comment) string {
-	var parts []string
+// commentLocationShort returns the compact line label for card/editor
+// headers: "new 42" when available, otherwise "old 40".
+func commentLocationShort(c *Comment) string {
 	if c.New > 0 {
-		parts = append(parts, "new "+itoa(c.New))
+		return "new " + itoa(c.New)
 	}
 	if c.Old > 0 {
-		parts = append(parts, "old "+itoa(c.Old))
+		return "old " + itoa(c.Old)
 	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return "· " + strings.Join(parts, " · ")
+	return ""
 }
 
 // clipPlain clips a plain (no ANSI) string to width columns.
@@ -1013,91 +1049,77 @@ func clipPlain(s string, width int) string {
 	return ansiTruncatePlain(s, width-1)
 }
 
-// viewEditor renders the comment editor into exactly rows lines: a rounded
-// box matching the inline comment cards, with a title row (path + line) and a
-// wrapped input area whose background fills the interior between complete
-// left/right borders. The key hints live in the page footer, not in the box.
-func (m model) viewEditor(rows, width int) []string {
+// renderEditorRow renders one row of the inline comment editor box below the
+// code line being edited. It shares the rounded box structure, border colour
+// and comment background with the cards; the active input row carries a block
+// cursor in CommentCursorBg/CommentCursorFg.
+func (m model) renderEditorRow(d diffDisplay, width int) string {
 	e := m.editor
-	out := make([]string, 0, rows)
-	bc := m.theme.CommentBorder
-	curText := ""
-	if len(e.lines) > 0 {
-		curText = e.lines[clamp(e.curLine, 0, len(e.lines)-1)]
-	}
-	if rows < 3 {
-		// Tiny terminal: keep the current text row and fill the frame.
-		status := trimWidth(fg(m.theme.Body, curText), width)
-		out = append(out, status)
-		for len(out) < rows {
-			out = append(out, "")
+	if d.cardRows < 3 {
+		// Tiny terminal: the box cannot fit borders plus an input row, so
+		// show the current input line (or whichever input row is in view) as
+		// the editor row.
+		text := ""
+		if len(e.lines) > 0 {
+			text = e.lines[clamp(e.curLine, 0, len(e.lines)-1)]
 		}
-		return out[:rows]
+		return trimWidth(fg(m.theme.CommentFg, text), width)
 	}
-	loc := fmt.Sprintf("new %d", e.new)
-	if e.new == 0 {
-		loc = fmt.Sprintf("old %d", e.old)
-	}
-	// Top border: ╭─ ✎ comment  path · new 2 ────╮
-	head := fg(bc, "╭─ ") + fg(m.theme.CommentMeta, "✎ comment") +
-		fg(m.theme.Dim, "  "+e.path+" · "+loc) + " "
-	ruleLen := max(0, width-vw(stripANSI(head))-1)
-	out = append(out, trimWidth(head+fg(bc, strings.Repeat("─", ruleLen)+"╮"), width))
-
-	inputRows := rows - 2
-	contentW := commentContentWidth(width)
-	eRows := wrapEditorRows(e.lines, contentW)
-	curVis := cursorVisualIndex(eRows, e.curLine, e.curCol)
-	off := e.off
-	if curVis < off {
-		off = curVis
-	}
-	if curVis >= off+inputRows {
-		off = curVis - inputRows + 1
-	}
-	off = clamp(off, 0, max(0, len(eRows)-inputRows))
-	for i := 0; i < inputRows; i++ {
-		idx := off + i
+	switch d.cardRow {
+	case 0:
+		loc := commentLocationShort(&Comment{Old: e.old, New: e.new})
+		head := fg(m.theme.CommentMeta, commentIcon(m.opts.Icons)+" "+loc)
+		return m.commentBoxTop(head, "", width)
+	case d.cardRows - 1:
+		return m.commentBoxBottom(width)
+	default:
+		inputRows := max(1, d.cardRows-2)
+		contentW := commentContentWidth(width)
+		eRows := wrapEditorRows(e.lines, contentW)
+		curVis := cursorVisualIndex(eRows, e.curLine, e.curCol)
+		off := e.off
+		if curVis < off {
+			off = curVis
+		}
+		if curVis >= off+inputRows {
+			off = curVis - inputRows + 1
+		}
+		off = clamp(off, 0, max(0, len(eRows)-inputRows))
+		idx := off + d.cardRow - 1
 		if idx >= len(eRows) {
-			out = append(out, m.editorBoxRow("", width))
-			continue
+			return m.editorBoxRow("", contentW, width)
 		}
 		r := eRows[idx]
 		rs := []rune(e.lines[r.line])
 		s := clamp(r.start, 0, len(rs))
 		en := clamp(r.end, s, len(rs))
 		if idx == curVis {
-			out = append(out, m.editorCursorRow(rs[s:en], e.curCol-s, width))
-		} else {
-			out = append(out, m.editorBoxRow(string(rs[s:en]), width))
+			return m.editorCursorRow(rs[s:en], e.curCol-s, contentW, width)
 		}
+		return m.editorBoxRow(string(rs[s:en]), contentW, width)
 	}
-	bottom := fg(bc, "╰"+strings.Repeat("─", max(0, width-2))+"╯")
-	out = append(out, trimWidth(bottom, width))
-	return out[:rows]
 }
 
 // editorBoxRow renders one non-cursor input row inside the editor box: left
-// and right borders and a CommentBg background filling the full interior.
-func (m model) editorBoxRow(text string, width int) string {
-	inner := commentContentWidth(width)
-	content := fitWidth(text, inner)
+// and right borders and the comment background filling the full interior.
+func (m model) editorBoxRow(text string, inner, width int) string {
+	content := fitWidth(fg(m.theme.CommentFg, fitWidth(text, inner)), inner)
 	row := fg(m.theme.CommentBorder, "│") +
-		bgc(m.theme.CommentBg, " "+fg(m.theme.Body, content)+" ") +
+		bgc(m.theme.CommentBg, " "+content+" ") +
 		fg(m.theme.CommentBorder, "│")
 	return trimWidth(row, width)
 }
 
 // editorCursorRow renders the active editor row with a block cursor. The
-// cursor cell uses SelBg/Accent on the CommentBg interior.
-func (m model) editorCursorRow(rs []rune, cursorCol, width int) string {
-	bc := m.theme.CommentBorder
+// cursor cell uses the comment cursor colours on the comment background.
+func (m model) editorCursorRow(rs []rune, cursorCol, inner, width int) string {
 	bg := m.theme.CommentBg
-	inner := commentContentWidth(width)
+	curBg := m.theme.CommentCursorBg
+	curFg := m.theme.CommentCursorFg
 	col := clamp(cursorCol, 0, len(rs))
 	var b strings.Builder
-	b.WriteString(fg(bc, "│"))
-	b.WriteString("\033[48;5;" + bg + "m")
+	b.WriteString(fg(m.theme.CommentBorder, "│"))
+	b.WriteString(sgrBgOpenSeq(bg))
 	b.WriteByte(' ')
 
 	painted := 0
@@ -1108,24 +1130,24 @@ func (m model) editorCursorRow(rs []rune, cursorCol, width int) string {
 	}
 	if len(pre) > 0 {
 		pre = clipRunesWidth(pre, inner)
-		b.WriteString(fg(m.theme.Body, string(pre)))
+		b.WriteString(fg(m.theme.CommentFg, string(pre)))
 		painted += runesWidth(pre)
 	}
 	if col < len(rs) {
 		ch := rs[col]
-		b.WriteString("\033[48;5;" + m.theme.SelBg + "m")
-		b.WriteString(fg(m.theme.Accent, string(ch)))
-		b.WriteString("\033[48;5;" + bg + "m")
+		b.WriteString(sgrBgOpenSeq(curBg))
+		b.WriteString(fg(curFg, string(ch)))
+		b.WriteString(sgrBgOpenSeq(bg))
 		painted += runeWidth(ch)
 		rest := clipRunesWidth(rs[col+1:], max(0, inner-painted))
 		if len(rest) > 0 {
-			b.WriteString(fg(m.theme.Body, string(rest)))
+			b.WriteString(fg(m.theme.CommentFg, string(rest)))
 			painted += runesWidth(rest)
 		}
 	} else {
-		b.WriteString("\033[48;5;" + m.theme.SelBg + "m")
-		b.WriteString(fg(m.theme.Accent, " "))
-		b.WriteString("\033[48;5;" + bg + "m")
+		b.WriteString(sgrBgOpenSeq(curBg))
+		b.WriteString(fg(curFg, " "))
+		b.WriteString(sgrBgOpenSeq(bg))
 		painted++
 	}
 	if pad := inner - painted; pad > 0 {
@@ -1133,7 +1155,7 @@ func (m model) editorCursorRow(rs []rune, cursorCol, width int) string {
 	}
 	b.WriteByte(' ')
 	b.WriteString("\033[49m")
-	b.WriteString(fg(bc, "│"))
+	b.WriteString(fg(m.theme.CommentBorder, "│"))
 	return trimWidth(b.String(), width)
 }
 

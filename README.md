@@ -256,6 +256,10 @@ an uncommented line — to write a multi-line comment:
 - `Esc` cancels without changing anything; if you typed or changed text, the
   first `Esc` asks (`discard unsaved comment?`) and a second `Esc` discards,
   while any other key keeps editing. `Ctrl+C` still quits.
+- The editor is rendered inline directly below the code line being edited (or
+  its wrapped line group), replacing that line's comment card while open;
+  saving or cancelling restores the card. It does not dock at the bottom or
+  shrink the diff viewport.
 - Arrows, `Home`/`End`, `Backspace` and `Delete` edit; long lines soft-wrap
   like Claude Code's input box (wrapping at word boundaries where possible)
   and the box grows with the comment up to a cap. Readline-style keys work
@@ -269,15 +273,17 @@ an uncommented line — to write a multi-line comment:
 
 Comments are rendered as GitHub-style review cards below the commented line,
 aligned with the diff left edge: a complete rounded border, a header with the
-line label (`· new 42 · old 40`), wrapped body text on a subtle background
-that fills the box interior. Press `z` to fold all comments in the file or unfold them all; double-click a
+tree's comment icon and the line label (`new 42`, or `old 40` for deletions;
+`✓ resolved · new 42` when resolved), wrapped body text on a theme-matched comment
+background that fills the box interior (following delta's GitHub colours:
+`#161b22` on dark terminals, `#f6f8fa` on light ones). Press `z` to fold all comments in the file or unfold them all; double-click a
 commented line (or its card) to fold or unfold that single comment. A folded
 comment adds no extra row: its code line gets a `CommentLine` highlight
 background to show a comment exists there. Use `i` to edit an existing comment
 on the cursor line, and `}` / `{` to jump to the next / previous comment in
 the file (folded and resolved comments included; a folded comment unfolds as
 the cursor lands on it). Press `x` to mark the comment resolved (folded by default, or
-shown as a dimmed `✓ review comment · resolved` card when unfolded) or reopen
+shown as a dimmed `✓ resolved · new 42` card when unfolded) or reopen
 it, and `d` twice to delete it (the status bar asks for confirmation first). Resolved comments stay visible and persisted but are
 skipped by export and send; the footer shows `N comments (M unresolved)` when
 some are resolved. The diff footer shows the comment count. Comments are anchored by file path and line numbers (new-side

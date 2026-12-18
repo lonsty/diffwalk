@@ -267,7 +267,7 @@ func TestCommentRowsAndFooterCount(t *testing.T) {
 	}
 	out := m.viewDiff()
 	plain := stripANSI(out)
-	if !strings.Contains(plain, "review comment") || !strings.Contains(plain, "first line") {
+	if !strings.Contains(plain, "new 2") || !strings.Contains(plain, "first line") {
 		t.Fatalf("comment card missing:\n%s", plain)
 	}
 	if !strings.Contains(plain, "1 comments") {
@@ -291,7 +291,7 @@ func TestEditorRenderingKeepsFrameHeight(t *testing.T) {
 		t.Fatalf("frame height = %d, want %d", got, m.height)
 	}
 	plain := stripANSI(out)
-	if !strings.Contains(plain, "comment") || !strings.Contains(plain, "⏎ save") {
+	if !strings.Contains(plain, "new 1") || !strings.Contains(plain, "⏎ save") {
 		t.Fatalf("editor panel missing:\n%s", plain)
 	}
 }
@@ -613,7 +613,7 @@ func TestCommentCardFoldToggle(t *testing.T) {
 	}
 	m.diffCur = 1 // move the cursor off the commented line
 	out := m.viewDiff()
-	if strings.Contains(stripANSI(out), "review comment") {
+	if strings.Contains(stripANSI(out), "new 2") || strings.Contains(stripANSI(out), "first line") {
 		t.Fatal("folded comment should not render a card row")
 	}
 	if !strings.Contains(out, "\x1b[48;5;"+m.theme.CommentLine+"m") {

@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -16,7 +17,8 @@ import (
 //
 // Colours live in one place so a different theme is a different value, not an
 // edit scattered across every render function. Values are ANSI 256-colour
-// indices; DIFFWALK_THEME selects light or dark.
+// indices or true-colour "#rrggbb" strings; DIFFWALK_THEME selects light or
+// dark.
 
 type Theme struct {
 	Name string
@@ -36,11 +38,15 @@ type Theme struct {
 	Reviewed     string // dimmed rows that are done
 	LowAttention string // low-attention files
 
-	CommentBg     string // inline comment card background
-	CommentBorder string // comment card / editor border
-	CommentMeta   string // comment author / line label
-	CommentFold   string // folded comment marker
-	CommentLine   string // background of a code line whose comment is folded
+	CommentBg       string // inline comment card / editor background (true colour)
+	CommentFg       string // inline comment card / editor text
+	CommentBorder   string // comment card / editor border (delta's comment-decoration-style box colour)
+	CommentMeta     string // comment author / line label
+	CommentFold     string // folded comment marker
+	CommentLine     string // background of a code line whose comment is folded
+	CommentHoverBg  string // hovered comment card background
+	CommentCursorBg string // block cursor background inside the comment editor
+	CommentCursorFg string // text colour on the editor's block cursor
 
 	SelBg         string // selected row background (deeper)
 	HoverBg       string // hovered row/chip background (lighter)
@@ -58,64 +64,72 @@ type Theme struct {
 
 var themes = map[string]Theme{
 	"dark": {
-		Name:          "dark",
-		Accent:        "51",
-		Dir:           "75",
-		Body:          "252",
-		Dim:           "245",
-		Faint:         "240",
-		Rule:          "237",
-		Guide:         "237",
-		Added:         "114",
-		Deleted:       "203",
-		Modified:      "214",
-		Reviewed:      "242",
-		LowAttention:  "239",
-		CommentBg:     "236",
-		CommentBorder: "240",
-		CommentMeta:   "109",
-		CommentFold:   "243",
-		CommentLine:   "60",
-		SelBg:         "235",
-		HoverBg:       "236",
-		Chip:          "51",
-		Hash:          "214",
-		Search:        "58",
-		SearchCurrent: "94",
-		RepoAhead:     "75",
-		RepoBehind:    "203",
-		RepoEmpty:     "245",
-		RepoDetached:  "141",
+		Name:            "dark",
+		Accent:          "51",
+		Dir:             "75",
+		Body:            "252",
+		Dim:             "245",
+		Faint:           "240",
+		Rule:            "237",
+		Guide:           "237",
+		Added:           "114",
+		Deleted:         "203",
+		Modified:        "214",
+		Reviewed:        "242",
+		LowAttention:    "239",
+		CommentBg:       "#161b22",
+		CommentFg:       "#e6edf3",
+		CommentBorder:   "#388bfd",
+		CommentMeta:     "#79c0ff",
+		CommentFold:     "#8b949e",
+		CommentLine:     "60",
+		CommentHoverBg:  "#21262d",
+		CommentCursorBg: "#1f6feb",
+		CommentCursorFg: "#ffffff",
+		SelBg:           "235",
+		HoverBg:         "236",
+		Chip:            "51",
+		Hash:            "214",
+		Search:          "58",
+		SearchCurrent:   "94",
+		RepoAhead:       "75",
+		RepoBehind:      "203",
+		RepoEmpty:       "245",
+		RepoDetached:    "141",
 	},
 	"light": {
-		Name:          "light",
-		Accent:        "25",
-		Dir:           "31",
-		Body:          "236",
-		Dim:           "244",
-		Faint:         "250",
-		Rule:          "252",
-		Guide:         "250",
-		Added:         "28",
-		Deleted:       "160",
-		Modified:      "130",
-		Reviewed:      "245",
-		LowAttention:  "248",
-		CommentBg:     "255",
-		CommentBorder: "250",
-		CommentMeta:   "25",
-		CommentFold:   "244",
-		CommentLine:   "153",
-		SelBg:         "254",
-		HoverBg:       "253",
-		Chip:          "25",
-		Hash:          "130",
-		Search:        "229",
-		SearchCurrent: "222",
-		RepoAhead:     "31",
-		RepoBehind:    "160",
-		RepoEmpty:     "244",
-		RepoDetached:  "91",
+		Name:            "light",
+		Accent:          "25",
+		Dir:             "31",
+		Body:            "236",
+		Dim:             "244",
+		Faint:           "250",
+		Rule:            "252",
+		Guide:           "250",
+		Added:           "28",
+		Deleted:         "160",
+		Modified:        "130",
+		Reviewed:        "245",
+		LowAttention:    "248",
+		CommentBg:       "#f6f8fa",
+		CommentFg:       "#1f2328",
+		CommentBorder:   "#0550ae",
+		CommentMeta:     "#0969da",
+		CommentFold:     "#6e7781",
+		CommentLine:     "153",
+		CommentHoverBg:  "#eaeef2",
+		CommentCursorBg: "#0969da",
+		CommentCursorFg: "#ffffff",
+		SelBg:           "254",
+		HoverBg:         "253",
+		Chip:            "25",
+		Hash:            "130",
+		Search:          "229",
+		SearchCurrent:   "222",
+		RepoAhead:       "31",
+		RepoBehind:      "160",
+		RepoEmpty:       "244",
+		RepoDetached:    "91",
 	},
 }
 
@@ -170,8 +184,73 @@ func OptionsFromEnv() Options {
 	return opts
 }
 
-func fg(c, s string) string     { return "\033[38;5;" + c + "m" + s + "\033[39m" }
-func bgc(c, s string) string    { return "\033[48;5;" + c + "m" + s + "\033[49m" }
+// parseHexColor splits a "#rrggbb" colour into its channel values.
+func parseHexColor(c string) (r, g, b int, ok bool) {
+	if len(c) != 7 || c[0] != '#' {
+		return 0, 0, 0, false
+	}
+	v, err := strconv.ParseUint(c[1:], 16, 32)
+	if err != nil {
+		return 0, 0, 0, false
+	}
+	return int(v>>16) & 0xff, int(v>>8) & 0xff, int(v) & 0xff, true
+}
+
+// sgrFgOpen returns the SGR foreground sequence for a 256-colour index or a
+// "#rrggbb" true-colour value, or "" when c is neither.
+func sgrFgOpen(c string) string {
+	if r, g, b, ok := parseHexColor(c); ok {
+		return "\033[38;2;" + strconv.Itoa(r) + ";" + strconv.Itoa(g) + ";" + strconv.Itoa(b) + "m"
+	}
+	if !isDecimalColor(c) {
+		return ""
+	}
+	return "\033[38;5;" + c + "m"
+}
+
+// isDecimalColor reports whether c is a non-empty run of ASCII digits, the
+// 256-colour index form.
+func isDecimalColor(c string) bool {
+	if c == "" {
+		return false
+	}
+	for _, r := range c {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// sgrBgOpenSeq returns the SGR background sequence for a 256-colour index or
+// a "#rrggbb" true-colour value, or "" when c is neither. (sgrBgOpen in
+// render.go returns the same sequence; keeping the colour parsing here lets
+// the theme helpers stay independent of row highlighting.)
+func sgrBgOpenSeq(c string) string {
+	if r, g, b, ok := parseHexColor(c); ok {
+		return "\033[48;2;" + strconv.Itoa(r) + ";" + strconv.Itoa(g) + ";" + strconv.Itoa(b) + "m"
+	}
+	if !isDecimalColor(c) {
+		return ""
+	}
+	return "\033[48;5;" + c + "m"
+}
+
+func fg(c, s string) string {
+	open := sgrFgOpen(c)
+	if open == "" {
+		return s
+	}
+	return open + s + "\033[39m"
+}
+
+func bgc(c, s string) string {
+	open := sgrBgOpenSeq(c)
+	if open == "" {
+		return s
+	}
+	return open + s + "\033[49m"
+}
 func bold(s string) string      { return "\033[1m" + s + "\033[22m" }
 func faint(s string) string     { return "\033[2m" + s + "\033[22m" }
 func underline(s string) string { return "\033[4m" + s + "\033[24m" }

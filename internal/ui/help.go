@@ -65,6 +65,7 @@ func (m model) helpLines() []string {
 		row("c", "switch compare mode (back to tree)"),
 		row("esc", "back to tree (or repository list when opened from it)"),
 		sec("comment editor"),
+		row("", "  inline below the edited line; replaces its comment card while open"),
 		row("enter", "save (empty text deletes the comment)"),
 		row("shift+enter", "new line (ctrl+j also works)"),
 		row("esc", "cancel (press twice when modified)"),

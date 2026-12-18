@@ -838,9 +838,9 @@ func (e *commentEditor) moveVertical(dir, width int) {
 	e.curCol = colAtDisplay(rs, r.start, r.end, e.goalCol)
 }
 
-// editorHeight is the number of body rows the editor occupies at the bottom
-// of the diff page: a rounded box (top border, wrapped input rows, bottom
-// border) that grows with the text up to a cap.
+// editorHeight is the number of display rows the inline editor box occupies
+// (top border, wrapped input rows, bottom border), growing with the text up
+// to a cap.
 func (m model) editorHeight() int {
 	if !m.editor.open {
 		return 0
@@ -864,19 +864,59 @@ func (m model) editorHeight() int {
 	return h
 }
 
-// splitForEditor splits the diff viewport between the diff rows and the
-// editor panel. It returns the row count available to the diff and the
-// editor's visible height.
-func (m model) splitForEditor() (diffRows, editorRows int) {
-	bodyH := m.bodyHeight()
-	edH := m.editorHeight()
-	if edH == 0 {
-		return bodyH, 0
+// editorCursorAbsRow returns the display row index (within diffDisplay) of
+// the editor's active input row. The inline editor box is emitted after the
+// edited code line's whole wrapped group (groupEnd), so the anchor is the
+// first display row carrying isEditor for diffCur rather than pos itself.
+// ok is false when the box has no input rows or is not in the display list.
+func (m model) editorCursorAbsRow(edH int) (int, bool) {
+	if edH < 1 || m.diffCur < 0 || m.diffCur >= len(m.diffCodePos) {
+		return 0, false
 	}
-	if edH >= bodyH {
-		return 1, bodyH
+	boxTop := -1
+	for i := m.diffCodePos[m.diffCur]; i < len(m.diffDisplay); i++ {
+		d := m.diffDisplay[i]
+		if d.codeIdx != m.diffCur {
+			break
+		}
+		if d.isEditor {
+			boxTop = i
+			break
+		}
 	}
-	return bodyH - edH, edH
+	if boxTop < 0 {
+		// diffCur may be a continuation row; scan for the editor row whose
+		// code line matches the editor's anchor.
+		for i, d := range m.diffDisplay {
+			if d.isEditor && d.codeIdx < len(m.diffMeta) &&
+				m.diffMeta[d.codeIdx].old == m.editor.old && m.diffMeta[d.codeIdx].new == m.editor.new {
+				boxTop = i
+				break
+			}
+		}
+	}
+	if boxTop < 0 {
+		return 0, false
+	}
+	if edH < 3 {
+		// Tiny body: the box is a single input row with no borders.
+		return boxTop, true
+	}
+	innerRows := edH - 2
+	rows := wrapEditorRows(m.editor.lines, m.editorContentWidth())
+	curVis := cursorVisualIndex(rows, m.editor.curLine, m.editor.curCol)
+	off := clamp(m.editor.off, 0, max(0, len(rows)-innerRows))
+	rowInBox := clamp(curVis-off, 0, innerRows-1) + 1 // +1 for the top border
+	return boxTop + rowInBox, true
+}
+
+// rebuildEditorDisplay refreshes the display list after the inline editor's
+// content or height changed, then keeps the edited line and cursor visible.
+func (m *model) rebuildEditorDisplay() {
+	m.rebuildDiffDisplay()
+	m.syncEditorScroll()
+	m.rebuildDiffDisplay()
+	m.ensureDiffCursorVisible(m.diffVisibleRows())
 }
 
 // ---------- export ----------
@@ -1056,6 +1096,7 @@ func (m model) updateCommentEditor(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.editor = commentEditor{}
+		m.rebuildDiffDisplay()
 		m.ensureDiffCursorVisible(m.diffVisibleRows())
 		m.setNotice("comment cancelled")
 		return m, enableMouseCmd()
@@ -1070,12 +1111,12 @@ func (m model) updateCommentEditor(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if cancelled {
 		m.editor = commentEditor{}
+		m.rebuildDiffDisplay()
 		m.ensureDiffCursorVisible(m.diffVisibleRows())
 		m.setNotice("comment cancelled")
 		return m, enableMouseCmd()
 	}
-	m.syncEditorScroll()
-	m.ensureDiffCursorVisible(m.diffVisibleRows())
+	m.rebuildEditorDisplay()
 	return m, nil
 }
 
