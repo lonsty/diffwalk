@@ -1303,13 +1303,157 @@ func outdatedLocationLabel(c Comment) string {
 }
 
 // reattachInfoCardHeight returns the number of body rows the bottom info card
-// occupies while the outdated processing mode is active (0 outside the mode or
-// while the diff is loading, when viewDiff renders no card).
+// occupies while the outdated processing mode is active (0 outside the mode,
+// while the diff is loading, or while a pre-attach preview is shown).
 func (m model) reattachInfoCardHeight() int {
-	if m.reattachID == "" || m.diffPath == "" || m.diffLoading {
+	if m.reattachID == "" || m.diffPath == "" || m.diffLoading || m.hasPreAttach {
 		return 0
 	}
 	return len(m.reattachInfoCardLines(m.commentCardWidth()))
+}
+
+// preAttachAnchor returns the logical anchor of the pre-attach target.
+func (m model) preAttachAnchor() (old, new int, ok bool) {
+	if !m.hasPreAttach {
+		return 0, 0, false
+	}
+	return m.preAttachOld, m.preAttachNew, true
+}
+
+// preAttachLineIndex returns the first rendered diff line index whose anchor
+// matches the pre-attach target, or -1 when the anchor no longer exists in
+// the current diff.
+func (m model) preAttachLineIndex() int {
+	if !m.hasPreAttach {
+		return -1
+	}
+	for i, mt := range m.diffMeta {
+		if !mt.commentable || mt.continuation {
+			continue
+		}
+		if mt.old == m.preAttachOld && mt.new == m.preAttachNew {
+			return i
+		}
+	}
+	return -1
+}
+
+// clearPreAttach clears the pre-attach preview state.
+func (m *model) clearPreAttach() {
+	m.hasPreAttach = false
+	m.preAttachOld, m.preAttachNew = 0, 0
+}
+
+// preAttachAllowed reports whether mt can be pre-attached or attached, setting
+// the refusal notice when it cannot. It leaves state untouched on refusal.
+func (m *model) preAttachAllowed(mt diffLineMeta) bool {
+	if !mt.commentable {
+		m.setNotice("this line cannot be commented")
+		return false
+	}
+	if m.anyOtherCommentAtAnchor(m.diffPath, mt.old, mt.new, m.reattachID) {
+		m.setNotice("target line already has a comment")
+		return false
+	}
+	return true
+}
+
+// setPreAttach enters the pre-attach state for mt. It refuses non-commentable
+// lines and anchors already carrying another comment with a notice, keeping
+// any existing pre-attach state unchanged.
+func (m *model) setPreAttach(mt diffLineMeta) bool {
+	if !m.preAttachAllowed(mt) {
+		return false
+	}
+	m.hasPreAttach = true
+	m.preAttachOld, m.preAttachNew = mt.old, mt.new
+	m.rebuildDiffDisplay()
+	m.ensureDiffCursorVisible(m.diffVisibleRows())
+	return true
+}
+
+// preAttachFollow updates the pre-attach target after the cursor moved: a
+// commentable line with no conflicting comment moves the preview there;
+// landing on a non-commentable or occupied line clears the preview and returns
+// to the bottom info card.
+func (m *model) preAttachFollow() {
+	if !m.hasPreAttach {
+		return
+	}
+	if m.diffCur < 0 || m.diffCur >= len(m.diffMeta) {
+		m.clearPreAttach()
+		m.rebuildDiffDisplay()
+		return
+	}
+	mt := m.diffMeta[m.diffCur]
+	if !mt.commentable || m.anyOtherCommentAtAnchor(m.diffPath, mt.old, mt.new, m.reattachID) {
+		m.clearPreAttach()
+		m.rebuildDiffDisplay()
+		m.ensureDiffCursorVisible(m.diffVisibleRows())
+		return
+	}
+	m.preAttachOld, m.preAttachNew = mt.old, mt.new
+	m.rebuildDiffDisplay()
+	m.ensureDiffCursorVisible(m.diffVisibleRows())
+}
+
+// preAttachCardLines renders the dashed preview card for the pre-attach target
+// using the same content as the bottom info card (id, position, original line
+// label, original quote and comment body).
+func (m model) preAttachCardLines(width int) []string {
+	if !m.hasPreAttach || m.reattachID == "" || m.diffPath == "" {
+		return nil
+	}
+	c, ok := m.commentByID(m.diffPath, m.reattachID)
+	if !ok {
+		return nil
+	}
+	bodyH := m.bodyHeight()
+	maxH := bodyH - 3
+	if maxH < 1 {
+		maxH = 1
+	}
+	if bodyH >= 2 && maxH > bodyH-1 {
+		maxH = bodyH - 1
+	}
+	inner := commentContentWidth(width)
+	idx, total := m.currentOutdatedIndex(c.ID)
+	pos := ""
+	if total > 0 && idx >= 0 {
+		pos = " (" + itoa(idx+1) + "/" + itoa(total) + ")"
+	}
+	title := fg(m.theme.CommentMeta, commentIcon(m.opts.Icons)+" pre-attach "+c.ID+pos)
+	if lbl := outdatedLocationLabel(c); lbl != "" {
+		title += fg(m.theme.Dim, " · "+lbl)
+	}
+	top := m.dashedBoxTop(title, width)
+	if maxH == 1 {
+		return []string{top}
+	}
+	var content []string
+	if c.Quote != "" {
+		quote := strings.ReplaceAll(c.Quote, "\t", "    ")
+		for _, ln := range wrapCommentLines("orig: "+quote, inner) {
+			content = append(content, fitWidth(fg(m.theme.Dim, ln), inner))
+		}
+	}
+	for _, ln := range wrapCommentLines(c.Text, inner) {
+		content = append(content, fitWidth(fg(m.theme.CommentFg, ln), inner))
+	}
+	avail := maxH - 2
+	if avail < 0 {
+		avail = 0
+	}
+	if len(content) > avail {
+		content = content[:avail]
+	}
+	lines := make([]string, 0, len(content)+2)
+	lines = append(lines, top)
+	for _, row := range content {
+		lines = append(lines, m.dashedBoxRow(row, inner, width, m.theme.CommentBg))
+	}
+	lines = append(lines, m.dashedBoxBottom(width))
+	return lines
 }
 
 // reattachInfoCardLines renders the fixed bottom info card for the current
@@ -1378,7 +1522,10 @@ func (m model) reattachInfoCardLines(width int) []string {
 // smallest id), keeping the mode open, or exits the mode when none remain.
 func (m *model) finishOutdatedAction(id, notice string) {
 	m.pendingConfirm = confirmNone
+	m.hasPreAttach = false
+	m.preAttachOld, m.preAttachNew = 0, 0
 	m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
+	m.clickRow, m.lastClick, m.clickCode = -1, 0, -1
 	targets := m.outdatedTargets(m.diffPath)
 	if len(targets) > 0 {
 		actedNum := commentIDNum(id)
@@ -1430,6 +1577,53 @@ func (m *model) reattachCurrent() (ok bool, targetLine string) {
 	return true, commentLocationShort(&c)
 }
 
+// confirmReattachTarget attempts to reattach the current outdated comment to
+// the anchor (old, new), following the same validation as Enter on a line:
+// non-commentable lines and anchors already carrying another comment are
+// refused with a notice and keep the mode and pre-attach state. On success it
+// advances the mode (next comment or exit) and clears pre-attach.
+func (m *model) confirmReattachTarget(old, new int) {
+	if old == 0 && new == 0 {
+		m.setNotice("this line cannot be commented")
+		return
+	}
+	mt := diffLineMeta{old: old, new: new, commentable: true}
+	found := false
+	for _, dm := range m.diffMeta {
+		if dm.commentable && dm.old == old && dm.new == new {
+			mt = dm
+			found = true
+			break
+		}
+	}
+	if !found {
+		m.setNotice("this line cannot be commented")
+		return
+	}
+	if m.anyOtherCommentAtAnchor(m.diffPath, mt.old, mt.new, m.reattachID) {
+		m.setNotice("target line already has a comment")
+		return
+	}
+	id := m.reattachID
+	c, exists := m.commentByID(m.diffPath, id)
+	if !exists {
+		m.setNotice("cannot reattach here")
+		return
+	}
+	c.Old, c.New = mt.old, mt.new
+	c.Quote = m.lineQuote(mt)
+	m.comments[m.diffPath][id] = c
+	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
+		delete(m.outdatedComments[m.diffPath], id)
+		if len(m.outdatedComments[m.diffPath]) == 0 {
+			delete(m.outdatedComments, m.diffPath)
+		}
+	}
+	delete(m.foldedComments, foldKey(m.diffPath, id))
+	m.persistComments()
+	m.finishOutdatedAction(id, "reattached "+id+" to "+commentLocationShort(&c))
+}
+
 // updateReattachKey handles keys while the outdated processing mode is
 // active: cursor movement, Enter (reattach), s/S/Tab (skip), x (resolve),
 // d (delete with confirmation) and Esc (exit). Every other key is consumed
@@ -1440,36 +1634,37 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case "down", "j":
 		m.moveDiffCursor(1)
+		m.preAttachFollow()
 	case "up", "k":
 		m.moveDiffCursor(-1)
+		m.preAttachFollow()
 	case "ctrl+d", "pgdown", " ":
 		m.moveDiffCursor(max(1, bodyH/2))
+		m.preAttachFollow()
 	case "ctrl+u", "pgup":
 		m.moveDiffCursor(-max(1, bodyH/2))
+		m.preAttachFollow()
 	case "g", "home":
 		m.diffCur = 0
 		m.ensureDiffCursorVisible(rows)
+		m.preAttachFollow()
 	case "G", "end":
 		m.diffCur = m.logicalLine(max(0, len(m.diffLines)-1))
 		m.ensureDiffCursorVisible(rows)
+		m.preAttachFollow()
 	case "enter":
+		if m.hasPreAttach {
+			m.confirmReattachTarget(m.preAttachOld, m.preAttachNew)
+			return m, nil
+		}
 		mt, ok := m.commentAtCursor()
 		if !ok {
 			m.setNotice("this line cannot be commented")
 			return m, nil
 		}
-		if m.anyOtherCommentAtAnchor(m.diffPath, mt.old, mt.new, m.reattachID) {
-			m.setNotice("target line already has a comment")
-			return m, nil
-		}
-		id := m.reattachID
-		ok, loc := m.reattachCurrent()
-		if !ok {
-			m.setNotice("cannot reattach here")
-			return m, nil
-		}
-		m.finishOutdatedAction(id, "reattached "+id+" to "+loc)
+		m.confirmReattachTarget(mt.old, mt.new)
 	case "s", "tab":
+		m.clearPreAttach()
 		targets := m.outdatedTargets(m.diffPath)
 		if len(targets) == 0 {
 			m.finishOutdatedAction(m.reattachID, "no outdated comment")
@@ -1486,6 +1681,7 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 		m.ensureDiffCursorVisible(m.diffVisibleRows())
 		m.setNotice("skipped " + oldID)
 	case "S", "shift+tab":
+		m.clearPreAttach()
 		targets := m.outdatedTargets(m.diffPath)
 		if len(targets) == 0 {
 			m.finishOutdatedAction(m.reattachID, "no outdated comment")
@@ -1502,6 +1698,10 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 		m.ensureDiffCursorVisible(m.diffVisibleRows())
 		m.setNotice("skipped " + oldID)
 	case "x":
+		if m.hasPreAttach {
+			m.clearPreAttach()
+			m.rebuildDiffDisplay()
+		}
 		id := m.reattachID
 		if !m.resolveCommentByID(m.diffPath, id) {
 			m.setNotice("cannot resolve outdated comment")
@@ -1509,10 +1709,21 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 		}
 		m.finishOutdatedAction(id, "resolved "+id)
 	case "d":
+		if m.hasPreAttach {
+			m.clearPreAttach()
+			m.rebuildDiffDisplay()
+		}
 		m.pendingConfirm = confirmDeleteComment
 	case "esc":
+		if m.hasPreAttach {
+			m.clearPreAttach()
+			m.rebuildDiffDisplay()
+			m.ensureDiffCursorVisible(m.diffVisibleRows())
+			return m, nil
+		}
 		m.reattachID = ""
 		m.pendingConfirm = confirmNone
+		m.clickRow, m.lastClick, m.clickCode = -1, 0, -1
 		m.setNotice("reattach cancelled")
 	}
 	return m, nil

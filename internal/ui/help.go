@@ -58,6 +58,7 @@ func (m model) helpLines() []string {
 		row("i", "comment on the current line (or double-click an uncommented line)"),
 		row("m", "process outdated comments: Enter reattach, s/Tab skip, x resolve, d delete"),
 		row("", "  (m mode shows a bottom info card with the original line quote and comment text)"),
+		row("", "  (m mode mouse: wheel scroll, click pre-attach dashed preview, double-click attach)"),
 		row("r", "reload the current file and recheck comment state"),
 		row("} {", "next / previous comment (unfolds a folded comment)"),
 		row("z", "fold all comments / unfold all (double-click a commented line or card for one)"),

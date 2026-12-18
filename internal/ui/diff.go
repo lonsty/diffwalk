@@ -31,6 +31,10 @@ type diffDisplay struct {
 	// and total height. Editor rows replace the line's comment card while
 	// the editor is open.
 	isEditor bool
+	// isPreAttach marks a row of the dashed pre-attach preview card rendered
+	// below the pre-attach target code line; cardRow/cardRows carry its row
+	// index and total height.
+	isPreAttach bool
 }
 
 // commentCardRows is the card height for a comment at the current width: a
@@ -115,6 +119,9 @@ func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
 	m.diffDisplay = nil
 	m.foldedComments = nil
 	m.reattachID = ""
+	m.hasPreAttach = false
+	m.preAttachOld, m.preAttachNew = 0, 0
+	m.clickCode = -1
 	m.diffLoading = true
 	m.editor = commentEditor{}
 	m.searchMode = false
@@ -224,6 +231,9 @@ func (m *model) closeDiff() {
 	m.diffDisplay = nil
 	m.foldedComments = nil
 	m.reattachID = ""
+	m.hasPreAttach = false
+	m.preAttachOld, m.preAttachNew = 0, 0
+	m.clickCode = -1
 	m.diffOff = 0
 	m.diffCur = 0
 	m.diffPath, m.diffOldPath, m.diffFile = "", "", nil
@@ -297,26 +307,35 @@ func (m *model) rebuildDiffDisplay() {
 			}
 			continue
 		}
-		if editing || comment == nil || folded {
-			// The editor occupies the anchor once its group ends; a folded
-			// comment adds no rows and highlights the code line instead.
-			continue
-		}
 		// A wrapped code line spans several display rows (side-by-side
 		// continuation rows inherit its anchor); the card is attached once,
 		// below the last row of the group, never under every continuation.
-		if !m.diffMeta[i].groupEnd {
-			continue
+		groupEnd := i >= len(m.diffMeta) || m.diffMeta[i].groupEnd
+		if !editing && groupEnd && comment != nil && !folded {
+			rows := commentCardRows(comment.Text, false, cardW)
+			for r := 0; r < rows; r++ {
+				m.diffDisplay = append(m.diffDisplay, diffDisplay{
+					codeIdx:   i,
+					comment:   comment,
+					isComment: true,
+					cardRow:   r,
+					cardRows:  rows,
+				})
+			}
 		}
-		rows := commentCardRows(comment.Text, false, cardW)
-		for r := 0; r < rows; r++ {
-			m.diffDisplay = append(m.diffDisplay, diffDisplay{
-				codeIdx:   i,
-				comment:   comment,
-				isComment: true,
-				cardRow:   r,
-				cardRows:  rows,
-			})
+		// The pre-attach preview card sits directly below the target line
+		// (after its wrapped group) independent of any comment card state.
+		if !editing && groupEnd && m.hasPreAttach && i < len(m.diffMeta) &&
+			m.diffMeta[i].old == m.preAttachOld && m.diffMeta[i].new == m.preAttachNew {
+			rows := len(m.preAttachCardLines(cardW))
+			for r := 0; r < rows; r++ {
+				m.diffDisplay = append(m.diffDisplay, diffDisplay{
+					codeIdx:     i,
+					isPreAttach: true,
+					cardRow:     r,
+					cardRows:    rows,
+				})
+			}
 		}
 	}
 	m.diffOff = clamp(m.diffOff, 0, max(0, len(m.diffDisplay)-1))
@@ -629,11 +648,14 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 			m.setNotice("no outdated comment in this file")
 			return m, nil
 		}
+		m.clickRow, m.lastClick, m.clickCode = -1, 0, -1
 		m.rebuildDiffDisplay()
 		m.ensureDiffCursorVisible(m.diffVisibleRows())
 
 	case "r":
 		m.reattachID = ""
+		m.hasPreAttach = false
+		m.preAttachOld, m.preAttachNew = 0, 0
 		m.searchMode = false
 		m.searchQuery = ""
 		m.searchHits = nil
@@ -1013,6 +1035,10 @@ func (m model) viewDiff() string {
 				view = append(view, m.renderEditorRow(d, boxW))
 				continue
 			}
+			if d.isPreAttach {
+				view = append(view, m.renderPreAttachRow(d, boxW))
+				continue
+			}
 			if d.isComment {
 				hovered := m.hoverRow == dispIdx+1
 				view = append(view, m.renderCommentCardRow(d, boxW, hovered))
@@ -1035,8 +1061,9 @@ func (m model) viewDiff() string {
 		}
 	}
 	// The outdated processing mode pins its info card to the bottom of the
-	// body; the code viewport above already excludes those rows.
-	if m.reattachID != "" && !m.diffLoading {
+	// body; the code viewport above already excludes those rows. In
+	// pre-attach the bottom card is hidden in favour of the inline preview.
+	if m.reattachID != "" && !m.diffLoading && !m.hasPreAttach {
 		card := m.reattachInfoCardLines(boxW)
 		if len(card) > bodyH {
 			card = card[:bodyH]
@@ -1076,6 +1103,40 @@ func (m model) commentBoxBottom(width int) string {
 func (m model) commentBoxRow(content string, inner, width int, bg string) string {
 	row := fg(m.theme.CommentBorder, "│") + bgc(bg, " "+content+" ") + fg(m.theme.CommentBorder, "│")
 	return trimWidth(row, width)
+}
+
+// dashedBoxTop renders the dashed variant of commentBoxTop used by the
+// pre-attach preview card: light dashed corners/rule with the same title
+// layout.
+func (m model) dashedBoxTop(title string, width int) string {
+	bc := m.theme.CommentBorder
+	label := fg(bc, "╭┄ ") + title + fg(bc, " ")
+	used := vw(stripANSI(label))
+	rule := max(0, width-used-1)
+	return trimWidth(label+fg(bc, strings.Repeat("┄", rule)+"╮"), width)
+}
+
+// dashedBoxBottom renders the dashed bottom border of the pre-attach card.
+func (m model) dashedBoxBottom(width int) string {
+	rule := strings.Repeat("┄", max(0, width-2))
+	return trimWidth(fg(m.theme.CommentBorder, "╰"+rule+"╯"), width)
+}
+
+// dashedBoxRow wraps one interior row of the pre-attach card with dashed side
+// borders and the comment background.
+func (m model) dashedBoxRow(content string, inner, width int, bg string) string {
+	row := fg(m.theme.CommentBorder, "┆") + bgc(bg, " "+content+" ") + fg(m.theme.CommentBorder, "┆")
+	return trimWidth(row, width)
+}
+
+// renderPreAttachRow renders one row of the dashed pre-attach preview card
+// below the pre-attach target line.
+func (m model) renderPreAttachRow(d diffDisplay, width int) string {
+	lines := m.preAttachCardLines(width)
+	if d.cardRow < 0 || d.cardRow >= len(lines) {
+		return ""
+	}
+	return lines[d.cardRow]
 }
 
 // renderCommentCardRow renders one row of an inline comment card. Cards mimic

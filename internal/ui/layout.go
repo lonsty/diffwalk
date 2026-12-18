@@ -46,7 +46,14 @@ func (m model) statusBarText() (text, color string) {
 		return "discard unsaved comment? Esc confirm · any other key keep editing", m.theme.Body
 	}
 	if m.reattachID != "" {
-		prompt := "outdated " + m.reattachSummary() + " › Enter attach · s skip · x resolve · d delete · Esc cancel"
+		if m.hasPreAttach {
+			prompt := "pre-attach " + m.reattachSummary() + " › Enter attach · Esc cancel"
+			if m.notice != "" {
+				prompt = "pre-attach " + m.reattachSummary() + " · " + m.notice
+			}
+			return prompt, m.theme.Body
+		}
+		prompt := "outdated " + m.reattachSummary() + " › Enter attach · s skip · x resolve · d delete · Esc cancel · click pre-attach · double-click attach"
 		if m.notice != "" {
 			prompt = "outdated " + m.reattachSummary() + " · " + m.notice
 		}

@@ -332,10 +332,18 @@ body, while the code area above keeps at least 3 rows. Process the comment with:
 
 After a reattach, resolve or delete, the next unresolved outdated comment in the
 file is loaded immediately and the mode stays open; when none remain the mode
-exits with a result notice. Skipping never changes comment state. Press `r` on
-the diff page to reload the current file and recheck comment state. Outdated
-comments are never auto-relocated or auto-resolved; you decide whether to
-reattach, resolve or delete each one.
+exits with a result notice. Skipping never changes comment state. In the mode
+you can also use the mouse: the wheel scrolls the diff without moving the
+cursor; clicking a commentable line moves the cursor and enters **pre-attach**
+(showing a dashed preview card below that line with the same id, original line
+label, original quote and comment body, while the bottom info card hides);
+`Enter` confirms the pre-attached line and `Esc` cancels pre-attach back to the
+bottom info card (a second `Esc` leaves the mode); double-clicking a commentable
+line attaches directly without the pre-attach stage. Clicking a non-commentable
+line or a line that already carries another comment is refused with a notice.
+Press `r` on the diff page to reload the current file and recheck comment state.
+Outdated comments are never auto-relocated or auto-resolved; you decide whether
+to reattach, resolve or delete each one.
 
 Press `y` on the diff page or the tree page to export every active unresolved
 comment in the current range. The export is compact Markdown ordered by path

@@ -352,6 +352,9 @@ func (m *model) resetTransient() {
 	m.pendingConfirm = confirmNone
 	m.editor.confirmDiscard = false
 	m.reattachID = ""
+	m.hasPreAttach = false
+	m.preAttachOld, m.preAttachNew = 0, 0
+	m.clickCode = -1
 }
 
 // headerEditing reports whether a header input is active.

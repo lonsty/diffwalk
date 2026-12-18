@@ -136,7 +136,11 @@ type model struct {
 	outdatedComments map[string]map[string]bool    // path -> comment id -> derived outdated state
 	nextCommentID    int                           // next repo-wide comment id number (fallback when store is nil)
 	foldedComments   map[string]bool               // path::id -> folded (view-only, current file)
-	reattachID       string                        // outdated comment being reattached in the diff view
+	reattachID       string                        // outdated comment being processed in the diff view
+	hasPreAttach     bool                          // pre-attach target anchored to preAttachOld/preAttachNew
+	preAttachOld     int                           // logical anchor of the pre-attach preview target
+	preAttachNew     int
+	clickCode        int // diffLines index of the last click (double-click target across rebuilds)
 	editor           commentEditor
 	clipOut          io.Writer   // OSC 52 sink; nil means os.Stdout
 	commentsDir      string      // optional override for the exported comments.md directory (tests)
@@ -741,10 +745,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.cur == pageDiff && m.editor.open {
 			return m, nil
 		}
-		// Reattach mode is modal too: mouse presses must not cancel the mode
-		// or switch refs behind the user's back.
+		// Reattach mode is modal too: mouse events are handled by the mode
+		// itself (wheel scroll, click pre-attach, double-click attach) and
+		// must not reach header chips, quick buttons or the page behind.
 		if m.cur == pageDiff && m.reattachID != "" && !m.showHelp {
-			return m, nil
+			return m.handleReattachMouse(msg)
 		}
 		if nm, cmd, ok := m.handleQuickMouse(msg); ok {
 			return nm, cmd
