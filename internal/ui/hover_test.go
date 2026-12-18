@@ -214,6 +214,20 @@ func TestDeltaArgsKeepTrueColourAndLayout(t *testing.T) {
 	if has(wide, "--side-by-side=hunk") {
 		t.Fatalf("wide diff should use full side-by-side, not per-hunk: %v", wide)
 	}
+	// Tabs expand to four spaces in every layout/theme so indented code
+	// does not inherit delta's eight-space default.
+	for _, list := range [][]string{args, deltaArgs(120, "light"), wide} {
+		found := false
+		for i := 0; i+1 < len(list); i++ {
+			if list[i] == "--tabs" && list[i+1] == "4" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("delta args must expand tabs to 4 spaces: %v", list)
+		}
+	}
 }
 
 func TestTrimWidthDoesNotPad(t *testing.T) {

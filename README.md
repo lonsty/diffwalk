@@ -239,7 +239,8 @@ one file has been read, which is why `internal/` shows `1/6`.
 `f` switches between **changed hunks only** (three lines of context) and the
 **whole file**, which shows how an edit sits in its surroundings. From 151
 terminal columns upward, delta switches to a side-by-side layout automatically;
-below that it stays unified. User `[delta]` gitconfig is ignored
+below that it stays unified. Tabs are expanded to four spaces (`--tabs 4`)
+instead of delta's eight-space default. User `[delta]` gitconfig is ignored
 (`--no-gitconfig`) so its line-number format and layout cannot break
 diffwalk's line anchors; the diff colour follows `DIFFWALK_THEME`
 (`--dark`/`--light`).

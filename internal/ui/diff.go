@@ -847,6 +847,7 @@ func deltaArgs(width int, themeName string) []string {
 		"--file-style=omit", "--hunk-header-style=raw",
 		"--file-decoration-style=omit", "--hunk-header-decoration-style=omit",
 		"--line-numbers", "--line-fill-method=ansi",
+		"--tabs", "4",
 	}
 	if themeName == "light" {
 		args = append(args, "--light")
