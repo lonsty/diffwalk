@@ -166,7 +166,19 @@ const (
 	iconDirShut = "" // nf-fa-folder
 	iconDefault = "" // nf-fa-file
 	iconRepo    = "" // nf-cod-repo
+	iconComment = "" // nf-fa-comments; status-zone comment count
 )
+
+// commentIcon returns the glyph prefixing a file's comment count: the Nerd
+// Font comments glyph when icons are on, a plain diamond otherwise (so
+// DIFFWALK_ICONS=0 emits no PUA codepoint). It is always rendered with a
+// space before the count, like every other icon in the tree.
+func commentIcon(useIcons bool) string {
+	if useIcons {
+		return iconComment
+	}
+	return "◆"
+}
 
 var iconByExt = map[string]string{
 	".go": "", ".md": "", ".json": "",
@@ -243,6 +255,9 @@ func widthOf(s string) int {
 			n++
 		case r >= 0xE000 && r <= 0xF8FF:
 			n++
+		case isZeroWidth(r):
+			// Combining marks attach to the previous cell (ansi.StringWidth
+			// counts the grapheme as one), so they add no column.
 		case isWide(r):
 			n += 2
 		default:
@@ -250,6 +265,18 @@ func widthOf(s string) int {
 		}
 	}
 	return n
+}
+
+// isZeroWidth reports combining marks and format characters that occupy no
+// cell of their own (matching how ansi.StringWidth measures graphemes).
+func isZeroWidth(r rune) bool {
+	return (r >= 0x0300 && r <= 0x036F) || // combining diacritical marks
+		(r >= 0x1AB0 && r <= 0x1AFF) ||
+		(r >= 0x1DC0 && r <= 0x1DFF) ||
+		(r >= 0x20D0 && r <= 0x20FF) ||
+		(r >= 0xFE20 && r <= 0xFE2F) ||
+		(r >= 0x200B && r <= 0x200F) ||
+		r == 0xFEFF
 }
 
 func isWide(r rune) bool {

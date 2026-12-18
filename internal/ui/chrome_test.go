@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/lonsty/diffwalk/internal/claude"
+	"github.com/lonsty/diffwalk/internal/diff"
 	"github.com/lonsty/diffwalk/internal/git"
 )
 
@@ -170,6 +171,12 @@ func TestTreeReviewedMarker(t *testing.T) {
 	if !strings.Contains(after, "✓") {
 		t.Fatalf("reviewed row should show ✓: %q", after)
 	}
+	// The check lives in the right-hand status zone, right of the name, not
+	// in a leading marker column.
+	name := m.rows[row].Node.Name
+	if ni, ci := strings.Index(after, name), strings.Index(after, "✓"); ni < 0 || ci < ni {
+		t.Fatalf("✓ should sit right of the file name: %q", after)
+	}
 	// Row widths stay stable across reviewed/unreviewed.
 	if vw(before) != vw(after) {
 		t.Fatalf("row width changed: %d -> %d", vw(before), vw(after))
@@ -309,5 +316,145 @@ func TestPickerHeaderClippedToLeftColumn(t *testing.T) {
 	}
 	if got := vw(header[:sepIdx]); got > leftW {
 		t.Fatalf("header left column width %d exceeds leftW %d: %q", got, leftW, header)
+	}
+}
+
+// TestTreeRowStatusZone verifies the unified right-hand status zone: reviewed
+// ✓ sits on the right (no leading marker column), comments show a glyph +
+// count, low-attention adds "low", and directory rows carry no file-level
+// status. Icons are off here, so the comment glyph falls back to ◆.
+func TestTreeRowStatusZone(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 30
+	m.opts.Icons = false
+	if len(m.rows) == 0 {
+		t.Skip("no rows")
+	}
+	row := firstFileRow(m)
+	if m.rows[row].Node.File == nil {
+		t.Skip("first row is not a file")
+	}
+	f := m.rows[row].Node.File
+	f.Reviewed = true
+	m.comments = map[string]map[string]Comment{
+		f.Path: {"n:1": {New: 1, Text: "one"}, "n:2": {New: 2, Text: "two", Resolved: true}},
+	}
+	m.syncReviewed()
+	line := stripANSI(m.renderRow(m.rows[row], false, false, m.width))
+	// No leading marker column: the icon follows the branch rail directly.
+	rail := strings.Index(line, "└─ ")
+	if rail < 0 {
+		rail = strings.Index(line, "├─ ")
+	}
+	if rail >= 0 {
+		afterRail := line[rail+len("└─ "):]
+		// With icons off the icon cell is one space, then the status letter:
+		// the row must not start with a ✓ marker column.
+		if strings.HasPrefix(afterRail, "✓") {
+			t.Fatalf("no marker column should sit before the icon: %q", line)
+		}
+		if !strings.HasPrefix(afterRail, "  M") {
+			t.Fatalf("icon/status should follow the rail directly: %q", line)
+		}
+	}
+	if !strings.Contains(line, "✓") {
+		t.Fatalf("reviewed file should show ✓ in the status zone: %q", line)
+	}
+	if !strings.Contains(line, "◆ 1/2") {
+		t.Fatalf("one resolved of two comments should show ◆ 1/2: %q", line)
+	}
+	if !strings.Contains(line, "✓ · ◆ 1/2 · ") {
+		t.Fatalf("all status tokens should share the · separator: %q", line)
+	}
+	// The ✓ must be right of the file name (status zone on the right).
+	nameIdx := strings.Index(line, f.Path[strings.LastIndex(f.Path, "/")+1:])
+	checkIdx := strings.Index(line, "✓")
+	if nameIdx >= 0 && checkIdx < nameIdx {
+		t.Fatalf("✓ should be right of the name: %q", line)
+	}
+
+	// Low-attention shown by a: zone adds "low"; all-resolved comments show
+	// the total in the dim tone.
+	g := m.rows[row].Node.File
+	g.Reviewed = false
+	g.LowAttention = true
+	m.comments[g.Path] = map[string]Comment{
+		"n:1": {New: 1, Text: "one", Resolved: true},
+		"n:2": {New: 2, Text: "two", Resolved: true},
+	}
+	line = stripANSI(m.renderRow(m.rows[row], false, false, m.width))
+	if !strings.Contains(line, "low") {
+		t.Fatalf("low-attention file should show low in the zone: %q", line)
+	}
+	if !strings.Contains(line, "◆ 2/2") {
+		t.Fatalf("all-resolved comments should show ◆ 2/2: %q", line)
+	}
+	if strings.Contains(line, "✓") {
+		t.Fatalf("unreviewed file must not show ✓: %q", line)
+	}
+
+	// Directory rows never render file-level status items.
+	dirRow := -1
+	for i, r := range m.rows {
+		if r.Node.IsDir {
+			dirRow = i
+			break
+		}
+	}
+	if dirRow >= 0 {
+		dirLine := stripANSI(m.renderRow(m.rows[dirRow], false, false, m.width))
+		for _, bad := range []string{"✓", "◆", "low"} {
+			if strings.Contains(dirLine, bad) {
+				t.Fatalf("directory row must not show %q: %q", bad, dirLine)
+			}
+		}
+	}
+}
+
+// TestTreeStatusZoneNarrowWidth guards no overflow and stable widths with the
+// status zone at narrow terminal widths.
+func TestTreeStatusZoneNarrowWidth(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.opts.Icons = false
+	if len(m.rows) == 0 {
+		t.Skip("no rows")
+	}
+	row := firstFileRow(m)
+	if m.rows[row].Node.File == nil {
+		t.Skip("first row is not a file")
+	}
+	f := m.rows[row].Node.File
+	f.Reviewed = true
+	f.LowAttention = true
+	m.comments = map[string]map[string]Comment{
+		f.Path: {"n:1": {New: 1, Text: "one"}, "n:5": {New: 5, Text: "two"}},
+	}
+	for _, w := range []int{40, 60, 100} {
+		line := m.renderRow(m.rows[row], true, false, w)
+		if got := vw(line); got != w {
+			t.Fatalf("w=%d row width = %d, want %d: %q", w, got, w, stripANSI(line))
+		}
+	}
+}
+
+// TestTreeStatusZoneDeepNarrow guards the review finding that a deep node in
+// a narrow terminal dropped the whole zone: at least the trailing stat token
+// must remain visible and the row must stay within the width.
+func TestTreeStatusZoneDeepNarrow(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.opts.Icons = false
+	row := diff.Row{
+		Depth: 5, Last: true, More: []bool{true, true, true, true, true},
+		Node: &diff.TreeNode{Name: "deepfile.go", Path: "a.txt",
+			File: &diff.FileEntry{Path: "a.txt", Reviewed: true, LowAttention: true, Status: diff.Modified, Added: 8, Deleted: 2}},
+	}
+	for _, w := range []int{30, 41, 46, 60, 100} {
+		line := stripANSI(m.renderRow(row, false, false, w))
+		if vw(line) != w {
+			t.Fatalf("w=%d row width = %d: %q", w, vw(line), line)
+		}
+		if !strings.Contains(line, "+8 -2") {
+			t.Fatalf("w=%d trailing stat should survive in the zone: %q", w, line)
+		}
 	}
 }

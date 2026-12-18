@@ -156,19 +156,19 @@ The loop is: open a file, read it, go to the next one.
  tree › 7 files · 1 reviewed › [2-dot]                  ¹ master   ² HEAD~1→wt   ³ last 1 │ s ‹master› → t ‹feature/renewal›
 ────────────────────────────────────────────────────────────────────────────────────────
  scheduler/
- ├─  cmd/                                                                           1
- │  └─  M main.go                                                              +8 -2
- ├─  internal/                                                                    1/6
- │  ├─  logic/                                                                    1/4
- │  │  ├─  converter/                                                               1
- │  │  │  └─  D batch_renew.go                                                       D
- │  │  ├─  M batch_field_mapper.go                                             +8 -2
- │  │  ├─  M keyword.go                                                        +2 -1
- │  │  └─  A renewal_scan.go                                                       +13
- │  └─  repo/                                                                       2
- │     ├─  rpc/                                                                     1
- │     │  └─  M keyword.go                                                     +5 -1
- │     └─  A db_renewal.go                                                         +5
+ ├─ cmd/                                                                            1
+ │  └─ M main.go                                                               +8 -2
+ ├─ internal/                                                                     1/6
+ │  ├─ logic/                                                                     1/4
+ │  │  ├─ converter/                                                                1
+ │  │  │  └─ D batch_renew.go                                                        D
+ │  │  ├─ M batch_field_mapper.go                                              +8 -2
+ │  │  ├─ M keyword.go                                                         +2 -1
+ │  │  └─ A renewal_scan.go                                                        +13
+ │  └─ repo/                                                                        2
+ │     ├─ rpc/                                                                      1
+ │     │  └─ M keyword.go                                                      +5 -1
+ │     └─ A db_renewal.go                                                          +5
 ────────────────────────────────────────────────────────────────────────────────────────
  ↑↓ move  ⏎ open  Space reviewed  a show hidden  c compare  s/t ref  ? help     7/13 · rows 1-13
 ```
@@ -176,9 +176,13 @@ The loop is: open a file, read it, go to the next one.
 - **Status letters**: `A` added (green), `M` modified (yellow), `D` deleted (red).
 - **Directories** show `reviewed/total` on the right when a review is in
   progress, just the total before it starts, and dim out completely when done.
-- **Reviewed files** dim to grey and carry a fixed-width `✓` marker column, so
-  the read state stays distinguishable from filtered low-attention files
-  without shifting the columns.
+- **Files carry a right-hand status zone**: one right-aligned column of
+  tokens joined by a dim ` · ` in a fixed order — reviewed `✓`; comment count
+  as `<comments icon> N` (unresolved only), `<icon> resolved/total` while some
+  are resolved, or dimmed `<icon> total/total` when all are (mirroring the
+  directory `reviewed/total`; the icon is the Nerd Font comments glyph, or `◆`
+  with `DIFFWALK_ICONS=0`); `low` for low-attention files shown by `a`; then
+  the diff stat. Rows stay compact with no marker column before the icons.
 - **Hidden low-attention files** do not appear at all; `a` includes them,
   dimmed.
 

@@ -178,6 +178,18 @@ func (m model) unresolvedCommentCount() int {
 	return n
 }
 
+// fileCommentCounts returns the number of comments on one file and how many of
+// them are unresolved. The tree reads it per visible row for its status zone.
+func (m model) fileCommentCounts(path string) (total, unresolved int) {
+	for _, c := range m.comments[path] {
+		total++
+		if !c.Resolved {
+			unresolved++
+		}
+	}
+	return total, unresolved
+}
+
 // commentSummary collapses a multi-line comment into one visible line.
 func commentSummary(text string) string {
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")

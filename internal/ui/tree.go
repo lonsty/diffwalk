@@ -241,6 +241,62 @@ func (m model) compareLabel() string {
 	return "2-dot"
 }
 
+// fileStatusZone returns the unified right-hand status zone for a file row as
+// a flat token list. Every token is joined by the same dim " · " (the header
+// stats use the same separator), so the zone reads as one list:
+//
+//	✓ · <comments icon> 2/3 · low · +57 -11
+//
+// Fixed order: reviewed ✓, comment count, low-attention, diff stat. The
+// comment count mirrors the directory reviewed/total convention (N when
+// nothing is resolved, resolved/total while some are, total/total dimmed when
+// all are) and puts a space between the comment icon (Nerd Font comments
+// glyph, ◆ when icons are off) and its number so a wide glyph never overlaps.
+func (m model) fileStatusZone(f *diff.FileEntry) []string {
+	var tokens []string
+	if f.Reviewed {
+		tokens = append(tokens, fg(m.theme.Reviewed, "✓"))
+	}
+	if total, unresolved := m.fileCommentCounts(f.Path); total > 0 {
+		resolved := total - unresolved
+		ic := commentIcon(m.opts.Icons) + " "
+		switch {
+		case resolved == 0:
+			tokens = append(tokens, fg(m.theme.CommentMeta, ic+itoa(total)))
+		case resolved == total:
+			tokens = append(tokens, fg(m.theme.CommentFold, ic+itoa(total)+"/"+itoa(total)))
+		default:
+			tokens = append(tokens, fg(m.theme.CommentMeta, ic+itoa(resolved)+"/"+itoa(total)))
+		}
+	}
+	if f.LowAttention {
+		tokens = append(tokens, fg(m.theme.LowAttention, "low"))
+	}
+	if stat, _ := statOf(f, m.theme); stat != "" {
+		if f.Reviewed || f.LowAttention {
+			stat = faint(stripANSI(stat))
+		}
+		tokens = append(tokens, stat)
+	}
+	return tokens
+}
+
+// joinStatusTokens joins status tokens with the shared dim separator.
+func (m model) joinStatusTokens(tokens []string) string {
+	return strings.Join(tokens, fg(m.theme.Faint, " · "))
+}
+
+// fitTokens keeps the trailing subset of tokens whose joined width fits in
+// avail columns, dropping leading tokens (least important first) so a narrow
+// row still shows the tail of the zone instead of losing it whole. A single
+// token that still does not fit is kept as-is and trimmed by the caller.
+func (m model) fitTokens(tokens []string, avail int) []string {
+	for len(tokens) > 1 && vw(m.joinStatusTokens(tokens)) > avail {
+		tokens = tokens[1:]
+	}
+	return tokens
+}
+
 // renderRow draws one tree line.
 func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 	var b lineBuilder
@@ -260,11 +316,6 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 	}
 
 	n := r.Node
-	if !n.IsDir && n.File != nil && n.File.Reviewed {
-		b.add(fg(m.theme.Reviewed, "✓ "))
-	} else {
-		b.add("  ")
-	}
 	if n.IsDir {
 		icon := iconDirOpen
 		if !n.Expanded {
@@ -336,13 +387,34 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 				nameColor = m.theme.Modified
 			}
 		}
-		b.add(fg(nameColor, n.Name))
-
-		if stat, _ := statOf(f, m.theme); stat != "" {
-			if dimmed {
-				stat = faint(stripANSI(stat))
+		// Unified right-hand status zone: a flat token list joined by the
+		// same dim " · " — reviewed ✓, comment count, low-attention, diff
+		// stat — right-aligned as one block. The name yields space to the
+		// zone; when even a clipped name leaves no room, leading tokens are
+		// dropped rather than the whole zone disappearing.
+		tokens := m.fileStatusZone(f)
+		name := n.Name
+		if len(tokens) > 0 {
+			// Reserve room for the full zone first; the name clips into what
+			// is left. If even a single-char name leaves too little, drop
+			// leading tokens instead so the zone never vanishes whole.
+			// Fit arithmetic uses vw (ansi.StringWidth) so it agrees with clip
+			// and ansi.Truncate on combining graphemes.
+			zone := m.joinStatusTokens(tokens)
+			avail := width - 1 - vw(b.String()) - vw(zone) - 1
+			if avail < vw(name) {
+				name = clip(name, max(1, avail))
 			}
-			b.rightAlign(stat, width-1)
+			tokens = m.fitTokens(tokens, width-1-vw(b.String())-vw(fg(nameColor, name))-1)
+		}
+		b.add(fg(nameColor, name))
+		if zone := m.joinStatusTokens(tokens); zone != "" {
+			if avail := width - 1 - vw(b.String()) - 1; avail > 0 && vw(zone) > avail {
+				zone = trimWidth(zone, avail)
+			}
+			if avail := width - 1 - vw(b.String()) - 1; avail > 0 {
+				b.rightAlign(zone, width-1)
+			}
 		}
 	}
 
