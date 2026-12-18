@@ -40,8 +40,10 @@ keys:
   ?    keymap          s / t  choose source / target ref
   c    switch compare mode (two-dot / three-dot)
   ⏎    open diff       space  mark reviewed
-  ¹²³  tree header quick buttons: baseline, HEAD~1 to working tree, last n commits
-       (on ³ type n then Enter)
+  ¹²  tree header quick buttons: baseline to working tree, last n commits
+       (on ² type n then Enter; first digit overwrites the selected value;
+        double-click ² to apply the current n directly)
+  R   fetch from all remotes (non-interactive) and refresh refs
   a    show low-attention files
   i    generate the default ignore config when missing (press twice)
   f    whole file vs changed hunks

@@ -3,6 +3,7 @@ package ui
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -40,7 +41,7 @@ type quickAction struct {
 // quickPick is one tree-page ref quick button before it is wrapped into a
 // quickAction: availability, dedup and active are computed here.
 type quickPick struct {
-	key     int // fixed shortcut digit: 1 baseline, 2 HEAD~1→wt, 3 last n
+	key     int // fixed shortcut digit: 1 baseline, 2 last n
 	label   string
 	source  git.Ref
 	target  git.Ref
@@ -58,21 +59,19 @@ var superscriptDigits = [...]string{"⁰", "¹", "²", "³", "⁴", "⁵", "⁶"
 
 const (
 	quickBaseline = 1
-	quickHead1WT  = 2
-	quickLastN    = 3
+	quickLastN    = 2
 	quickGap      = 3 // spaces between buttons
 	quickMaxN     = 999
 )
 
 // computeQuickPicks builds the quick-pick set for repo: the default baseline
-// to the working tree, HEAD~1 to the working tree, and the latest n commits
-// (HEAD~n..HEAD, n from lastN, default 1). Unavailable entries are dropped:
-// HEAD~1 when history is too short, the baseline when there is none, and the
-// last-n entry when n does not fit the history. Duplicate (source, target)
-// pairs keep the first occurrence; active is filled in by refreshQuickPicks.
-// head is the one-shot HEAD snapshot taken for this refresh; the HEAD
-// questions (branch, hash, short, commit count) are read from it instead of
-// running git again per button.
+// to the working tree and the latest n commits (HEAD~n..HEAD, n from lastN,
+// default 1). Unavailable entries are dropped: the baseline when there is
+// none, and the last-n entry when n does not fit the history. Duplicate
+// (source, target) pairs keep the first occurrence; active is filled in by
+// refreshQuickPicks. head is the one-shot HEAD snapshot taken for this
+// refresh; the HEAD questions (branch, hash, short, commit count) are read
+// from it instead of running git again per button.
 func computeQuickPicks(repo *git.Repository, head git.HeadInfo, lastN int) []quickPick {
 	if repo == nil {
 		return nil
@@ -81,18 +80,19 @@ func computeQuickPicks(repo *git.Repository, head git.HeadInfo, lastN int) []qui
 		lastN = 1
 	}
 	cur := head.Branch
-	// Target HEAD: a pinned commit on the checked-out branch renders as
-	// "branch@hash" with no ~N suffix at the tip; detached HEAD has no branch
-	// and renders as the short hash. Resolved fills Short and keeps Behind 0.
+	// Target HEAD is normalised to a branch reference (not pinned to a hash):
+	// a branch-only ref follows the branch tip, and the chip shows the branch
+	// name (or branch@short while the working tree is dirty). Detached HEAD
+	// has no branch and falls back to the pinned commit.
 	headRef := git.Ref{Branch: cur}
-	if head.Hash != "" {
-		headRef = git.Ref{Branch: cur, Commit: head.Hash, Short: head.Short}.Resolved(repo)
+	if head.Hash != "" && cur == "" {
+		headRef = git.Ref{Commit: head.Hash, Short: head.Short}.Resolved(repo)
 	}
 
 	count := head.Count
 
-	// Each entry has a fixed key (1, 2, 3): keys must not shift when an
-	// earlier entry is unavailable or suppressed by dedup.
+	// Each entry has a fixed key (1, 2): keys must not shift when an earlier
+	// entry is unavailable or suppressed by dedup.
 	var out []quickPick
 	seen := map[[2]string]bool{}
 	canon := func(rev string) string {
@@ -109,9 +109,6 @@ func computeQuickPicks(repo *git.Repository, head git.HeadInfo, lastN int) []qui
 		if seen[key] {
 			return
 		}
-		// The last-n entry keeps its key even when its pair is currently an
-		// earlier entry's duplicate: the pair may become distinct once the
-		// user types another n, and the key must stay reachable.
 		if key != [2]string{"", ""} {
 			seen[key] = true
 		}
@@ -136,12 +133,17 @@ func computeQuickPicks(repo *git.Repository, head git.HeadInfo, lastN int) []qui
 		return git.Ref{Branch: cur, Commit: rev}.Resolved(repo), true
 	}
 
-	if src, ok := pinned(1); ok {
-		add(quickPick{key: quickHead1WT, label: "HEAD~1→wt", source: src, target: git.Ref{}})
-	}
+	// The last-n entry is hidden when n does not fit the history (the
+	// specification's "history too short" scenario); when it has a source it
+	// keeps its key even if the pair duplicates an earlier entry, since the
+	// pair becomes distinct once the user types another n.
 	lastLabel := "last " + strconv.Itoa(lastN)
 	if src, ok := pinned(lastN); ok {
-		add(quickPick{key: quickLastN, label: lastLabel, source: src, target: headRef, editing: true})
+		key := [2]string{canon(src.Rev()), canon(headRef.Rev())}
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, quickPick{key: quickLastN, label: lastLabel, source: src, target: headRef, editing: true})
+		}
 	}
 	return out
 }
@@ -324,12 +326,14 @@ func (m model) runLastN(arg string) (tea.Model, tea.Cmd, bool) {
 }
 
 // enterHeaderMode enters a transient header interaction for action key and
-// resets its input.
+// pre-fills the input with the action's current value, selected as a whole so
+// the first typed digit replaces it.
 func (m *model) enterHeaderMode(key int) {
 	m.pendingConfirm = confirmNone
 	m.hdr = headerEditing
 	m.headerEditKey = key
-	m.quickN = ""
+	m.quickN = strconv.Itoa(max(1, m.lastN))
+	m.quickNSelected = true
 }
 
 // leaveHeaderMode returns to headerIdle, discarding any in-progress input.
@@ -337,12 +341,14 @@ func (m *model) leaveHeaderMode() {
 	m.hdr = headerIdle
 	m.headerEditKey = 0
 	m.quickN = ""
+	m.quickNSelected = false
 }
 
 // resetTransient clears every transient interaction state; page transitions and
 // opening a modal call it so no mode can leak into the new context.
 func (m *model) resetTransient() {
 	m.leaveHeaderMode()
+	m.quickClickKey, m.quickClickAt = 0, 0
 	m.pendingConfirm = confirmNone
 	m.editor.confirmDiscard = false
 }
@@ -362,13 +368,16 @@ func (m model) handleHeaderKey(k string) (tea.Model, tea.Cmd, bool) {
 }
 
 // handleQuickNKey handles keys while an editable quick action's inline input
-// is open.
+// is open. The input starts with the current value selected: the first digit
+// replaces it, later digits append, and Backspace deletes the last digit (an
+// emptied input shows the dimmed default placeholder).
 func (m model) handleQuickNKey(k string) (tea.Model, tea.Cmd, bool) {
 	switch {
 	case k == "esc":
 		m.leaveHeaderMode()
 		return m, nil, true
 	case k == "backspace":
+		m.quickNSelected = false
 		if m.quickN != "" {
 			m.quickN = m.quickN[:len(m.quickN)-1]
 		}
@@ -387,6 +396,7 @@ func (m model) handleQuickNKey(k string) (tea.Model, tea.Cmd, bool) {
 		if a.Validate != nil {
 			if msg := a.Validate(m, arg); msg != "" {
 				// Keep the input open so the user can correct the value.
+				m.quickNSelected = false
 				m.setNotice(msg)
 				return m, nil, true
 			}
@@ -394,7 +404,10 @@ func (m model) handleQuickNKey(k string) (tea.Model, tea.Cmd, bool) {
 		m.leaveHeaderMode()
 		return a.Run(m, arg)
 	case len(k) == 1 && k[0] >= '0' && k[0] <= '9':
-		if len(m.quickN) < 3 {
+		if m.quickNSelected {
+			m.quickN = k
+			m.quickNSelected = false
+		} else if len(m.quickN) < 3 {
 			m.quickN += k
 		}
 		return m, nil, true
@@ -406,25 +419,35 @@ func (m model) handleQuickNKey(k string) (tea.Model, tea.Cmd, bool) {
 
 // quickBarSegments is the plain text of each button, key and label split so
 // the renderer can colour them separately while zones use the joined width.
+// An editable action in edit mode carries a pre-styled label: the current
+// value is shown with the selection background (or the dimmed default when the
+// input is empty), with no trailing cursor glyph.
 type quickBarSegment struct {
-	key   string
-	label string
-	text  string
+	key         string
+	label       string
+	text        string
+	styledLabel string // non-empty in edit mode
 }
 
-func quickBarSegments(actions []quickAction, editKey int, typed string) []quickBarSegment {
+func quickBarSegments(actions []quickAction, editKey int, typed string, selected bool, th Theme) []quickBarSegment {
 	out := make([]quickBarSegment, len(actions))
 	for i, a := range actions {
 		label := a.Label
+		styledLabel := ""
 		if a.Editable && a.Key == editKey {
 			val := typed
 			if val == "" {
 				val = a.Default
+				styledLabel = fg(th.Dim, a.Prefix) + fg(th.Faint, val)
+			} else if selected {
+				styledLabel = fg(th.Dim, a.Prefix) + bgc(th.SelBg, fg(th.Body, val))
+			} else {
+				styledLabel = fg(th.Dim, a.Prefix) + fg(th.Body, val)
 			}
-			label = a.Prefix + val + "▏"
+			label = a.Prefix + val
 		}
 		key := superscriptDigits[a.Key]
-		out[i] = quickBarSegment{key: key, label: label, text: key + " " + label}
+		out[i] = quickBarSegment{key: key, label: label, text: key + " " + label, styledLabel: styledLabel}
 	}
 	return out
 }
@@ -483,7 +506,7 @@ func (m model) computeHeaderFor(spec pageSpec, title string) headerLayout {
 			if m.hdr == headerEditing {
 				editKey = m.headerEditKey
 			}
-			segs = quickBarSegments(actions, editKey, m.quickN)
+			segs = quickBarSegments(actions, editKey, m.quickN, m.quickNSelected, m.theme)
 		}
 	}
 	hl.segs = segs
@@ -545,6 +568,10 @@ func (m model) renderQuickSegs(segs []quickBarSegment, actions []quickAction) st
 			line.WriteString(strings.Repeat(" ", quickGap))
 		}
 		keyStyle := bold(fg(m.theme.Body, s.key))
+		if s.styledLabel != "" {
+			line.WriteString(keyStyle + " " + s.styledLabel)
+			continue
+		}
 		labelStyle := fg(m.theme.Dim, s.label)
 		active := i < len(actions) && actions[i].Active
 		hovered := i < len(actions) && m.hoverQuick == actions[i].Key
@@ -624,6 +651,21 @@ func (m model) handleQuickMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd, bool) {
 		return m, nil, false
 	}
 	m.hoverQuick = 0
+	if m.quickClickKey == btn && m.quickClickAt > 0 && time.Since(time.UnixMilli(m.quickClickAt)) < doubleClickMs*time.Millisecond {
+		m.quickClickKey, m.quickClickAt = 0, 0
+		m.leaveHeaderMode()
+		mm := &m
+		a, ok := mm.quickActionByKey(btn)
+		if !ok {
+			return m, nil, true
+		}
+		if a.Editable {
+			return mm.runLastN(strconv.Itoa(max(1, mm.lastN)))
+		}
+		return mm.runQuickAction(btn)
+	}
+	m.quickClickKey = btn
+	m.quickClickAt = time.Now().UnixMilli()
 	mm := &m
 	return mm.runQuickAction(btn)
 }

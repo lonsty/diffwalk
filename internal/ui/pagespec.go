@@ -129,6 +129,12 @@ func treePageSpec() pageSpec {
 			if m.ignoreErr != "" {
 				return "ignore config: " + m.ignoreErr, errColor
 			}
+			if m.fetchErr != "" {
+				return "fetch failed: " + m.fetchErr, errColor
+			}
+			if m.fetching {
+				return "fetching…", m.theme.Dim
+			}
 			if m.reloading {
 				return "reloading…", m.theme.Dim
 			}
@@ -142,7 +148,7 @@ func treePageSpec() pageSpec {
 		},
 		Hint: func(m model) string {
 			if m.headerEditing() {
-				return hintGroup(m.keyHint("type n", ""), m.keyHint("⏎", "apply"), m.keyHint("esc", "cancel"))
+				return hintGroup(m.keyHint("type n", "overwrites"), m.keyHint("⏎", "apply"), m.keyHint("esc", "cancel"))
 			}
 			show := "show hidden"
 			if m.showAll {
@@ -582,7 +588,7 @@ func (m model) handlePickerMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				m.clickRow, m.clickCol, m.lastClick = idx, 1, time.Now().UnixMilli()
 				if double {
 					m.clickRow, m.lastClick = -1, 0
-					chosen := p.commits[idx].ref
+					chosen := p.normalizePick(p.commits[idx].ref)
 					if p.editing == targetSource {
 						m.source = chosen
 					} else {

@@ -313,6 +313,29 @@ func (m model) finishPick() (tea.Model, tea.Cmd) {
 // branchDefault returns the value a double-click on branch row idx picks: the
 // working tree when editing the target on the checked-out branch, otherwise
 // the branch itself (its latest commit, same as pressing Enter on that row).
+// normalizePick turns a commit that is the latest commit of its branch into
+// a branch reference, so the comparison follows the branch tip instead of
+// staying pinned to a fixed hash. A historical commit (or a pick made before
+// its branch's commits loaded) is returned unchanged.
+func (p *pickerState) normalizePick(chosen git.Ref) git.Ref {
+	if chosen.Commit == "" || chosen.Branch == "" {
+		return chosen
+	}
+	items := p.commits
+	if p.branch != chosen.Branch {
+		items = p.commitCache[chosen.Branch]
+	}
+	for _, it := range items {
+		if it.kind == refCommit && it.ref.Commit != "" {
+			if it.ref.Commit == chosen.Commit {
+				return git.Ref{Branch: chosen.Branch, Short: chosen.Short}
+			}
+			break
+		}
+	}
+	return chosen
+}
+
 func (p *pickerState) branchDefault(idx int) git.Ref {
 	vis := p.visibleBranches()
 	if idx < 0 || idx >= len(vis) {
@@ -437,7 +460,7 @@ func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 			// A branch row picks the branch itself, i.e. its tip.
 			chosen = list[*cur].ref
 		} else {
-			chosen = p.commits[*cur].ref
+			chosen = p.normalizePick(p.commits[*cur].ref)
 		}
 		if p.editing == targetSource {
 			m.source = chosen

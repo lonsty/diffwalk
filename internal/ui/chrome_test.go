@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -188,10 +189,10 @@ func TestTreeReviewedMarker(t *testing.T) {
 func TestHeaderInputHint(t *testing.T) {
 	m := newQuickModel(t, 6)
 	m.width, m.height = 120, 30
-	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'3'}})
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
 	m = nm.(model)
 	if !m.headerEditing() {
-		t.Fatal("key 3 should open the n input")
+		t.Fatal("key 2 should open the n input")
 	}
 	foot := stripANSI(strings.Split(m.View(), "\n")[len(strings.Split(m.View(), "\n"))-1])
 	if !strings.Contains(foot, "type n") || !strings.Contains(foot, "apply") {
@@ -772,4 +773,171 @@ func TestTreeDirCountNarrowFallbackToRowEdge(t *testing.T) {
 		return
 	}
 	t.Fatal("no narrow width without the bar slot found")
+}
+
+// rootBodyLine returns the first body line (screen line 2) of the tree page
+// with ANSI stripped.
+func rootBodyLine(m model) string {
+	body := strings.Split(stripANSI(m.viewTree()), "\n")
+	if len(body) < 3 {
+		return ""
+	}
+	return body[2]
+}
+
+// TestTreeRootLineShowsBranchAndStatus verifies the root line shows the
+// checked-out branch and the status summary (mirroring the repository
+// picker), omits counts when clean, and handles detached/error states.
+func TestTreeRootLineShowsBranchAndStatus(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 30
+	m.status = git.RepoStatus{Branch: "main"}
+	m.statusOK = true
+	line := rootBodyLine(m)
+	if !strings.Contains(line, m.projectName()+"/") || !strings.Contains(line, "main") {
+		t.Fatalf("clean root line should show repo and branch: %q", line)
+	}
+	for _, bad := range []string{"+", "!", "?", "⇡", "⇣"} {
+		if strings.Contains(line, bad) {
+			t.Fatalf("clean root line must not show status marker %q: %q", bad, line)
+		}
+	}
+
+	m.status = git.RepoStatus{Branch: "main", Staged: 1, Modified: 2, Untracked: 1, Ahead: 1, Behind: 3}
+	line = rootBodyLine(m)
+	for _, want := range []string{"main", "+1", "!2", "?1", "⇡1", "⇣3"} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("dirty root line missing %q: %q", want, line)
+		}
+	}
+
+	m.status = git.RepoStatus{Detached: true, DetachedShort: "1a2b3c4"}
+	line = rootBodyLine(m)
+	if !strings.Contains(line, "@1a2b3c4") {
+		t.Fatalf("detached root line should show @short: %q", line)
+	}
+
+	// Status read failure: no counts, root line still shows the name.
+	m.statusOK = false
+	line = rootBodyLine(m)
+	if !strings.Contains(line, m.projectName()+"/") {
+		t.Fatalf("status error should keep the repo name: %q", line)
+	}
+	if strings.Contains(line, "main") || strings.Contains(line, "@") {
+		t.Fatalf("status error must not show branch/status: %q", line)
+	}
+
+	// The status markers use no accent colour on the tree body.
+	m.status = git.RepoStatus{Branch: "main", Staged: 1, Modified: 2, Untracked: 1, Ahead: 1, Behind: 3}
+	m.statusOK = true
+	raw := strings.Split(m.viewTree(), "\n")[2]
+	if strings.Contains(raw, fg(m.theme.Accent, "")) {
+		t.Fatalf("root status must not use accent colour: %q", raw)
+	}
+}
+
+// TestTreeRootLineClipsToWidth verifies a long root line never overflows the
+// terminal width.
+func TestTreeRootLineClipsToWidth(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.opts.Icons = false
+	m.status = git.RepoStatus{Branch: "feature/very-long-branch-name", Staged: 12, Modified: 34, Untracked: 56, Ahead: 7, Behind: 8}
+	m.statusOK = true
+	for _, w := range []int{20, 30, 40, 60} {
+		line := m.treeRootLine(w)
+		if vw(line) > w {
+			t.Fatalf("w=%d root line overflows: vw=%d %q", w, vw(line), stripANSI(line))
+		}
+	}
+}
+
+// TestTreeFetchKeyTriggersAsyncFetch verifies R on the tree page starts an
+// async fetch, sets the fetching status, and applies results; other pages do
+// not respond to R.
+func TestTreeFetchKeyTriggersAsyncFetch(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 30
+
+	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'R'}})
+	m = nm.(model)
+	if !m.fetching {
+		t.Fatal("R on tree should set fetching")
+	}
+	if cmd == nil {
+		t.Fatal("R on tree should return a fetch command")
+	}
+	if got := stripANSI(m.View()); !strings.Contains(lastLine(got), "fetching…") {
+		t.Fatalf("status bar should show fetching: %q", lastLine(got))
+	}
+	// A second R while fetching is ignored.
+	nm, cmd2 := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'R'}})
+	m = nm.(model)
+	if cmd2 != nil {
+		t.Fatal("second R while fetching should be ignored")
+	}
+	// Drive the command to completion (the fixture has no remotes: fetch is a
+	// fast no-op).
+	msg := cmd()
+	nm, _ = m.Update(msg)
+	m = nm.(model)
+	if m.fetching || m.fetchErr != "" {
+		t.Fatalf("fetch with no remotes should finish cleanly: fetching=%v err=%q", m.fetching, m.fetchErr)
+	}
+	if !strings.Contains(m.notice, "fetch") {
+		t.Fatalf("successful fetch should leave a notice, got %q", m.notice)
+	}
+
+	// Failure path: the error lands in the status bar and clears on r.
+	m.fetchErr = "remote unreachable"
+	if got := footerLine(m.View()); !strings.Contains(got, "fetch failed: remote unreachable") {
+		t.Fatalf("status bar should show the fetch error: %q", got)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	m = nm.(model)
+	if m.fetchErr != "" {
+		t.Fatalf("reload r should clear the fetch error, got %q", m.fetchErr)
+	}
+
+	// Other pages ignore R.
+	m.cur = pageDiff
+	m.diffLines = []string{"a"}
+	m.diffPlain = []string{"a"}
+	nm, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'R'}})
+	m = nm.(model)
+	if cmd != nil || m.fetching {
+		t.Fatalf("R on diff page should do nothing: cmd=%v fetching=%v", cmd, m.fetching)
+	}
+	m.cur = pageTree
+	m.showHelp = true
+	nm, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'R'}})
+	m = nm.(model)
+	if cmd != nil || m.fetching {
+		t.Fatalf("R in help overlay should do nothing: cmd=%v fetching=%v", cmd, m.fetching)
+	}
+	m.showHelp = false
+	nm, cmd = m.openPicker(targetSource)
+	m = runCmd(nm.(model), cmd)
+	nm, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'R'}})
+	m = nm.(model)
+	if cmd != nil || m.fetching {
+		t.Fatalf("R in ref picker should do nothing: cmd=%v fetching=%v", cmd, m.fetching)
+	}
+}
+
+// TestFetchMsgAppliesOnlyCurrentGen verifies a stale fetch result is dropped.
+func TestFetchMsgAppliesOnlyCurrentGen(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 30
+	m.fetchGen = 5
+	m.fetching = true
+	nm, _ := m.Update(fetchMsg{gen: 4, err: errors.New("old boom")})
+	m = nm.(model)
+	if m.fetchErr != "" || !m.fetching {
+		t.Fatalf("stale fetch result must be ignored: err=%q fetching=%v", m.fetchErr, m.fetching)
+	}
+	nm, _ = m.Update(fetchMsg{gen: 5, err: errors.New("new boom")})
+	m = nm.(model)
+	if m.fetchErr != "new boom" || m.fetching {
+		t.Fatalf("current fetch result should apply: err=%q fetching=%v", m.fetchErr, m.fetching)
+	}
 }

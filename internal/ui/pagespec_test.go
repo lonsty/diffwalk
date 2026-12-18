@@ -92,14 +92,14 @@ func TestPageSpecChromeMatchesExpected(t *testing.T) {
 func TestTreeQuickActionsKeysAndLabels(t *testing.T) {
 	m := newQuickModel(t, 6)
 	actions := treeQuickActions(m)
-	if len(actions) != 3 {
-		t.Fatalf("tree actions = %d, want 3", len(actions))
+	if len(actions) != 2 {
+		t.Fatalf("tree actions = %d, want 2", len(actions))
 	}
-	if actions[0].Key != 1 || actions[1].Key != 2 || actions[2].Key != 3 {
-		t.Fatalf("tree keys = %d %d %d", actions[0].Key, actions[1].Key, actions[2].Key)
+	if actions[0].Key != 1 || actions[1].Key != 2 {
+		t.Fatalf("tree keys = %d %d", actions[0].Key, actions[1].Key)
 	}
-	if !actions[2].Editable || actions[2].Prefix != "last " || actions[2].Default != "1" {
-		t.Fatalf("last action = %+v, want editable with prefix/default", actions[2])
+	if !actions[1].Editable || actions[1].Prefix != "last " || actions[1].Default != "1" {
+		t.Fatalf("last action = %+v, want editable with prefix/default", actions[1])
 	}
 }
 
@@ -312,11 +312,18 @@ func TestFrameworkDispatchesQuickActionBeforePageKeys(t *testing.T) {
 	m := newQuickModel(t, 6)
 	m.width, m.height = 120, 30
 	before := m.source
-	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
+	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'1'}})
 	m = nm.(model)
 	if m.source == before && cmd == nil {
+		t.Fatal("framework did not dispatch quick action 1 before page keys")
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
+	m = nm.(model)
+	if !m.headerEditing() {
 		t.Fatal("framework did not dispatch quick action 2 before page keys")
 	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
 	// On diff (no declared actions) the digit falls through to the page Keys
 	// and does not touch the refs.
 	m.cur = pageDiff

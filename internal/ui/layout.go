@@ -236,9 +236,11 @@ func (m model) chipSpanStyled(ref git.Ref, which string) string {
 }
 
 // refChipParts splits one end of the comparison into what the chip shows:
-// name, hash (empty unless a commit is pinned) and the "~N" suffix when the
-// pinned commit is N behind the branch tip. A branch-only ref has no hash: it
-// means the branch's latest commit.
+// name, hash (empty at the branch tip) and the "~N" suffix when a pinned
+// commit is N behind the branch tip. A commit at the branch's latest commit
+// shows just the branch name (a pinned tip follows the branch), except the
+// target side when it is the checked-out branch and the working tree is dirty:
+// then the hash distinguishes the tip from the uncommitted changes.
 func (m model) refChipParts(ref git.Ref, which string) (name, hash string, behind int) {
 	switch {
 	case ref.Branch == "" && ref.Commit == "":
@@ -250,10 +252,25 @@ func (m model) refChipParts(ref git.Ref, which string) (name, hash string, behin
 	case ref.Branch == "":
 		return refShort(ref), "", 0
 	case ref.Commit == "":
+		if which == "target" && m.head.Branch != "" && ref.Branch == m.head.Branch &&
+			m.statusOK && !m.status.Clean() {
+			return ref.Branch, m.head.Short, 0
+		}
 		return ref.Branch, "", 0
-	default:
-		return ref.Branch, refShort(ref), ref.Behind
 	}
+	atTip := ref.AtTip || (m.head.Hash != "" && ref.Commit == m.head.Hash && ref.Branch == m.head.Branch)
+	if atTip {
+		if which == "target" && m.head.Branch != "" && ref.Branch == m.head.Branch &&
+			m.statusOK && !m.status.Clean() {
+			short := refShort(ref)
+			if short == "" {
+				short = m.head.Short
+			}
+			return ref.Branch, short, 0
+		}
+		return ref.Branch, "", 0
+	}
+	return ref.Branch, refShort(ref), ref.Behind
 }
 
 func refShort(ref git.Ref) string {

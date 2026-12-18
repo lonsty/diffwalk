@@ -46,7 +46,15 @@ type reloadMsg struct {
 	target       git.Ref
 	comments     map[string]map[string]Comment
 	fingerprints map[string]string
+	status       git.RepoStatus
+	statusOK     bool
 	err          error
+}
+
+// fetchMsg reports the outcome of an explicit R-key fetch.
+type fetchMsg struct {
+	gen int
+	err error
 }
 
 type model struct {
@@ -55,25 +63,28 @@ type model struct {
 	theme Theme
 	store *ReviewStore
 
-	source        git.Ref           // what we diff from
-	target        git.Ref           // what we diff to (zero value = working tree)
-	compare       git.CompareMode   // two-dot (direct) or three-dot (merge-base to target)
-	fingerprints  map[string]string // path -> "source:target" content fingerprint, computed in batch on load
-	head          git.HeadInfo      // one-shot HEAD snapshot taken by refreshQuickPicks
-	quick         []quickPick       // shared quick-bar entries, recomputed on reload
-	lastN         int               // n for the "last n" quick button, default 1
-	hdr           headerMode        // transient header interaction mode
-	headerEditKey int               // quick action key being edited in headerEditing
-	quickN        string            // digits typed in headerEditing mode
-	files         []diff.FileEntry
-	maxChange     int // largest Added+Deleted across all files (incl. hidden low-attention), for the diff bar scale
-	tree          []*diff.TreeNode
-	rows          []diff.Row
-	cursor        int
-	offset        int
-	width         int
-	height        int
-	showAll       bool
+	source         git.Ref           // what we diff from
+	target         git.Ref           // what we diff to (zero value = working tree)
+	compare        git.CompareMode   // two-dot (direct) or three-dot (merge-base to target)
+	fingerprints   map[string]string // path -> "source:target" content fingerprint, computed in batch on load
+	head           git.HeadInfo      // one-shot HEAD snapshot taken by refreshQuickPicks
+	status         git.RepoStatus    // repository status summary for the tree root line
+	statusOK       bool              // status was read successfully (Err false)
+	quick          []quickPick       // shared quick-bar entries, recomputed on reload
+	lastN          int               // n for the "last n" quick button, default 1
+	hdr            headerMode        // transient header interaction mode
+	headerEditKey  int               // quick action key being edited in headerEditing
+	quickN         string            // digits typed in headerEditing mode
+	quickNSelected bool              // the edit input's value is selected (first digit overwrites it)
+	files          []diff.FileEntry
+	maxChange      int // largest Added+Deleted across all files (incl. hidden low-attention), for the diff bar scale
+	tree           []*diff.TreeNode
+	rows           []diff.Row
+	cursor         int
+	offset         int
+	width          int
+	height         int
+	showAll        bool
 
 	// Low-attention files: rules loaded from the global ignore config, the
 	// last load error (shown on the tree page), and a one-line notice for the
@@ -102,6 +113,9 @@ type model struct {
 	diffGen     int    // guards against stale async results
 	reloadGen   int
 	reloading   bool
+	fetching    bool   // an explicit R-key fetch is running
+	fetchErr    string // last fetch failure, shown in the status bar
+	fetchGen    int    // guards against stale fetch results
 
 	// comments and export
 	comments       map[string]map[string]Comment // path -> anchorKey -> comment (current range)
@@ -139,6 +153,11 @@ type model struct {
 	hoverCol   int
 	hoverChip  int
 	hoverQuick int // 1-based quick-bar button under the pointer, 0 = none
+
+	// Double-click tracking for the quick bar, independent of list rows so a
+	// click on a quick button never collides with a row double-click.
+	quickClickKey int // quick action key of the last press, 0 = none
+	quickClickAt  int64
 
 	// Status feedback: notice is the temporary one-line message shown in the
 	// bottom status bar (see setNotice); noticeGen invalidates earlier expiry
@@ -294,6 +313,11 @@ func (m *model) reload() error {
 	}
 	m.source = m.source.Resolved(m.repo)
 	m.target = m.target.Resolved(m.repo)
+	if st := git.StatusSummary(m.repo.Dir); !st.Err {
+		m.status, m.statusOK = st, true
+	} else {
+		m.status, m.statusOK = git.RepoStatus{}, false
+	}
 
 	reviewed := map[string]bool{}
 	paths := make([]string, 0, len(files))
@@ -379,6 +403,7 @@ func (m *model) reloadCmd() tea.Cmd {
 		}
 		source = source.Resolved(repo)
 		target = target.Resolved(repo)
+		st := git.StatusSummary(repo.Dir)
 		paths := make([]string, 0, len(files))
 		for i := range files {
 			paths = append(paths, files[i].Path)
@@ -398,8 +423,52 @@ func (m *model) reloadCmd() tea.Cmd {
 		for i := range files {
 			files[i].Reviewed = reviewed[files[i].Path]
 		}
-		return reloadMsg{gen: gen, files: files, source: source, target: target, comments: comments, fingerprints: fps}
+		return reloadMsg{gen: gen, files: files, source: source, target: target, comments: comments, fingerprints: fps, status: st, statusOK: !st.Err}
 	}
+}
+
+// fetchTimeout bounds an explicit R-key `git fetch --all` so an unreachable
+// remote fails instead of hanging the status bar.
+const fetchTimeout = 10 * time.Second
+
+// fetchCmd runs `git fetch --all` off the update loop. The generation tag
+// discards a result superseded by a newer fetch.
+func (m *model) fetchCmd() tea.Cmd {
+	repo := m.repo
+	m.fetchGen++
+	gen := m.fetchGen
+	m.fetching = true
+	m.fetchErr = ""
+	return func() tea.Msg {
+		return fetchMsg{gen: gen, err: repo.FetchAll(fetchTimeout)}
+	}
+}
+
+// applyFetch handles a completed fetch: on success it refreshes the HEAD
+// snapshot, status summary and quick picks, and reloads the change list when
+// the resolved comparison refs moved (for example origin/master after a
+// fetch). On failure it records the error for the status bar.
+func (m *model) applyFetch(msg fetchMsg) tea.Cmd {
+	if msg.gen != m.fetchGen || m.repo == nil {
+		return nil
+	}
+	m.fetching = false
+	if msg.err != nil {
+		m.fetchErr = msg.err.Error()
+		return nil
+	}
+	m.fetchErr = ""
+	beforeSrc, beforeDst := m.canonicalRev(m.source.Rev()), m.canonicalRev(m.target.Rev())
+	m.refreshQuickPicks()
+	if st := git.StatusSummary(m.repo.Dir); !st.Err {
+		m.status, m.statusOK = st, true
+	}
+	if m.canonicalRev(m.source.Rev()) != beforeSrc || m.canonicalRev(m.target.Rev()) != beforeDst {
+		m.setNotice("fetch: refs updated, reloading")
+		return m.reloadCmd()
+	}
+	m.setNotice("fetch: up to date")
+	return nil
 }
 
 // treePrefixLines is the number of body lines above the first file row in
@@ -569,6 +638,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.source = msg.source
 		m.target = msg.target
 		m.fingerprints = msg.fingerprints
+		if msg.statusOK {
+			m.status, m.statusOK = msg.status, true
+		}
 		if msg.comments != nil {
 			m.comments = msg.comments
 		} else {
@@ -578,6 +650,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.rebuild()
 		m.refreshQuickPicks()
 		return m, nil
+
+	case fetchMsg:
+		return m, m.applyFetch(msg)
 
 	case diffLoadedMsg:
 		if msg.gen != m.diffGen {

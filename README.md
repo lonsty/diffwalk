@@ -106,11 +106,20 @@ Discovery rules:
 
 The source and target are shown as two chips in the top right of every
 single-repository screen: `‹origin/master› → ‹working tree›`. A branch chip
-names the branch's latest commit. When a side is pinned to a specific commit,
+names the branch's latest commit. When a side is pinned to a historical commit,
 the chip shows that commit and how far it sits behind the branch's latest
-commit: `‹main@1c13fce›` for the tip, `‹main@d02eb61 ~2›` for the commit two
-places behind it. Both chips are clickable, and `s` / `t` open the same
-pickers.
+commit: `‹main@d02eb61 ~2›` for the commit two places behind it. A branch chip
+at the branch's latest commit shows just the branch name (`‹main›`), except
+the target side when the working tree is dirty: then it reads
+`‹main@1c13fce›` to distinguish the tip from the uncommitted working tree.
+Both chips are clickable, and `s` / `t` open the same pickers.
+
+The tree page's repository root row repeats the repository-picker status
+summary next to the repository name: the current branch and the `+N` staged,
+`!N` unstaged, `?N` untracked, `⇡N` ahead and `⇣N` behind counts. A clean
+repository shows just the branch; a detached HEAD shows `@short`. Press `R` to
+run a non-interactive `git fetch --all` and refresh the refs (fetch never runs
+automatically).
 
 The source defaults to, in order: `origin/main`, `origin/master`, `origin/HEAD`,
 the current branch's upstream, then a local `main` or `master`. Repositories
@@ -119,18 +128,22 @@ The target defaults to the **working tree**, meaning uncommitted changes on
 HEAD.
 
 On the tree page the one-line header has three blocks: the page title on the
-left, three quiet link-style **quick buttons** with superscript keys (`¹` the
-default baseline such as `origin/master` to the working tree, `²` `HEAD~1` to
-the working tree, `³` the latest `n` commits with `n` defaulting to 1), and
-the ref chips on the right, separated by ` │ `. Press the digit or click a
-button: `³` opens a small input in the header where you type `n` and press
-Enter (Esc cancels). Applying a range reloads the change list; other pages
-(diff, ref picker, help) do not show or respond to quick buttons. Buttons whose
-refs do not exist are omitted, duplicate ranges are dropped, and the button
-matching the current range is shown bold white. As the terminal narrows the
-quick buttons drop from right to left, then the whole block disappears, and
+left, two quiet link-style **quick buttons** with superscript keys (`¹` the
+default baseline such as `origin/master` to the working tree, `²` the latest
+`n` commits `HEAD~n..HEAD` with `n` defaulting to 1), and the ref chips on the
+right, separated by ` │ `. Press the digit or click a button (for `²` a single
+click only opens the input). `²` opens a small input in the header showing the
+current `n` selected as a block: the first digit overwrites it, later digits
+append, Backspace deletes (an empty input shows a dimmed `1`), and Enter
+applies (Esc cancels). Double-click `²` to apply the current `n` directly
+without opening the input. Applying a range reloads the change list; other
+pages (diff, ref picker, help) do not show or respond to quick buttons. Buttons
+whose refs do not exist are omitted, duplicate ranges are dropped, and the
+button matching the current range is shown bold white. As the terminal narrows
+the quick buttons drop from right to left, then the whole block disappears, and
 only then is the title clipped; the chips stay visible. The chips read
-`branch@hash ~N` for a pinned commit and `branch@hash` for `HEAD`. The
+`branch@hash ~N` for a historical commit, `branch` at a branch's latest commit,
+and `branch@hash` for the target at the tip when the working tree is dirty. The
 repository picker has no quick buttons; its header shows the scan summary
 instead.
 
@@ -153,7 +166,7 @@ Pick the mode at startup with `--compare two-dot|three-dot` or the
 The loop is: open a file, read it, go to the next one.
 
 ```
- tree › 7 files · 1 reviewed › [2-dot]                  ¹ master   ² HEAD~1→wt   ³ last 1 │ s ‹master› → t ‹feature/renewal›
+ tree › 7 files · 1 reviewed › [2-dot]                             ¹ master   ² last 1 │ s ‹master› → t ‹feature/renewal›
 ────────────────────────────────────────────────────────────────────────────────────────
  scheduler/
  ├─ cmd/                                                                         1
@@ -330,7 +343,7 @@ See [Repository picker](#repository-picker) for the status markers.
 | `Tab` | Fold or unfold the current directory |
 | `Shift+↓` / `Shift+↑` | Expand all / collapse all |
 | `g` / `G` | First / last row |
-| `1`–`3` | Tree header quick buttons: `1` baseline to working tree, `2` `HEAD~1` to working tree, `3` last `n` commits (type `n` + Enter) |
+| `1`–`2` | Tree header quick buttons: `1` baseline to working tree, `2` last `n` commits (type `n` + Enter; first digit overwrites, double-click applies current `n`) |
 | `a` | Include low-attention files |
 | `i` | Generate the default ignore config (press twice to confirm; never overwrites an existing one) |
 | `s` / `t` | Choose the source / target ref |
@@ -338,6 +351,7 @@ See [Repository picker](#repository-picker) for the status markers.
 | `y` | Export unresolved comments to the clipboard and `.git/diffwalk/comments.md` |
 | `Y` | Send unresolved comments to a running Claude Code session |
 | `r` | Reload the change list |
+| `R` | Fetch from all remotes (non-interactive) and refresh refs |
 | `Esc` | Back to the repository list when opened from it, otherwise quit |
 | `?` | Help |
 | `q` | Quit |

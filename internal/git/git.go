@@ -5,6 +5,7 @@
 package git
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lonsty/diffwalk/internal/diff"
 )
@@ -25,6 +27,7 @@ type Ref struct {
 	Commit string // full hash; "" means the branch tip
 	Short  string // abbreviated hash for display, resolved once
 	Behind int    // commits between Commit and the branch tip; 0 when at the tip or unknown
+	AtTip  bool   // Commit is the latest commit of Branch (resolved by Resolved)
 }
 
 // Rev is the argument handed to git.
@@ -85,12 +88,21 @@ func (r Ref) Resolved(repo *Repository) Ref {
 	}
 	if r.Commit != "" && r.Branch != "" {
 		r.Behind = 0
-		// Only a commit that is actually reachable from the branch has a
-		// meaningful distance to its tip; anything else stays unknown (0).
-		if _, err := repo.Out("merge-base", "--is-ancestor", r.Commit, r.Branch); err == nil {
+		r.AtTip = false
+		// Fast path: the commit is exactly the branch tip, so no history walk
+		// is needed.
+		if tip, err := repo.Out("rev-parse", "--verify", r.Branch+"^{commit}"); err == nil && tip != "" && tip == r.Commit {
+			r.AtTip = true
+		} else if _, err := repo.Out("merge-base", "--is-ancestor", r.Commit, r.Branch); err == nil {
+			// Only a commit that is actually reachable from the branch has a
+			// meaningful distance to its tip; anything else stays unknown (0).
 			if out, err := repo.Out("rev-list", "--count", r.Commit+".."+r.Branch); err == nil {
-				if n, err := strconv.Atoi(strings.TrimSpace(out)); err == nil && n > 0 {
-					r.Behind = n
+				if n, err := strconv.Atoi(strings.TrimSpace(out)); err == nil {
+					if n > 0 {
+						r.Behind = n
+					} else {
+						r.AtTip = true
+					}
 				}
 			}
 		}
@@ -200,6 +212,42 @@ func (r *Repository) RawOut(args ...string) (string, error) {
 		}
 	}
 	return string(out), err
+}
+
+// FetchAll runs `git fetch --all` non-interactively with a timeout. It only
+// updates the remote-tracking refs; the working tree and local branches are
+// untouched. Credential and SSH prompts are disabled (GIT_TERMINAL_PROMPT=0
+// and SSH BatchMode=yes unless the caller already set GIT_SSH_COMMAND), so an
+// unreachable remote fails instead of waiting for input.
+func (r *Repository) FetchAll(timeout time.Duration) error {
+	if r.OnCommand != nil {
+		r.OnCommand([]string{"fetch", "--all"})
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "--no-pager", "fetch", "--all")
+	cmd.Dir = r.Dir
+	env := append(os.Environ(),
+		"GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=core.quotepath", "GIT_CONFIG_VALUE_0=false",
+		"GIT_PAGER=cat", "GIT_TERMINAL_PROMPT=0",
+	)
+	if _, ok := os.LookupEnv("GIT_SSH_COMMAND"); !ok {
+		env = append(env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
+	}
+	cmd.Env = env
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return fmt.Errorf("fetch timed out after %s", timeout)
+		}
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return fmt.Errorf("%s", strings.TrimPrefix(msg, "fatal: "))
+		}
+		return err
+	}
+	return nil
 }
 
 // ---------- comparison range ----------

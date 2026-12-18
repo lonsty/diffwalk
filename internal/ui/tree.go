@@ -97,7 +97,13 @@ func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 	case "t":
 		return m.openPicker(targetHead)
 	case "r":
+		m.fetchErr = ""
 		return m, m.reloadCmd()
+	case "R":
+		if m.fetching {
+			return m, nil
+		}
+		return m, m.fetchCmd()
 
 	case "y":
 		m.exportComments()
@@ -147,9 +153,9 @@ func (m model) viewTree() string {
 
 	lines := make([]string, 0, bodyH)
 	// project root line: neutral bold name + dim slash (the root is context,
-	// not a clickable entry, so it stays off the accent colour)
-	root := " " + bold(fg(m.theme.Body, m.projectName())) + fg(m.theme.Dim, "/")
-	lines = append(lines, fill(root, w))
+	// not a clickable entry, so it stays off the accent colour) followed by
+	// the branch and repository status summary.
+	lines = append(lines, m.treeRootLine(w))
 	if len(m.rows) == 0 && m.listErr == "" {
 		// The block sits below everything already drawn; give it the rest of
 		// the body so extra prefix lines cannot push the frame out of shape.
@@ -164,6 +170,50 @@ func (m model) viewTree() string {
 	}
 
 	return m.scaffold(strings.Join(lines, "\n"))
+}
+
+// treeRootLine renders the tree's top line: the repository name, then the
+// checked-out branch (or detached short hash) and the status summary, mirroring
+// the repository picker's markers. The status is read asynchronously with the
+// change list; when it failed to load, only the name and "/" are shown. The
+// line is clipped to the width so narrow terminals never wrap.
+func (m model) treeRootLine(w int) string {
+	root := " " + bold(fg(m.theme.Body, m.projectName())) + fg(m.theme.Dim, "/")
+	if !m.statusOK {
+		return fill(root, w)
+	}
+	root += "  " + m.repoBranchLabel(m.status)
+	if seg := m.treeStatusSegments(m.status); seg != "" {
+		root += "  " + seg
+	}
+	return fill(trimWidth(root, w), w)
+}
+
+// treeStatusSegments mirrors repoStatusSegments for the tree root line but
+// keeps every count off the accent colour: the tree body reserves no accent
+// colour. Semantic colours for added/modified/ahead/behind are shared with the
+// repository picker.
+func (m model) treeStatusSegments(st git.RepoStatus) string {
+	if st.Empty {
+		return ""
+	}
+	var segs []string
+	if st.Staged > 0 {
+		segs = append(segs, fg(m.theme.Added, "+"+itoa(st.Staged)))
+	}
+	if st.Modified > 0 {
+		segs = append(segs, fg(m.theme.Modified, "!"+itoa(st.Modified)))
+	}
+	if st.Untracked > 0 {
+		segs = append(segs, fg(m.theme.Dim, "?"+itoa(st.Untracked)))
+	}
+	if st.Ahead > 0 {
+		segs = append(segs, fg(m.theme.RepoAhead, "⇡"+itoa(st.Ahead)))
+	}
+	if st.Behind > 0 {
+		segs = append(segs, fg(m.theme.RepoBehind, "⇣"+itoa(st.Behind)))
+	}
+	return strings.Join(segs, " ")
 }
 
 // emptyTreeLines explains why the tree has no rows. "Nothing changed" and

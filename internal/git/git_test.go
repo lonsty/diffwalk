@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lonsty/diffwalk/internal/diff"
 )
@@ -399,21 +400,22 @@ func TestRefResolvedBehind(t *testing.T) {
 	shortTip := strings.TrimSpace(tr.git("rev-parse", "--short", tip))
 
 	cases := []struct {
-		name string
-		ref  Ref
-		want int
+		name    string
+		ref     Ref
+		want    int
+		wantTip bool
 	}{
-		{"branch only", Ref{Branch: "master"}, 0},
-		{"branch tip commit", Ref{Branch: "master", Commit: tip, Short: shortTip}, 0},
-		{"one behind", Ref{Branch: "master", Commit: middle}, 1},
-		{"two behind", Ref{Branch: "master", Commit: tip1, Short: short1}, 2},
-		{"detached head", Ref{Commit: tip}, 0},
-		{"unknown commit", Ref{Branch: "master", Commit: "0000000000000000000000000000000000000000"}, 0},
+		{"branch only", Ref{Branch: "master"}, 0, false},
+		{"branch tip commit", Ref{Branch: "master", Commit: tip, Short: shortTip}, 0, true},
+		{"one behind", Ref{Branch: "master", Commit: middle}, 1, false},
+		{"two behind", Ref{Branch: "master", Commit: tip1, Short: short1}, 2, false},
+		{"detached head", Ref{Commit: tip}, 0, false},
+		{"unknown commit", Ref{Branch: "master", Commit: "0000000000000000000000000000000000000000"}, 0, false},
 	}
 	for _, c := range cases {
 		got := c.ref.Resolved(tr.Repository)
-		if got.Behind != c.want {
-			t.Errorf("%s: Behind = %d, want %d (%+v)", c.name, got.Behind, c.want, got)
+		if got.Behind != c.want || got.AtTip != c.wantTip {
+			t.Errorf("%s: Behind = %d AtTip = %v, want %d %v (%+v)", c.name, got.Behind, got.AtTip, c.want, c.wantTip, got)
 		}
 	}
 
@@ -528,4 +530,103 @@ func TestHeadSnapshot(t *testing.T) {
 		t.Fatalf("HeadSnapshot started %d git calls, want 3", calls)
 	}
 	tr.OnCommand = nil
+}
+
+// TestFetchAllUpdatesRemoteTrackingRefs verifies FetchAll updates a remote's
+// tracking ref from another clone's push without touching the working tree or
+// local branches, and records the fetch command for call counting.
+func TestFetchAllUpdatesRemoteTrackingRefs(t *testing.T) {
+	runOut := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	run := func(dir string, args ...string) {
+		t.Helper()
+		runOut(dir, args...)
+	}
+	bare := t.TempDir()
+	run(bare, "init", "-q", "--bare")
+	seed := t.TempDir()
+	run(seed, "init", "-q", "--initial-branch=master")
+	run(seed, "config", "user.email", "t@t")
+	run(seed, "config", "user.name", "t")
+	writeFile(t, filepath.Join(seed, "f.txt"), "one\n")
+	run(seed, "add", "-A")
+	run(seed, "commit", "-qm", "one")
+	run(seed, "remote", "add", "origin", bare)
+	run(seed, "push", "-q", "-u", "origin", "master")
+
+	other := t.TempDir()
+	run(other, "clone", "-q", bare, ".")
+	run(other, "config", "user.email", "t@t")
+	run(other, "config", "user.name", "t")
+	writeFile(t, filepath.Join(other, "f.txt"), "other\n")
+	run(other, "commit", "-qam", "other")
+	run(other, "push", "-q")
+	otherTip := strings.TrimSpace(runOut(other, "rev-parse", "HEAD"))
+
+	repo := Open(seed)
+	var calls []string
+	repo.OnCommand = func(args []string) { calls = append(calls, strings.Join(args, " ")) }
+	if err := repo.FetchAll(10 * time.Second); err != nil {
+		t.Fatalf("FetchAll: %v", err)
+	}
+	if len(calls) != 1 || calls[0] != "fetch --all" {
+		t.Fatalf("OnCommand calls = %v, want one fetch --all", calls)
+	}
+	repo.OnCommand = nil
+	got, err := repo.Out("rev-parse", "origin/master")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != otherTip {
+		t.Fatalf("origin/master = %q, want %q", got, otherTip)
+	}
+	if st := StatusSummary(seed); st.Ahead != 0 || st.Behind != 1 {
+		t.Fatalf("status after fetch ahead/behind = +%d -%d, want +0 -1 (clean working tree)", st.Ahead, st.Behind)
+	}
+	// Working tree and local branch are untouched.
+	local := strings.TrimSpace(runOut(seed, "rev-parse", "master"))
+	if local == otherTip {
+		t.Fatal("fetch must not move the local branch")
+	}
+	if b, _ := os.ReadFile(filepath.Join(seed, "f.txt")); string(b) != "one\n" {
+		t.Fatalf("fetch must not touch the working tree: %q", b)
+	}
+}
+
+// TestFetchAllErrors verifies an unreachable remote or a repository without
+// remotes returns an error instead of hanging or panicking.
+func TestFetchAllErrors(t *testing.T) {
+	tr := newTestRepo(t)
+	tr.write("a.txt", "one\n")
+	tr.commit("one")
+	if err := tr.FetchAll(5 * time.Second); err != nil {
+		t.Fatalf("fetch with no remotes should succeed or no-op, got %v", err)
+	}
+	tr.git("remote", "add", "origin", "/nonexistent/remote.git")
+	if err := tr.FetchAll(5 * time.Second); err == nil {
+		t.Fatal("fetch from an unreachable remote should fail")
+	}
+}
+
+// TestFetchAllTimeout verifies a zero/tiny timeout fails rather than waiting
+// for a hung remote.
+func TestFetchAllTimeout(t *testing.T) {
+	tr := newTestRepo(t)
+	tr.write("a.txt", "one\n")
+	tr.commit("one")
+	tr.git("remote", "add", "origin", "/nonexistent/remote.git")
+	if err := tr.FetchAll(1 * time.Nanosecond); err == nil {
+		t.Fatal("a tiny timeout should fail")
+	}
 }

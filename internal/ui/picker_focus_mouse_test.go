@@ -1,11 +1,15 @@
 package ui
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/lonsty/diffwalk/internal/git"
 )
 
 func openPickerModel(t *testing.T) model {
@@ -238,7 +242,7 @@ func TestPickerConfirmReloadsAsync(t *testing.T) {
 	}
 	m.picker.col = 1
 	m.picker.ccursor = 0
-	chosen := m.picker.commits[0].ref
+	chosen := m.picker.normalizePick(m.picker.commits[0].ref)
 	genBefore := m.reloadGen
 	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = nm.(model)
@@ -273,7 +277,108 @@ func TestPickerConfirmReloadsAsync(t *testing.T) {
 	}
 	nm, _ = m.Update(msg)
 	m = nm.(model)
+	// The chosen commit is the tip of the checked-out branch, so confirming it
+	// normalizes to a branch reference.
 	if m.reloading || m.source != chosen {
 		t.Fatalf("after reload: reloading=%v source=%+v want %+v", m.reloading, m.source, chosen)
+	}
+}
+
+// TestPickerConfirmTipNormalizesToBranch verifies confirming the latest commit
+// of a branch (keyboard Enter or mouse double-click) yields a branch reference
+// with no pinned commit, while a historical commit stays pinned.
+func TestPickerConfirmTipNormalizesToBranch(t *testing.T) {
+	repo, m := newModelRepo(t)
+	// Add a second commit so the list has both a tip and a historical row.
+	write := filepath.Join(repo.Dir, "c.txt")
+	if err := os.WriteFile(write, []byte("third\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "-A"}, {"commit", "-qm", "two"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo.Dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	m.repo = git.Open(repo.Dir)
+	m.width, m.height = 100, 30
+	nm, load := m.openPicker(targetSource)
+	m = runCmd(nm.(model), load)
+	m.picker.col = 1
+	m.picker.ccursor = 0
+	if len(m.picker.commits) < 2 {
+		t.Fatalf("need at least two commits, got %d", len(m.picker.commits))
+	}
+	if m.picker.commits[0].kind != refCommit {
+		t.Fatalf("first row should be a commit: %+v", m.picker.commits[0])
+	}
+	// Keyboard Enter on the latest commit: normalized to the branch.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	if m.source.Branch == "" || m.source.Commit != "" {
+		t.Fatalf("tip confirm should normalize to branch ref, got %+v", m.source)
+	}
+	// Mouse double-click on a historical commit keeps the pinned commit.
+	nm, load = m.openPicker(targetSource)
+	m = runCmd(nm.(model), load)
+	m.picker.col = 1
+	m.picker.boffset = 0
+	if len(m.picker.commits) < 2 {
+		t.Fatalf("commits = %d", len(m.picker.commits))
+	}
+	leftW, _ := m.pickerColumns()
+	m, _ = clickPickerRow(m, leftW+4, 1)
+	m, cmd := clickPickerRow(m, leftW+4, 1)
+	if cmd == nil || m.cur != pageTree {
+		t.Fatalf("double-click commit should confirm: cur=%v cmd=%v", m.cur, cmd != nil)
+	}
+	if m.source.Branch == "" || m.source.Commit == "" {
+		t.Fatalf("historical commit should stay pinned, got %+v", m.source)
+	}
+}
+
+// TestRefChipTipAndDirtyTarget verifies tip chips show only the branch name,
+// historical commits show branch@short ~N, and a target at the tip shows
+// branch@short only while the working tree is dirty.
+func TestRefChipTipAndDirtyTarget(t *testing.T) {
+	m := testModel(0)
+	m.width = 120
+	m.head = git.HeadInfo{Branch: "main", Hash: "1c13fce123", Short: "1c13fce"}
+	m.status = git.RepoStatus{Modified: 1}
+	m.statusOK = true
+	cases := []struct {
+		name   string
+		source git.Ref
+		target git.Ref
+		want   string
+	}{
+		{"pinned tip source shows branch", git.Ref{Branch: "main", Commit: "1c13fce123", Short: "1c13fce", AtTip: true}, git.Ref{}, "s ‹main› → t ‹working tree›"},
+		{"branch target dirty shows hash", git.Ref{Branch: "main", AtTip: true, Short: "1c13fce"}, git.Ref{Branch: "main"}, "s ‹main› → t ‹main@1c13fce›"},
+		{"pinned tip target dirty shows hash", git.Ref{Branch: "main", Short: "1c13fce"}, git.Ref{Branch: "main", Commit: "1c13fce123", Short: "1c13fce", AtTip: true}, "s ‹main› → t ‹main@1c13fce›"},
+		{"historical target stays pinned", git.Ref{Branch: "main"}, git.Ref{Branch: "main", Commit: "d02eb61", Short: "d02eb61", Behind: 2}, "s ‹main› → t ‹main@d02eb61 ~2›"},
+		{"other branch target not dirty rule", git.Ref{Branch: "main"}, git.Ref{Branch: "feat", AtTip: true, Short: "9ed9dc8"}, "s ‹main› → t ‹feat›"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			mm := m
+			mm.source, mm.target = c.source, c.target
+			if got := stripANSI(mm.headerChips()); got != c.want {
+				t.Fatalf("headerChips = %q, want %q", got, c.want)
+			}
+		})
+	}
+	// A clean working tree drops the hash on the branch target.
+	m.status = git.RepoStatus{}
+	m.source, m.target = git.Ref{Branch: "main"}, git.Ref{Branch: "main"}
+	if got := stripANSI(m.headerChips()); got != "s ‹main› → t ‹main›" {
+		t.Fatalf("clean target chip = %q, want s ‹main› → t ‹main›", got)
+	}
+	// Detached HEAD target keeps the short hash.
+	m.source, m.target = git.Ref{Branch: "main"}, git.Ref{Commit: "1c13fce123", Short: "1c13fce"}
+	if got := stripANSI(m.headerChips()); got != "s ‹main› → t ‹1c13fce›" {
+		t.Fatalf("detached target chip = %q", got)
 	}
 }
