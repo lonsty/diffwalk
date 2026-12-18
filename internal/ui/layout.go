@@ -45,6 +45,9 @@ func (m model) statusBarText() (text, color string) {
 	if m.editor.confirmDiscard {
 		return "discard unsaved comment? Esc confirm · any other key keep editing", m.theme.Body
 	}
+	if m.reattachID != "" {
+		return "reattach " + m.reattachSummary() + " › move to a line and Enter · Esc cancel", m.theme.Body
+	}
 	if spec := m.pageSpec(); spec.Status != nil {
 		if text, color := spec.Status(m); text != "" {
 			return text, color

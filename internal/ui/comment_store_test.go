@@ -86,7 +86,7 @@ func TestCommentReloadRestoresAndIsolatesRanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c, ok := m3.comments["a.txt"]["n:2"]; !ok || c.Text != "check this" {
+	if c, ok := m3.comments["a.txt"]["c1"]; !ok || c.Text != "check this" {
 		t.Fatalf("comment not restored on restart: %+v", m3.comments)
 	}
 
@@ -95,7 +95,7 @@ func TestCommentReloadRestoresAndIsolatesRanges(t *testing.T) {
 	if err := m3.Reload(); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := m3.comments["a.txt"]["n:2"]; ok {
+	if _, ok := m3.comments["a.txt"]["c1"]; ok {
 		t.Fatalf("two-dot comment leaked into three-dot range: %+v", m3.comments)
 	}
 
@@ -108,7 +108,7 @@ func TestCommentReloadRestoresAndIsolatesRanges(t *testing.T) {
 	if err := m4.Reload(); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := m4.comments["a.txt"]["n:2"]; ok {
+	if _, ok := m4.comments["a.txt"]["c1"]; ok {
 		t.Fatalf("comment leaked across target refs: %+v", m4.comments)
 	}
 }
@@ -133,7 +133,7 @@ func TestCommentPreservedAfterContentChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c, ok := m3.comments["a.txt"]["n:2"]; !ok || c.Text != "keep me" {
+	if c, ok := m3.comments["a.txt"]["c1"]; !ok || c.Text != "keep me" {
 		t.Fatalf("comment should survive content change: %+v", m3.comments)
 	}
 }
@@ -605,7 +605,7 @@ func TestCommentCardFoldToggle(t *testing.T) {
 	m.diffCur = 3
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
 	m = nm.(model)
-	if !m.foldedComments["n:2"] {
+	if !m.foldedComments[foldKey(m.diffPath, "c1")] {
 		t.Fatal("z should fold the comment")
 	}
 	if len(m.diffDisplay) != full-4 {
@@ -621,7 +621,7 @@ func TestCommentCardFoldToggle(t *testing.T) {
 	}
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
 	m = nm.(model)
-	if m.foldedComments["n:2"] || len(m.diffDisplay) != full {
+	if m.foldedComments[foldKey(m.diffPath, "c1")] || len(m.diffDisplay) != full {
 		t.Fatal("second z should unfold the comment")
 	}
 }

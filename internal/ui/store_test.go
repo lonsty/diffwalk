@@ -97,9 +97,9 @@ func TestReviewStoreReadOnlyDirDoesNotPanic(t *testing.T) {
 	s := NewReviewStore(repo)
 	s.Save(git.CompareTwoDot, git.Ref{Branch: "HEAD"}, git.Ref{}, map[string]bool{"a.txt": true}, []string{"a.txt"}, fingerprintsFor(repo, git.Ref{Branch: "HEAD"}, git.Ref{}, []string{"a.txt"}))
 	// Saving and loading comments on a read-only git dir must not panic.
-	comments := map[string]map[string]Comment{"a.txt": {"n:1": {New: 1, Quote: "one", Text: "note"}}}
+	comments := map[string]map[string]Comment{"a.txt": {"c1": {ID: "c1", New: 1, Quote: "one", Text: "note"}}}
 	s.SaveComments(repo, git.CompareTwoDot, git.Ref{Branch: "HEAD"}, git.Ref{}, comments)
-	if got := s.LoadComments(repo, git.CompareTwoDot, git.Ref{Branch: "HEAD"}, git.Ref{}); got["a.txt"]["n:1"].Text != "note" {
+	if got := s.LoadComments(repo, git.CompareTwoDot, git.Ref{Branch: "HEAD"}, git.Ref{}); got["a.txt"]["c1"].Text != "note" {
 		t.Fatalf("in-memory comments lost on read-only dir: %+v", got)
 	}
 }
@@ -111,7 +111,7 @@ func TestReviewStoreCommentsCoexistAndIsolate(t *testing.T) {
 	s := NewReviewStore(repo)
 
 	comments := map[string]map[string]Comment{
-		"a.txt": {"n:1": {Old: 0, New: 1, Quote: "one", Text: "multi\nline"}},
+		"a.txt": {"c1": {ID: "c1", Old: 0, New: 1, Quote: "one", Text: "multi\nline"}},
 	}
 	// Save comments first, then review marks: both survive each other.
 	s.SaveComments(repo, git.CompareTwoDot, src, dst, comments)
@@ -122,14 +122,14 @@ func TestReviewStoreCommentsCoexistAndIsolate(t *testing.T) {
 		t.Fatalf("marks lost after comment save: %v", got)
 	}
 	gotC := s2.LoadComments(repo, git.CompareTwoDot, src, dst)
-	if gotC["a.txt"]["n:1"].Text != "multi\nline" {
+	if gotC["a.txt"]["c1"].Text != "multi\nline" {
 		t.Fatalf("comments lost after mark save: %+v", gotC)
 	}
 
 	// Save marks again after comments: comments remain.
 	s2.Save(git.CompareTwoDot, src, dst, map[string]bool{"a.txt": true}, paths, fingerprintsFor(repo, src, dst, paths))
 	s3 := NewReviewStore(repo)
-	if got := s3.LoadComments(repo, git.CompareTwoDot, src, dst); got["a.txt"]["n:1"].Quote != "one" {
+	if got := s3.LoadComments(repo, git.CompareTwoDot, src, dst); got["a.txt"]["c1"].Quote != "one" {
 		t.Fatalf("comments lost after second mark save: %+v", got)
 	}
 
@@ -138,13 +138,13 @@ func TestReviewStoreCommentsCoexistAndIsolate(t *testing.T) {
 		t.Fatalf("two-dot comments leaked into three-dot: %+v", got)
 	}
 	s3.SaveComments(repo, git.CompareThreeDot, src, dst, map[string]map[string]Comment{
-		"a.txt": {"n:1": {New: 1, Text: "three-dot only"}},
+		"a.txt": {"c2": {ID: "c2", New: 1, Text: "three-dot only"}},
 	})
 	s4 := NewReviewStore(repo)
-	if got := s4.LoadComments(repo, git.CompareTwoDot, src, dst); got["a.txt"]["n:1"].Text != "multi\nline" {
+	if got := s4.LoadComments(repo, git.CompareTwoDot, src, dst); got["a.txt"]["c1"].Text != "multi\nline" {
 		t.Fatalf("two-dot comments changed by three-dot save: %+v", got)
 	}
-	if got := s4.LoadComments(repo, git.CompareThreeDot, src, dst); got["a.txt"]["n:1"].Text != "three-dot only" {
+	if got := s4.LoadComments(repo, git.CompareThreeDot, src, dst); got["a.txt"]["c2"].Text != "three-dot only" {
 		t.Fatalf("three-dot comments not restored: %+v", got)
 	}
 

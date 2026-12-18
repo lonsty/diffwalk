@@ -56,14 +56,16 @@ diff page keys:
   ↑↓ / j k     move the line cursor
   wheel        scroll any list viewport without moving its cursor
   i            comment on the current line (or double-click an uncommented line)
+  m            reattach the oldest unresolved outdated comment to the cursor line
+  r            reload the current file and recheck comment state
   } / {        next / previous comment (unfolds a folded comment)
   z            fold all comments in the file / unfold all (double-click a commented line or card for one)
   x            mark the comment under the cursor resolved / reopened
   d            delete the comment under the cursor (press twice to confirm)
   J / K        next / previous file
   n / N        next / previous search match (no-op without an active search)
-  y            export unresolved comments (OSC 52 clipboard + comments.md copy)
-  Y            pick a running Claude Code session and send unresolved comments
+  y            export active unresolved comments (OSC 52 clipboard + comments.md copy)
+  Y            pick a running Claude Code session and send active unresolved comments
   ?            keymap
 
 ref picker mouse:

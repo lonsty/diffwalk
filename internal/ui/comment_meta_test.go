@@ -165,3 +165,35 @@ func TestParseDiffMetaRawUnified(t *testing.T) {
 		t.Fatalf("second hunk add = %+v", meta[13])
 	}
 }
+
+func TestParseRawDiffLineTexts(t *testing.T) {
+	raw := "@@ -1,3 +1,3 @@\n line one\n-old\tline\n+\tnew  line  \n line three\n"
+	got := parseRawDiffLineTexts(raw)
+	if got["n:1"] != "line one" {
+		t.Fatalf("context line = %q", got["n:1"])
+	}
+	if got["o:2"] != "old\tline" {
+		t.Fatalf("deleted line = %q", got["o:2"])
+	}
+	// Added line keeps tabs and trailing spaces from the raw diff; a long
+	// line is never truncated here even though delta would wrap it later.
+	if got["n:2"] != "\tnew  line  " {
+		t.Fatalf("added line = %q", got["n:2"])
+	}
+	if got["n:3"] != "line three" {
+		t.Fatalf("context line 3 = %q", got["n:3"])
+	}
+	long := strings.Repeat("x", 300)
+	rawLong := "@@ -0,0 +1,1 @@\n+" + long + "\n"
+	if got := parseRawDiffLineTexts(rawLong); got["n:1"] != long {
+		t.Fatalf("long line truncated: len=%d", len(got["n:1"]))
+	}
+	// CRLF input is normalised.
+	got = parseRawDiffLineTexts("@@ -1,1 +1,1 @@\r\n-old\r\n+new\r\n")
+	if got["n:1"] != "new" || got["o:1"] != "old" {
+		t.Fatalf("crlf lines = %q", got)
+	}
+	if parseRawDiffLineTexts("") != nil {
+		t.Fatal("empty raw diff should return nil")
+	}
+}

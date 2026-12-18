@@ -286,18 +286,42 @@ the file (folded and resolved comments included; a folded comment unfolds as
 the cursor lands on it). Press `x` to mark the comment resolved (folded by default, or
 shown as a dimmed `✓ resolved · new 42` card when unfolded) or reopen
 it, and `d` twice to delete it (the status bar asks for confirmation first). Resolved comments stay visible and persisted but are
-skipped by export and send; the footer shows `N comments (M unresolved)` when
-some are resolved. The diff footer shows the comment count. Comments are anchored by file path and line numbers (new-side
-line, or old-side line for deletions), so they stay attached across terminal
-resizes, `f` toggles and unified/side-by-side switches (in side-by-side layout
-each side keeps its own line numbers). They are stored under
-`.git/diffwalk/state.json` in a `comments` section, isolated by comparison
-range and mode (`two-dot` / `three-dot`), and survive later edits to the file.
+skipped by export and send; the footer shows `N comments (M unresolved, K outdated)`
+when some are resolved or outdated. The diff footer shows the comment count.
 
-Press `y` on the diff page or the tree page to export every unresolved comment in the
-current range. The export is compact Markdown ordered by path then line. Files are
-grouped under one heading, each comment only carries its line anchors, the
-quoted source line and the comment body:
+Each comment has a repository-wide stable id (`c1`, `c2`, …) and stores the
+line anchors (new-side line, or old-side line for deletions) plus the complete
+code line text as it was when the comment was written. They stay attached
+across terminal resizes, `f` toggles and unified/side-by-side switches (in
+side-by-side layout each side keeps its own line numbers). They are stored
+under `.git/diffwalk/state.json` in a `comments` section, isolated by
+comparison range and mode (`two-dot` / `three-dot`).
+
+When a file changes after a comment was written (for example an agent edits the
+worktree in response to review), the comment's state is rechecked on reload or
+when the file is loaded:
+
+- **active** — the anchored line still exists and its current full text matches
+  the saved line text;
+- **outdated** — the line was rewritten, deleted, or the file left the change
+  set. Outdated comments do not render a comment card, are ignored by `x` /
+  `d` / `i` / `}` / `{` / `z`, and are skipped by export and send.
+
+Files with unresolved outdated comments show a warning `!N` after the comment
+count in the tree, and the diff footer shows `K outdated`. After a reload turns
+an active comment outdated, the status bar reports `N comment(s) outdated · m
+reattach`. Press `m` in the diff page to reattach the oldest unresolved outdated
+comment in the current file: move the cursor to any commentable line and press
+`Enter` to move the comment there (its id and resolved state are kept, the line
+text is refreshed and it becomes active again); `Esc` cancels. Reattaching onto
+a line that already has another comment is refused. Press `r` on the diff page
+to reload the current file and recheck comment state. Outdated comments are
+never auto-relocated or auto-resolved; you decide where they belong.
+
+Press `y` on the diff page or the tree page to export every active unresolved
+comment in the current range. The export is compact Markdown ordered by path
+then line. Files are grouped under one heading, each comment carries its id,
+line anchors, the quoted source line and the comment body:
 
 ```markdown
 # diffwalk review comments
@@ -305,7 +329,7 @@ repo: scheduler | source: master | target: feature/renewal | compare: two-dot | 
 
 ## internal/logic/keyword.go
 
-### new:42 old:40
+### [c1] new:42 old:40
 >         return strings.TrimSpace(v)
 
 This should preserve leading whitespace; trim only the trailing newline.
@@ -377,12 +401,14 @@ See [Repository picker](#repository-picker) for the status markers.
 | `J` / `K` | Next / previous file |
 | `f` | Whole file vs changed hunks |
 | `i` | Comment on the current line (or double-click an uncommented line; double-clicking a commented line toggles its fold) |
+| `m` | Reattach the oldest unresolved outdated comment in this file to the cursor line (`Enter` confirm, `Esc` cancel) |
+| `r` | Reload the current file and recheck comment state |
 | `}` / `{` | Next / previous comment in the file (unfolds a folded comment) |
 | `z` | Fold all comments in the file / unfold all (double-click a commented line or card for one; folded comments leave no extra row and highlight the code line) |
 | `x` | Mark the comment under the cursor resolved / reopened |
 | `d` | Delete the comment under the cursor (press twice to confirm) |
-| `y` | Export unresolved comments to the clipboard and `.git/diffwalk/comments.md` |
-| `Y` | Send unresolved comments to a running Claude Code session |
+| `y` | Export active unresolved comments to the clipboard and `.git/diffwalk/comments.md` |
+| `Y` | Send active unresolved comments to a running Claude Code session |
 | `c` | Switch compare mode and return to the tree |
 | `Esc` | Back to the tree (after leaving search), or to the repository list when opened from it |
 | `q` / `h` / `←` | Back to the tree (leaves search first) |

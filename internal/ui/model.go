@@ -31,12 +31,13 @@ const (
 // ---------- async messages ----------
 
 type diffLoadedMsg struct {
-	path string
-	full bool
-	gen  int
-	raw  string
-	text []string
-	err  error
+	path     string
+	full     bool
+	gen      int
+	raw      string
+	text     []string
+	outdated map[string]map[string]bool
+	err      error
 }
 
 type reloadMsg struct {
@@ -45,6 +46,7 @@ type reloadMsg struct {
 	source       git.Ref
 	target       git.Ref
 	comments     map[string]map[string]Comment
+	outdated     map[string]map[string]bool
 	fingerprints map[string]string
 	status       git.RepoStatus
 	statusOK     bool
@@ -94,38 +96,42 @@ type model struct {
 	notice    string
 
 	// diff page
-	cur         page
-	diffPath    string
-	diffOldPath string
-	diffFile    *diff.FileEntry
-	diffRaw     string
-	diffLines   []string
-	diffPlain   []string
-	diffMeta    []diffLineMeta // parsed line numbers, parallel to diffLines
-	diffHunks   []int
-	diffOff     int
-	diffCur     int // current line cursor (code line index)
-	diffDisplay []diffDisplay
-	diffCodePos []int // code line index -> display row index
-	diffFull    bool  // whole file vs changed hunks only
-	diffLoading bool
-	listErr     string // the change list failed to load; shown on the tree
-	diffGen     int    // guards against stale async results
-	reloadGen   int
-	reloading   bool
-	fetching    bool   // an explicit R-key fetch is running
-	fetchErr    string // last fetch failure, shown in the status bar
-	fetchGen    int    // guards against stale fetch results
+	cur          page
+	diffPath     string
+	diffOldPath  string
+	diffFile     *diff.FileEntry
+	diffRaw      string
+	diffLines    []string
+	diffPlain    []string
+	diffMeta     []diffLineMeta    // parsed line numbers, parallel to diffLines
+	diffLineText map[string]string // anchorKey -> complete original line text from the raw diff
+	diffHunks    []int
+	diffOff      int
+	diffCur      int // current line cursor (code line index)
+	diffDisplay  []diffDisplay
+	diffCodePos  []int // code line index -> display row index
+	diffFull     bool  // whole file vs changed hunks only
+	diffLoading  bool
+	listErr      string // the change list failed to load; shown on the tree
+	diffGen      int    // guards against stale async results
+	reloadGen    int
+	reloading    bool
+	fetching     bool   // an explicit R-key fetch is running
+	fetchErr     string // last fetch failure, shown in the status bar
+	fetchGen     int    // guards against stale fetch results
 
 	// comments and export
-	comments       map[string]map[string]Comment // path -> anchorKey -> comment (current range)
-	foldedComments map[string]bool               // path::anchorKey -> folded (view-only, current file)
-	editor         commentEditor
-	clipOut        io.Writer   // OSC 52 sink; nil means os.Stdout
-	commentsDir    string      // optional override for the exported comments.md directory (tests)
-	exported       string      // last exported text (tests)
-	claudePage     claudeState // session picker state
-	prevPage       page        // page to return to when the session picker closes
+	comments         map[string]map[string]Comment // path -> comment id -> comment (current range)
+	outdatedComments map[string]map[string]bool    // path -> comment id -> derived outdated state
+	nextCommentID    int                           // next repo-wide comment id number (fallback when store is nil)
+	foldedComments   map[string]bool               // path::id -> folded (view-only, current file)
+	reattachID       string                        // outdated comment being reattached in the diff view
+	editor           commentEditor
+	clipOut          io.Writer   // OSC 52 sink; nil means os.Stdout
+	commentsDir      string      // optional override for the exported comments.md directory (tests)
+	exported         string      // last exported text (tests)
+	claudePage       claudeState // session picker state
+	prevPage         page        // page to return to when the session picker closes
 
 	// diff search
 	searchMode  bool
@@ -341,6 +347,7 @@ func (m *model) reload() error {
 		files[i].Reviewed = reviewed[files[i].Path]
 	}
 	m.files = files
+	m.outdatedComments = computeOutdated(m.repo, m.source, m.target, files, m.comments)
 	m.maxChange = maxChangeOf(files)
 	m.listErr = ""
 	m.rebuild()
@@ -423,7 +430,8 @@ func (m *model) reloadCmd() tea.Cmd {
 		for i := range files {
 			files[i].Reviewed = reviewed[files[i].Path]
 		}
-		return reloadMsg{gen: gen, files: files, source: source, target: target, comments: comments, fingerprints: fps, status: st, statusOK: !st.Err}
+		outdated := computeOutdated(repo, source, target, files, comments)
+		return reloadMsg{gen: gen, files: files, source: source, target: target, comments: comments, outdated: outdated, fingerprints: fps, status: st, statusOK: !st.Err}
 	}
 }
 
@@ -646,6 +654,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.comments = nil
 		}
+		m.applyOutdated(msg.outdated)
 		m.listErr = ""
 		m.rebuild()
 		m.refreshQuickPicks()
@@ -669,6 +678,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.applyDiffLoaded(msg.text, msg.raw)
+		if msg.outdated != nil {
+			m.applyOutdated(msg.outdated)
+		}
 		return m, nil
 
 	case claudeSentMsg:
@@ -679,6 +691,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// click, wheel or hover must not reach header chips, quick buttons
 		// or the page behind it, and must not clear the discard prompt.
 		if m.cur == pageDiff && m.editor.open {
+			return m, nil
+		}
+		// Reattach mode is modal too: mouse presses must not cancel the mode
+		// or switch refs behind the user's back.
+		if m.cur == pageDiff && m.reattachID != "" && !m.showHelp {
 			return m, nil
 		}
 		if nm, cmd, ok := m.handleQuickMouse(msg); ok {
@@ -790,6 +807,20 @@ func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 	m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
 	if k == "ctrl+c" {
 		return m, tea.Quit
+	}
+	// Reattach mode is modal on the diff page: only cursor movement, Enter
+	// and Esc reach the page; all other keys are consumed without triggering
+	// page shortcuts, help or header actions.
+	if m.cur == pageDiff && m.reattachID != "" && !m.showHelp {
+		m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
+		// Esc always cancels reattach locally; only other keys may fall back
+		// to the repository picker.
+		if k != "esc" {
+			if nm, cmd, ok := m.backToRepoPickerKey(k); ok {
+				return nm, cmd
+			}
+		}
+		return m.updateReattachKey(k)
 	}
 	if m.showHelp {
 		m.resetTransient()

@@ -268,6 +268,49 @@ func parseRawUnifiedMeta(plain []string) []diffLineMeta {
 	return out
 }
 
+// parseRawDiffLineTexts maps each commentable line anchor of a raw unified
+// diff to its complete original line text: everything after the diff prefix,
+// with the trailing "\r" removed but tabs and trailing spaces preserved.
+// Context lines are keyed by their new-side anchor (anchorKey uses new when
+// present); deleted lines use their old-side anchor. Rendering through delta
+// can wrap or truncate long lines, so comments capture their quote from here
+// when the raw diff is available.
+func parseRawDiffLineTexts(raw string) map[string]string {
+	if raw == "" {
+		return nil
+	}
+	out := map[string]string{}
+	oldLine, newLine := 0, 0
+	inHunk := false
+	for _, ln := range strings.Split(raw, "\n") {
+		ln = strings.TrimSuffix(ln, "\r")
+		if strings.HasPrefix(ln, "@@") {
+			oldLine, newLine = parseHunkStart(ln)
+			inHunk = true
+			continue
+		}
+		if !inHunk {
+			continue
+		}
+		if strings.HasPrefix(ln, `\`) {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(ln, "+"):
+			out[anchorKey(0, newLine)] = ln[1:]
+			newLine++
+		case strings.HasPrefix(ln, "-"):
+			out[anchorKey(oldLine, 0)] = ln[1:]
+			oldLine++
+		case strings.HasPrefix(ln, " "):
+			out[anchorKey(oldLine, newLine)] = ln[1:]
+			oldLine++
+			newLine++
+		}
+	}
+	return out
+}
+
 // parseHunkStart extracts old and new start lines from "@@ -a,b +c,d @@".
 func parseHunkStart(line string) (oldLine, newLine int) {
 	fields := strings.Fields(line)

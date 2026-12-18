@@ -13,14 +13,17 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/lonsty/diffwalk/internal/diff"
 	"github.com/lonsty/diffwalk/internal/git"
 )
 
-// Comment is one inline review comment anchored to a diff line. Old/New are
-// the source line numbers on either side (New is 0 for deleted lines, Old is
-// 0 for added lines); Quote is the code line's visible text when the comment
-// was written; Text is the comment body (may be multi-line).
+// Comment is one inline review comment anchored to a diff line. ID is a
+// repository-wide stable identifier (c<N>). Old/New are the source line
+// numbers on either side (New is 0 for deleted lines, Old is 0 for added
+// lines); Quote is the complete code line text when the comment was written;
+// Text is the comment body (may be multi-line).
 type Comment struct {
+	ID       string `json:"id"`
 	Old      int    `json:"old,omitempty"`
 	New      int    `json:"new,omitempty"`
 	Quote    string `json:"quote,omitempty"`
@@ -32,20 +35,97 @@ type Comment struct {
 // available, otherwise the old-side number.
 func commentAnchor(old, new int) string { return anchorKey(old, new) }
 
-// commentsFor returns the comment on the current file at old/new, if any.
+// foldKey is the per-view folded-state key for one comment.
+func foldKey(path, id string) string { return path + "::" + id }
+
+// maxCommentID returns the largest numeric comment id currently loaded.
+func (m model) maxCommentID() int {
+	maxID := 0
+	for _, byFile := range m.comments {
+		for id := range byFile {
+			if n := commentIDNum(id); n > maxID {
+				maxID = n
+			}
+		}
+	}
+	return maxID
+}
+
+func (m model) commentIDExists(n int) bool {
+	id := "c" + itoa(n)
+	for _, byFile := range m.comments {
+		if _, ok := byFile[id]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// newCommentID allocates the next repository-wide stable comment id. Ids are
+// never reused, even after deletions.
+func (m *model) newCommentID() string {
+	next := m.maxCommentID() + 1
+	if m.nextCommentID > next {
+		next = m.nextCommentID
+	}
+	if m.store != nil && m.store.NextCommentID() > next {
+		next = m.store.NextCommentID()
+	}
+	for m.commentIDExists(next) {
+		next++
+	}
+	m.nextCommentID = next + 1
+	return "c" + itoa(next)
+}
+
+// commentAtAnchor returns the active comment in the current file anchored to
+// old/new, if any. Outdated comments are not attached to visible code lines.
 func (m model) commentFor(old, new int) (Comment, bool) {
 	if m.comments == nil || m.diffPath == "" {
 		return Comment{}, false
 	}
-	byFile := m.comments[m.diffPath]
-	if byFile == nil {
+	key := commentAnchor(old, new)
+	for id, c := range m.comments[m.diffPath] {
+		if commentAnchor(c.Old, c.New) != key {
+			continue
+		}
+		if m.isOutdated(m.diffPath, id) {
+			continue
+		}
+		return c, true
+	}
+	return Comment{}, false
+}
+
+// anyOtherCommentAtAnchor reports whether path has a comment with an id other
+// than excludeID anchored to old/new (active or outdated). Reattach uses it
+// to refuse targets that already carry a different comment; excludeID is the
+// comment being moved, so map iteration order cannot make it look like a
+// conflict.
+func (m model) anyOtherCommentAtAnchor(path string, old, new int, excludeID string) bool {
+	key := commentAnchor(old, new)
+	for id, c := range m.comments[path] {
+		if id == excludeID {
+			continue
+		}
+		if commentAnchor(c.Old, c.New) == key {
+			return true
+		}
+	}
+	return false
+}
+
+// commentByID returns the comment with id in path.
+func (m model) commentByID(path, id string) (Comment, bool) {
+	if m.comments == nil {
 		return Comment{}, false
 	}
-	c, ok := byFile[commentAnchor(old, new)]
+	c, ok := m.comments[path][id]
 	return c, ok
 }
 
-// commentOnLine returns the comment anchored to rendered line idx (if any).
+// commentOnLine returns the active comment anchored to rendered line idx (if
+// any).
 func (m model) commentOnLine(idx int) (Comment, bool) {
 	if idx < 0 || idx >= len(m.diffMeta) || !m.diffMeta[idx].commentable {
 		return Comment{}, false
@@ -54,8 +134,8 @@ func (m model) commentOnLine(idx int) (Comment, bool) {
 	return m.commentFor(mt.old, mt.new)
 }
 
-// setComment stores or replaces the comment for the current file at anchor.
-// An empty (whitespace-only) body deletes the comment instead.
+// setComment stores or replaces the active comment for the current file at
+// anchor. An empty (whitespace-only) body deletes the comment instead.
 func (m *model) setComment(old, new int, quote, text string) {
 	if m.comments == nil {
 		m.comments = map[string]map[string]Comment{}
@@ -66,11 +146,25 @@ func (m *model) setComment(old, new int, quote, text string) {
 	}
 	body := strings.TrimSpace(text)
 	byFile := m.comments[path]
+	// Find an existing active comment at this anchor: editing a line keeps its
+	// id and resolved state. An outdated comment at the same anchor is a
+	// different comment and is left untouched (the user reattaches or deletes
+	// it through m).
+	var prevID string
+	var prev Comment
+	if byFile != nil {
+		for id, c := range byFile {
+			if commentAnchor(c.Old, c.New) == commentAnchor(old, new) && !m.isOutdated(path, id) {
+				prevID, prev = id, c
+				break
+			}
+		}
+	}
 	if body == "" {
-		if byFile != nil {
-			key := commentAnchor(old, new)
-			delete(byFile, key)
-			delete(m.foldedComments, key)
+		if prevID != "" {
+			delete(byFile, prevID)
+			delete(m.foldedComments, foldKey(path, prevID))
+			delete(m.outdatedComments[path], prevID)
 			if len(byFile) == 0 {
 				delete(m.comments, path)
 			}
@@ -80,11 +174,17 @@ func (m *model) setComment(old, new int, quote, text string) {
 			byFile = map[string]Comment{}
 			m.comments[path] = byFile
 		}
+		id := prevID
 		resolved := false
-		if prev, ok := byFile[commentAnchor(old, new)]; ok {
+		if id == "" {
+			id = m.newCommentID()
+		} else {
 			resolved = prev.Resolved
 		}
-		byFile[commentAnchor(old, new)] = Comment{Old: old, New: new, Quote: strings.TrimSpace(quote), Text: body, Resolved: resolved}
+		byFile[id] = Comment{ID: id, Old: old, New: new, Quote: normalizeQuote(quote), Text: body, Resolved: resolved}
+		if m.outdatedComments != nil && m.outdatedComments[path] != nil {
+			delete(m.outdatedComments[path], id)
+		}
 	}
 	m.persistComments()
 }
@@ -103,9 +203,9 @@ func (m model) commentResolved(old, new int) bool {
 	return ok && c.Resolved
 }
 
-// toggleCommentResolved flips the resolved mark on the comment attached to the
-// current diff line and persists it. It reports the new state and whether a
-// comment was found.
+// toggleCommentResolved flips the resolved mark on the active comment attached
+// to the current diff line and persists it. It reports the new state and
+// whether a comment was found.
 func (m *model) toggleCommentResolved() (resolved, found bool) {
 	if m.comments == nil || m.diffPath == "" {
 		return false, false
@@ -114,19 +214,19 @@ func (m *model) toggleCommentResolved() (resolved, found bool) {
 	if !ok {
 		return false, false
 	}
-	key := commentAnchor(c.Old, c.New)
 	byFile := m.comments[m.diffPath]
 	if byFile == nil {
 		return false, false
 	}
 	c.Resolved = !c.Resolved
-	byFile[key] = c
+	byFile[c.ID] = c
 	m.persistComments()
 	return c.Resolved, true
 }
 
-// deleteCommentAtCursor removes the comment attached to the current diff line
-// and persists the change. It reports whether a comment was removed.
+// deleteCommentAtCursor removes the active comment attached to the current
+// diff line and persists the change. It reports whether a comment was
+// removed.
 func (m *model) deleteCommentAtCursor() bool {
 	if m.comments == nil || m.diffPath == "" {
 		return false
@@ -139,23 +239,33 @@ func (m *model) deleteCommentAtCursor() bool {
 	if byFile == nil {
 		return false
 	}
-	key := commentAnchor(c.Old, c.New)
-	delete(byFile, key)
+	delete(byFile, c.ID)
 	if len(byFile) == 0 {
 		delete(m.comments, m.diffPath)
 	}
-	delete(m.foldedComments, key)
+	delete(m.foldedComments, foldKey(m.diffPath, c.ID))
+	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
+		delete(m.outdatedComments[m.diffPath], c.ID)
+	}
 	m.persistComments()
 	return true
 }
 
 // resolvedCommentCount is the number of resolved comments in the range.
 func (m model) resolvedCommentCount() int {
-	return m.commentCount() - m.unresolvedCommentCount()
+	n := 0
+	for _, byFile := range m.comments {
+		for _, c := range byFile {
+			if c.Resolved {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // commentCount is the total number of comments in the current comparison range,
-// including resolved ones.
+// including resolved and outdated ones.
 func (m model) commentCount() int {
 	n := 0
 	for _, byFile := range m.comments {
@@ -164,13 +274,19 @@ func (m model) commentCount() int {
 	return n
 }
 
-// unresolvedCommentCount is the number of comments in the range that have not
-// been marked resolved.
+// unresolvedCommentCount is the number of active comments in the range that
+// have not been marked resolved.
 func (m model) unresolvedCommentCount() int {
+	return m.activeUnresolvedCount()
+}
+
+// activeUnresolvedCount is the number of active (not outdated) comments in
+// the range that have not been marked resolved. Export and send use it.
+func (m model) activeUnresolvedCount() int {
 	n := 0
-	for _, byFile := range m.comments {
-		for _, c := range byFile {
-			if !c.Resolved {
+	for path, byFile := range m.comments {
+		for id, c := range byFile {
+			if !c.Resolved && !m.isOutdated(path, id) {
 				n++
 			}
 		}
@@ -178,8 +294,34 @@ func (m model) unresolvedCommentCount() int {
 	return n
 }
 
+// outdatedUnresolvedCount is the number of unresolved outdated comments in
+// the range.
+func (m model) outdatedUnresolvedCount() int {
+	n := 0
+	for path, byFile := range m.comments {
+		for id, c := range byFile {
+			if !c.Resolved && m.isOutdated(path, id) {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// fileOutdatedCount is the number of unresolved outdated comments on path.
+func (m model) fileOutdatedCount(path string) int {
+	n := 0
+	for id, c := range m.comments[path] {
+		if !c.Resolved && m.isOutdated(path, id) {
+			n++
+		}
+	}
+	return n
+}
+
 // fileCommentCounts returns the number of comments on one file and how many of
-// them are unresolved. The tree reads it per visible row for its status zone.
+// them are unresolved (active or outdated). The tree reads it per visible row
+// for its status zone.
 func (m model) fileCommentCounts(path string) (total, unresolved int) {
 	for _, c := range m.comments[path] {
 		total++
@@ -188,6 +330,134 @@ func (m model) fileCommentCounts(path string) (total, unresolved int) {
 		}
 	}
 	return total, unresolved
+}
+
+// isOutdated reports whether the comment id in path is currently outdated.
+// Missing derived state (tests, models built without a load) means active.
+func (m model) isOutdated(path, id string) bool {
+	if m.outdatedComments == nil {
+		return false
+	}
+	return m.outdatedComments[path][id]
+}
+
+// normalizeQuote compares line text ignoring a trailing carriage return, so
+// Windows-style checkouts and raw diff output match consistently.
+func normalizeQuote(s string) string {
+	return strings.TrimSuffix(s, "\r")
+}
+
+// computeOutdated derives the outdated state of every comment from the
+// current source/target file contents. A comment is outdated when its file
+// is no longer in the change set, when its anchored line no longer exists, or
+// when that line's current full text differs from the saved quote. It never
+// re-locates comments: a changed line is outdated and the user reattaches it.
+// The result maps path -> comment id -> true and only contains outdated
+// entries.
+func computeOutdated(repo *git.Repository, source, target git.Ref, files []diff.FileEntry, comments map[string]map[string]Comment) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	if repo == nil || len(comments) == 0 {
+		return out
+	}
+	inRange := make(map[string]bool, len(files))
+	for i := range files {
+		inRange[files[i].Path] = true
+	}
+	// Cache file lines per side+path so each file is read once.
+	type sidePath struct {
+		rev  string
+		path string
+	}
+	cache := map[sidePath][]string{}
+	readLines := func(rev, path string) ([]string, bool) {
+		k := sidePath{rev, path}
+		if lines, ok := cache[k]; ok {
+			return lines, true
+		}
+		lines, ok := repo.FileLines(rev, path)
+		if !ok {
+			return nil, false
+		}
+		cache[k] = lines
+		return lines, true
+	}
+	// A renamed file's old-side (deletion) comments live under OldPath; other
+	// files use their own path on both sides.
+	oldPathOf := make(map[string]string, len(files))
+	for i := range files {
+		old := files[i].OldPath
+		if old == "" {
+			old = files[i].Path
+		}
+		oldPathOf[files[i].Path] = old
+	}
+	for path, byFile := range comments {
+		marked := map[string]bool{}
+		oldPath := oldPathOf[path]
+		if oldPath == "" {
+			oldPath = path
+		}
+		for id, c := range byFile {
+			if !inRange[path] {
+				marked[id] = true
+				continue
+			}
+			rev := target.Rev()
+			line, readAt := c.New, path
+			if c.New <= 0 {
+				rev = source.Rev()
+				line, readAt = c.Old, oldPath
+			}
+			if line <= 0 {
+				marked[id] = true
+				continue
+			}
+			lines, ok := readLines(rev, readAt)
+			if !ok || line > len(lines) {
+				marked[id] = true
+				continue
+			}
+			if normalizeQuote(lines[line-1]) != normalizeQuote(c.Quote) {
+				marked[id] = true
+			}
+		}
+		if len(marked) > 0 {
+			out[path] = marked
+		}
+	}
+	return out
+}
+
+// newlyOutdated counts comments that moved from active to unresolved
+// outdated between two derived-state snapshots.
+func newlyOutdated(prev, next map[string]map[string]bool, comments map[string]map[string]Comment) int {
+	n := 0
+	for path, byID := range next {
+		for id := range byID {
+			if prev[path][id] {
+				continue
+			}
+			if c, ok := comments[path][id]; ok && c.Resolved {
+				continue
+			}
+			n++
+		}
+	}
+	return n
+}
+
+// setOutdatedNotice applies a fresh outdated snapshot and shows a notice
+// when active comments just became outdated.
+func (m *model) applyOutdated(next map[string]map[string]bool) {
+	added := newlyOutdated(m.outdatedComments, next, m.comments)
+	m.outdatedComments = next
+	if added > 0 {
+		noun := "comments"
+		if added == 1 {
+			noun = "comment"
+		}
+		m.setNotice(fmt.Sprintf("%d %s outdated · m reattach", added, noun))
+	}
 }
 
 // commentSummary collapses a multi-line comment into one visible line.
@@ -919,21 +1189,138 @@ func (m *model) rebuildEditorDisplay() {
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
 }
 
+// outdatedTargets returns the unresolved outdated comment ids in sorted id
+// order for a path (creation order, since ids increase monotonically).
+func (m model) outdatedTargets(path string) []string {
+	var ids []string
+	for id, c := range m.comments[path] {
+		if !c.Resolved && m.isOutdated(path, id) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return commentIDNum(ids[i]) < commentIDNum(ids[j]) })
+	return ids
+}
+
+// startReattach enters reattach mode for the earliest unresolved outdated
+// comment in the current file.
+func (m *model) startReattach() bool {
+	if m.diffPath == "" {
+		return false
+	}
+	ids := m.outdatedTargets(m.diffPath)
+	if len(ids) == 0 {
+		return false
+	}
+	m.reattachID = ids[0]
+	return true
+}
+
+// reattachSummary returns the one-line prompting text for reattach mode.
+func (m model) reattachSummary() string {
+	c, ok := m.commentByID(m.diffPath, m.reattachID)
+	if !ok {
+		return m.reattachID
+	}
+	return m.reattachID + " \"" + commentSummary(c.Text) + "\""
+}
+
+// reattachCurrent moves the comment identified by m.reattachID onto the line
+// under the diff cursor. It fails when the cursor is not on a commentable
+// line or the target line already carries a different comment (active or
+// outdated). On success the comment keeps its id and resolved state, gets its
+// outdated state cleared, and is persisted.
+func (m *model) reattachCurrent() (ok bool, targetLine string) {
+	mt, valid := m.commentAtCursor()
+	if !valid {
+		return false, ""
+	}
+	id := m.reattachID
+	c, exists := m.commentByID(m.diffPath, id)
+	if !exists {
+		return false, ""
+	}
+	if m.anyOtherCommentAtAnchor(m.diffPath, mt.old, mt.new, id) {
+		return false, ""
+	}
+	c.Old, c.New = mt.old, mt.new
+	c.Quote = m.lineQuote(mt)
+	m.comments[m.diffPath][id] = c
+	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
+		delete(m.outdatedComments[m.diffPath], id)
+		if len(m.outdatedComments[m.diffPath]) == 0 {
+			delete(m.outdatedComments, m.diffPath)
+		}
+	}
+	delete(m.foldedComments, foldKey(m.diffPath, id))
+	m.persistComments()
+	return true, commentLocationShort(&c)
+}
+
+// updateReattachKey handles keys while reattach mode is active. Only cursor
+// movement, Enter (confirm) and Esc (cancel) are handled; every other key is
+// consumed without triggering page shortcuts or opening the editor.
+func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
+	bodyH := m.bodyHeight()
+	rows := m.diffVisibleRows()
+	switch k {
+	case "down", "j":
+		m.moveDiffCursor(1)
+	case "up", "k":
+		m.moveDiffCursor(-1)
+	case "ctrl+d", "pgdown", " ":
+		m.moveDiffCursor(max(1, bodyH/2))
+	case "ctrl+u", "pgup":
+		m.moveDiffCursor(-max(1, bodyH/2))
+	case "g", "home":
+		m.diffCur = 0
+		m.ensureDiffCursorVisible(rows)
+	case "G", "end":
+		m.diffCur = m.logicalLine(max(0, len(m.diffLines)-1))
+		m.ensureDiffCursorVisible(rows)
+	case "enter":
+		if _, ok := m.commentAtCursor(); !ok {
+			m.setNotice("this line cannot be commented")
+			return m, nil
+		}
+		mt, _ := m.commentAtCursor()
+		if m.anyOtherCommentAtAnchor(m.diffPath, mt.old, mt.new, m.reattachID) {
+			m.setNotice("target line already has a comment")
+			return m, nil
+		}
+		id := m.reattachID
+		ok, loc := m.reattachCurrent()
+		if !ok {
+			m.setNotice("cannot reattach here")
+			return m, nil
+		}
+		m.reattachID = ""
+		m.rebuildDiffDisplay()
+		m.ensureDiffCursorVisible(rows)
+		m.setNotice("reattached " + id + " to " + loc)
+	case "esc":
+		m.reattachID = ""
+		m.setNotice("reattach cancelled")
+	}
+	return m, nil
+}
+
 // ---------- export ----------
 
-// formatComments renders the unresolved comments in the range as compact
-// Markdown for LLM-based fixes. Comments are ordered by path and then by line
-// number, and grouped under one heading per file so the path is not repeated
-// for each comment. Each entry carries only the line anchors (new and/or old),
-// the quoted source line and the comment body.
+// formatComments renders the given comments as compact Markdown for
+// LLM-based fixes. Comments are ordered by path and then by line number, and
+// grouped under one heading per file so the path is not repeated for each
+// comment. Each entry carries its stable comment id alongside the line
+// anchors (new and/or old), the quoted source line and the comment body; the
+// caller passes only active unresolved comments.
 func formatComments(repoName string, source, target git.Ref, mode git.CompareMode, comments map[string]map[string]Comment) string {
 	type item struct {
 		path string
 		c    Comment
 	}
 	var items []item
-	for path, byAnchor := range comments {
-		for _, c := range byAnchor {
+	for path, byID := range comments {
+		for _, c := range byID {
 			if c.Resolved {
 				continue
 			}
@@ -948,7 +1335,7 @@ func formatComments(repoName string, source, target git.Ref, mode git.CompareMod
 		if li != lj {
 			return li < lj
 		}
-		return commentAnchor(items[i].c.Old, items[i].c.New) < commentAnchor(items[j].c.Old, items[j].c.New)
+		return commentIDNum(items[i].c.ID) < commentIDNum(items[j].c.ID)
 	})
 	var b strings.Builder
 	fmt.Fprintf(&b, "# diffwalk review comments\n")
@@ -963,6 +1350,9 @@ func formatComments(repoName string, source, target git.Ref, mode git.CompareMod
 			lastPath = it.path
 		}
 		b.WriteString("\n### ")
+		if it.c.ID != "" {
+			b.WriteString("[" + it.c.ID + "] ")
+		}
 		var loc []string
 		if it.c.New > 0 {
 			loc = append(loc, "new:"+itoa(it.c.New))
@@ -1030,14 +1420,71 @@ func (m model) writeCommentsCopy(text string) (string, error) {
 	return path, nil
 }
 
+// exportableComments returns a copy of the current range's active unresolved
+// comments, keyed by path and id. Outdated and resolved comments are skipped.
+func (m model) exportableComments() map[string]map[string]Comment {
+	out := map[string]map[string]Comment{}
+	for path, byFile := range m.comments {
+		for id, c := range byFile {
+			if c.Resolved || m.isOutdated(path, id) {
+				continue
+			}
+			if out[path] == nil {
+				out[path] = map[string]Comment{}
+			}
+			out[path][id] = c
+		}
+	}
+	return out
+}
+
+// skippedCommentCounts returns how many resolved and outdated comments the
+// current range skips on export/send.
+func (m model) skippedCommentCounts() (resolved, outdated int) {
+	for path, byFile := range m.comments {
+		for id, c := range byFile {
+			if c.Resolved {
+				resolved++
+			} else if m.isOutdated(path, id) {
+				outdated++
+			}
+		}
+	}
+	return resolved, outdated
+}
+
+// skipSummary renders " (M resolved, K outdated skipped)" for notices.
+func skipSummary(resolved, outdated int) string {
+	var parts []string
+	if resolved > 0 {
+		parts = append(parts, fmt.Sprintf("%d resolved", resolved))
+	}
+	if outdated > 0 {
+		parts = append(parts, fmt.Sprintf("%d outdated", outdated))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, ", ") + " skipped)"
+}
+
+// noActiveNotice explains why export/send has nothing to do.
+func (m model) noActiveNotice() string {
+	_, outdated := m.skippedCommentCounts()
+	if outdated > 0 {
+		return fmt.Sprintf("no active comments (%d outdated)", outdated)
+	}
+	return "no comments"
+}
+
 // exportText builds the current range's export text and reports whether any
-// comments exist.
+// active unresolved comments exist.
 func (m model) exportText() (string, bool) {
-	if m.unresolvedCommentCount() == 0 {
+	if m.activeUnresolvedCount() == 0 {
 		return "", false
 	}
 	repoName := m.projectName()
-	return formatComments(repoName, m.source, m.target, m.compare, m.comments), true
+	return formatComments(repoName, m.source, m.target, m.compare, m.exportableComments()), true
 }
 
 // exportComments copies all comments to the clipboard (OSC 52), writes the
@@ -1045,10 +1492,11 @@ func (m model) exportText() (string, bool) {
 func (m *model) exportComments() {
 	text, ok := m.exportText()
 	if !ok {
-		m.setNotice("no comments to export")
+		m.setNotice(m.noActiveNotice() + " to export")
 		return
 	}
-	n := m.unresolvedCommentCount()
+	n := m.activeUnresolvedCount()
+	resolved, outdated := m.skippedCommentCounts()
 	out := m.clipOut
 	if out == nil {
 		out = os.Stdout
@@ -1060,10 +1508,7 @@ func (m *model) exportComments() {
 		m.setNotice(fmt.Sprintf("exported %d comments to clipboard; copy failed: %v", n, err))
 		return
 	}
-	note := fmt.Sprintf("exported %d comments", n)
-	if skipped := m.resolvedCommentCount(); skipped > 0 {
-		note += fmt.Sprintf(" (%d resolved skipped)", skipped)
-	}
+	note := fmt.Sprintf("exported %d comments", n) + skipSummary(resolved, outdated)
 	m.setNotice(note + " → " + shortHome(path))
 }
 

@@ -99,7 +99,8 @@ func TestFoldedCommentHasNoRowAndHighlightsLine(t *testing.T) {
 	m := diffModelWithLines(t, unifiedLines())
 	m.width = 60
 	m.setComment(0, 2, "TWO", "collapsed note")
-	m.foldedComments = map[string]bool{"n:2": true}
+	c, _ := m.commentFor(0, 2)
+	m.foldedComments = map[string]bool{foldKey(m.diffPath, c.ID): true}
 	m.rebuildDiffDisplay()
 	if len(m.diffDisplay) != len(unifiedLines()) {
 		t.Fatalf("folded comment should add no display rows: got %d", len(m.diffDisplay))
@@ -402,7 +403,7 @@ func TestCommentResolveAndDelete(t *testing.T) {
 	if m.foldedComments == nil {
 		m.foldedComments = map[string]bool{}
 	}
-	m.foldedComments["n:2"] = false
+	m.foldedComments[foldKey(m.diffPath, c.ID)] = false
 	m.rebuildDiffDisplay()
 	plain = stripANSI(m.viewDiff())
 	if !strings.Contains(plain, "✓ resolved") || !strings.Contains(plain, "new 2") {
@@ -512,7 +513,7 @@ func TestResolvedCommentPersistsAcrossReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, ok := m2.comments["a.txt"]["n:2"]
+	c, ok := m2.comments["a.txt"]["c1"]
 	if !ok || !c.Resolved || c.Text != "resolve me" {
 		t.Fatalf("resolved state not restored: %+v ok=%v", c, ok)
 	}
@@ -557,6 +558,8 @@ func TestCommentsFoldAllAndResolvedDefaultFolded(t *testing.T) {
 	m.diffCur = 3
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
 	m = nm.(model)
+	c, _ := m.commentFor(0, 2)
+	c2, _ := m.commentFor(1, 1)
 	if foldedCodeRows() != 2 || commentCardRows() != 0 {
 		t.Fatalf("z should fold every comment: folded rows=%d card rows=%d", foldedCodeRows(), commentCardRows())
 	}
@@ -592,10 +595,10 @@ func TestCommentsFoldAllAndResolvedDefaultFolded(t *testing.T) {
 	if foldedCount != 1 {
 		t.Fatalf("double-click should fold only one card, folded=%d", foldedCount)
 	}
-	if !m.commentFolded(Comment{Old: 0, New: 2}) {
+	if !m.commentFolded(c) {
 		t.Fatal("clicked card should be folded")
 	}
-	if m.commentFolded(Comment{Old: 1, New: 1}) {
+	if m.commentFolded(c2) {
 		t.Fatal("other card should stay unfolded")
 	}
 }
@@ -643,7 +646,8 @@ func TestDoubleClickOnCommentedLineTogglesFold(t *testing.T) {
 	m.setComment(0, 2, "TWO", "note")
 	m.rebuildDiffDisplay()
 	// Fold it first so there is no card row to click.
-	m.foldedComments = map[string]bool{"n:2": true}
+	c, _ := m.commentFor(0, 2)
+	m.foldedComments = map[string]bool{foldKey(m.diffPath, c.ID): true}
 	m.rebuildDiffDisplay()
 	pos := m.diffCodePos[3]
 	y := 2 + pos
@@ -654,7 +658,7 @@ func TestDoubleClickOnCommentedLineTogglesFold(t *testing.T) {
 	if m.editor.open {
 		t.Fatal("double-clicking a commented line must not open the editor")
 	}
-	if m.commentFolded(Comment{Old: 0, New: 2}) {
+	if m.commentFolded(c) {
 		t.Fatal("double-clicking a folded commented line should unfold it")
 	}
 	// Double-click the same line again folds it back.
@@ -666,7 +670,7 @@ func TestDoubleClickOnCommentedLineTogglesFold(t *testing.T) {
 	m = nm.(model)
 	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 5, Y: y})
 	m = nm.(model)
-	if !m.commentFolded(Comment{Old: 0, New: 2}) {
+	if !m.commentFolded(c) {
 		t.Fatal("second double-click should fold the comment again")
 	}
 	// `m` still edits an existing comment.
@@ -752,7 +756,8 @@ func TestWrappedCommentCardAppearsOnce(t *testing.T) {
 	// Fold the comment: every row of the group carries the folded comment
 	// highlight.
 	m.diffCur = 1
-	m.foldedComments = map[string]bool{"n:2": true}
+	wc, _ := m.commentFor(0, 2)
+	m.foldedComments = map[string]bool{foldKey(m.diffPath, wc.ID): true}
 	m.rebuildDiffDisplay()
 	out := m.viewDiff()
 	bg := "\x1b[48;5;" + m.theme.CommentLine + "m"

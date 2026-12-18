@@ -414,14 +414,19 @@ func (m model) fileStatusZone(f *diff.FileEntry) []string {
 	if total, unresolved := m.fileCommentCounts(f.Path); total > 0 {
 		resolved := total - unresolved
 		ic := commentIcon(m.opts.Icons) + " "
+		label := ""
 		switch {
 		case resolved == 0:
-			tokens = append(tokens, fg(m.theme.CommentMeta, ic+itoa(total)))
+			label = fg(m.theme.CommentMeta, ic+itoa(total))
 		case resolved == total:
-			tokens = append(tokens, fg(m.theme.CommentFold, ic+itoa(total)+"/"+itoa(total)))
+			label = fg(m.theme.CommentFold, ic+itoa(total)+"/"+itoa(total))
 		default:
-			tokens = append(tokens, fg(m.theme.CommentMeta, ic+itoa(resolved)+"/"+itoa(total)))
+			label = fg(m.theme.CommentMeta, ic+itoa(resolved)+"/"+itoa(total))
 		}
+		if outdated := m.fileOutdatedCount(f.Path); outdated > 0 {
+			label += fg(m.theme.Modified, " !"+itoa(outdated))
+		}
+		tokens = append(tokens, label)
 	}
 	if f.LowAttention {
 		tokens = append(tokens, fg(m.theme.LowAttention, "low"))

@@ -48,10 +48,11 @@ func (m model) claudeSessions() []claude.Session {
 	return discover(cwd)
 }
 
-// openClaudePicker opens the session picker when there are comments to send.
+// openClaudePicker opens the session picker when there are active comments
+// to send.
 func (m model) openClaudePicker() (tea.Model, tea.Cmd) {
-	if m.unresolvedCommentCount() == 0 {
-		m.setNotice("no comments to send")
+	if m.activeUnresolvedCount() == 0 {
+		m.setNotice(m.noActiveNotice() + " to send")
 		return m, nil
 	}
 	if !m.claudePage.sending {
@@ -105,7 +106,7 @@ func (m *model) sendToSelected() tea.Cmd {
 	sess := s.sessions[clamp(s.cursor, 0, len(s.sessions)-1)]
 	text, ok := m.exportText()
 	if !ok {
-		s.err = "no comments to send"
+		s.err = m.noActiveNotice() + " to send"
 		return nil
 	}
 	s.sending = true
@@ -280,7 +281,8 @@ func (m model) handleClaudeSent(msg claudeSentMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	// The copy path is part of the send contract; report it in the notice.
-	note := fmt.Sprintf("sent %d comments to %s", m.unresolvedCommentCount(), msg.name)
+	resolved, outdated := m.skippedCommentCounts()
+	note := fmt.Sprintf("sent %d comments to %s", m.activeUnresolvedCount(), msg.name) + skipSummary(resolved, outdated)
 	if p := m.commentsCopyPath(); p != "" {
 		note += " · copy: " + shortHome(p)
 	}

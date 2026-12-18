@@ -630,3 +630,49 @@ func TestFetchAllTimeout(t *testing.T) {
 		t.Fatal("a tiny timeout should fail")
 	}
 }
+
+func TestFileLinesWorktreeAndRef(t *testing.T) {
+	tr := newTestRepo(t)
+	tr.write("a.txt", "one\n\ttwo\r\nthree\n")
+	tr.git("add", "-A")
+	tr.git("commit", "-qm", "one")
+
+	// Working tree ("" rev): lines without trailing newline / CR.
+	lines, ok := tr.FileLines("", "a.txt")
+	if !ok || len(lines) != 3 || lines[0] != "one" || lines[1] != "\ttwo" || lines[2] != "three" {
+		t.Fatalf("worktree FileLines = %q ok=%v", lines, ok)
+	}
+	// A committed ref.
+	lines, ok = tr.FileLines("HEAD", "a.txt")
+	if !ok || len(lines) != 3 || lines[0] != "one" || lines[1] != "\ttwo" {
+		t.Fatalf("HEAD FileLines = %q ok=%v", lines, ok)
+	}
+	// Modify the working tree; worktree reflects it, HEAD does not.
+	tr.write("a.txt", "changed\n")
+	lines, _ = tr.FileLines("", "a.txt")
+	if len(lines) != 1 || lines[0] != "changed" {
+		t.Fatalf("modified worktree FileLines = %q", lines)
+	}
+	lines, _ = tr.FileLines("HEAD", "a.txt")
+	if len(lines) != 3 || lines[0] != "one" {
+		t.Fatalf("HEAD changed unexpectedly: %q", lines)
+	}
+	// Missing file reports ok=false.
+	if _, ok := tr.FileLines("", "missing.txt"); ok {
+		t.Fatal("missing worktree file should report ok=false")
+	}
+	if _, ok := tr.FileLines("HEAD", "missing.txt"); ok {
+		t.Fatal("missing ref file should report ok=false")
+	}
+}
+
+func TestFileLinesEmptyFile(t *testing.T) {
+	tr := newTestRepo(t)
+	tr.write("empty.txt", "")
+	tr.git("add", "-A")
+	tr.git("commit", "-qm", "one")
+	lines, ok := tr.FileLines("", "empty.txt")
+	if !ok || len(lines) != 0 {
+		t.Fatalf("empty file lines = %q ok=%v", lines, ok)
+	}
+}

@@ -687,6 +687,36 @@ func (r *Repository) Fingerprint(rev, path string) string {
 	return out
 }
 
+// FileLines returns the lines of path at rev ("" means the working tree),
+// without their trailing newline. A trailing "\r" on each line is stripped.
+// ok is false when the file cannot be read at that side (missing, unreadable,
+// or a directory).
+func (r *Repository) FileLines(rev, path string) (lines []string, ok bool) {
+	var raw string
+	if rev == "" {
+		b, err := os.ReadFile(filepath.Join(r.Dir, filepath.FromSlash(path)))
+		if err != nil {
+			return nil, false
+		}
+		raw = string(b)
+	} else {
+		out, err := r.RawOut("show", rev+":"+path)
+		if err != nil {
+			return nil, false
+		}
+		raw = out
+	}
+	if raw == "" {
+		return nil, true
+	}
+	raw = strings.TrimSuffix(raw, "\n")
+	lines = strings.Split(raw, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimSuffix(lines[i], "\r")
+	}
+	return lines, true
+}
+
 // Fingerprints returns the content identifiers for paths at rev in batch: one
 // process for a ref (ls-tree) or a fixed number for the working tree
 // (hash-object --stdin-paths, plus a per-file call for paths that contain a

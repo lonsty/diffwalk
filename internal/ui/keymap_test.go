@@ -371,9 +371,11 @@ func TestCommentNavigationJumpsAndUnfolds(t *testing.T) {
 	}
 
 	// Fold both comments (z folds all when any is unfolded; force folded).
-	m.foldedComments = map[string]bool{"n:1": true, "n:2": true}
+	k1, _ := m.commentFor(1, 1)
+	k2, _ := m.commentFor(0, 2)
+	m.foldedComments = map[string]bool{foldKey(m.diffPath, k1.ID): true, foldKey(m.diffPath, k2.ID): true}
 	m.rebuildDiffDisplay()
-	if !m.commentFolded(Comment{Old: 1, New: 1}) {
+	if !m.commentFolded(k1) {
 		t.Fatal("setup: line 1 comment should be folded")
 	}
 	m.diffCur = 0
@@ -382,10 +384,10 @@ func TestCommentNavigationJumpsAndUnfolds(t *testing.T) {
 	if m.diffCur != 1 {
 		t.Fatalf("folded navigation: cur=%d, want 1", m.diffCur)
 	}
-	if m.commentFolded(Comment{Old: 1, New: 1}) {
+	if m.commentFolded(k1) {
 		t.Fatal("jumping to a folded comment should unfold it")
 	}
-	if !m.commentFolded(Comment{Old: 0, New: 2}) {
+	if !m.commentFolded(k2) {
 		t.Fatal("other folded comment must stay folded")
 	}
 	// A resolved comment defaults to folded and still gets unfolded by jump.
@@ -408,7 +410,7 @@ func TestCommentNavigationJumpsAndUnfolds(t *testing.T) {
 	// the cursor stays put.
 	hidden := diffModelWithLines(t, unifiedLines())
 	hidden.comments = map[string]map[string]Comment{
-		"a.txt": {"n:99": {New: 99, Text: "not rendered"}},
+		"a.txt": {"c9": {ID: "c9", New: 99, Text: "not rendered"}},
 	}
 	hidden.diffCur = 3
 	nm, _ = hidden.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'}'}})
@@ -463,13 +465,14 @@ func TestJumpCommentUnfoldKeepsCursorVisible(t *testing.T) {
 	m.width, m.height = 100, 8 // small body so a long card can push the row down
 	m.applyDiffLoaded(unifiedLines(), "")
 	m.setComment(0, 2, "TWO", "line one\nline two\nline three")
-	m.foldedComments = map[string]bool{"n:2": true}
+	kc, _ := m.commentFor(0, 2)
+	m.foldedComments = map[string]bool{foldKey(m.diffPath, kc.ID): true}
 	m.rebuildDiffDisplay()
 	m.diffCur = 0
 	m.diffOff = 0
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'}'}})
 	m = nm.(model)
-	if m.commentFolded(Comment{Old: 0, New: 2}) {
+	if m.commentFolded(kc) {
 		t.Fatal("jumping to a folded comment should unfold it")
 	}
 	pos := m.diffCodePos[m.diffCur]

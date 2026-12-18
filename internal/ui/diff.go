@@ -110,9 +110,11 @@ func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
 	m.diffLines = nil
 	m.diffPlain = nil
 	m.diffMeta = nil
+	m.diffLineText = nil
 	m.diffHunks = nil
 	m.diffDisplay = nil
 	m.foldedComments = nil
+	m.reattachID = ""
 	m.diffLoading = true
 	m.editor = commentEditor{}
 	m.searchMode = false
@@ -136,6 +138,9 @@ func (m *model) loadCmd(path string) tea.Cmd {
 	width := m.diffWidth()
 	themeName := m.theme.Name
 	mode := m.compare
+	source, target := m.source, m.target
+	files := m.files
+	comments := copyComments(m.comments)
 	return func() tea.Msg {
 		raw, err := repo.FileDiff(mode, base, head, path, oldPath, full)
 		if err != nil {
@@ -143,9 +148,27 @@ func (m *model) loadCmd(path string) tea.Cmd {
 		}
 		return diffLoadedMsg{
 			path: path, full: full, gen: gen, raw: raw,
-			text: strings.Split(renderWithDelta(raw, width, themeName), "\n"),
+			text:     strings.Split(renderWithDelta(raw, width, themeName), "\n"),
+			outdated: computeOutdated(repo, source, target, files, comments),
 		}
 	}
+}
+
+// copyComments shallow-copies the nested comment map for background
+// goroutines that derive outdated state without racing the UI model.
+func copyComments(src map[string]map[string]Comment) map[string]map[string]Comment {
+	if src == nil {
+		return nil
+	}
+	out := make(map[string]map[string]Comment, len(src))
+	for path, byID := range src {
+		cp := make(map[string]Comment, len(byID))
+		for id, c := range byID {
+			cp[id] = c
+		}
+		out[path] = cp
+	}
+	return out
 }
 
 // rerenderCmd re-renders the cached raw diff (after resize or mode toggle).
@@ -181,9 +204,11 @@ func (m *model) closeDiff() {
 	m.diffLines = nil
 	m.diffPlain = nil
 	m.diffMeta = nil
+	m.diffLineText = nil
 	m.diffHunks = nil
 	m.diffDisplay = nil
 	m.foldedComments = nil
+	m.reattachID = ""
 	m.diffOff = 0
 	m.diffCur = 0
 	m.diffPath, m.diffOldPath, m.diffFile = "", "", nil
@@ -201,11 +226,24 @@ func (m *model) applyDiffLoaded(text []string, raw string) {
 	m.diffLines = text
 	m.diffPlain = plainTexts(text)
 	m.diffMeta = parseDiffMeta(m.diffPlain, m.diffWidth())
+	m.diffLineText = parseRawDiffLineTexts(raw)
 	m.diffHunks = findHunks(text)
 	m.diffCur = m.logicalLine(clamp(m.diffCur, 0, max(0, len(m.diffLines)-1)))
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
 	m.refreshSearch(true)
+}
+
+// lineQuote returns the complete original text of the code line at rendered
+// row idx: from the raw diff when available (delta may wrap or truncate long
+// lines), otherwise the rendered quote (trimmed of a trailing CR).
+func (m model) lineQuote(mt diffLineMeta) string {
+	if m.diffLineText != nil {
+		if q, ok := m.diffLineText[anchorKey(mt.old, mt.new)]; ok {
+			return normalizeQuote(q)
+		}
+	}
+	return normalizeQuote(mt.quote)
 }
 
 // rebuildDiffDisplay builds the code rows plus inline comment cards and
@@ -302,20 +340,21 @@ func (m *model) syncEditorScroll() {
 // comments default to folded; foldedComments holds explicit per-comment
 // overrides toggled from the UI.
 func (m model) commentFolded(c Comment) bool {
-	if v, ok := m.foldedComments[commentAnchor(c.Old, c.New)]; ok {
+	key := foldKey(m.diffPath, c.ID)
+	if v, ok := m.foldedComments[key]; ok {
 		return v
 	}
 	return c.Resolved
 }
 
-// toggleCommentFoldAt flips the folded state of the comment anchored at
-// old/new. It reports whether such a comment exists.
+// toggleCommentFoldAt flips the folded state of the comment at old/new. It
+// reports whether such a comment exists.
 func (m *model) toggleCommentFoldAt(old, new int) bool {
 	c, ok := m.commentFor(old, new)
 	if !ok {
 		return false
 	}
-	key := commentAnchor(old, new)
+	key := foldKey(m.diffPath, c.ID)
 	cur := m.commentFolded(c)
 	if m.foldedComments == nil {
 		m.foldedComments = map[string]bool{}
@@ -339,15 +378,22 @@ func (m *model) toggleCommentFold() bool {
 }
 
 // toggleAllCommentFold folds every comment on the current file when any is
-// unfolded, otherwise unfolds every comment. It returns whether any comment
-// exists and the new folded state.
+// unfolded, otherwise unfolds every comment. Only active comments render as
+// cards; outdated ones are left untouched. It returns whether any active
+// comment exists and the new folded state.
 func (m *model) toggleAllCommentFold() (folded, found bool) {
 	byFile := m.comments[m.diffPath]
-	if len(byFile) == 0 {
+	active := make([]Comment, 0, len(byFile))
+	for id, c := range byFile {
+		if !m.isOutdated(m.diffPath, id) {
+			active = append(active, c)
+		}
+	}
+	if len(active) == 0 {
 		return false, false
 	}
 	allFolded := true
-	for _, c := range byFile {
+	for _, c := range active {
 		if !m.commentFolded(c) {
 			allFolded = false
 			break
@@ -357,8 +403,8 @@ func (m *model) toggleAllCommentFold() (folded, found bool) {
 	if m.foldedComments == nil {
 		m.foldedComments = map[string]bool{}
 	}
-	for _, c := range byFile {
-		m.foldedComments[commentAnchor(c.Old, c.New)] = target
+	for _, c := range active {
+		m.foldedComments[foldKey(m.diffPath, c.ID)] = target
 	}
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
@@ -471,6 +517,9 @@ func (m model) diffTop() int {
 }
 
 func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
+	if m.reattachID != "" {
+		return m.updateReattachKey(k)
+	}
 	bodyH := m.bodyHeight()
 	rows := m.diffVisibleRows()
 	switch k {
@@ -558,6 +607,23 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 	case "i":
 		return m, m.openCommentEditor()
 
+	case "m":
+		if !m.startReattach() {
+			m.setNotice("no outdated comment in this file")
+			return m, nil
+		}
+		m.setNotice("reattach " + m.reattachSummary() + " › move to a line and Enter · Esc cancel")
+
+	case "r":
+		m.reattachID = ""
+		m.searchMode = false
+		m.searchQuery = ""
+		m.searchHits = nil
+		m.searchIdx = 0
+		m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
+		m.diffLoading = true
+		return m, m.loadCmd(m.diffPath)
+
 	case "}":
 		m.jumpComment(1)
 		return m, nil
@@ -580,7 +646,7 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 
 	case "x":
 		if c, ok := m.commentOnLine(m.diffCur); ok {
-			delete(m.foldedComments, commentAnchor(c.Old, c.New))
+			delete(m.foldedComments, foldKey(m.diffPath, c.ID))
 		}
 		resolved, ok := m.toggleCommentResolved()
 		if !ok {
@@ -674,7 +740,7 @@ func (m *model) jumpComment(dir int) {
 		if m.foldedComments == nil {
 			m.foldedComments = map[string]bool{}
 		}
-		m.foldedComments[commentAnchor(c.Old, c.New)] = false
+		m.foldedComments[foldKey(m.diffPath, c.ID)] = false
 		m.rebuildDiffDisplay()
 	}
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
@@ -704,7 +770,7 @@ func (m *model) openCommentEditor() tea.Cmd {
 		text = c.Text
 	}
 	m.resetTransient()
-	m.editor = commentEditor{open: true, path: m.diffPath, old: mt.old, new: mt.new, quote: mt.quote}
+	m.editor = commentEditor{open: true, path: m.diffPath, old: mt.old, new: mt.new, quote: m.lineQuote(mt)}
 	m.editor.setText(text)
 	// The editor is an inline row below the target line; rebuild and keep the
 	// edited line plus the editor cursor visible.

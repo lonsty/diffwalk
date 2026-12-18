@@ -13,22 +13,25 @@ import (
 // Write failures are ignored: marks remain correct for the current session,
 // and a read-only git directory must not stop the program.
 type ReviewStore struct {
-	path     string
-	data     map[string]map[string]string             // rangeKey -> path -> fingerprint
-	comments map[string]map[string]map[string]Comment // rangeKey -> path -> anchor -> comment
+	path          string
+	data          map[string]map[string]string             // rangeKey -> path -> fingerprint
+	comments      map[string]map[string]map[string]Comment // rangeKey -> path -> comment id -> comment
+	nextCommentID int                                      // next repository-wide c<N> id
 }
 
 type storeFile struct {
-	Ranges   map[string]map[string]string             `json:"ranges"`
-	Comments map[string]map[string]map[string]Comment `json:"comments,omitempty"`
+	Ranges        map[string]map[string]string             `json:"ranges"`
+	Comments      map[string]map[string]map[string]Comment `json:"comments,omitempty"`
+	NextCommentID int                                      `json:"nextCommentId,omitempty"`
 }
 
 // NewReviewStore opens (or lazily creates) the store in the repo's git dir.
 func NewReviewStore(repo *git.Repository) *ReviewStore {
 	s := &ReviewStore{
-		path:     filepath.Join(repo.GitDir(), "diffwalk", "state.json"),
-		data:     map[string]map[string]string{},
-		comments: map[string]map[string]map[string]Comment{},
+		path:          filepath.Join(repo.GitDir(), "diffwalk", "state.json"),
+		data:          map[string]map[string]string{},
+		comments:      map[string]map[string]map[string]Comment{},
+		nextCommentID: 1,
 	}
 	if raw, err := os.ReadFile(s.path); err == nil {
 		var f storeFile
@@ -36,12 +39,94 @@ func NewReviewStore(repo *git.Repository) *ReviewStore {
 			if f.Ranges != nil {
 				s.data = f.Ranges
 			}
-			if f.Comments != nil {
-				s.comments = f.Comments
+			s.comments = cleanStoreComments(f.Comments)
+			s.nextCommentID = f.NextCommentID
+		}
+	}
+	// Comment ids are repository-wide and never reused. A file without a
+	// stored counter (or with a stale one) resumes after the largest loaded
+	// id. Only c<N> ids are valid; legacy anchor-keyed comments are dropped.
+	if maxID := maxStoredCommentID(s.comments); maxID+1 > s.nextCommentID {
+		s.nextCommentID = maxID + 1
+	}
+	if s.nextCommentID < 1 {
+		s.nextCommentID = 1
+	}
+	return s
+}
+
+// validCommentID reports whether id has the c<N> form with N >= 1.
+func validCommentID(id string) bool {
+	if len(id) < 2 || id[0] != 'c' {
+		return false
+	}
+	n := 0
+	for _, r := range id[1:] {
+		if r < '0' || r > '9' {
+			return false
+		}
+		n = n*10 + int(r-'0')
+	}
+	return n > 0
+}
+
+// commentIDNum extracts N from a valid c<N> id (0 when invalid).
+func commentIDNum(id string) int {
+	if !validCommentID(id) {
+		return 0
+	}
+	n := 0
+	for _, r := range id[1:] {
+		n = n*10 + int(r-'0')
+	}
+	return n
+}
+
+// cleanStoreComments keeps only c<N>-keyed comments whose id key matches the
+// stored comment id. Legacy anchor-keyed entries are discarded.
+func cleanStoreComments(in map[string]map[string]map[string]Comment) map[string]map[string]map[string]Comment {
+	out := map[string]map[string]map[string]Comment{}
+	for rangeK, byFile := range in {
+		cleanFiles := map[string]map[string]Comment{}
+		for path, byID := range byFile {
+			cleanIDs := map[string]Comment{}
+			for id, c := range byID {
+				if !validCommentID(id) || c.ID != id {
+					continue
+				}
+				cleanIDs[id] = c
+			}
+			if len(cleanIDs) > 0 {
+				cleanFiles[path] = cleanIDs
+			}
+		}
+		if len(cleanFiles) > 0 {
+			out[rangeK] = cleanFiles
+		}
+	}
+	return out
+}
+
+func maxStoredCommentID(comments map[string]map[string]map[string]Comment) int {
+	maxID := 0
+	for _, byFile := range comments {
+		for _, byID := range byFile {
+			for id := range byID {
+				if n := commentIDNum(id); n > maxID {
+					maxID = n
+				}
 			}
 		}
 	}
-	return s
+	return maxID
+}
+
+// NextCommentID returns the next repository-wide comment id number.
+func (s *ReviewStore) NextCommentID() int {
+	if s == nil || s.nextCommentID < 1 {
+		return 1
+	}
+	return s.nextCommentID
 }
 
 // rangeKey identifies a comparison. The two-dot and three-dot modes can
@@ -98,18 +183,21 @@ func (s *ReviewStore) Save(mode git.CompareMode, source, target git.Ref, reviewe
 	s.write()
 }
 
-// LoadComments returns every comment stored for the given range and mode.
-// Unlike review marks, comments are not invalidated by content changes.
+// LoadComments returns every comment stored for the given range and mode,
+// keyed by file path and comment id.
 func (s *ReviewStore) LoadComments(repo *git.Repository, mode git.CompareMode, source, target git.Ref) map[string]map[string]Comment {
 	if s == nil {
 		return map[string]map[string]Comment{}
 	}
 	src := s.comments[rangeKey(mode, source, target)]
 	out := make(map[string]map[string]Comment, len(src))
-	for path, byAnchor := range src {
-		cp := make(map[string]Comment, len(byAnchor))
-		for k, v := range byAnchor {
-			cp[k] = v
+	for path, byID := range src {
+		cp := make(map[string]Comment, len(byID))
+		for id, v := range byID {
+			if !validCommentID(id) || v.ID != id {
+				continue
+			}
+			cp[id] = v
 		}
 		if len(cp) > 0 {
 			out[path] = cp
@@ -119,22 +207,32 @@ func (s *ReviewStore) LoadComments(repo *git.Repository, mode git.CompareMode, s
 }
 
 // SaveComments replaces the comments for this range with the given map and
-// writes the state file. A range with no comments drops its key.
+// writes the state file. A range with no comments drops its key. Comments
+// without a valid id are skipped; the repository-wide id counter is persisted
+// with the file.
 func (s *ReviewStore) SaveComments(repo *git.Repository, mode git.CompareMode, source, target git.Ref, comments map[string]map[string]Comment) {
 	if s == nil {
 		return
 	}
 	key := rangeKey(mode, source, target)
 	clean := map[string]map[string]Comment{}
-	for path, byAnchor := range comments {
-		if len(byAnchor) == 0 {
+	for path, byID := range comments {
+		if len(byID) == 0 {
 			continue
 		}
-		cp := make(map[string]Comment, len(byAnchor))
-		for k, v := range byAnchor {
-			cp[k] = v
+		cp := map[string]Comment{}
+		for id, v := range byID {
+			if !validCommentID(id) || v.ID != id {
+				continue
+			}
+			cp[id] = v
+			if n := commentIDNum(id); n >= s.nextCommentID {
+				s.nextCommentID = n + 1
+			}
 		}
-		clean[path] = cp
+		if len(cp) > 0 {
+			clean[path] = cp
+		}
 	}
 	if len(clean) == 0 {
 		delete(s.comments, key)
@@ -148,7 +246,7 @@ func (s *ReviewStore) write() {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return
 	}
-	raw, err := json.Marshal(storeFile{Ranges: s.data, Comments: s.comments})
+	raw, err := json.Marshal(storeFile{Ranges: s.data, Comments: s.comments, NextCommentID: s.nextCommentID})
 	if err != nil {
 		return
 	}

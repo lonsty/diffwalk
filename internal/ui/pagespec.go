@@ -221,9 +221,13 @@ func diffPageSpec() pageSpec {
 			if m.searchMode {
 				return hintGroup(m.keyHint("type", "to search"), m.keyHint("⌫", "delete"), m.keyHint("⏎", "keep"), m.keyHint("esc", "clear"))
 			}
+			if m.reattachID != "" {
+				return hintGroup(m.keyHint("↑↓", "move"), m.keyHint("⏎", "reattach"), m.keyHint("esc", "cancel"))
+			}
 			return hintGroup(
 				m.keyHint("↑↓", "move"),
 				m.keyHint("i", "comment"),
+				m.keyHint("m", "reattach"),
 				m.keyHint("y", "export"),
 				m.keyHint("Y", "send"),
 				m.keyHint("?", "help"),
@@ -235,8 +239,14 @@ func diffPageSpec() pageSpec {
 				tail = stripANSI(s) + "  "
 			}
 			if n := m.commentCount(); n > 0 {
-				if u := m.unresolvedCommentCount(); u != n {
-					tail += fmt.Sprintf("%d comments (%d unresolved)  ", n, u)
+				unresolved := m.unresolvedCommentCount()
+				outdated := m.outdatedUnresolvedCount()
+				if unresolved != n || outdated > 0 {
+					detail := fmt.Sprintf("%d unresolved", unresolved)
+					if outdated > 0 {
+						detail += fmt.Sprintf(", %d outdated", outdated)
+					}
+					tail += fmt.Sprintf("%d comments (%s)  ", n, detail)
 				} else {
 					tail += fmt.Sprintf("%d comments  ", n)
 				}
