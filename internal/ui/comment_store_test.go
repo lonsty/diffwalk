@@ -142,7 +142,7 @@ func TestEditorInputIsolationAndSave(t *testing.T) {
 	m := diffModelWithLines(t, unifiedLines())
 	// Put cursor on the added line (index 3).
 	m.diffCur = 3
-	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
 	m = nm.(model)
 	if !m.editor.open {
 		t.Fatal("m should open the editor on a commentable line")
@@ -178,7 +178,7 @@ func TestEditorInputIsolationAndSave(t *testing.T) {
 		t.Fatalf("saved comment = %+v ok=%v", c, ok)
 	}
 	// Reopen prefilled.
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
 	m = nm.(model)
 	if !m.editor.open || m.editor.text() != "qcy/\n?!" {
 		t.Fatalf("reopen text = %q", m.editor.text())
@@ -192,21 +192,28 @@ func TestEditorInputIsolationAndSave(t *testing.T) {
 	// Esc cancels and keeps old comment.
 	m = diffModelWithLines(t, unifiedLines())
 	m.diffCur = 3
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
 	m = nm.(model)
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
 	m = nm.(model)
+	// Modified text: the first Esc arms the discard confirmation, the second
+	// Esc discards and closes without saving.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	if !m.editor.open || !m.editor.confirmDiscard {
+		t.Fatalf("first esc on modified text should ask, open=%v confirm=%v", m.editor.open, m.editor.confirmDiscard)
+	}
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	m = nm.(model)
 	if m.editor.open {
-		t.Fatal("esc should close the editor")
+		t.Fatal("second esc should close the editor")
 	}
 	if _, ok := m.commentFor(0, 2); ok {
 		t.Fatal("esc must not save")
 	}
 	// Empty save deletes an existing comment.
 	m.setComment(0, 2, "TWO", "to delete")
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
 	m = nm.(model)
 	for i := 0; i < len("to delete"); i++ {
 		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
@@ -222,7 +229,7 @@ func TestEditorInputIsolationAndSave(t *testing.T) {
 func TestEditorPasteMultiRune(t *testing.T) {
 	m := diffModelWithLines(t, unifiedLines())
 	m.diffCur = 1
-	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
 	m = nm.(model)
 	// A pasted multi-rune message must be inserted whole, not replayed as
 	// shortcuts or split per rune through page handling.
@@ -239,7 +246,7 @@ func TestEditorPasteMultiRune(t *testing.T) {
 func TestCommentEditorRejectedOnHunkHeader(t *testing.T) {
 	m := diffModelWithLines(t, unifiedLines())
 	m.diffCur = 0 // hunk header
-	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
 	m = nm.(model)
 	if m.editor.open {
 		t.Fatal("editor must not open on a hunk header")
@@ -277,7 +284,7 @@ func TestCommentRowsAndFooterCount(t *testing.T) {
 func TestEditorRenderingKeepsFrameHeight(t *testing.T) {
 	m := diffModelWithLines(t, unifiedLines())
 	m.diffCur = 1
-	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
 	m = nm.(model)
 	out := m.viewDiff()
 	if got := len(strings.Split(out, "\n")); got != m.height {

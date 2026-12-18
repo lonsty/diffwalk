@@ -217,7 +217,7 @@ func diffPageSpec() pageSpec {
 			}
 			return hintGroup(
 				m.keyHint("↑↓", "move"),
-				m.keyHint("m", "comment"),
+				m.keyHint("i", "comment"),
 				m.keyHint("y", "export"),
 				m.keyHint("Y", "send"),
 				m.keyHint("?", "help"),
@@ -621,7 +621,7 @@ func (m model) handleDiffMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		// line that already has a comment (folded or expanded), or on its
 		// card, toggles that comment's folded state. Folded comments have
 		// no summary row, so the highlighted code line itself is the
-		// double-click target; `m` edits an existing comment.
+		// double-click target; `i` edits an existing comment.
 		double := idx == m.clickRow && m.lastClick > 0 &&
 			time.Since(time.UnixMilli(m.lastClick)) < doubleClickMs*time.Millisecond
 		m.clickRow, m.lastClick = idx, time.Now().UnixMilli()

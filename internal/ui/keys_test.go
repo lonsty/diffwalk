@@ -70,7 +70,7 @@ func TestDecodeExtraKeyModifiers(t *testing.T) {
 func TestShiftEnterInEditorViaCSI(t *testing.T) {
 	m := diffModelWithLines(t, unifiedLines())
 	m.diffCur = 3
-	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
 	m = nm.(model)
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
 	m = nm.(model)

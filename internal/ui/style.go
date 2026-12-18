@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/lonsty/diffwalk/internal/diff"
@@ -131,15 +132,35 @@ func DefaultOptions() Options {
 	return Options{Theme: themes["dark"], Icons: true, Compare: git.CompareTwoDot}
 }
 
+// terminalIsDark probes the terminal's default background. lipgloss wraps
+// termenv, which queries OSC 11 once (bubbletea's package init already warms
+// this cache before the program owns the terminal), then falls back to
+// COLORFGBG and finally to a dark background. It is a variable so tests can
+// substitute the probe.
+var terminalIsDark = func() bool { return lipgloss.HasDarkBackground() }
+
+// themeForValue resolves a DIFFWALK_THEME value to a theme. Empty and "auto"
+// pick dark or light from the terminal background; "dark" and "light" are
+// explicit; anything unknown falls back to dark.
+func themeForValue(v string) Theme {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "light":
+		return themes["light"]
+	case "dark":
+		return themes["dark"]
+	case "", "auto":
+		if terminalIsDark() {
+			return themes["dark"]
+		}
+		return themes["light"]
+	}
+	return themes["dark"]
+}
+
 // OptionsFromEnv reads DIFFWALK_THEME, DIFFWALK_ICONS and DIFFWALK_COMPARE.
 func OptionsFromEnv() Options {
 	opts := DefaultOptions()
-	switch strings.ToLower(os.Getenv("DIFFWALK_THEME")) {
-	case "light":
-		opts.Theme = themes["light"]
-	case "", "dark":
-		opts.Theme = themes["dark"]
-	}
+	opts.Theme = themeForValue(os.Getenv("DIFFWALK_THEME"))
 	if os.Getenv("DIFFWALK_ICONS") == "0" {
 		opts.Icons = false
 	}

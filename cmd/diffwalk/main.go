@@ -53,7 +53,8 @@ keys:
 diff page keys:
   ↑↓ / j k     move the line cursor
   wheel        scroll any list viewport without moving its cursor
-  m            comment on the current line (or double-click an uncommented line)
+  i            comment on the current line (or double-click an uncommented line)
+  } / {        next / previous comment (unfolds a folded comment)
   z            fold all comments in the file / unfold all (double-click a commented line or card for one)
   x            mark the comment under the cursor resolved / reopened
   d            delete the comment under the cursor (press twice to confirm)
@@ -74,7 +75,7 @@ bottom status bar; temporary messages disappear after about 3 seconds.
 comment editor keys:
   enter        save (empty text deletes the comment)
   shift+enter  new line (ctrl+j also works; ctrl+s saves as a fallback)
-  esc          cancel
+  esc          cancel (press twice when the text was modified)
   ctrl+w       delete the previous word (alt+backspace / alt+left/right also work)
   ctrl+u/k     delete to line start / end    ctrl+y  paste last deleted text
   home/end     line start / end (ctrl+a / ctrl+e also work)
@@ -86,7 +87,7 @@ gitignore-style syntax; without that file the built-in defaults apply.
 environment:
   DIFFWALK_BASE     initial source ref
   DIFFWALK_COMPARE  two-dot (default) or three-dot
-  DIFFWALK_THEME    dark (default) or light
+  DIFFWALK_THEME    auto (default, detect terminal background), dark or light
   DIFFWALK_ICONS    0 turns off Nerd Font icons
 
 diagnostics:

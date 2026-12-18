@@ -129,6 +129,7 @@ func (m *model) loadCmd(path string) tea.Cmd {
 	oldPath := m.diffOldPath
 	repo := m.repo
 	width := m.diffWidth()
+	themeName := m.theme.Name
 	mode := m.compare
 	return func() tea.Msg {
 		raw, err := repo.FileDiff(mode, base, head, path, oldPath, full)
@@ -137,7 +138,7 @@ func (m *model) loadCmd(path string) tea.Cmd {
 		}
 		return diffLoadedMsg{
 			path: path, full: full, gen: gen, raw: raw,
-			text: strings.Split(renderWithDelta(raw, width), "\n"),
+			text: strings.Split(renderWithDelta(raw, width, themeName), "\n"),
 		}
 	}
 }
@@ -150,11 +151,12 @@ func (m *model) rerenderCmd() tea.Cmd {
 	path := m.diffPath
 	full := m.diffFull
 	width := m.diffWidth()
+	themeName := m.theme.Name
 	m.diffLoading = true
 	return func() tea.Msg {
 		return diffLoadedMsg{
 			path: path, full: full, gen: gen, raw: raw,
-			text: strings.Split(renderWithDelta(raw, width), "\n"),
+			text: strings.Split(renderWithDelta(raw, width, themeName), "\n"),
 		}
 	}
 }
@@ -514,8 +516,15 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 		m.setNotice("compare: " + m.compareLabel())
 		return m, m.reloadCmd()
 
-	case "m":
+	case "i":
 		m.openCommentEditor()
+		return m, nil
+
+	case "}":
+		m.jumpComment(1)
+		return m, nil
+	case "{":
+		m.jumpComment(-1)
 		return m, nil
 
 	case "z":
@@ -567,6 +576,70 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 		return m.openClaudePicker()
 	}
 	return m, nil
+}
+
+// jumpComment moves the cursor to the next (dir>0) or previous (dir<0)
+// commented code line in the current file, wrapping at the ends. It includes
+// folded and resolved comments and unfolds a folded comment when the cursor
+// lands on it so the card is visible. With no comments it reports a notice
+// and leaves the cursor alone.
+func (m *model) jumpComment(dir int) {
+	if m.diffPath == "" || len(m.comments[m.diffPath]) == 0 {
+		m.setNotice("no comments in this file")
+		return
+	}
+	var lines []int
+	for i, mt := range m.diffMeta {
+		// Continuation rows share the group start's anchors; counting only
+		// the group start keeps a wrapped comment one stop, not several.
+		if !mt.commentable || mt.continuation {
+			continue
+		}
+		if _, ok := m.commentFor(mt.old, mt.new); ok {
+			lines = append(lines, i)
+		}
+	}
+	if len(lines) == 0 {
+		m.setNotice("no comments in view")
+		return
+	}
+	cur := m.logicalLine(clamp(m.diffCur, 0, max(0, len(m.diffMeta)-1)))
+	next := lines[0]
+	if dir > 0 {
+		found := false
+		for _, ln := range lines {
+			if ln > cur {
+				next = ln
+				found = true
+				break
+			}
+		}
+		if !found {
+			next = lines[0]
+		}
+	} else {
+		found := false
+		for i := len(lines) - 1; i >= 0; i-- {
+			if lines[i] < cur {
+				next = lines[i]
+				found = true
+				break
+			}
+		}
+		if !found {
+			next = lines[len(lines)-1]
+		}
+	}
+	m.diffCur = m.logicalLine(next)
+	mt := m.diffMeta[next]
+	if c, ok := m.commentFor(mt.old, mt.new); ok && m.commentFolded(c) {
+		if m.foldedComments == nil {
+			m.foldedComments = map[string]bool{}
+		}
+		m.foldedComments[commentAnchor(c.Old, c.New)] = false
+		m.rebuildDiffDisplay()
+	}
+	m.ensureDiffCursorVisible(m.diffVisibleRows())
 }
 
 // openCommentEditor opens the editor for the current diff line. Lines without
@@ -712,13 +785,22 @@ func (m *model) gotoAdjacentFile(dir int) tea.Cmd {
 	return m.openDiff(list[nx])
 }
 
-// deltaArgs are the flags delta is invoked with. True colour is left on for
-// the best-looking diff; delta decides from the terminal environment.
-func deltaArgs(width int) []string {
-	args := []string{"--paging=never", "--width", fmt.Sprint(width),
+// deltaArgs are the flags delta is invoked with. --no-gitconfig isolates the
+// output from the user's [delta] git config: a custom line-number format or
+// side-by-side switch there would otherwise override the defaults diffwalk's
+// line-number parser depends on. The theme is passed explicitly for the same
+// reason and so the diff matches diffwalk's own colours. True colour is left
+// on for the best-looking diff; delta decides from the terminal environment.
+func deltaArgs(width int, themeName string) []string {
+	args := []string{"--paging=never", "--no-gitconfig", "--width", fmt.Sprint(width),
 		"--file-style=omit", "--hunk-header-style=raw",
 		"--file-decoration-style=omit", "--hunk-header-decoration-style=omit",
 		"--line-numbers", "--line-fill-method=ansi",
+	}
+	if themeName == "light" {
+		args = append(args, "--light")
+	} else {
+		args = append(args, "--dark")
 	}
 	if width >= 150 {
 		args = append(args, "--side-by-side")
@@ -729,11 +811,11 @@ func deltaArgs(width int) []string {
 // renderWithDelta formats a raw diff with delta when available, keeping the
 // hunk header line so hunk jumps can find it. Without delta the raw unified
 // diff (which has its own @@ headers) is used.
-func renderWithDelta(rawDiff string, width int) string {
+func renderWithDelta(rawDiff string, width int, themeName string) string {
 	if strings.TrimSpace(rawDiff) == "" {
 		return "(no changes)"
 	}
-	cmd := exec.Command("delta", deltaArgs(width)...)
+	cmd := exec.Command("delta", deltaArgs(width, themeName)...)
 	cmd.Stdin = strings.NewReader(rawDiff)
 	out, err := cmd.Output()
 	if err != nil {

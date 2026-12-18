@@ -295,7 +295,8 @@ func TestHelpListsCommentExportAndClaudeKeys(t *testing.T) {
 	m := testModel(0)
 	help := stripANSI(strings.Join(m.helpLines(), "\n"))
 	for _, want := range []string{
-		"m", "comment on the current line",
+		"i", "comment on the current line",
+		"} {", "next / previous comment",
 		"x", "mark the comment under the cursor resolved",
 		"d", "delete the comment under the cursor",
 		"y", "export unresolved comments",
@@ -312,7 +313,7 @@ func TestHelpListsCommentExportAndClaudeKeys(t *testing.T) {
 func TestEditorEnterSavesShiftEnterNewline(t *testing.T) {
 	m := diffModelWithLines(t, unifiedLines())
 	m.diffCur = 3
-	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
 	m = nm.(model)
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
 	m = nm.(model)
@@ -336,7 +337,7 @@ func TestEditorEnterSavesShiftEnterNewline(t *testing.T) {
 func TestDiffFooterShowsHintAndCount(t *testing.T) {
 	m := diffModelWithLines(t, unifiedLines())
 	plain := stripANSI(m.viewDiff())
-	for _, want := range []string{"m comment", "y export", "Y send"} {
+	for _, want := range []string{"i comment", "y export", "Y send"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("diff footer missing %q:\n%s", want, plain)
 		}

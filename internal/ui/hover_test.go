@@ -181,28 +181,38 @@ func TestRepoLeafUsesRepoIcon(t *testing.T) {
 }
 
 func TestDeltaArgsKeepTrueColourAndLayout(t *testing.T) {
-	args := deltaArgs(120)
-	side := false
+	args := deltaArgs(120, "dark")
+	has := func(list []string, want string) bool {
+		for _, a := range list {
+			if a == want {
+				return true
+			}
+		}
+		return false
+	}
 	for _, a := range args {
 		if a == "--true-color=never" || a == "--true-color=false" {
 			t.Fatalf("delta args %v must keep true-colour output", args)
 		}
-		if a == "--side-by-side" {
-			side = true
+		if strings.HasPrefix(a, "--side-by-side") {
+			t.Fatalf("narrow diff should stay unified: %v", args)
 		}
 	}
-	if side {
-		t.Fatalf("narrow diff should stay unified: %v", args)
+	if !has(args, "--no-gitconfig") {
+		t.Fatalf("delta args must isolate the user's delta gitconfig: %v", args)
 	}
-	wide := deltaArgs(200)
-	side = false
-	for _, a := range wide {
-		if a == "--side-by-side" {
-			side = true
-		}
+	if !has(args, "--dark") || has(args, "--light") {
+		t.Fatalf("dark theme should pass --dark only: %v", args)
 	}
-	if !side {
+	if light := deltaArgs(120, "light"); !has(light, "--light") || has(light, "--dark") {
+		t.Fatalf("light theme should pass --light only: %v", light)
+	}
+	wide := deltaArgs(200, "dark")
+	if !has(wide, "--side-by-side") {
 		t.Fatalf("wide diff should use side-by-side: %v", wide)
+	}
+	if has(wide, "--side-by-side=hunk") {
+		t.Fatalf("wide diff should use full side-by-side, not per-hunk: %v", wide)
 	}
 }
 

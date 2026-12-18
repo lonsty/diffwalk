@@ -85,14 +85,14 @@ func TestStatusBarDiffRenderingAndNotice(t *testing.T) {
 	if !strings.Contains(foot, "rendering…") {
 		t.Fatalf("footer should show rendering…: %q", foot)
 	}
-	if strings.Contains(foot, "m comment") {
+	if strings.Contains(foot, "i comment") {
 		t.Fatalf("hint should yield to the status message: %q", foot)
 	}
 	if !strings.Contains(foot, "1/5") {
 		t.Fatalf("status bar should keep the position tail: %q", foot)
 	}
 	m.diffLoading = false
-	if foot := footerLine(m.View()); !strings.Contains(foot, "m comment") {
+	if foot := footerLine(m.View()); !strings.Contains(foot, "i comment") {
 		t.Fatalf("idle footer should show the hint: %q", foot)
 	}
 }

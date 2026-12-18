@@ -122,7 +122,7 @@ func TestEditorBoxCompleteBordersNoInternalHint(t *testing.T) {
 	m := diffModelWithLines(t, unifiedLines())
 	m.width = 60
 	m.diffCur = 1
-	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
 	m = nm.(model)
 	out := m.viewDiff()
 	if got := len(strings.Split(out, "\n")); got != m.height {
@@ -185,7 +185,7 @@ func TestEditorWrapAndVerticalMovement(t *testing.T) {
 	m := diffModelWithLines(t, unifiedLines())
 	m.width = 40 // content width 34
 	m.diffCur = 1
-	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
 	m = nm.(model)
 	text := "aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll"
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(text)})
@@ -229,7 +229,7 @@ func TestEditorReadlineKeys(t *testing.T) {
 	m := diffModelWithLines(t, unifiedLines())
 	m.width = 100
 	m.diffCur = 1
-	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
 	m = nm.(model)
 	key := func(k tea.KeyType, alt bool) {
 		t.Helper()
@@ -319,7 +319,7 @@ func TestEditorGrowsWithTextAndKeepsFrameHeight(t *testing.T) {
 	m := diffModelWithLines(t, unifiedLines())
 	m.width, m.height = 60, 24 // body = 20
 	m.diffCur = 1
-	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
 	m = nm.(model)
 	minH := m.editorHeight()
 	if minH != 3 {
@@ -598,7 +598,7 @@ func TestBoxesAlignWithPageEdges(t *testing.T) {
 	m := diffModelWithLines(t, unifiedLines())
 	m.width = 60
 	m.diffCur = 1
-	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
 	m = nm.(model)
 	a := m.viewEditor(m.editorHeight(), m.commentCardWidth())
 	if len(a) == 0 || !strings.HasPrefix(stripANSI(a[0]), "╭") {
@@ -659,7 +659,7 @@ func TestDoubleClickOnCommentedLineTogglesFold(t *testing.T) {
 	}
 	// `m` still edits an existing comment.
 	m.diffCur = 3
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
 	m = nm.(model)
 	if !m.editor.open || m.editor.text() != "note" {
 		t.Fatalf("m should open the existing comment: open=%v text=%q", m.editor.open, m.editor.text())
@@ -762,7 +762,7 @@ func TestWrappedCommentCardAppearsOnce(t *testing.T) {
 		t.Fatalf("x on continuation row: comment = %+v ok=%v, want resolved", c, ok)
 	}
 	m.diffCur = 3
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
 	m = nm.(model)
 	if !m.editor.open || m.editor.old != 0 || m.editor.new != 2 {
 		t.Fatalf("m on continuation row opened editor old=%d new=%d open=%v", m.editor.old, m.editor.new, m.editor.open)

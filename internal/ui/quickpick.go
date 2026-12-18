@@ -344,6 +344,7 @@ func (m *model) leaveHeaderMode() {
 func (m *model) resetTransient() {
 	m.leaveHeaderMode()
 	m.pendingConfirm = confirmNone
+	m.editor.confirmDiscard = false
 }
 
 // headerEditing reports whether a header input is active.

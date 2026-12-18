@@ -59,7 +59,7 @@ All configuration is by environment variable.
 |---|---|---|---|
 | `DIFFWALK_BASE` | any ref | auto-detected | initial source ref |
 | `DIFFWALK_COMPARE` | `two-dot`, `three-dot` | `two-dot` | comparison mode |
-| `DIFFWALK_THEME` | `dark`, `light` | `dark` | colour theme |
+| `DIFFWALK_THEME` | `auto`, `dark`, `light` | `auto` | colour theme; `auto` follows the terminal background |
 | `DIFFWALK_ICONS` | `0`, `1` | `1` | `0` turns off Nerd Font icons |
 
 Low-attention files are configured in a separate file, not an environment
@@ -216,24 +216,29 @@ one file has been read, which is why `internal/` shows `1/6`.
      ⋮ 11 │        return out
    6 ⋮ 12 │}
 ────────────────────────────────────────────────────────────────────────
- ↑↓ move  m comment  y export  Y send  ? help                         +8 -2   1/15
+ ↑↓ move  i comment  y export  Y send  ? help                         +8 -2   1/15
 ```
 
 `f` switches between **changed hunks only** (three lines of context) and the
 **whole file**, which shows how an edit sits in its surroundings. From 151
 terminal columns upward, delta switches to a side-by-side layout automatically;
-below that it stays unified.
+below that it stays unified. User `[delta]` gitconfig is ignored
+(`--no-gitconfig`) so its line-number format and layout cannot break
+diffwalk's line anchors; the diff colour follows `DIFFWALK_THEME`
+(`--dark`/`--light`).
 
 ### Inline comments and export
 
 The diff page has a line cursor (shown with a full-row selection background).
-Move it onto any line that has a line number and press `m` — or double-click
+Move it onto any line that has a line number and press `i` — or double-click
 an uncommented line — to write a multi-line comment:
 
 - `Enter` saves; `Shift+Enter` inserts a new line (the editor also accepts
   `Ctrl+J` for a newline and `Ctrl+S` to save as fallbacks, for terminals that
   cannot report `Shift+Enter`).
-- `Esc` cancels without changing anything; `Ctrl+C` still quits.
+- `Esc` cancels without changing anything; if you typed or changed text, the
+  first `Esc` asks (`discard unsaved comment?`) and a second `Esc` discards,
+  while any other key keeps editing. `Ctrl+C` still quits.
 - Arrows, `Home`/`End`, `Backspace` and `Delete` edit; long lines soft-wrap
   like Claude Code's input box (wrapping at word boundaries where possible)
   and the box grows with the comment up to a cap. Readline-style keys work
@@ -251,8 +256,10 @@ line label (`· new 42 · old 40`), wrapped body text on a subtle background
 that fills the box interior. Press `z` to fold all comments in the file or unfold them all; double-click a
 commented line (or its card) to fold or unfold that single comment. A folded
 comment adds no extra row: its code line gets a `CommentLine` highlight
-background to show a comment exists there. Use `m` to edit an existing comment
-on the cursor line. Press `x` to mark the comment resolved (folded by default, or
+background to show a comment exists there. Use `i` to edit an existing comment
+on the cursor line, and `}` / `{` to jump to the next / previous comment in
+the file (folded and resolved comments included; a folded comment unfolds as
+the cursor lands on it). Press `x` to mark the comment resolved (folded by default, or
 shown as a dimmed `✓ review comment · resolved` card when unfolded) or reopen
 it, and `d` twice to delete it (the status bar asks for confirmation first). Resolved comments stay visible and persisted but are
 skipped by export and send; the footer shows `N comments (M unresolved)` when
@@ -344,7 +351,8 @@ See [Repository picker](#repository-picker) for the status markers.
 | `n` / `N` | Next / previous search match (no-op without an active search match) |
 | `J` / `K` | Next / previous file |
 | `f` | Whole file vs changed hunks |
-| `m` | Comment on the current line (or double-click an uncommented line; double-clicking a commented line toggles its fold) |
+| `i` | Comment on the current line (or double-click an uncommented line; double-clicking a commented line toggles its fold) |
+| `}` / `{` | Next / previous comment in the file (unfolds a folded comment) |
 | `z` | Fold all comments in the file / unfold all (double-click a commented line or card for one; folded comments leave no extra row and highlight the code line) |
 | `x` | Mark the comment under the cursor resolved / reopened |
 | `d` | Delete the comment under the cursor (press twice to confirm) |
@@ -354,7 +362,7 @@ See [Repository picker](#repository-picker) for the status markers.
 | `Esc` | Back to the tree (after leaving search), or to the repository list when opened from it |
 | `q` / `h` / `←` | Back to the tree (leaves search first) |
 
-**Comment editor** (open from the diff page with `m` or double-click)
+**Comment editor** (open from the diff page with `i` or double-click)
 
 | Key | Action |
 |---|---|
@@ -367,7 +375,7 @@ See [Repository picker](#repository-picker) for the status markers.
 | `Ctrl+W` / `Alt+Backspace` | Delete the previous word (`Alt+Delete` deletes the next) |
 | `Ctrl+U` / `Ctrl+K` | Delete to line start / line end |
 | `Ctrl+Y` | Paste the last deleted text |
-| `Esc` | Cancel without saving |
+| `Esc` | Cancel without saving (press twice when the text was modified) |
 | `Ctrl+C` | Quit diffwalk |
 
 **Claude session picker** (open from the diff or tree page with `Y`)
@@ -593,7 +601,11 @@ Nerd Font glyph; nothing else changes.
 
 Themes are `Theme` values in `style.go`. No render function names a colour
 directly, so `DIFFWALK_THEME=light` is a complete alternative rather than a set
-of edits spread across the code.
+of edits spread across the code. The default `auto` follows the terminal's
+default background (OSC 11, falling back to `COLORFGBG` and then dark; inside
+tmux/screen the query is skipped, so set `DIFFWALK_THEME=light` explicitly on
+a light terminal there). The chosen theme is also passed to delta as
+`--dark`/`--light`.
 
 ### Non-ASCII paths
 
@@ -689,7 +701,7 @@ cd /path/to/repo
 /tmp/dwprev 110 30 c                    # switch compare mode
 /tmp/dwprev 110 30 dclick:6,4           # double-click the 4th row
 /tmp/dwprev 110 30 hover:5,5            # hover the 2nd body row
-/tmp/dwprev 110 30 down enter m hi shift+enter there enter   # comment on a line
+/tmp/dwprev 110 30 down enter i hi shift+enter there enter   # comment on a line
 ```
 
 | Argument | Meaning |

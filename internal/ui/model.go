@@ -600,6 +600,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleClaudeSent(msg)
 
 	case tea.MouseMsg:
+		// The comment editor is modal on the diff page: while it is open a
+		// click, wheel or hover must not reach header chips, quick buttons
+		// or the page behind it, and must not clear the discard prompt.
+		if m.cur == pageDiff && m.editor.open {
+			return m, nil
+		}
 		if nm, cmd, ok := m.handleQuickMouse(msg); ok {
 			return nm, cmd
 		}

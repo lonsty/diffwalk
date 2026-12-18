@@ -210,12 +210,18 @@ type commentEditor struct {
 	path     string
 	old, new int
 	quote    string
+	orig     string // cleaned text when the editor opened, for dirty detection
 	lines    []string
 	curLine  int
 	curCol   int    // rune column in the current line
 	off      int    // first visible visual row
 	goalCol  int    // preferred screen column for vertical moves (-1 = none)
 	kill     string // last killed text for Ctrl+Y
+
+	// confirmDiscard marks the editor after Esc was pressed on modified text:
+	// a second Esc discards the edit, any other key cancels the confirmation
+	// and is consumed without reaching the editor.
+	confirmDiscard bool
 }
 
 func (e *commentEditor) text() string {
@@ -246,6 +252,7 @@ func cleanEditorInput(s string) string {
 
 func (e *commentEditor) setText(s string) {
 	s = cleanEditorInput(s)
+	e.orig = s
 	e.lines = strings.Split(s, "\n")
 	if len(e.lines) == 0 {
 		e.lines = []string{""}
@@ -256,6 +263,13 @@ func (e *commentEditor) setText(s string) {
 	e.off = 0
 	e.goalCol = -1
 	e.kill = ""
+}
+
+// dirty reports whether the editor text differs from the text it opened
+// with. Whitespace-only differences are ignored: saving trims the body, so a
+// trailing space cannot turn a same-text cancel into a discard confirmation.
+func (e *commentEditor) dirty() bool {
+	return strings.TrimSpace(e.text()) != strings.TrimSpace(e.orig)
 }
 
 // runeCol returns the current line as a rune slice.
@@ -1032,6 +1046,23 @@ func (m model) updateCommentEditor(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Ctrl+C keeps its global quit meaning.
 	if msg.Type == tea.KeyCtrlC {
 		return m, tea.Quit
+	}
+	// A dirty editor asks before discarding: the first Esc arms the
+	// confirmation (the footer shows it), a second Esc discards, any other
+	// key cancels the confirmation and is consumed without editing the text.
+	if m.editor.confirmDiscard {
+		m.editor.confirmDiscard = false
+		if msg.Type != tea.KeyEsc {
+			return m, nil
+		}
+		m.editor = commentEditor{}
+		m.ensureDiffCursorVisible(m.diffVisibleRows())
+		m.setNotice("comment cancelled")
+		return m, nil
+	}
+	if msg.Type == tea.KeyEsc && m.editor.dirty() {
+		m.editor.confirmDiscard = true
+		return m, nil
 	}
 	saved, cancelled := m.editor.handleKey(msg, m.editorContentWidth())
 	if saved {
