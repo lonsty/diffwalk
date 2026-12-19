@@ -190,6 +190,7 @@ type diffState struct {
 	diffLoading  bool
 	diffOpened   bool // the pending diff load was triggered by opening a file
 	diffGen      int  // guards against stale async results
+	resizeGen    int  // coalesces terminal resize events into one deferred re-render
 	clickCode    int  // diffLines index of the last click (double-click target across rebuilds)
 }
 
@@ -362,56 +363,126 @@ func (m *model) loadIgnore() {
 	}
 }
 
-func (m *model) reload() error {
-	files, err := m.repo.ListChanged(m.compare, m.source.Rev(), m.target.Rev(), m.ignore.Match)
-	if err != nil {
-		return err
-	}
-	m.source = m.source.Resolved(m.repo)
-	m.target = m.target.Resolved(m.repo)
-	if st := git.StatusSummary(m.repo.Dir); !st.Err {
-		m.status, m.statusOK = st, true
-	} else {
-		m.status, m.statusOK = git.RepoStatus{}, false
-	}
+// reloadInput captures everything one change-list reload needs. The same
+// pipeline (reloadResult) runs for the synchronous startup/Reload path and
+// the asynchronous reload command, so review-mark carry-over, fingerprinting,
+// comment loading and outdated computation have a single implementation.
+type reloadInput struct {
+	repo      *git.Repository
+	store     *ReviewStore
+	mode      git.CompareMode
+	source    git.Ref
+	target    git.Ref
+	match     func(string) bool
+	oldScope  string
+	oldFps    map[string]string
+	oldMarked map[string]bool
+}
 
-	reviewed := map[string]bool{}
+type reloadResult struct {
+	files        []diff.FileEntry
+	source       git.Ref
+	target       git.Ref
+	scope        string
+	comments     map[string]map[string]Comment
+	outdated     map[string]map[string]bool
+	fingerprints map[string]string
+	status       git.RepoStatus
+	statusOK     bool
+	err          error
+}
+
+// performReload runs the change-list pipeline: list changed files, resolve
+// refs, read the repo status, fingerprint files, carry over or load review
+// marks and comments, and compute outdated comment state.
+func performReload(in reloadInput) reloadResult {
+	files, err := in.repo.ListChanged(in.mode, in.source.Rev(), in.target.Rev(), in.match)
+	if err != nil {
+		return reloadResult{err: err}
+	}
+	source := in.source.Resolved(in.repo)
+	target := in.target.Resolved(in.repo)
+	st := git.StatusSummary(in.repo.Dir)
 	paths := make([]string, 0, len(files))
 	for i := range files {
 		paths = append(paths, files[i].Path)
 	}
-	fps := fingerprintsFor(m.repo, m.source, m.target, paths)
-	scope := rangeKey(m.compare, m.source, m.target)
-	oldScope := m.rangeScope
-	oldFps := m.fingerprints
-	sameRange := oldScope != "" && oldScope == scope
-	// Carry in-memory marks only when the range/mode and the file's content
-	// fingerprint are both unchanged; a changed file is no longer reviewed.
-	for _, f := range m.files {
-		if !f.Reviewed {
-			continue
-		}
-		if sameRange && oldFps[f.Path] != "" && oldFps[f.Path] == fps[f.Path] {
-			reviewed[f.Path] = true
-		}
-	}
-	m.fingerprints = fps
-	m.rangeScope = scope
-	if m.store != nil {
-		for p := range m.store.Load(m.compare, m.source, m.target, paths, fps) {
+	fps := fingerprintsFor(in.repo, source, target, paths)
+	scope := rangeKey(in.mode, source, target)
+	sameRange := in.oldScope != "" && in.oldScope == scope
+	reviewed := map[string]bool{}
+	for p := range in.oldMarked {
+		if sameRange && in.oldFps[p] != "" && in.oldFps[p] == fps[p] {
 			reviewed[p] = true
 		}
-		m.comments = m.store.LoadComments(m.repo, m.compare, m.source, m.target)
+	}
+	var comments map[string]map[string]Comment
+	if in.store != nil {
+		for p := range in.store.Load(in.mode, source, target, paths, fps) {
+			reviewed[p] = true
+		}
+		comments = in.store.LoadComments(in.repo, in.mode, source, target)
 	}
 	for i := range files {
 		files[i].Reviewed = reviewed[files[i].Path]
 	}
-	m.files = files
-	m.outdatedComments = comment.ComputeOutdated(m.repo, m.source, m.target, files, m.comments)
-	m.maxChange = maxChangeOf(files)
+	outdated := comment.ComputeOutdated(in.repo, source, target, files, comments)
+	return reloadResult{
+		files: files, source: source, target: target, scope: scope,
+		comments: comments, outdated: outdated, fingerprints: fps,
+		status: st, statusOK: !st.Err,
+	}
+}
+
+// reloadSnapshot builds the reloadInput from the model's current state.
+func (m *model) reloadInput() reloadInput {
+	oldMarked := map[string]bool{}
+	oldFps := map[string]string{}
+	for _, f := range m.files {
+		if f.Reviewed {
+			oldMarked[f.Path] = true
+			oldFps[f.Path] = m.fingerprints[f.Path]
+		}
+	}
+	return reloadInput{
+		repo: m.repo, store: m.store, mode: m.compare,
+		source: m.source, target: m.target, match: m.ignore.Match,
+		oldScope: m.rangeScope, oldFps: oldFps, oldMarked: oldMarked,
+	}
+}
+
+// applyReloadResult installs a completed reload into the model (the shared
+// tail of the synchronous and asynchronous reload paths).
+func (m *model) applyReloadResult(res reloadResult) {
+	m.files = res.files
+	m.maxChange = maxChangeOf(res.files)
+	m.source, m.target = res.source, res.target
+	m.rangeScope = res.scope
+	m.fingerprints = res.fingerprints
+	if res.statusOK {
+		m.status, m.statusOK = res.status, true
+	}
+	if res.comments != nil {
+		m.comments = res.comments
+	} else {
+		m.comments = nil
+	}
+	m.maxChange = maxChangeOf(res.files)
 	m.listErr = ""
 	m.rebuild()
 	m.refreshQuickPicks()
+}
+
+func (m *model) reload() error {
+	res := performReload(m.reloadInput())
+	if res.err != nil {
+		return res.err
+	}
+	m.applyReloadResult(res)
+	if !res.statusOK {
+		m.status, m.statusOK = git.RepoStatus{}, false
+	}
+	m.outdatedComments = res.outdated
 	return nil
 }
 
@@ -448,59 +519,20 @@ func (m *model) rebuild() {
 
 // reloadCmd re-reads the change list asynchronously.
 func (m *model) reloadCmd() tea.Cmd {
-	base, head := m.source.Rev(), m.target.Rev()
-	source, target := m.source, m.target
-	repo := m.repo
-	store := m.store
-	match := m.ignore.Match
-	mode := m.compare
-	oldScope := m.rangeScope
-	// Snapshot the in-memory reviewed marks and their fingerprints: they are
-	// only carried over when the range and content are unchanged.
-	oldReviewed := map[string]bool{}
-	oldFps := map[string]string{}
-	for _, f := range m.files {
-		if f.Reviewed {
-			oldReviewed[f.Path] = true
-			oldFps[f.Path] = m.fingerprints[f.Path]
-		}
-	}
+	in := m.reloadInput()
 	m.reloadGen++
 	gen := m.reloadGen
 	m.reloading = true
 	return func() tea.Msg {
-		files, err := repo.ListChanged(mode, base, head, match)
-		if err != nil {
-			return reloadMsg{gen: gen, err: err}
+		res := performReload(in)
+		if res.err != nil {
+			return reloadMsg{gen: gen, err: res.err}
 		}
-		source = source.Resolved(repo)
-		target = target.Resolved(repo)
-		st := git.StatusSummary(repo.Dir)
-		paths := make([]string, 0, len(files))
-		for i := range files {
-			paths = append(paths, files[i].Path)
+		return reloadMsg{
+			gen: gen, files: res.files, source: res.source, target: res.target,
+			scope: res.scope, comments: res.comments, outdated: res.outdated,
+			fingerprints: res.fingerprints, status: res.status, statusOK: res.statusOK,
 		}
-		fps := fingerprintsFor(repo, source, target, paths)
-		scope := rangeKey(mode, source, target)
-		sameRange := oldScope != "" && oldScope == scope
-		reviewed := map[string]bool{}
-		for p := range oldReviewed {
-			if sameRange && oldFps[p] != "" && oldFps[p] == fps[p] {
-				reviewed[p] = true
-			}
-		}
-		var comments map[string]map[string]Comment
-		if store != nil {
-			for p := range store.Load(mode, source, target, paths, fps) {
-				reviewed[p] = true
-			}
-			comments = store.LoadComments(repo, mode, source, target)
-		}
-		for i := range files {
-			files[i].Reviewed = reviewed[files[i].Path]
-		}
-		outdated := comment.ComputeOutdated(repo, source, target, files, comments)
-		return reloadMsg{gen: gen, files: files, source: source, target: target, scope: scope, comments: comments, outdated: outdated, fingerprints: fps, status: st, statusOK: !st.Err}
 	}
 }
 
@@ -675,8 +707,25 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		if m.cur == pageDiff && m.diffRaw != "" {
+		if m.diffShowing() && (m.diffRaw != "" || m.diffLoading) {
+			// Debounce: coalesce a burst of size changes into one render for
+			// the final size. resizeGen is separate from diffGen so an
+			// in-flight load is not invalidated here; the tick re-renders or
+			// re-issues the pending load for the settled width.
+			m.resizeGen++
+			return m, debounceRerender(m.resizeGen)
+		}
+		return m, nil
+
+	case rerenderTickMsg:
+		if msg.gen != m.resizeGen || !m.diffShowing() {
+			return m, nil
+		}
+		if m.diffRaw != "" {
 			return m, m.rerenderCmd()
+		}
+		if m.diffLoading && m.diffPath != "" {
+			return m, m.loadCmdMode(m.diffPath, m.diffOpened)
 		}
 		return m, nil
 
@@ -710,33 +759,21 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.listErr = msg.err.Error()
 			return m, nil
 		}
-		m.files = msg.files
-		m.maxChange = maxChangeOf(msg.files)
-		m.source = msg.source
-		m.target = msg.target
-		m.rangeScope = msg.scope
-		m.fingerprints = msg.fingerprints
 		// A reload changes the range/files; any in-flight diff load was
 		// started against the previous state and must be dropped.
 		m.diffGen++
-		if msg.statusOK {
-			m.status, m.statusOK = msg.status, true
-		}
-		if msg.comments != nil {
-			m.comments = msg.comments
-		} else {
-			m.comments = nil
-		}
+		m.applyReloadResult(reloadResult{
+			files: msg.files, source: msg.source, target: msg.target, scope: msg.scope,
+			comments: msg.comments, outdated: msg.outdated,
+			fingerprints: msg.fingerprints, status: msg.status, statusOK: msg.statusOK,
+		})
 		m.applyOutdated(msg.outdated)
-		m.listErr = ""
-		m.rebuild()
-		m.refreshQuickPicks()
 		// If the diff page is showing a file, reload it for the new state so
 		// a dropped in-flight load cannot leave the page stuck loading.
 		if m.diffShowing() {
 			m.diffFile = m.fileAt(m.diffPath)
 			m.diffLoading = true
-			return m, m.loadCmdMode(m.diffPath, m.diffOpened)
+			return m, m.loadCmdModeOpt(m.diffPath, m.diffOpened, false)
 		}
 		return m, nil
 

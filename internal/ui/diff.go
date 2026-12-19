@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -88,6 +89,15 @@ func (m *model) loadCmd(path string) tea.Cmd {
 // triggered by opening a file (rather than refresh / full-file toggle), which
 // lets applyDiffFingerprint mark an unreviewed file reviewed.
 func (m *model) loadCmdMode(path string, opened bool) tea.Cmd {
+	return m.loadCmdModeOpt(path, opened, true)
+}
+
+// loadCmdModeOpt is loadCmdMode with an option to skip recomputing outdated
+// comment state. A reload that just refreshed the whole change list has
+// already called applyOutdated with a fresh snapshot, so re-loading the
+// currently shown diff on that same message must not run ComputeOutdated a
+// second time (it re-reads every commented file with git show).
+func (m *model) loadCmdModeOpt(path string, opened, computeOutdated bool) tea.Cmd {
 	full := m.diffFull
 	m.diffGen++
 	gen := m.diffGen
@@ -106,16 +116,38 @@ func (m *model) loadCmdMode(path string, opened bool) tea.Cmd {
 		if err != nil {
 			return diffLoadedMsg{path: path, full: full, gen: gen, scope: scope, opened: opened, err: err}
 		}
+		var outdated map[string]map[string]bool
+		if computeOutdated {
+			outdated = comment.ComputeOutdated(repo, source, target, files, comments)
+		}
 		fp := fingerprintsFor(repo, source, target, []string{path})[path]
 		return diffLoadedMsg{
 			path: path, full: full, gen: gen, raw: raw,
 			text:        strings.Split(renderWithDelta(raw, width, themeName), "\n"),
-			outdated:    comment.ComputeOutdated(repo, source, target, files, comments),
+			outdated:    outdated,
 			fingerprint: fp,
 			opened:      opened,
 			scope:       scope,
 		}
 	}
+}
+
+// resizeDebounce is how long the diff page waits after the last terminal
+// size change before re-rendering through delta, so dragging a window resize
+// edge starts one renderer process instead of one per cell.
+const resizeDebounce = 60 * time.Millisecond
+
+// rerenderTickMsg fires after a terminal size change settles. gen identifies
+// the size-change generation; a newer WindowSizeMsg bumps the generation so
+// an older tick is dropped.
+type rerenderTickMsg struct{ gen int }
+
+// debounceRerender schedules one deferred re-render for the size change
+// generation gen. Tests can call rerenderTickMsg{gen} directly.
+func debounceRerender(gen int) tea.Cmd {
+	return tea.Tick(resizeDebounce, func(time.Time) tea.Msg {
+		return rerenderTickMsg{gen: gen}
+	})
 }
 
 // rerenderCmd re-renders the cached raw diff (after resize or mode toggle).

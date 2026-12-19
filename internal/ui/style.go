@@ -322,7 +322,80 @@ func iconFor(path string, useIcons bool) string {
 
 // ---------- width ----------
 
-func vw(s string) int { return ansi.StringWidth(s) }
+// vw measures the display width of a rendered string. Strings made only of
+// runes whose width widthOf computes exactly (printable ASCII, this project's
+// SGR escapes, common punctuation/box/arrow/block/check glyphs, Nerd Font
+// private-use icons and CJK ideographs) take the single-pass widthOf scan
+// instead of ansi.StringWidth's grapheme segmentation. Any other rune
+// (combining marks, other scripts, emoji sequences, controls) falls back to
+// ansi.StringWidth so the library's exact grapheme semantics are preserved.
+func vw(s string) int {
+	n := 0
+	const (
+		stText = iota
+		stEsc
+		stCSI
+	)
+	state := stText
+	for _, r := range s {
+		switch state {
+		case stEsc:
+			state = stCSI
+			continue
+		case stCSI:
+			if r >= 0x40 && r <= 0x7e {
+				state = stText
+			}
+			continue
+		}
+		switch {
+		case r == 0x1b:
+			state = stEsc
+		case r >= 0x20 && r < 0x7f:
+			n++
+		case simpleWidthRune(r):
+			if r >= 0xE000 && r <= 0xF8FF {
+				n++
+			} else if isWide(r) {
+				n += 2
+			} else {
+				n++
+			}
+		default:
+			return ansi.StringWidth(s)
+		}
+	}
+	return n
+}
+
+// simpleWidthRune reports whether r is in a whitelist of ranges whose cell
+// width widthOf computes exactly like ansi.StringWidth. Everything outside it
+// takes the grapheme-aware fallback in vw.
+func simpleWidthRune(r rune) bool {
+	switch {
+	case r >= 0xE000 && r <= 0xF8FF: // Nerd Font private-use glyphs
+		return true
+	case r >= 0xA1 && r <= 0xFF && r != 0xAD: // Latin-1 punctuation/symbols (· etc.)
+		return true
+	case r >= 0x2010 && r <= 0x2027: // dashes, quotes, ellipsis
+		return true
+	case r >= 0x2030 && r <= 0x205E: // per-mille, angle quotes, etc.
+		return true
+	case r >= 0x2190 && r <= 0x21FF: // arrows
+		return true
+	case r >= 0x2300 && r <= 0x23FF: // technical symbols (⏎)
+		return true
+	case r >= 0x2500 && r <= 0x25FF: // box drawing, blocks, geometric shapes (◆)
+		return true
+	case r >= 0x2700 && r <= 0x27BF: // dingbats (✓)
+		return true
+	case r >= 0x1F3FB && r <= 0x1F3FF: // emoji skin-tone modifiers join the preceding emoji
+		return false
+	case isWide(r) && !(r >= 0x302A && r <= 0x302F): // CJK / fullwidth / emoji wide ranges
+		return true
+	}
+	return false
+}
 
 // widthOf is the hot-path width measure used by lineBuilder: one pass over the
 // strings we generate ourselves (ASCII, our own SGR escapes, PUA glyphs).

@@ -57,15 +57,15 @@ func (m model) pageSpec() pageSpec {
 func (m model) underlyingPageSpec() pageSpec {
 	switch m.cur {
 	case pageDiff:
-		return diffPageSpec()
+		return diffPage
 	case pagePicker:
-		return pickerPageSpec()
+		return pickerPage
 	case pageRepo:
-		return repoPickerPageSpec()
+		return repoPickerPage
 	case pageClaude:
-		return claudePageSpec()
+		return claudePage
 	}
-	return treePageSpec()
+	return treePage
 }
 
 // ---- shared pieces ----
@@ -76,16 +76,15 @@ func summaryRight(m model) string {
 	return fg(m.theme.Dim, shortHome(m.startDir))
 }
 
-// helpPageSpec is the help overlay: title "help", the right block and chip
-// capability inherited from the page underneath, no quick block, scroll-aware
-// hint/tail, and the help keymap as its view.
-func helpPageSpec(m model) pageSpec {
-	base := m.underlyingPageSpec()
-	return pageSpec{
+// helpPage is the help overlay's prebuilt declaration skeleton: title "help",
+// no quick block, scroll-aware hint/tail and the help keymap as its view.
+// helpPageSpec fills in the right block and chip/badge capability inherited
+// from the page underneath.
+var helpPage pageSpec
+
+func init() {
+	helpPage = pageSpec{
 		Title:    func(m model) string { return m.pageTitle(pageTitleSeg{text: "help"}) },
-		Right:    base.Right,
-		Chips:    base.Chips,
-		Badge:    base.Badge,
 		View:     func(m model) string { return m.viewHelp() },
 		Quick:    func(m model) []quickAction { return nil },
 		QuickOff: true,
@@ -111,8 +110,22 @@ func helpPageSpec(m model) pageSpec {
 	}
 }
 
-func treePageSpec() pageSpec {
-	return pageSpec{
+// helpPageSpec returns the help overlay declaration: the package-level help
+// skeleton with the right block and chip/badge capabilities inherited from
+// the page underneath.
+func helpPageSpec(m model) pageSpec {
+	base := m.underlyingPageSpec()
+	spec := helpPage
+	spec.Right = base.Right
+	spec.Chips = base.Chips
+	spec.Badge = base.Badge
+	return spec
+}
+
+var treePage pageSpec
+
+func init() {
+	treePage = pageSpec{
 		Title: func(m model) string {
 			files, reviewed, lowAttention := m.counts()
 			stats := fmt.Sprintf("%d files · %d reviewed", files, reviewed)
@@ -213,8 +226,10 @@ func treePageSpec() pageSpec {
 	}
 }
 
-func diffPageSpec() pageSpec {
-	return pageSpec{
+var diffPage pageSpec
+
+func init() {
+	diffPage = pageSpec{
 		Title: func(m model) string {
 			return m.pageTitle(pageTitleSeg{text: "diff"}, pageTitleSeg{text: m.diffDetail(), body: true}, pageTitleSeg{text: m.diffMode(), body: true}, pageTitleSeg{text: m.modeBadge(m.compareLabel()), raw: true})
 		},
@@ -333,8 +348,10 @@ func diffPageSpec() pageSpec {
 	}
 }
 
-func pickerPageSpec() pageSpec {
-	return pageSpec{
+var pickerPage pageSpec
+
+func init() {
+	pickerPage = pageSpec{
 		Title: func(m model) string {
 			which := "source"
 			if m.picker.editing == targetHead {
@@ -400,8 +417,10 @@ func pickerPageSpec() pageSpec {
 	}
 }
 
-func repoPickerPageSpec() pageSpec {
-	return pageSpec{
+var repoPickerPage pageSpec
+
+func init() {
+	repoPickerPage = pageSpec{
 		Title: func(m model) string {
 			total := repoCount(m.rps.tree)
 			return m.pageTitle(pageTitleSeg{text: "repos"}, pageTitleSeg{text: fmt.Sprintf("%d repos", total)})
@@ -461,8 +480,10 @@ func repoPickerPageSpec() pageSpec {
 	}
 }
 
-func claudePageSpec() pageSpec {
-	return pageSpec{
+var claudePage pageSpec
+
+func init() {
+	claudePage = pageSpec{
 		Title: func(m model) string {
 			return m.pageTitle(pageTitleSeg{text: "claude"}, pageTitleSeg{text: fmt.Sprintf("%d sessions", len(m.claudePage.sessions))})
 		},
