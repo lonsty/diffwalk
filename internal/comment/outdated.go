@@ -5,14 +5,46 @@ import (
 	"github.com/lonsty/diffwalk/internal/git"
 )
 
+// AnchorBlobs holds, for each path in the change set, the blob hash of the
+// target-side file and the baseline-side file at load time. Target is the
+// target ref's tree (or the working tree when target is empty); Base is the
+// resolved baseline commit: source's commit for two-dot, the merge-base for
+// three-dot.
+type AnchorBlobs struct {
+	Target map[string]string // path -> target-side blob hash ("missing" when absent)
+	Base   map[string]string // path -> baseline-side blob hash ("missing" when absent)
+}
+
+// BlobFor returns the blob hash an anchored comment must match: the target
+// side for new-side comments, the baseline side for old-side comments.
+func (b AnchorBlobs) BlobFor(c Comment, path, oldPath string) string {
+	if c.New > 0 {
+		if b.Target == nil {
+			return ""
+		}
+		return b.Target[path]
+	}
+	if b.Base == nil {
+		return ""
+	}
+	if oldPath == "" {
+		oldPath = path
+	}
+	return b.Base[oldPath]
+}
+
 // ComputeOutdated derives the outdated state of every comment from the
-// current source/target file contents. A comment is outdated when its file
-// is no longer in the change set, when its anchored line no longer exists, or
+// current baseline and target file contents. baseRev is the resolved baseline
+// commit (source's commit for two-dot, the merge-base for three-dot); target
+// may be the working tree (empty Rev). blobs carries both sides' blob hashes
+// for the files in the change set. A comment is outdated when its file is no
+// longer in the change set, when its anchored side's blob hash is missing or
+// differs from the recorded blob, when its anchored line no longer exists, or
 // when that line's current full text differs from the saved quote. It never
 // re-locates comments: a changed line is outdated and the user reattaches it.
 // The result maps path -> comment id -> true and only contains outdated
 // entries.
-func ComputeOutdated(repo *git.Repository, source, target git.Ref, files []diff.FileEntry, comments map[string]map[string]Comment) map[string]map[string]bool {
+func ComputeOutdated(repo *git.Repository, baseRev string, target git.Ref, files []diff.FileEntry, blobs AnchorBlobs, comments map[string]map[string]Comment) map[string]map[string]bool {
 	out := map[string]map[string]bool{}
 	if repo == nil || len(comments) == 0 {
 		return out
@@ -63,10 +95,15 @@ func ComputeOutdated(repo *git.Repository, source, target git.Ref, files []diff.
 			rev := target.Rev()
 			line, readAt := c.New, path
 			if c.New <= 0 {
-				rev = source.Rev()
+				rev = baseRev
 				line, readAt = c.Old, oldPath
 			}
 			if line <= 0 {
+				marked[id] = true
+				continue
+			}
+			curBlob := blobs.BlobFor(c, path, oldPath)
+			if c.Blob == "" || curBlob == "" || c.Blob != curBlob {
 				marked[id] = true
 				continue
 			}

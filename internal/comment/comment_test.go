@@ -1,6 +1,7 @@
 package comment
 
 import (
+	"encoding/json"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -71,6 +72,28 @@ func TestIDsAndAnchors(t *testing.T) {
 	}
 	if ids := SortedIDs([]string{"c10", "c2", "c1"}); strings.Join(ids, ",") != "c1,c2,c10" {
 		t.Fatalf("SortedIDs = %v", ids)
+	}
+}
+
+func TestCommentBlobJSON(t *testing.T) {
+	c := Comment{ID: "c1", New: 3, Quote: "x", Text: "note", Blob: "abc123"}
+	raw, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Comment
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Blob != "abc123" {
+		t.Fatalf("blob round-trip = %q, want abc123", got.Blob)
+	}
+	rawNoBlob, err := json.Marshal(Comment{ID: "c2", New: 1, Text: "n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawNoBlob), `"blob"`) {
+		t.Fatalf("empty blob should be omitted: %s", rawNoBlob)
 	}
 }
 

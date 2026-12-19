@@ -100,26 +100,6 @@ func TestCommentIDsPersistAcrossRestart(t *testing.T) {
 	}
 }
 
-func TestStoreDropsLegacyAnchorKeys(t *testing.T) {
-	repo, dir := setupStoreRepo(t)
-	statePath := filepath.Join(dir, ".git", "diffwalk", "state.json")
-	if err := os.MkdirAll(filepath.Dir(statePath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	legacy := `{"ranges":{},"comments":{"HEAD..":{"a.txt":{"n:1":{"old":0,"new":1,"quote":"one","text":"legacy"}}}}}`
-	if err := os.WriteFile(statePath, []byte(legacy), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	s := NewReviewStore(repo)
-	got := s.LoadComments(repo, git.CompareTwoDot, git.Ref{Branch: "HEAD"}, git.Ref{})
-	if len(got) != 0 {
-		t.Fatalf("legacy anchor-keyed comments should be dropped: %+v", got)
-	}
-	if s.NextCommentID() != 1 {
-		t.Fatalf("nextCommentID = %d, want 1 after dropping legacy data", s.NextCommentID())
-	}
-}
-
 func TestReloadMarksOutdatedAndFiltersExport(t *testing.T) {
 	repo, m0 := newModelRepo(t)
 	_ = m0

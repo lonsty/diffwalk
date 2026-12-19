@@ -322,22 +322,42 @@ numerator and all comments in its denominator; `!N` and the diff footer's
 outdated count both use the outdated total.
 
 Each comment has a repository-wide stable id (`c1`, `c2`, …) and stores the
-line anchors (new-side line, or old-side line for deletions) plus the complete
-code line text as it was when the comment was written. They stay attached
-across terminal resizes, `f` toggles and unified/side-by-side switches (in
-side-by-side layout each side keeps its own line numbers). They are stored
-under `.git/diffwalk/state.json` in a `comments` section, isolated by
-comparison range and mode (`two-dot` / `three-dot`).
+line anchors (new-side line, or old-side line for deletions), the complete
+code line text as it was when the comment was written, and the blob hash of
+the anchored-side file at that moment (the target side for new-side comments,
+the baseline side for old-side comments). They stay attached across terminal
+resizes, `f` toggles and unified/side-by-side switches (in side-by-side layout
+each side keeps its own line numbers). They are stored under
+`.git/diffwalk/state.json` in a `comments` section.
+
+A branch-pair comparison (a branch source against the working tree on a
+checked-out feature branch, or against that branch's tip) is one review (MR):
+its comments and review marks are keyed by `(mode, base branch, feature branch)`,
+so switching between the working tree and the branch tip keeps the same
+comments, and checking out another feature branch isolates them. Comparisons
+that are not a branch pair (pinned source commits, a detached HEAD working
+tree) use a range key over the resolved commits. `two-dot` and `three-dot` keep
+separate comment sets.
+
+Each entry records the resolved comparison baseline at its last load — the
+source commit for `two-dot`, the merge-base for `three-dot`. When the baseline
+advances (for example after `R` fetch updates the base branch), the status bar
+reports `base moved <old>..<new> · N comment(s) rechecked` and comments are
+rechecked against the new baseline.
 
 When a file changes after a comment was written (for example an agent edits the
 worktree in response to review), the comment's state is rechecked on reload or
 when the file is loaded:
 
-- **active** — the anchored line still exists and its current full text matches
-  the saved line text; active comments are `open` or `resolved`;
-- **outdated** — the line was rewritten, deleted, or the file left the change
-  set. Outdated comments do not render a comment card, are ignored by `x` /
-  `d` / `i` / `}` / `{` / `z`, and are skipped by export and send.
+- **active** — the anchored line still exists, its current full text matches
+  the saved line text, and the anchored-side blob hash matches the recorded
+  one; active comments are `open` or `resolved`;
+- **outdated** — the anchored-side blob changed, the line was rewritten or
+  deleted, or the file left the change set. A changed blob marks the comment
+  outdated even if a line's text happens to match, so line shifts never leave a
+  comment silently anchored to another line. Outdated comments do not render a
+  comment card, are ignored by `x` / `d` / `i` / `}` / `{` / `z`, and are
+  skipped by export and send.
 
 Files with outdated comments show a warning `!N` after the comment count in
 the tree (`N` = all outdated comments, resolved ones included), and the diff
@@ -803,10 +823,11 @@ pointer's column, never by the keyboard focus column.
 - Requires `delta` for a readable diff; without it the raw unified diff is shown.
 
 Review marks and comments persist under `.git/diffwalk/state.json`, keyed by
-the comparison range and mode. Review marks are guarded by each file's
-fingerprint on both ends, so editing a file invalidates its mark; comments are
-kept when a file changes and are not silently deleted. Renames are detected and
-shown as `R`.
+the review (MR) identity or comparison range and mode, with the recorded
+baseline commit per entry. Review marks are guarded by each file's fingerprint
+on both ends, so editing a file invalidates its mark; comments are kept when a
+file changes and are not silently deleted. Renames are detected and shown as
+`R`.
 
 ## Development
 

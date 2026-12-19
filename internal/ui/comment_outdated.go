@@ -437,6 +437,7 @@ func (m *model) reattachCurrent() (ok bool, targetLine string) {
 	}
 	c.Old, c.New = mt.old, mt.new
 	c.Quote = m.lineQuote(mt)
+	c.Blob = m.anchorBlobFor(m.diffPath, m.diffOldPath, mt.old, mt.new)
 	m.comments[m.diffPath][id] = c
 	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
 		delete(m.outdatedComments[m.diffPath], id)
@@ -488,6 +489,7 @@ func (m *model) confirmReattachTarget(old, new int) {
 	}
 	c.Old, c.New = mt.old, mt.new
 	c.Quote = m.lineQuote(mt)
+	c.Blob = m.anchorBlobFor(m.diffPath, m.diffOldPath, mt.old, mt.new)
 	m.comments[m.diffPath][id] = c
 	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
 		delete(m.outdatedComments[m.diffPath], id)

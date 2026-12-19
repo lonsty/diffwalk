@@ -107,7 +107,8 @@ func (m *model) loadCmdModeOpt(path string, opened, computeOutdated bool) tea.Cm
 	themeName := m.theme.Name
 	noColor := m.opts.NoColor || m.theme.Name == "mono"
 	mode := m.compare
-	source, target := m.source, m.target
+	target := m.target
+	baseCommit := m.baseCommit
 	files := m.files
 	comments := copyComments(m.comments)
 	scope := m.rangeKey()
@@ -118,9 +119,19 @@ func (m *model) loadCmdModeOpt(path string, opened, computeOutdated bool) tea.Cm
 		}
 		var outdated map[string]map[string]bool
 		if computeOutdated {
-			outdated = comment.ComputeOutdated(repo, source, target, files, comments)
+			var blobs comment.AnchorBlobs
+			if len(comments) > 0 {
+				commented := make([]diff.FileEntry, 0, len(comments))
+				for i := range files {
+					if len(comments[files[i].Path]) > 0 {
+						commented = append(commented, files[i])
+					}
+				}
+				blobs = anchorBlobsFor(repo, baseCommit, target, commented)
+			}
+			outdated = comment.ComputeOutdated(repo, baseCommit, target, files, blobs, comments)
 		}
-		fp := fingerprintsFor(repo, source, target, []string{path})[path]
+		fp := pathFingerprints(repo, baseCommit, target, []string{path})[path]
 		return diffLoadedMsg{
 			path: path, full: full, gen: gen, raw: raw,
 			text:        strings.Split(renderWithDelta(raw, width, themeName, noColor), "\n"),

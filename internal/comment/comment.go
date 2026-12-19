@@ -22,6 +22,11 @@ type Comment struct {
 	Quote    string `json:"quote,omitempty"`
 	Text     string `json:"text"`
 	Resolved bool   `json:"resolved,omitempty"`
+	// Blob is the blob hash of the file on the comment's anchored side when
+	// the comment was created or last reattached: the target side for
+	// new-side comments, the baseline side for old-side comments. A comment
+	// without a blob is outdated.
+	Blob string `json:"blob,omitempty"`
 }
 
 // AnchorKey identifies a comment's line: the new-side line number when it has

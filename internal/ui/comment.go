@@ -156,12 +156,15 @@ func (m *model) setComment(old, new int, quote, text string) {
 		}
 		id := prevID
 		resolved := false
+		blob := ""
 		if id == "" {
 			id = m.newCommentID()
+			blob = m.anchorBlobFor(path, m.diffOldPath, old, new)
 		} else {
 			resolved = prev.Resolved
+			blob = prev.Blob
 		}
-		byFile[id] = Comment{ID: id, Old: old, New: new, Quote: comment.NormalizeQuote(quote), Text: body, Resolved: resolved}
+		byFile[id] = Comment{ID: id, Old: old, New: new, Quote: comment.NormalizeQuote(quote), Text: body, Resolved: resolved, Blob: blob}
 		if m.outdatedComments != nil && m.outdatedComments[path] != nil {
 			delete(m.outdatedComments[path], id)
 		}
@@ -169,11 +172,44 @@ func (m *model) setComment(old, new int, quote, text string) {
 	m.persistComments()
 }
 
-// persistComments saves the comment map to the range store, if any.
+// persistComments saves the comment map to the review store, if any.
 func (m *model) persistComments() {
 	if m.store != nil {
-		m.store.SaveComments(m.repo, m.compare, m.source, m.target, m.comments)
+		m.store.SaveComments(m.repo, m.rangeKey(), m.baseCommit, m.comments)
 	}
+}
+
+// anchorBlobFor returns the current blob hash of the file on a comment's
+// anchored side: the target side for new-side anchors, the baseline side for
+// old-side anchors. oldPath is the file's pre-rename path (empty when not
+// renamed).
+func (m model) anchorBlobFor(path, oldPath string, old, new int) string {
+	if m.repo == nil {
+		return ""
+	}
+	if new > 0 {
+		// A ref target is immutable between reloads: reuse the cached blob.
+		if m.target.Rev() != "" {
+			if b := m.anchorBlobs.Target[path]; b != "" {
+				return b
+			}
+		}
+		return m.repo.Fingerprint(m.target.Rev(), path)
+	}
+	if old > 0 {
+		if oldPath == "" {
+			oldPath = path
+		}
+		if b := m.anchorBlobs.Base[oldPath]; b != "" {
+			return b
+		}
+		base := m.baseCommit
+		if base == "" {
+			base = resolvedCommit(m.repo, m.source)
+		}
+		return m.repo.Fingerprint(base, oldPath)
+	}
+	return ""
 }
 
 // commentResolved reports whether the comment on the current file at old/new
@@ -282,14 +318,26 @@ func (m model) isOutdated(path, id string) bool {
 // setOutdatedNotice applies a fresh outdated snapshot and shows a notice
 // when active comments just became outdated.
 func (m *model) applyOutdated(next map[string]map[string]bool) {
+	m.applyReloadOutdated(next, "", "", 0)
+}
+
+// applyReloadOutdated applies a fresh outdated snapshot and shows the notice
+// for active comments that just became outdated, combined with the
+// baseline-advance notice when the comparison baseline moved since the last
+// load. total is the number of comments rechecked for the current entry.
+func (m *model) applyReloadOutdated(next map[string]map[string]bool, baseBefore, baseAfter string, total int) {
 	added := comment.NewlyOutdated(m.outdatedComments, next, m.comments)
 	m.outdatedComments = next
+	outdatedNotice := ""
 	if added > 0 {
 		noun := "comments"
 		if added == 1 {
 			noun = "comment"
 		}
-		m.setNotice(fmt.Sprintf("%d %s outdated · m outdated", added, noun))
+		outdatedNotice = fmt.Sprintf("%d %s outdated · m outdated", added, noun)
+	}
+	if notice := baseMovedNotice(baseBefore, baseAfter, total, outdatedNotice); notice != "" {
+		m.setNotice(notice)
 	}
 }
 

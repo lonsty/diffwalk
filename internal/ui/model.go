@@ -56,9 +56,12 @@ type reloadMsg struct {
 	source       git.Ref
 	target       git.Ref
 	scope        string
+	baseCommit   string
+	baseBefore   string // recorded baseline before this load; "" when unknown
 	comments     map[string]map[string]Comment
 	outdated     map[string]map[string]bool
 	fingerprints map[string]string
+	anchorBlobs  comment.AnchorBlobs
 	status       git.RepoStatus
 	statusOK     bool
 	err          error
@@ -75,16 +78,18 @@ type fetchMsg struct {
 // bar, changed files/tree/rows, tree cursor and scroll, low-attention rules
 // and reload/fetch generations.
 type changeListState struct {
-	source       git.Ref           // what we diff from
-	target       git.Ref           // what we diff to (zero value = working tree)
-	compare      git.CompareMode   // two-dot (direct) or three-dot (merge-base to target)
-	fingerprints map[string]string // path -> "source:target" content fingerprint, computed in batch on load
-	rangeScope   string            // rangeKey of the currently loaded change list
-	head         git.HeadInfo      // one-shot HEAD snapshot taken by refreshQuickPicks
-	status       git.RepoStatus    // repository status summary for the tree root line
-	statusOK     bool              // status was read successfully (Err false)
-	quick        []quickPick       // shared quick-bar entries, recomputed on reload
-	lastN        int               // n for the "last n" quick button, default 1
+	source       git.Ref             // what we diff from
+	target       git.Ref             // what we diff to (zero value = working tree)
+	compare      git.CompareMode     // two-dot (direct) or three-dot (merge-base to target)
+	fingerprints map[string]string   // path -> "base:target" content fingerprint, computed in batch on load
+	rangeScope   string              // review identity key of the currently loaded change list
+	baseCommit   string              // resolved baseline commit of the loaded comparison
+	anchorBlobs  comment.AnchorBlobs // target/base blob hashes for the loaded change set
+	head         git.HeadInfo        // one-shot HEAD snapshot taken by refreshQuickPicks
+	status       git.RepoStatus      // repository status summary for the tree root line
+	statusOK     bool                // status was read successfully (Err false)
+	quick        []quickPick         // shared quick-bar entries, recomputed on reload
+	lastN        int                 // n for the "last n" quick button, default 1
 	files        []diff.FileEntry
 	maxChange    int // largest Added+Deleted across all files (incl. hidden low-attention), for the diff bar scale
 	tree         []*diff.TreeNode
@@ -374,15 +379,16 @@ func (m *model) loadIgnore() {
 // the asynchronous reload command, so review-mark carry-over, fingerprinting,
 // comment loading and outdated computation have a single implementation.
 type reloadInput struct {
-	repo      *git.Repository
-	store     *ReviewStore
-	mode      git.CompareMode
-	source    git.Ref
-	target    git.Ref
-	match     func(string) bool
-	oldScope  string
-	oldFps    map[string]string
-	oldMarked map[string]bool
+	repo       *git.Repository
+	store      *ReviewStore
+	mode       git.CompareMode
+	source     git.Ref
+	target     git.Ref
+	headBranch string // checked-out branch ("" when detached)
+	match      func(string) bool
+	oldScope   string
+	oldFps     map[string]string
+	oldMarked  map[string]bool
 }
 
 type reloadResult struct {
@@ -390,9 +396,12 @@ type reloadResult struct {
 	source       git.Ref
 	target       git.Ref
 	scope        string
+	baseCommit   string
+	baseBefore   string // recorded baseline before this load; "" when unknown
 	comments     map[string]map[string]Comment
 	outdated     map[string]map[string]bool
 	fingerprints map[string]string
+	anchorBlobs  comment.AnchorBlobs
 	status       git.RepoStatus
 	statusOK     bool
 	err          error
@@ -409,12 +418,21 @@ func performReload(in reloadInput) reloadResult {
 	source := in.source.Resolved(in.repo)
 	target := in.target.Resolved(in.repo)
 	st := git.StatusSummary(in.repo.Dir)
+	headBranch := in.headBranch
+	if headBranch == "" {
+		headBranch = in.repo.HeadBranchName()
+	}
 	paths := make([]string, 0, len(files))
 	for i := range files {
 		paths = append(paths, files[i].Path)
 	}
-	fps := fingerprintsFor(in.repo, source, target, paths)
-	scope := rangeKey(in.mode, source, target)
+	scope, _ := reviewIdentity(in.repo, in.mode, source, target, headBranch)
+	baseCommit := reviewBaselineCommit(in.repo, in.mode, source, target)
+	fps, blobs := fingerprintsAndBlobs(in.repo, baseCommit, target, files)
+	baseBefore := ""
+	if in.store != nil {
+		baseBefore = in.store.MetaBase(scope)
+	}
 	sameRange := in.oldScope != "" && in.oldScope == scope
 	reviewed := map[string]bool{}
 	for p := range in.oldMarked {
@@ -424,18 +442,19 @@ func performReload(in reloadInput) reloadResult {
 	}
 	var comments map[string]map[string]Comment
 	if in.store != nil {
-		for p := range in.store.Load(in.mode, source, target, paths, fps) {
+		for p := range in.store.Load(scope, paths, fps) {
 			reviewed[p] = true
 		}
-		comments = in.store.LoadComments(in.repo, in.mode, source, target)
+		comments = in.store.LoadComments(in.repo, scope)
 	}
 	for i := range files {
 		files[i].Reviewed = reviewed[files[i].Path]
 	}
-	outdated := comment.ComputeOutdated(in.repo, source, target, files, comments)
+	outdated := comment.ComputeOutdated(in.repo, baseCommit, target, files, blobs, comments)
 	return reloadResult{
 		files: files, source: source, target: target, scope: scope,
-		comments: comments, outdated: outdated, fingerprints: fps,
+		baseCommit: baseCommit, baseBefore: baseBefore,
+		comments: comments, outdated: outdated, fingerprints: fps, anchorBlobs: blobs,
 		status: st, statusOK: !st.Err,
 	}
 }
@@ -450,9 +469,14 @@ func (m *model) reloadInput() reloadInput {
 			oldFps[f.Path] = m.fingerprints[f.Path]
 		}
 	}
+	headBranch := ""
+	if m.repo != nil {
+		headBranch = m.repo.HeadBranchName()
+	}
 	return reloadInput{
 		repo: m.repo, store: m.store, mode: m.compare,
-		source: m.source, target: m.target, match: m.ignore.Match,
+		source: m.source, target: m.target, headBranch: headBranch,
+		match:    m.ignore.Match,
 		oldScope: m.rangeScope, oldFps: oldFps, oldMarked: oldMarked,
 	}
 }
@@ -464,6 +488,8 @@ func (m *model) applyReloadResult(res reloadResult) {
 	m.maxChange = maxChangeOf(res.files)
 	m.source, m.target = res.source, res.target
 	m.rangeScope = res.scope
+	m.baseCommit = res.baseCommit
+	m.anchorBlobs = res.anchorBlobs
 	m.fingerprints = res.fingerprints
 	if res.statusOK {
 		m.status, m.statusOK = res.status, true
@@ -475,8 +501,46 @@ func (m *model) applyReloadResult(res reloadResult) {
 	}
 	m.maxChange = maxChangeOf(res.files)
 	m.listErr = ""
+	// Record the baseline for this entry so the next load only reports a move
+	// when the baseline actually advanced.
+	if m.store != nil && res.scope != "" && res.baseCommit != "" {
+		m.store.RecordBase(res.scope, res.baseCommit)
+	}
 	m.rebuild()
 	m.refreshQuickPicks()
+}
+
+// baseMovedNotice renders the baseline-advance notice, combining the existing
+// newly-outdated notice when one is present. It returns "" when the baseline
+// did not move.
+func baseMovedNotice(before, after string, rechecked int, outdatedNotice string) string {
+	if before == "" || after == "" || before == after {
+		return outdatedNotice
+	}
+	short := func(h string) string {
+		if len(h) > 8 {
+			return h[:8]
+		}
+		return h
+	}
+	noun := "comments"
+	if rechecked == 1 {
+		noun = "comment"
+	}
+	msg := "base moved " + short(before) + ".." + short(after) + " · " + itoa(rechecked) + " " + noun + " rechecked"
+	if outdatedNotice != "" {
+		msg += " · " + outdatedNotice
+	}
+	return msg
+}
+
+// commentTotal counts every comment in the current entry.
+func commentTotal(comments map[string]map[string]Comment) int {
+	n := 0
+	for _, byFile := range comments {
+		n += len(byFile)
+	}
+	return n
 }
 
 func (m *model) reload() error {
@@ -488,7 +552,7 @@ func (m *model) reload() error {
 	if !res.statusOK {
 		m.status, m.statusOK = git.RepoStatus{}, false
 	}
-	m.outdatedComments = res.outdated
+	m.applyReloadOutdated(res.outdated, res.baseBefore, res.baseCommit, commentTotal(res.comments))
 	return nil
 }
 
@@ -541,8 +605,10 @@ func (m *model) reloadCmd() tea.Cmd {
 		}
 		return reloadMsg{
 			gen: gen, files: res.files, source: res.source, target: res.target,
-			scope: res.scope, comments: res.comments, outdated: res.outdated,
-			fingerprints: res.fingerprints, status: res.status, statusOK: res.statusOK,
+			scope: res.scope, baseCommit: res.baseCommit, baseBefore: res.baseBefore,
+			comments: res.comments, outdated: res.outdated,
+			fingerprints: res.fingerprints, anchorBlobs: res.anchorBlobs,
+			status: res.status, statusOK: res.statusOK,
 		}
 	}
 }
@@ -775,10 +841,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.diffGen++
 		m.applyReloadResult(reloadResult{
 			files: msg.files, source: msg.source, target: msg.target, scope: msg.scope,
+			baseCommit: msg.baseCommit, baseBefore: msg.baseBefore,
 			comments: msg.comments, outdated: msg.outdated,
-			fingerprints: msg.fingerprints, status: msg.status, statusOK: msg.statusOK,
+			fingerprints: msg.fingerprints, anchorBlobs: msg.anchorBlobs,
+			status: msg.status, statusOK: msg.statusOK,
 		})
-		m.applyOutdated(msg.outdated)
+		m.applyReloadOutdated(msg.outdated, msg.baseBefore, msg.baseCommit, commentTotal(msg.comments))
 		// If the diff page is showing a file, reload it for the new state so
 		// a dropped in-flight load cannot leave the page stuck loading.
 		if m.diffShowing() {
@@ -1160,10 +1228,20 @@ func (m *model) setTreeNodeReviewed(path string, reviewed bool) {
 	}
 }
 
-// rangeKey returns the comparison range key of the model's current refs and
-// mode.
+// rangeKey returns the review identity key for the model's current refs,
+// compare mode and checked-out branch. It is computed live so an in-flight
+// load started before a compare-mode or ref switch is detected as stale even
+// before the new reload lands.
 func (m model) rangeKey() string {
-	return rangeKey(m.compare, m.source, m.target)
+	if m.repo == nil {
+		return m.rangeScope
+	}
+	headBranch := m.head.Branch
+	if headBranch == "" {
+		headBranch = m.repo.HeadBranchName()
+	}
+	key, _ := reviewIdentity(m.repo, m.compare, m.source, m.target, headBranch)
+	return key
 }
 
 // fileAt returns a pointer to the FileEntry for path in m.files, or nil.
@@ -1196,7 +1274,7 @@ func (m *model) persist(refresh ...string) {
 		m.fingerprints = map[string]string{}
 	}
 	if len(refresh) > 0 {
-		for p, fp := range fingerprintsFor(m.repo, m.source, m.target, refresh) {
+		for p, fp := range pathFingerprints(m.repo, m.baseCommit, m.target, refresh) {
 			m.fingerprints[p] = fp
 		}
 	}
@@ -1215,11 +1293,11 @@ func (m *model) persist(refresh ...string) {
 	// A model built without a load (mostly tests) has no snapshot entries;
 	// fill those in as one batch call, never one process per reviewed file.
 	if len(uncached) > 0 {
-		for p, fp := range fingerprintsFor(m.repo, m.source, m.target, uncached) {
+		for p, fp := range pathFingerprints(m.repo, m.baseCommit, m.target, uncached) {
 			m.fingerprints[p] = fp
 		}
 	}
-	m.store.Save(m.compare, m.source, m.target, reviewed, paths, m.fingerprints)
+	m.store.Save(m.rangeKey(), m.baseCommit, reviewed, paths, m.fingerprints)
 }
 
 // syncReviewed writes tree-side marks back to m.files (the tree holds a copy)
