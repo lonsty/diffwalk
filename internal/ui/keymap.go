@@ -2,6 +2,8 @@ package ui
 
 import (
 	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 // keyEntry is one row of the single keymap table. The same entry feeds the
@@ -34,6 +36,34 @@ type keyEntry struct {
 	Notes []string
 	// Usage marks entries that appear in the --help key list.
 	Usage bool
+	// Ctx is the page dispatch context this entry's bindings handle (ctxNone
+	// for entries without page key dispatch: help, back ladder, text input,
+	// quick actions and mouse entries).
+	Ctx keyContext
+	// Bindings maps the canonical tea.KeyMsg.String() keys this entry handles
+	// to the page action method. The same table row is both the copy and the
+	// dispatch source.
+	Bindings []keyBinding
+}
+
+// keyContext identifies the page key dispatch table an entry belongs to.
+type keyContext int
+
+const (
+	ctxNone keyContext = iota
+	ctxTree
+	ctxDiff
+	ctxPicker
+	ctxRepo
+	ctxClaude
+)
+
+// keyBinding maps one set of canonical key strings to the action that handles
+// them. The action receives the pressed canonical key so multi-key entries
+// (e.g. up/down, g/G, n/N) can branch inside one method.
+type keyBinding struct {
+	Keys []string
+	Run  func(m model, k string) (tea.Model, tea.Cmd)
 }
 
 // Help sections, in the order the help page shows them.
@@ -61,31 +91,37 @@ const (
 	rmMouse  = "mouse"
 )
 
-// keymap is the single source of key-cap copy. Every footer hint, help-page
-// row, --help entry and README key row is derived from it.
+// bindKey returns a single binding for a list of canonical keys.
+func bindKey(run func(model, string) (tea.Model, tea.Cmd), keys ...string) keyBinding {
+	return keyBinding{Keys: keys, Run: run}
+}
+
+// keymap is the single source of key-cap copy and page key dispatch. Every
+// footer hint, help-page row, --help entry, README key row and page key
+// handler is derived from it.
 var keymap = []keyEntry{
 	// ---- navigation (shared by every page) ----
 	{ID: "back", HelpSec: secNav, ReadmeSec: rmNav, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "esc", Short: "back", Long: "back one level: clear search/filter, close help, diff to tree, tree to repository list, quit at the top level", Usage: true},
 
 	// ---- tree ----
-	{ID: "tree-move", HelpSec: secTree, ReadmeSec: rmTree, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j`", HintKey: "↑↓", Short: "move", Long: "move between rows", Usage: true},
-	{ID: "tree-open", HelpSec: secTree, ReadmeSec: rmTree, Keys: "⏎ l →", ReadmeKeys: "`Enter` / `l` / `→`", HintKey: "⏎", Short: "open", Long: "open the diff, or expand a directory", Usage: true},
-	{ID: "tree-back", HelpSec: secTree, ReadmeSec: rmTree, Keys: "h ←", ReadmeKeys: "`h` / `←`", Long: "collapse the directory, or go to its parent", Usage: true},
-	{ID: "tree-reviewed", HelpSec: secTree, ReadmeSec: rmTree, Keys: "space", ReadmeKeys: "`Space`", HintKey: "Space", Short: "reviewed", Long: "toggle reviewed (on a directory: fold it)", Usage: true},
-	{ID: "tree-fold", HelpSec: secTree, ReadmeSec: rmTree, Keys: "tab", ReadmeKeys: "`Tab`", Long: "fold or unfold the current directory", Usage: true},
-	{ID: "tree-expand-all", HelpSec: secTree, ReadmeSec: rmTree, Keys: "shift+↓ shift+↑", ReadmeKeys: "`Shift+↓` / `Shift+↑`", Long: "expand all / collapse all", Usage: true},
-	{ID: "tree-goto", HelpSec: secTree, ReadmeSec: rmTree, Keys: "g G", ReadmeKeys: "`g` / `G`", Long: "first / last row", Usage: true},
-	{ID: "tree-low-attention", HelpSec: secTree, ReadmeSec: rmTree, Keys: "a", ReadmeKeys: "`a`", Long: "include low-attention files", Usage: true},
-	{ID: "tree-filter", HelpSec: secTree, ReadmeSec: rmTree, Keys: "/", ReadmeKeys: "`/`", Long: "filter files by path (type to filter, Enter keeps, Esc clears)", Usage: true},
-	{ID: "tree-next-unreviewed", HelpSec: secTree, ReadmeSec: rmTree, Keys: "n N", ReadmeKeys: "`n` / `N`", Long: "jump to the next / previous unreviewed file (wraps)", Usage: true},
-	{ID: "tree-ignore", HelpSec: secTree, ReadmeSec: rmTree, Keys: "I", ReadmeKeys: "`I`", Long: "generate default ignore config (press twice to confirm; never overwrites an existing one)", Usage: true},
+	{ID: "tree-move", HelpSec: secTree, ReadmeSec: rmTree, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j`", HintKey: "↑↓", Short: "move", Long: "move between rows", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeMove, "up", "k", "down", "j")}},
+	{ID: "tree-open", HelpSec: secTree, ReadmeSec: rmTree, Keys: "⏎ l →", ReadmeKeys: "`Enter` / `l` / `→`", HintKey: "⏎", Short: "open", Long: "open the diff, or expand a directory", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeOpen, "enter", "l", "right")}},
+	{ID: "tree-back", HelpSec: secTree, ReadmeSec: rmTree, Keys: "h ←", ReadmeKeys: "`h` / `←`", Long: "collapse the directory, or go to its parent", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeBack, "h", "left")}},
+	{ID: "tree-reviewed", HelpSec: secTree, ReadmeSec: rmTree, Keys: "space", ReadmeKeys: "`Space`", HintKey: "Space", Short: "reviewed", Long: "toggle reviewed (on a directory: fold it)", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeReviewed, " ")}},
+	{ID: "tree-fold", HelpSec: secTree, ReadmeSec: rmTree, Keys: "tab", ReadmeKeys: "`Tab`", Long: "fold or unfold the current directory", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeFold, "tab")}},
+	{ID: "tree-expand-all", HelpSec: secTree, ReadmeSec: rmTree, Keys: "shift+↓ shift+↑", ReadmeKeys: "`Shift+↓` / `Shift+↑`", Long: "expand all / collapse all", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeExpandAll, "shift+tab", "shift+up", "shift+down")}},
+	{ID: "tree-goto", HelpSec: secTree, ReadmeSec: rmTree, Keys: "g G", ReadmeKeys: "`g` / `G`", Long: "first / last row", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeGoto, "home", "g", "end", "G")}},
+	{ID: "tree-low-attention", HelpSec: secTree, ReadmeSec: rmTree, Keys: "a", ReadmeKeys: "`a`", Long: "include low-attention files", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeLowAttention, "a")}},
+	{ID: "tree-filter", HelpSec: secTree, ReadmeSec: rmTree, Keys: "/", ReadmeKeys: "`/`", Long: "filter files by path (type to filter, Enter keeps, Esc clears)", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeStartFilter, "/")}},
+	{ID: "tree-next-unreviewed", HelpSec: secTree, ReadmeSec: rmTree, Keys: "n N", ReadmeKeys: "`n` / `N`", Long: "jump to the next / previous unreviewed file (wraps)", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeNextUnreviewed, "n", "N")}},
+	{ID: "tree-ignore", HelpSec: secTree, ReadmeSec: rmTree, Keys: "I", ReadmeKeys: "`I`", Long: "generate default ignore config (press twice to confirm; never overwrites an existing one)", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeIgnore, "I")}},
 	{ID: "tree-quick", HelpSec: secTree, ReadmeSec: rmTree, Keys: "¹ ²", ReadmeKeys: "`1`–`2`", Long: "tree header quick buttons: baseline to working tree, last n commits", Notes: []string{"  (²: type n and Enter, first digit overwrites, double-click applies current n)"}, Usage: true},
-	{ID: "tree-source-target", HelpSec: secTree, ReadmeSec: rmTree, Keys: "s t", ReadmeKeys: "`s` / `t`", HintKey: "s/t", Short: "refs", Long: "choose source / target ref", Usage: true},
-	{ID: "tree-compare", HelpSec: secTree, ReadmeSec: rmTree, Keys: "c", ReadmeKeys: "`c`", HintKey: "c", Short: "compare", Long: "switch compare mode (2-dot direct / 3-dot from merge-base)", Usage: true},
-	{ID: "tree-export", HelpSec: secTree, ReadmeSec: rmTree, Keys: "y", ReadmeKeys: "`y`", Long: "export open comments to clipboard and .git/diffwalk/comments.md", Usage: true},
-	{ID: "tree-send", HelpSec: secTree, ReadmeSec: rmTree, Keys: "Y", ReadmeKeys: "`Y`", Long: "send open comments to a running Claude Code session", Usage: true},
-	{ID: "tree-reload", HelpSec: secTree, ReadmeSec: rmTree, Keys: "r", ReadmeKeys: "`r`", Long: "reload change list", Usage: true},
-	{ID: "tree-fetch", HelpSec: secTree, ReadmeSec: rmTree, Keys: "R", ReadmeKeys: "`R`", Long: "fetch from all remotes (non-interactive) and refresh refs", Usage: true},
+	{ID: "tree-source-target", HelpSec: secTree, ReadmeSec: rmTree, Keys: "s t", ReadmeKeys: "`s` / `t`", HintKey: "s/t", Short: "refs", Long: "choose source / target ref", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeSourceTarget, "s", "t")}},
+	{ID: "tree-compare", HelpSec: secTree, ReadmeSec: rmTree, Keys: "c", ReadmeKeys: "`c`", HintKey: "c", Short: "compare", Long: "switch compare mode (2-dot direct / 3-dot from merge-base)", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeCompare, "c")}},
+	{ID: "tree-export", HelpSec: secTree, ReadmeSec: rmTree, Keys: "y", ReadmeKeys: "`y`", Long: "export open comments to clipboard and .git/diffwalk/comments.md", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeExport, "y")}},
+	{ID: "tree-send", HelpSec: secTree, ReadmeSec: rmTree, Keys: "Y", ReadmeKeys: "`Y`", Long: "send open comments to a running Claude Code session", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeSend, "Y")}},
+	{ID: "tree-reload", HelpSec: secTree, ReadmeSec: rmTree, Keys: "r", ReadmeKeys: "`r`", Long: "reload change list", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeReload, "r")}},
+	{ID: "tree-fetch", HelpSec: secTree, ReadmeSec: rmTree, Keys: "R", ReadmeKeys: "`R`", Long: "fetch from all remotes (non-interactive) and refresh refs", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeFetch, "R")}},
 	{ID: "tree-esc", HelpSec: secTree, ReadmeSec: rmTree, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", Long: "back one level: clear the path filter, or back to the repository list (when opened from it), otherwise quit", Usage: true},
 	{ID: "tree-help", Keys: "?", ReadmeKeys: "`?`", HintKey: "?", Short: "help", Long: "show the keymap", Usage: false},
 	// Footer-only variants for the tree's low-attention toggle: same key and
@@ -103,51 +139,51 @@ var keymap = []keyEntry{
 	{ID: "filter-clear", HintKey: "esc", Short: "clear"},
 
 	// ---- repository picker ----
-	{ID: "repo-move", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j`", HintKey: "↑↓", Short: "move", Long: "move between repositories", Usage: true},
-	{ID: "repo-open", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "⏎ l →", ReadmeKeys: "`Enter` / `l` / `→`", HintKey: "⏎", Short: "open", Long: "open the repository, or expand a group directory", Usage: true},
-	{ID: "repo-back", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "h ←", ReadmeKeys: "`h` / `←`", Long: "collapse the group directory, or go to its parent", Usage: true},
-	{ID: "repo-fold", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "tab space", ReadmeKeys: "`Tab` / `Space`", HintKey: "Tab", Short: "fold", Long: "fold or unfold a group directory", Usage: true},
-	{ID: "repo-expand-all", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "shift+↓ shift+↑", ReadmeKeys: "`Shift+↓` / `Shift+↑`", Long: "expand all / collapse all", Usage: true},
-	{ID: "repo-goto", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "g G", ReadmeKeys: "`g` / `G`", Long: "first / last row", Usage: true},
-	{ID: "repo-rescan", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "r", ReadmeKeys: "`r`", HintKey: "r", Short: "rescan", Long: "rescan repositories", Usage: true},
+	{ID: "repo-move", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j`", HintKey: "↑↓", Short: "move", Long: "move between repositories", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoMove, "up", "k", "down", "j")}},
+	{ID: "repo-open", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "⏎ l →", ReadmeKeys: "`Enter` / `l` / `→`", HintKey: "⏎", Short: "open", Long: "open the repository, or expand a group directory", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoOpen, "enter", "l", "right")}},
+	{ID: "repo-back", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "h ←", ReadmeKeys: "`h` / `←`", Long: "collapse the group directory, or go to its parent", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoBack, "h", "left")}},
+	{ID: "repo-fold", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "tab space", ReadmeKeys: "`Tab` / `Space`", HintKey: "Tab", Short: "fold", Long: "fold or unfold a group directory", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoFold, "tab", " ")}},
+	{ID: "repo-expand-all", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "shift+↓ shift+↑", ReadmeKeys: "`Shift+↓` / `Shift+↑`", Long: "expand all / collapse all", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoExpandAll, "shift+down", "shift+up")}},
+	{ID: "repo-goto", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "g G", ReadmeKeys: "`g` / `G`", Long: "first / last row", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoGoto, "home", "g", "end", "G")}},
+	{ID: "repo-rescan", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "r", ReadmeKeys: "`r`", HintKey: "r", Short: "rescan", Long: "rescan repositories", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoRescan, "r")}},
 	{ID: "repo-help", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "?", ReadmeKeys: "`?`", HintKey: "?", Short: "help", Long: "show the keymap", Usage: false},
 	{ID: "repo-quit", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "q", Short: "quit", Long: "quit the program", Usage: true},
 
 	// ---- ref picker ----
-	{ID: "picker-move", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j`", HintKey: "↑↓", Short: "move", Long: "move within the focused column", Usage: true},
-	{ID: "picker-goto", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "g G", ReadmeKeys: "`g` / `G`", Long: "first / last row", Usage: true},
-	{ID: "picker-column", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "tab ← →", ReadmeKeys: "`Tab` / `←` / `→` / `h` / `l`", HintKey: "Tab", Short: "column", Long: "switch column (opens focused on commits)", Usage: true},
-	{ID: "picker-search", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "search", Long: "fuzzy search branches (type to filter, Enter keeps, Esc clears; Enter again picks)", Usage: true},
-	{ID: "picker-pick", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "⏎", ReadmeKeys: "`Enter`", HintKey: "⏎", Short: "pick", Long: "pick the branch or commit under the cursor", Usage: true},
-	{ID: "picker-side", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "s t", ReadmeKeys: "`s` / `t`", HintKey: "s/t", Short: "side", Long: "switch to the other ref", Usage: true},
+	{ID: "picker-move", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j`", HintKey: "↑↓", Short: "move", Long: "move within the focused column", Usage: true, Ctx: ctxPicker, Bindings: []keyBinding{bindKey(model.pickerMove, "up", "k", "down", "j")}},
+	{ID: "picker-goto", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "g G", ReadmeKeys: "`g` / `G`", Long: "first / last row", Usage: true, Ctx: ctxPicker, Bindings: []keyBinding{bindKey(model.pickerGoto, "g", "home", "G", "end")}},
+	{ID: "picker-column", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "tab ← →", ReadmeKeys: "`Tab` / `←` / `→` / `h` / `l`", HintKey: "Tab", Short: "column", Long: "switch column (opens focused on commits)", Usage: true, Ctx: ctxPicker, Bindings: []keyBinding{bindKey(model.pickerColumn, "tab", "left", "right", "h", "l")}},
+	{ID: "picker-search", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "search", Long: "fuzzy search branches (type to filter, Enter keeps, Esc clears; Enter again picks)", Usage: true, Ctx: ctxPicker, Bindings: []keyBinding{bindKey(model.pickerSearch, "/")}},
+	{ID: "picker-pick", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "⏎", ReadmeKeys: "`Enter`", HintKey: "⏎", Short: "pick", Long: "pick the branch or commit under the cursor", Usage: true, Ctx: ctxPicker, Bindings: []keyBinding{bindKey(model.pickerPick, "enter")}},
+	{ID: "picker-side", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "s t", ReadmeKeys: "`s` / `t`", HintKey: "s/t", Short: "side", Long: "switch to the other ref", Usage: true, Ctx: ctxPicker, Bindings: []keyBinding{bindKey(model.pickerSide, "s", "t")}},
 	{ID: "picker-cancel", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "esc", Short: "cancel", Long: "back to the tree (leaves search first)", Usage: true},
 	{ID: "picker-backspace", ReadmeSec: rmPicker, Keys: "backspace", ReadmeKeys: "`Backspace`", Long: "delete the last character of the query", Usage: false},
 
 	// ---- diff ----
-	{ID: "diff-move", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j`", HintKey: "↑↓", Short: "move", Long: "move the line cursor", Usage: true},
-	{ID: "diff-half-down", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "space ctrl+d", ReadmeKeys: "`Space` / `Ctrl+D` / `PgDn`", Long: "half page down", Usage: true},
-	{ID: "diff-half-up", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "ctrl+u pgup", ReadmeKeys: "`Ctrl+U` / `PgUp`", Long: "half page up", Usage: true},
-	{ID: "diff-goto", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "g G", ReadmeKeys: "`g` / `G`", Long: "top / bottom", Usage: true},
-	{ID: "diff-hunk", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "[ ]", ReadmeKeys: "`[` / `]`", Long: "previous / next hunk", Usage: true},
-	{ID: "diff-search", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "/", ReadmeKeys: "`/`", Long: "search in diff (type to search, Enter keeps, Esc clears)", Usage: true},
-	{ID: "diff-search-nav", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "n N", ReadmeKeys: "`n` / `N`", Long: "next / previous search match (no-op without an active search match)", Usage: true},
-	{ID: "diff-file-nav", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "J K", ReadmeKeys: "`J` / `K`", Long: "next / previous file", Usage: true},
-	{ID: "diff-full", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "f", ReadmeKeys: "`f`", Long: "whole file vs changed hunks", Usage: true},
-	{ID: "diff-comment", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "i", ReadmeKeys: "`i`", HintKey: "i", Short: "comment", Long: "comment on the current line (or double-click an uncommented line; double-clicking a commented line toggles its fold)", Usage: true},
-	{ID: "diff-outdated", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "m", ReadmeKeys: "`m`", HintKey: "m", Short: "outdated", Long: "outdated mode: process outdated comments in this file (move/click pre-attach, Enter attach, } next { prev, x resolve (stays), d delete)", Notes: []string{
+	{ID: "diff-move", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j`", HintKey: "↑↓", Short: "move", Long: "move the line cursor", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffMove, "down", "j", "up", "k")}},
+	{ID: "diff-half-down", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "space ctrl+d", ReadmeKeys: "`Space` / `Ctrl+D` / `PgDn`", Long: "half page down", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffHalfDown, "ctrl+d", "pgdown", " ")}},
+	{ID: "diff-half-up", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "ctrl+u pgup", ReadmeKeys: "`Ctrl+U` / `PgUp`", Long: "half page up", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffHalfUp, "ctrl+u", "pgup")}},
+	{ID: "diff-goto", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "g G", ReadmeKeys: "`g` / `G`", Long: "top / bottom", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffGoto, "g", "home", "G", "end")}},
+	{ID: "diff-hunk", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "[ ]", ReadmeKeys: "`[` / `]`", Long: "previous / next hunk", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffHunk, "]", "[")}},
+	{ID: "diff-search", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "/", ReadmeKeys: "`/`", Long: "search in diff (type to search, Enter keeps, Esc clears)", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffStartSearch, "/")}},
+	{ID: "diff-search-nav", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "n N", ReadmeKeys: "`n` / `N`", Long: "next / previous search match (no-op without an active search match)", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffSearchNav, "n", "N")}},
+	{ID: "diff-file-nav", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "J K", ReadmeKeys: "`J` / `K`", Long: "next / previous file", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffFileNav, "J", "K")}},
+	{ID: "diff-full", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "f", ReadmeKeys: "`f`", Long: "whole file vs changed hunks", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffFullKey, "f")}},
+	{ID: "diff-comment", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "i", ReadmeKeys: "`i`", HintKey: "i", Short: "comment", Long: "comment on the current line (or double-click an uncommented line; double-clicking a commented line toggles its fold)", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffComment, "i")}},
+	{ID: "diff-outdated", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "m", ReadmeKeys: "`m`", HintKey: "m", Short: "outdated", Long: "outdated mode: process outdated comments in this file (move/click pre-attach, Enter attach, } next { prev, x resolve (stays), d delete)", Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffOutdatedKey, "m")}, Notes: []string{
 		"  (bottom info card shows id, original line quote and comment text; resolved stay with the ✓ resolved marker)",
 		"  (mouse: wheel scroll, click pre-attach dashed preview, double-click attach)",
 	}, Usage: true},
-	{ID: "diff-reload", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "r", ReadmeKeys: "`r`", Long: "reload the current file and recheck comment state", Usage: true},
-	{ID: "diff-comment-nav", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "} {", ReadmeKeys: "`}` / `{`", Long: "next / previous comment in the file (unfolds a folded comment)", Usage: true},
-	{ID: "diff-fold", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "z", ReadmeKeys: "`z`", Long: "fold all comments in the file / unfold all (double-click a commented line or card for one; folded comments leave no extra row and highlight the code line)", Usage: true},
-	{ID: "diff-resolve", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "x", ReadmeKeys: "`x`", Long: "mark the comment under the cursor resolved / reopened", Usage: true},
-	{ID: "diff-delete", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "d", ReadmeKeys: "`d`", Long: "delete the comment under the cursor (press twice to confirm)", Usage: true},
-	{ID: "diff-export", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "y", ReadmeKeys: "`y`", HintKey: "y", Short: "export", Long: "export open comments to clipboard and .git/diffwalk/comments.md", Usage: true},
-	{ID: "diff-send", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "Y", ReadmeKeys: "`Y`", HintKey: "Y", Short: "send", Long: "send open comments to a running Claude Code session", Usage: true},
+	{ID: "diff-reload", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "r", ReadmeKeys: "`r`", Long: "reload the current file and recheck comment state", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffReload, "r")}},
+	{ID: "diff-comment-nav", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "} {", ReadmeKeys: "`}` / `{`", Long: "next / previous comment in the file (unfolds a folded comment)", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffCommentNav, "}", "{")}},
+	{ID: "diff-fold", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "z", ReadmeKeys: "`z`", Long: "fold all comments in the file / unfold all (double-click a commented line or card for one; folded comments leave no extra row and highlight the code line)", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffFold, "z")}},
+	{ID: "diff-resolve", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "x", ReadmeKeys: "`x`", Long: "mark the comment under the cursor resolved / reopened", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffResolve, "x")}},
+	{ID: "diff-delete", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "d", ReadmeKeys: "`d`", Long: "delete the comment under the cursor (press twice to confirm)", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffDelete, "d")}},
+	{ID: "diff-export", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "y", ReadmeKeys: "`y`", HintKey: "y", Short: "export", Long: "export open comments to clipboard and .git/diffwalk/comments.md", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffExport, "y")}},
+	{ID: "diff-send", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "Y", ReadmeKeys: "`Y`", HintKey: "Y", Short: "send", Long: "send open comments to a running Claude Code session", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffSend, "Y")}},
 	{ID: "diff-counts-note", HelpSec: secDiff, Keys: "", Long: "  counts: open / resolved / outdated are exclusive; tree: !N = file outdated, footer: current file"},
-	{ID: "diff-compare", ReadmeSec: rmDiff, Keys: "c", ReadmeKeys: "`c`", Long: "switch compare mode and return to the tree", Usage: false},
-	{ID: "diff-source-target", ReadmeSec: rmDiff, Keys: "s t", ReadmeKeys: "`s` / `t`", Long: "choose source / target ref and return to the tree", Usage: false},
+	{ID: "diff-compare", ReadmeSec: rmDiff, Keys: "c", ReadmeKeys: "`c`", Long: "switch compare mode and return to the tree", Usage: false, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffCompare, "c")}},
+	{ID: "diff-source-target", ReadmeSec: rmDiff, Keys: "s t", ReadmeKeys: "`s` / `t`", Long: "choose source / target ref and return to the tree", Usage: false, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffSourceTarget, "s", "t")}},
 	{ID: "diff-esc", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", Long: "back one level: clear the search query, then return to the tree", Usage: true},
 	{ID: "diff-help", Keys: "?", ReadmeKeys: "`?`", HintKey: "?", Short: "help", Long: "show the keymap", Usage: false},
 	// Footer-only context hints for the diff page's modal states.
@@ -184,9 +220,9 @@ var keymap = []keyEntry{
 	{ID: "editor-quit", ReadmeSec: rmEditor, Keys: "ctrl+c", ReadmeKeys: "`Ctrl+C`", Long: "quit diffwalk", Usage: false},
 
 	// ---- claude sessions ----
-	{ID: "claude-move", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j` / `g` `G`", HintKey: "↑↓", Short: "move", Long: "move between running sessions", Usage: true},
-	{ID: "claude-send", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "⏎ l →", ReadmeKeys: "`Enter` / `l` / `→`", HintKey: "⏎", Short: "send", Long: "send comments to the selected running session", Usage: true},
-	{ID: "claude-rescan", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "r", ReadmeKeys: "`r`", HintKey: "r", Short: "rescan", Long: "rescan running sessions", Usage: true},
+	{ID: "claude-move", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j` / `g` `G`", HintKey: "↑↓", Short: "move", Long: "move between running sessions", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeMove, "up", "k", "down", "j", "home", "g", "end", "G")}},
+	{ID: "claude-send", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "⏎ l →", ReadmeKeys: "`Enter` / `l` / `→`", HintKey: "⏎", Short: "send", Long: "send comments to the selected running session", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeSend, "enter", "l", "right")}},
+	{ID: "claude-rescan", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "r", ReadmeKeys: "`r`", HintKey: "r", Short: "rescan", Long: "rescan running sessions", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeRescan, "r")}},
 	{ID: "claude-cancel", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "esc", Short: "cancel", Long: "back to the previous page without sending", Usage: true},
 
 	// ---- mouse ----
@@ -206,6 +242,45 @@ var keymapByID = func() map[string]*keyEntry {
 	}
 	return m
 }()
+
+// keyDispatch indexes the page key bindings by context and canonical key
+// string. It is built from keymap once so the copy table and the page key
+// handlers cannot drift.
+var keyDispatch = func() map[keyContext]map[string]func(model, string) (tea.Model, tea.Cmd) {
+	out := map[keyContext]map[string]func(model, string) (tea.Model, tea.Cmd){}
+	for i := range keymap {
+		e := &keymap[i]
+		if e.Ctx == ctxNone {
+			continue
+		}
+		if out[e.Ctx] == nil {
+			out[e.Ctx] = map[string]func(model, string) (tea.Model, tea.Cmd){}
+		}
+		for _, b := range e.Bindings {
+			for _, k := range b.Keys {
+				if _, dup := out[e.Ctx][k]; !dup {
+					out[e.Ctx][k] = b.Run
+				}
+			}
+		}
+	}
+	return out
+}()
+
+// dispatchContext resolves canonical key k in the page dispatch context and
+// runs its bound handler. It reports handled=false when no binding matches.
+func (m model) dispatchContext(ctx keyContext, k string) (tea.Model, tea.Cmd, bool) {
+	handlers := keyDispatch[ctx]
+	if handlers == nil {
+		return m, nil, false
+	}
+	run := handlers[k]
+	if run == nil {
+		return m, nil, false
+	}
+	nm, cmd := run(m, k)
+	return nm, cmd, true
+}
 
 // hintKey returns the footer keycap text for id, panicking on an unknown ID so
 // a stale hint reference fails loudly in tests.

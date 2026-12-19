@@ -362,30 +362,17 @@ func (m *model) syncPickerViewport() {
 	p.coffset = vp.top(p.coffset, p.ccursor, len(p.commits))
 }
 
+// updatePicker dispatches a ref-picker key through the keymap table.
 func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
+	nm, cmd, _ := m.dispatchContext(ctxPicker, k)
+	return nm, cmd
+}
+
+func (m model) pickerMove(k string) (tea.Model, tea.Cmd) {
 	p := &m.picker
 	cur := p.cursor()
 	list := p.list()
-
-	// Branch filter input is a modal (modalTextInput) handled before page
-	// keys; updatePicker only sees keys outside the input.
 	switch k {
-	// jump straight to the other side from inside the picker
-	case "s":
-		if p.editing != targetSource {
-			return m.openPicker(targetSource)
-		}
-		return m, nil
-	case "t":
-		if p.editing != targetHead {
-			return m.openPicker(targetHead)
-		}
-		return m, nil
-
-	case "tab", "left", "right", "h", "l":
-		p.col = 1 - p.col
-		return m, nil
-
 	case "up", "k":
 		if *cur > 0 {
 			*cur--
@@ -402,47 +389,77 @@ func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 				return m, p.loadCommits()
 			}
 		}
-	case "g", "home":
+	}
+	return m, nil
+}
+
+func (m model) pickerGoto(k string) (tea.Model, tea.Cmd) {
+	p := &m.picker
+	cur := p.cursor()
+	list := p.list()
+	if k == "g" || k == "home" {
 		*cur = 0
-		if p.col == 0 {
-			p.wantCommit = ""
-			return m, p.loadCommits()
-		}
-	case "G", "end":
+	} else {
 		*cur = max(0, len(list)-1)
-		if p.col == 0 {
-			p.wantCommit = ""
-			return m, p.loadCommits()
-		}
-
-	case "/":
-		// Search is explicit. Treating every stray byte as filter input let
-		// terminal escape fragments (from a wheel event the terminal failed
-		// to translate) corrupt the list.
-		p.searching = true
-		p.col = 0
-		p.filter = ""
-		p.bcursor, p.boffset = 0, 0
+	}
+	if p.col == 0 {
+		p.wantCommit = ""
 		return m, p.loadCommits()
+	}
+	return m, nil
+}
 
-	case "enter":
-		if len(list) == 0 {
-			return m, nil
+func (m model) pickerColumn(k string) (tea.Model, tea.Cmd) {
+	p := &m.picker
+	p.col = 1 - p.col
+	return m, nil
+}
+
+func (m model) pickerSearch(k string) (tea.Model, tea.Cmd) {
+	p := &m.picker
+	// Search is explicit. Treating every stray byte as filter input let
+	// terminal escape fragments (from a wheel event the terminal failed
+	// to translate) corrupt the list.
+	p.searching = true
+	p.col = 0
+	p.filter = ""
+	p.bcursor, p.boffset = 0, 0
+	return m, p.loadCommits()
+}
+
+func (m model) pickerPick(k string) (tea.Model, tea.Cmd) {
+	p := &m.picker
+	cur := p.cursor()
+	list := p.list()
+	if len(list) == 0 {
+		return m, nil
+	}
+	var chosen git.Ref
+	if p.col == 0 {
+		// A branch row picks the branch itself, i.e. its tip.
+		chosen = list[*cur].ref
+	} else {
+		chosen = p.normalizePick(p.commits[*cur].ref)
+	}
+	if p.editing == targetSource {
+		m.source = chosen
+	} else {
+		// an empty Ref means "uncommitted changes on HEAD", the default
+		m.target = chosen
+	}
+	return m.finishPick()
+}
+
+func (m model) pickerSide(k string) (tea.Model, tea.Cmd) {
+	p := &m.picker
+	if k == "s" {
+		if p.editing != targetSource {
+			return m.openPicker(targetSource)
 		}
-		var chosen git.Ref
-		if p.col == 0 {
-			// A branch row picks the branch itself, i.e. its tip.
-			chosen = list[*cur].ref
-		} else {
-			chosen = p.normalizePick(p.commits[*cur].ref)
-		}
-		if p.editing == targetSource {
-			m.source = chosen
-		} else {
-			// an empty Ref means "uncommitted changes on HEAD", the default
-			m.target = chosen
-		}
-		return m.finishPick()
+		return m, nil
+	}
+	if p.editing != targetHead {
+		return m.openPicker(targetHead)
 	}
 	return m, nil
 }

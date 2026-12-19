@@ -268,9 +268,14 @@ func (p *repoPickerState) expandAll(v bool) {
 	p.refreshRows()
 }
 
+// updateRepoPicker dispatches a repository-picker key through the keymap table.
 func (m model) updateRepoPicker(k string) (tea.Model, tea.Cmd) {
+	nm, cmd, _ := m.dispatchContext(ctxRepo, k)
+	return nm, cmd
+}
+
+func (m model) repoMove(k string) (tea.Model, tea.Cmd) {
 	p := &m.rps
-	cur := p.currentNode()
 	switch k {
 	case "up", "k":
 		if p.cursor > 0 {
@@ -280,51 +285,70 @@ func (m model) updateRepoPicker(k string) (tea.Model, tea.Cmd) {
 		if p.cursor < len(p.rows)-1 {
 			p.cursor++
 		}
-	case "home", "g":
-		p.cursor = 0
-	case "end", "G":
-		p.cursor = max(0, len(p.rows)-1)
-
-	case "enter", "l", "right":
-		if cur == nil {
-			return m, nil
-		}
-		if cur.IsDir {
-			if !cur.Expanded {
-				cur.Expanded = true
-				p.refreshRows()
-			} else if len(cur.Children) > 0 {
-				p.cursor++
-			}
-		} else if cur.Entry != nil {
-			return m.openRepo(cur.Entry.Info.Path)
-		}
-
-	case "h", "left":
-		if cur == nil {
-			return m, nil
-		}
-		if cur.IsDir && cur.Expanded {
-			cur.Expanded = false
-			p.refreshRows()
-		} else if pr := p.parentRow(p.cursor); pr >= 0 {
-			p.cursor = pr
-		}
-
-	case "tab", " ":
-		if cur != nil && cur.IsDir {
-			cur.Expanded = !cur.Expanded
-			p.refreshRows()
-		}
-	case "shift+down":
-		p.expandAll(true)
-	case "shift+up":
-		p.expandAll(false)
-
-	case "r":
-		return m, m.rescanCmd()
 	}
 	return m, nil
+}
+
+func (m model) repoGoto(k string) (tea.Model, tea.Cmd) {
+	p := &m.rps
+	if k == "home" || k == "g" {
+		p.cursor = 0
+	} else {
+		p.cursor = max(0, len(p.rows)-1)
+	}
+	return m, nil
+}
+
+func (m model) repoOpen(k string) (tea.Model, tea.Cmd) {
+	p := &m.rps
+	cur := p.currentNode()
+	if cur == nil {
+		return m, nil
+	}
+	if cur.IsDir {
+		if !cur.Expanded {
+			cur.Expanded = true
+			p.refreshRows()
+		} else if len(cur.Children) > 0 {
+			p.cursor++
+		}
+	} else if cur.Entry != nil {
+		return m.openRepo(cur.Entry.Info.Path)
+	}
+	return m, nil
+}
+
+func (m model) repoBack(k string) (tea.Model, tea.Cmd) {
+	p := &m.rps
+	cur := p.currentNode()
+	if cur == nil {
+		return m, nil
+	}
+	if cur.IsDir && cur.Expanded {
+		cur.Expanded = false
+		p.refreshRows()
+	} else if pr := p.parentRow(p.cursor); pr >= 0 {
+		p.cursor = pr
+	}
+	return m, nil
+}
+
+func (m model) repoFold(k string) (tea.Model, tea.Cmd) {
+	p := &m.rps
+	if cur := p.currentNode(); cur != nil && cur.IsDir {
+		cur.Expanded = !cur.Expanded
+		p.refreshRows()
+	}
+	return m, nil
+}
+
+func (m model) repoExpandAll(k string) (tea.Model, tea.Cmd) {
+	m.rps.expandAll(k == "shift+down")
+	return m, nil
+}
+
+func (m model) repoRescan(k string) (tea.Model, tea.Cmd) {
+	return m, m.rescanCmd()
 }
 
 // ---------- repo picker view ----------

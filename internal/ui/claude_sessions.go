@@ -141,7 +141,14 @@ func (m *model) sendToSelected() tea.Cmd {
 	}
 }
 
+// updateClaudePicker dispatches a Claude-session-picker key through the
+// keymap table.
 func (m model) updateClaudePicker(k string) (tea.Model, tea.Cmd) {
+	nm, cmd, _ := m.dispatchContext(ctxClaude, k)
+	return nm, cmd
+}
+
+func (m model) claudeMove(k string) (tea.Model, tea.Cmd) {
 	s := &m.claudePage
 	switch k {
 	case "up", "k":
@@ -156,23 +163,23 @@ func (m model) updateClaudePicker(k string) (tea.Model, tea.Cmd) {
 		s.cursor = 0
 	case "end", "G":
 		s.cursor = max(0, len(s.sessions)-1)
-	case "enter", "l", "right":
-		if s.sending {
-			return m, nil
-		}
-		if cmd := m.sendToSelected(); cmd != nil {
-			return m, cmd
-		}
+	}
+	return m, nil
+}
+
+func (m model) claudeSend(k string) (tea.Model, tea.Cmd) {
+	if m.claudePage.sending {
 		return m, nil
-	case "r":
-		if !s.sending {
-			m.rescanClaude()
-		}
-		return m, nil
-	case "?":
-		m.showHelp = true
-		m.helpOff = 0
-		return m, nil
+	}
+	if cmd := m.sendToSelected(); cmd != nil {
+		return m, cmd
+	}
+	return m, nil
+}
+
+func (m model) claudeRescan(k string) (tea.Model, tea.Cmd) {
+	if !m.claudePage.sending {
+		m.rescanClaude()
 	}
 	return m, nil
 }

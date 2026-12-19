@@ -406,145 +406,181 @@ func (m model) diffTop() int {
 	return clamp(m.diffOff, 0, max(0, len(m.diffDisplay)-rows))
 }
 
+// updateDiff dispatches a diff-page key through the keymap table.
 func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 	if m.reattachID != "" {
 		return m.updateReattachKey(k)
 	}
-	bodyH := m.bodyHeight()
-	rows := m.diffVisibleRows()
-	switch k {
-	case "down", "j":
+	nm, cmd, _ := m.dispatchContext(ctxDiff, k)
+	return nm, cmd
+}
+
+func (m model) diffMove(k string) (tea.Model, tea.Cmd) {
+	if k == "down" || k == "j" {
 		m.moveDiffCursor(1)
-	case "up", "k":
+	} else {
 		m.moveDiffCursor(-1)
-	case "ctrl+d", "pgdown", " ":
-		m.moveDiffCursor(max(1, bodyH/2))
-	case "ctrl+u", "pgup":
-		m.moveDiffCursor(-max(1, bodyH/2))
-	case "g", "home":
-		m.diffCur = 0
-		m.ensureDiffCursorVisible(rows)
-	case "G", "end":
-		m.diffCur = m.logicalLine(max(0, len(m.diffLines)-1))
-		m.ensureDiffCursorVisible(rows)
-
-	// n/N navigate search matches only (vim/less convention); when there is
-	// no active search match they do nothing. File switching is J/K only.
-	case "n":
-		if len(m.searchQuery) > 0 && len(m.searchHits) > 0 {
-			m.jumpMatch(1)
-		}
-		return m, nil
-	case "N":
-		if len(m.searchQuery) > 0 && len(m.searchHits) > 0 {
-			m.jumpMatch(-1)
-		}
-		return m, nil
-	case "J":
-		return m, m.gotoAdjacentFile(1)
-	case "K":
-		return m, m.gotoAdjacentFile(-1)
-
-	case "/":
-		m.searchMode = true
-		m.searchQuery = ""
-		m.searchHits = nil
-		m.searchIdx = 0
-		return m, nil
-	// hunk navigation
-	case "]":
-		m.jumpHunk(1)
-	case "[":
-		m.jumpHunk(-1)
-
-	case "f":
-		m.diffFull = !m.diffFull
-		m.diffOff = 0
-		m.diffCur = 0
-		m.diffFile = m.fileAt(m.diffPath)
-		return m, m.loadCmd(m.diffPath)
-
-	case "c":
-		// Switch compare mode: the change list itself changes, so return to
-		// the tree after reloading it.
-		m.compare = otherCompare(m.compare)
-		m.closeDiff()
-		m.cursor, m.offset = 0, 0
-		return m, m.reloadCmd()
-
-	case "s":
-		return m.openPicker(targetSource)
-	case "t":
-		return m.openPicker(targetHead)
-
-	case "i":
-		return m, m.openCommentEditor()
-
-	case "m":
-		if !m.startReattach() {
-			m.setNotice("no outdated comment in this file")
-			return m, nil
-		}
-		m.clickRow, m.lastClick, m.clickCode = -1, 0, -1
-		m.rebuildDiffDisplay()
-		m.ensureDiffCursorVisible(m.diffVisibleRows())
-
-	case "r":
-		m.reattachID = ""
-		m.hasPreAttach = false
-		m.preAttachOld, m.preAttachNew = 0, 0
-		m.searchMode = false
-		m.searchQuery = ""
-		m.searchHits = nil
-		m.searchIdx = 0
-		m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
-		m.diffLoading = true
-		return m, m.loadCmd(m.diffPath)
-
-	case "}":
-		m.jumpComment(1)
-		return m, nil
-	case "{":
-		m.jumpComment(-1)
-		return m, nil
-
-	case "z":
-		if _, ok := m.toggleAllCommentFold(); !ok {
-			m.setNotice("no comments in this file")
-			return m, nil
-		}
-		return m, nil
-
-	case "x":
-		if c, ok := m.commentOnLine(m.diffCur); ok {
-			delete(m.foldedComments, foldKey(m.diffPath, c.ID))
-		}
-		if _, ok := m.toggleCommentResolved(); !ok {
-			m.setNotice("no comment on this line")
-			return m, nil
-		}
-		m.rebuildDiffDisplay()
-		m.ensureDiffCursorVisible(m.diffVisibleRows())
-		return m, nil
-
-	case "d":
-		if _, ok := m.commentOnLine(m.diffCur); !ok {
-			m.setNotice("no comment on this line")
-			return m, nil
-		}
-		// Arm the confirmation; handleKey performs the delete when d is
-		// pressed again.
-		m.pendingConfirm = confirmDeleteComment
-		return m, nil
-
-	case "y":
-		m.exportComments()
-		return m, nil
-
-	case "Y":
-		return m.openClaudePicker()
 	}
 	return m, nil
+}
+
+func (m model) diffHalfDown(k string) (tea.Model, tea.Cmd) {
+	m.moveDiffCursor(max(1, m.bodyHeight()/2))
+	return m, nil
+}
+
+func (m model) diffHalfUp(k string) (tea.Model, tea.Cmd) {
+	m.moveDiffCursor(-max(1, m.bodyHeight()/2))
+	return m, nil
+}
+
+func (m model) diffGoto(k string) (tea.Model, tea.Cmd) {
+	rows := m.diffVisibleRows()
+	if k == "g" || k == "home" {
+		m.diffCur = 0
+	} else {
+		m.diffCur = m.logicalLine(max(0, len(m.diffLines)-1))
+	}
+	m.ensureDiffCursorVisible(rows)
+	return m, nil
+}
+
+// diffSearchNav navigates search matches only (vim/less convention); when
+// there is no active search match it does nothing. File switching is J/K.
+func (m model) diffSearchNav(k string) (tea.Model, tea.Cmd) {
+	if len(m.searchQuery) > 0 && len(m.searchHits) > 0 {
+		if k == "n" {
+			m.jumpMatch(1)
+		} else {
+			m.jumpMatch(-1)
+		}
+	}
+	return m, nil
+}
+
+func (m model) diffFileNav(k string) (tea.Model, tea.Cmd) {
+	if k == "J" {
+		return m, m.gotoAdjacentFile(1)
+	}
+	return m, m.gotoAdjacentFile(-1)
+}
+
+func (m model) diffStartSearch(k string) (tea.Model, tea.Cmd) {
+	m.searchMode = true
+	m.searchQuery = ""
+	m.searchHits = nil
+	m.searchIdx = 0
+	return m, nil
+}
+
+func (m model) diffHunk(k string) (tea.Model, tea.Cmd) {
+	if k == "]" {
+		m.jumpHunk(1)
+	} else {
+		m.jumpHunk(-1)
+	}
+	return m, nil
+}
+
+func (m model) diffFullKey(k string) (tea.Model, tea.Cmd) {
+	m.diffFull = !m.diffFull
+	m.diffOff = 0
+	m.diffCur = 0
+	m.diffFile = m.fileAt(m.diffPath)
+	return m, m.loadCmd(m.diffPath)
+}
+
+func (m model) diffCompare(k string) (tea.Model, tea.Cmd) {
+	// Switch compare mode: the change list itself changes, so return to
+	// the tree after reloading it.
+	m.compare = otherCompare(m.compare)
+	m.closeDiff()
+	m.cursor, m.offset = 0, 0
+	return m, m.reloadCmd()
+}
+
+func (m model) diffSourceTarget(k string) (tea.Model, tea.Cmd) {
+	if k == "s" {
+		return m.openPicker(targetSource)
+	}
+	return m.openPicker(targetHead)
+}
+
+func (m model) diffComment(k string) (tea.Model, tea.Cmd) {
+	return m, m.openCommentEditor()
+}
+
+func (m model) diffOutdatedKey(k string) (tea.Model, tea.Cmd) {
+	if !m.startReattach() {
+		m.setNotice("no outdated comment in this file")
+		return m, nil
+	}
+	m.clickRow, m.lastClick, m.clickCode = -1, 0, -1
+	m.rebuildDiffDisplay()
+	m.ensureDiffCursorVisible(m.diffVisibleRows())
+	return m, nil
+}
+
+func (m model) diffReload(k string) (tea.Model, tea.Cmd) {
+	m.reattachID = ""
+	m.hasPreAttach = false
+	m.preAttachOld, m.preAttachNew = 0, 0
+	m.searchMode = false
+	m.searchQuery = ""
+	m.searchHits = nil
+	m.searchIdx = 0
+	m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
+	m.diffLoading = true
+	return m, m.loadCmd(m.diffPath)
+}
+
+func (m model) diffCommentNav(k string) (tea.Model, tea.Cmd) {
+	if k == "}" {
+		m.jumpComment(1)
+	} else {
+		m.jumpComment(-1)
+	}
+	return m, nil
+}
+
+func (m model) diffFold(k string) (tea.Model, tea.Cmd) {
+	if _, ok := m.toggleAllCommentFold(); !ok {
+		m.setNotice("no comments in this file")
+	}
+	return m, nil
+}
+
+func (m model) diffResolve(k string) (tea.Model, tea.Cmd) {
+	if c, ok := m.commentOnLine(m.diffCur); ok {
+		delete(m.foldedComments, foldKey(m.diffPath, c.ID))
+	}
+	if _, ok := m.toggleCommentResolved(); !ok {
+		m.setNotice("no comment on this line")
+		return m, nil
+	}
+	m.rebuildDiffDisplay()
+	m.ensureDiffCursorVisible(m.diffVisibleRows())
+	return m, nil
+}
+
+func (m model) diffDelete(k string) (tea.Model, tea.Cmd) {
+	if _, ok := m.commentOnLine(m.diffCur); !ok {
+		m.setNotice("no comment on this line")
+		return m, nil
+	}
+	// Arm the confirmation; handleConfirmKey performs the delete when d is
+	// pressed again.
+	m.pendingConfirm = confirmDeleteComment
+	return m, nil
+}
+
+func (m model) diffExport(k string) (tea.Model, tea.Cmd) {
+	m.exportComments()
+	return m, nil
+}
+
+func (m model) diffSend(k string) (tea.Model, tea.Cmd) {
+	return m.openClaudePicker()
 }
 
 // jumpComment moves the cursor to the next (dir>0) or previous (dir<0)

@@ -13,8 +13,13 @@ import (
 	"github.com/lonsty/diffwalk/internal/git"
 )
 
+// updateTree dispatches a tree-page key through the keymap table.
 func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
-	cur := m.currentNode()
+	nm, cmd, _ := m.dispatchContext(ctxTree, k)
+	return nm, cmd
+}
+
+func (m model) treeMove(k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case "up", "k":
 		if m.cursor > 0 {
@@ -24,104 +29,138 @@ func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 		if m.cursor < len(m.rows)-1 {
 			m.cursor++
 		}
-	case "home", "g":
-		m.cursor = 0
-	case "end", "G":
-		m.cursor = max(0, len(m.rows)-1)
-
-	// main review loop: enter the diff, space marks
-	case "enter", "l", "right":
-		if cur == nil {
-			return m, nil
-		}
-		if cur.IsDir {
-			if !cur.Expanded {
-				cur.Expanded = true
-				m.refreshRows()
-			} else if len(cur.Children) > 0 {
-				m.cursor++
-			}
-		} else {
-			return m, m.openDiff(cur)
-		}
-
-	case " ":
-		if cur == nil {
-			return m, nil
-		}
-		if cur.IsDir {
-			cur.Expanded = !cur.Expanded
-			m.refreshRows()
-		} else if cur.File != nil {
-			cur.File.Reviewed = !cur.File.Reviewed
-			m.syncReviewed()
-		}
-
-	case "h", "left":
-		if cur == nil {
-			return m, nil
-		}
-		if cur.IsDir && cur.Expanded {
-			cur.Expanded = false
-			m.refreshRows()
-		} else if p := m.parentRow(m.cursor); p >= 0 {
-			m.cursor = p
-		}
-
-	case "tab":
-		if cur != nil {
-			cur.Expanded = !cur.Expanded
-			m.refreshRows()
-		}
-	case "shift+tab", "shift+up":
-		m.expandAll(false)
-	case "shift+down":
-		m.expandAll(true)
-
-	case "a":
-		m.showAll = !m.showAll
-		m.rebuild()
-	case "I":
-		// Arm the confirmation; handleKey writes the config when I is
-		// pressed again.
-		m.pendingConfirm = confirmIgnoreConfig
-
-	case "c":
-		m.compare = otherCompare(m.compare)
-		m.cursor, m.offset = 0, 0
-		return m, m.reloadCmd()
-
-	case "s":
-		return m.openPicker(targetSource)
-	case "t":
-		return m.openPicker(targetHead)
-	case "r":
-		m.fetchErr = ""
-		return m, m.reloadCmd()
-	case "R":
-		if m.fetching {
-			return m, nil
-		}
-		return m, m.fetchCmd()
-
-	case "y":
-		m.exportComments()
-		return m, nil
-
-	case "Y":
-		return m.openClaudePicker()
-
-	case "n":
-		m.jumpUnreviewed(1)
-	case "N":
-		m.jumpUnreviewed(-1)
-
-	case "/":
-		m.filterMode = true
-		m.cursor, m.offset = 0, 0
 	}
-
 	return m, nil
+}
+
+func (m model) treeOpen(k string) (tea.Model, tea.Cmd) {
+	cur := m.currentNode()
+	if cur == nil {
+		return m, nil
+	}
+	if cur.IsDir {
+		if !cur.Expanded {
+			cur.Expanded = true
+			m.refreshRows()
+		} else if len(cur.Children) > 0 {
+			m.cursor++
+		}
+		return m, nil
+	}
+	return m, m.openDiff(cur)
+}
+
+func (m model) treeBack(k string) (tea.Model, tea.Cmd) {
+	cur := m.currentNode()
+	if cur == nil {
+		return m, nil
+	}
+	if cur.IsDir && cur.Expanded {
+		cur.Expanded = false
+		m.refreshRows()
+	} else if p := m.parentRow(m.cursor); p >= 0 {
+		m.cursor = p
+	}
+	return m, nil
+}
+
+func (m model) treeReviewed(k string) (tea.Model, tea.Cmd) {
+	cur := m.currentNode()
+	if cur == nil {
+		return m, nil
+	}
+	if cur.IsDir {
+		cur.Expanded = !cur.Expanded
+		m.refreshRows()
+	} else if cur.File != nil {
+		cur.File.Reviewed = !cur.File.Reviewed
+		m.syncReviewed()
+	}
+	return m, nil
+}
+
+func (m model) treeFold(k string) (tea.Model, tea.Cmd) {
+	if cur := m.currentNode(); cur != nil {
+		cur.Expanded = !cur.Expanded
+		m.refreshRows()
+	}
+	return m, nil
+}
+
+func (m model) treeExpandAll(k string) (tea.Model, tea.Cmd) {
+	m.expandAll(k == "shift+down")
+	return m, nil
+}
+
+func (m model) treeGoto(k string) (tea.Model, tea.Cmd) {
+	if k == "home" || k == "g" {
+		m.cursor = 0
+	} else {
+		m.cursor = max(0, len(m.rows)-1)
+	}
+	return m, nil
+}
+
+func (m model) treeLowAttention(k string) (tea.Model, tea.Cmd) {
+	m.showAll = !m.showAll
+	m.rebuild()
+	return m, nil
+}
+
+func (m model) treeStartFilter(k string) (tea.Model, tea.Cmd) {
+	m.filterMode = true
+	m.cursor, m.offset = 0, 0
+	return m, nil
+}
+
+func (m model) treeNextUnreviewed(k string) (tea.Model, tea.Cmd) {
+	dir := 1
+	if k == "N" {
+		dir = -1
+	}
+	m.jumpUnreviewed(dir)
+	return m, nil
+}
+
+func (m model) treeIgnore(k string) (tea.Model, tea.Cmd) {
+	// Arm the confirmation; handleConfirmKey writes the config when I is
+	// pressed again.
+	m.pendingConfirm = confirmIgnoreConfig
+	return m, nil
+}
+
+func (m model) treeSourceTarget(k string) (tea.Model, tea.Cmd) {
+	if k == "s" {
+		return m.openPicker(targetSource)
+	}
+	return m.openPicker(targetHead)
+}
+
+func (m model) treeCompare(k string) (tea.Model, tea.Cmd) {
+	m.compare = otherCompare(m.compare)
+	m.cursor, m.offset = 0, 0
+	return m, m.reloadCmd()
+}
+
+func (m model) treeExport(k string) (tea.Model, tea.Cmd) {
+	m.exportComments()
+	return m, nil
+}
+
+func (m model) treeSend(k string) (tea.Model, tea.Cmd) {
+	return m.openClaudePicker()
+}
+
+func (m model) treeReload(k string) (tea.Model, tea.Cmd) {
+	m.fetchErr = ""
+	return m, m.reloadCmd()
+}
+
+func (m model) treeFetch(k string) (tea.Model, tea.Cmd) {
+	if m.fetching {
+		return m, nil
+	}
+	return m, m.fetchCmd()
 }
 
 // jumpUnreviewed moves the cursor to the next (dir > 0) or previous
