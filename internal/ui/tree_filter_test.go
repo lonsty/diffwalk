@@ -246,3 +246,29 @@ func TestTreeFilterAcceptsUnicode(t *testing.T) {
 		t.Fatalf("unicode filter got %v", got)
 	}
 }
+
+// TestTreeFilterClearedBeforeReturningToPicker guards that with a kept filter
+// on a repository entered from the repository picker, Esc/q clear the filter
+// first and only a subsequent press returns to the repository list.
+func TestTreeFilterClearedBeforeReturningToPicker(t *testing.T) {
+	m := testModel(6)
+	m.width, m.height = 100, 30
+	m.fromPicker = true
+	for i := range m.files {
+		if i%2 == 0 {
+			m.files[i].Path = "alpha/file_" + itoa(i) + ".go"
+		} else {
+			m.files[i].Path = "beta/file_" + itoa(i) + ".go"
+		}
+	}
+	m.rebuild()
+	m.filter = "alpha"
+	m.rebuild()
+	if len(treeRowPaths(m)) != 3 {
+		t.Fatalf("setup rows = %d, want 3", len(treeRowPaths(m)))
+	}
+	m = pressKey(m, "q")
+	if m.cur != pageTree || m.filter != "" || len(treeRowPaths(m)) != 6 {
+		t.Fatalf("q with filter: cur=%v filter=%q rows=%d, want tree cleared", m.cur, m.filter, len(treeRowPaths(m)))
+	}
+}

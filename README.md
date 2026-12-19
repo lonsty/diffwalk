@@ -85,8 +85,9 @@ Running diffwalk **outside** a git repository opens the repository picker
 instead of failing: it scans the current directory up to two group levels
 deep (`group/subgroup/repo`), shows the repositories as a tree with their
 branch and a prompt-style status summary, and enters the usual single-repo
-view when you pick one. `Esc` inside a repository returns to the list, so a
-multi-repo review no longer needs a `cd` and a relaunch per project.
+view when you pick one. `Esc` / `q` inside a repository steps back one level (diff -> tree ->
+repository list), so a multi-repo review no longer needs a `cd` and a
+relaunch per project.
 
 Discovery rules:
 
@@ -414,6 +415,12 @@ the file to read when a terminal refuses OSC 52.
 ## Keys
 
 <!-- keymap:start -->
+**Navigation (every page)**
+
+| Key | Action |
+|---|---|
+| `Esc` / `q` | back one level: clear search/filter, close help, diff to tree, tree to repository list, quit at the top level |
+
 **Repository picker (outside a git repository)**
 
 | Key | Action |
@@ -425,7 +432,7 @@ the file to read when a terminal refuses OSC 52.
 | `g` / `G` | first / last row |
 | `r` | rescan repositories |
 | `?` | show the keymap |
-| `q` / `Esc` | quit |
+| `Esc` / `q` | quit the program |
 
 **Tree**
 
@@ -449,8 +456,7 @@ the file to read when a terminal refuses OSC 52.
 | `Y` | send open comments to a running Claude Code session |
 | `r` | reload change list |
 | `R` | fetch from all remotes (non-interactive) and refresh refs |
-| `Esc` | back to repository list (when opened from it), otherwise quit |
-| `q` | quit |
+| `Esc` / `q` | back one level: clear the path filter, or back to the repository list (when opened from it), otherwise quit |
 
 **Diff**
 
@@ -475,8 +481,7 @@ the file to read when a terminal refuses OSC 52.
 | `y` | export open comments to clipboard and .git/diffwalk/comments.md |
 | `Y` | send open comments to a running Claude Code session |
 | `c` | switch compare mode and return to the tree |
-| `Esc` | back to tree (after leaving search), or to the repository list when opened from it |
-| `q` / `h` / `←` | back to the tree (leaves search first) |
+| `Esc` / `q` | back one level: clear the search query, then return to the tree |
 
 **Comment editor** (open from the diff page with `i` or double-click)
 
@@ -501,7 +506,7 @@ the file to read when a terminal refuses OSC 52.
 | `↑` `↓` / `k` `j` / `g` `G` | move between running sessions |
 | `Enter` / `l` / `→` | send comments to the selected running session |
 | `r` | rescan running sessions |
-| `Esc` / `q` / `h` / `←` | back to the previous page without sending |
+| `Esc` / `q` | back to the previous page without sending |
 
 **Ref picker**
 
@@ -516,8 +521,7 @@ on); the branch column stays visible and one click or `Tab` away.
 | `/` | fuzzy search branches |
 | `Enter` | pick the branch or commit under the cursor |
 | `s` / `t` | switch to the other ref |
-| `q` | same as Esc |
-| `Esc` | close (leaves search first) |
+| `Esc` / `q` | back to the tree (leaves search first) |
 | `Backspace` | delete the last character of the query |
 
 **Mouse**
@@ -612,8 +616,8 @@ A clean repository in sync with its upstream shows no status marks after the
 branch name — the absence of markers is the clean signal.
 
 Selecting a repository with `Enter` enters the normal diffwalk view for it;
-`Esc` returns to the picker (from the tree, or from the diff after leaving any
-active search). Review marks are stored per repository under each repository's
+`Esc` / `q` steps back one level: the diff returns to the tree first, then
+the tree returns to the picker. Review marks are stored per repository under each repository's
 own `.git/diffwalk/state.json`, so they are kept across visits.
 
 ## Sending comments to a running Claude Code session

@@ -378,16 +378,6 @@ func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 	}
 
 	switch k {
-	case "esc", "q":
-		if p.searching {
-			p.searching = false
-			p.filter = ""
-			p.bcursor, p.boffset = 0, 0
-			return m, p.loadCommits()
-		}
-		m.cur = pageTree
-		return m, nil
-
 	// jump straight to the other side from inside the picker
 	case "s":
 		if p.editing != targetSource {

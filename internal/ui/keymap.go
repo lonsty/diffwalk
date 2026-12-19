@@ -38,6 +38,7 @@ type keyEntry struct {
 
 // Help sections, in the order the help page shows them.
 const (
+	secNav      = "navigation"
 	secTree     = "tree"
 	secRepo     = "repo picker"
 	secPicker   = "ref picker"
@@ -50,6 +51,7 @@ const (
 
 // README sections, in the order the README Keys section shows them.
 const (
+	rmNav    = "navigation"
 	rmRepo   = "repo picker"
 	rmTree   = "tree"
 	rmDiff   = "diff"
@@ -62,6 +64,9 @@ const (
 // keymap is the single source of key-cap copy. Every footer hint, help-page
 // row, --help entry and README key row is derived from it.
 var keymap = []keyEntry{
+	// ---- navigation (shared by every page) ----
+	{ID: "back", HelpSec: secNav, ReadmeSec: rmNav, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "esc", Short: "back", Long: "back one level: clear search/filter, close help, diff to tree, tree to repository list, quit at the top level", Usage: true},
+
 	// ---- tree ----
 	{ID: "tree-move", HelpSec: secTree, ReadmeSec: rmTree, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j`", HintKey: "↑↓", Short: "move", Long: "move between rows", Usage: true},
 	{ID: "tree-open", HelpSec: secTree, ReadmeSec: rmTree, Keys: "⏎ l →", ReadmeKeys: "`Enter` / `l` / `→`", HintKey: "⏎", Short: "open", Long: "open the diff, or expand a directory", Usage: true},
@@ -81,9 +86,8 @@ var keymap = []keyEntry{
 	{ID: "tree-send", HelpSec: secTree, ReadmeSec: rmTree, Keys: "Y", ReadmeKeys: "`Y`", Long: "send open comments to a running Claude Code session", Usage: true},
 	{ID: "tree-reload", HelpSec: secTree, ReadmeSec: rmTree, Keys: "r", ReadmeKeys: "`r`", Long: "reload change list", Usage: true},
 	{ID: "tree-fetch", HelpSec: secTree, ReadmeSec: rmTree, Keys: "R", ReadmeKeys: "`R`", Long: "fetch from all remotes (non-interactive) and refresh refs", Usage: true},
-	{ID: "tree-esc", HelpSec: secTree, ReadmeSec: rmTree, Keys: "esc", ReadmeKeys: "`Esc`", Long: "back to repository list (when opened from it), otherwise quit", Usage: true},
+	{ID: "tree-esc", HelpSec: secTree, ReadmeSec: rmTree, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", Long: "back one level: clear the path filter, or back to the repository list (when opened from it), otherwise quit", Usage: true},
 	{ID: "tree-help", Keys: "?", ReadmeKeys: "`?`", HintKey: "?", Short: "help", Long: "show the keymap", Usage: false},
-	{ID: "tree-quit", ReadmeSec: rmTree, Keys: "q", ReadmeKeys: "`q`", Long: "quit", Usage: false},
 	// Footer-only variants for the tree's low-attention toggle: same key and
 	// action, the description switches with the current visibility state.
 	{ID: "tree-show-hidden", HintKey: "a", Short: "show hidden"},
@@ -106,7 +110,7 @@ var keymap = []keyEntry{
 	{ID: "repo-goto", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "g G", ReadmeKeys: "`g` / `G`", Long: "first / last row", Usage: true},
 	{ID: "repo-rescan", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "r", ReadmeKeys: "`r`", HintKey: "r", Short: "rescan", Long: "rescan repositories", Usage: true},
 	{ID: "repo-help", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "?", ReadmeKeys: "`?`", HintKey: "?", Short: "help", Long: "show the keymap", Usage: false},
-	{ID: "repo-quit", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "esc q", ReadmeKeys: "`q` / `Esc`", HintKey: "q", Short: "quit", Long: "quit", Usage: true},
+	{ID: "repo-quit", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "q", Short: "quit", Long: "quit the program", Usage: true},
 
 	// ---- ref picker ----
 	{ID: "picker-move", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j`", HintKey: "↑↓", Short: "move", Long: "move within the focused column", Usage: true},
@@ -115,8 +119,7 @@ var keymap = []keyEntry{
 	{ID: "picker-search", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "search", Long: "fuzzy search branches", Usage: true},
 	{ID: "picker-pick", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "⏎", ReadmeKeys: "`Enter`", HintKey: "⏎", Short: "pick", Long: "pick the branch or commit under the cursor", Usage: true},
 	{ID: "picker-side", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "s t", ReadmeKeys: "`s` / `t`", HintKey: "s/t", Short: "side", Long: "switch to the other ref", Usage: true},
-	{ID: "picker-quit", ReadmeSec: rmPicker, Keys: "q", ReadmeKeys: "`q`", Long: "same as Esc", Usage: false},
-	{ID: "picker-cancel", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "esc", ReadmeKeys: "`Esc`", HintKey: "esc", Short: "cancel", Long: "close (leaves search first)", Usage: true},
+	{ID: "picker-cancel", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "esc", Short: "cancel", Long: "back to the tree (leaves search first)", Usage: true},
 	{ID: "picker-backspace", ReadmeSec: rmPicker, Keys: "backspace", ReadmeKeys: "`Backspace`", Long: "delete the last character of the query", Usage: false},
 
 	// ---- diff ----
@@ -143,8 +146,7 @@ var keymap = []keyEntry{
 	{ID: "diff-send", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "Y", ReadmeKeys: "`Y`", HintKey: "Y", Short: "send", Long: "send open comments to a running Claude Code session", Usage: true},
 	{ID: "diff-counts-note", HelpSec: secDiff, Keys: "", Long: "  counts: open / resolved / outdated are exclusive; tree: !N = file outdated, footer: current file"},
 	{ID: "diff-compare", ReadmeSec: rmDiff, Keys: "c", ReadmeKeys: "`c`", Long: "switch compare mode and return to the tree", Usage: false},
-	{ID: "diff-esc", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "esc", ReadmeKeys: "`Esc`", Long: "back to tree (after leaving search), or to the repository list when opened from it", Usage: true},
-	{ID: "diff-back", ReadmeSec: rmDiff, Keys: "q h ←", ReadmeKeys: "`q` / `h` / `←`", Long: "back to the tree (leaves search first)", Usage: false},
+	{ID: "diff-esc", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", Long: "back one level: clear the search query, then return to the tree", Usage: true},
 	{ID: "diff-help", Keys: "?", ReadmeKeys: "`?`", HintKey: "?", Short: "help", Long: "show the keymap", Usage: false},
 	// Footer-only context hints for the diff page's modal states.
 	{ID: "search-type", HintKey: "type", Short: "to search"},
@@ -182,7 +184,7 @@ var keymap = []keyEntry{
 	{ID: "claude-move", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j` / `g` `G`", HintKey: "↑↓", Short: "move", Long: "move between running sessions", Usage: true},
 	{ID: "claude-send", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "⏎ l →", ReadmeKeys: "`Enter` / `l` / `→`", HintKey: "⏎", Short: "send", Long: "send comments to the selected running session", Usage: true},
 	{ID: "claude-rescan", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "r", ReadmeKeys: "`r`", HintKey: "r", Short: "rescan", Long: "rescan running sessions", Usage: true},
-	{ID: "claude-cancel", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "esc q", ReadmeKeys: "`Esc` / `q` / `h` / `←`", HintKey: "esc", Short: "cancel", Long: "back to the previous page without sending", Usage: true},
+	{ID: "claude-cancel", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "esc", Short: "cancel", Long: "back to the previous page without sending", Usage: true},
 
 	// ---- mouse ----
 	{ID: "mouse-click", HelpSec: secMouse, ReadmeSec: rmMouse, Keys: "click", ReadmeKeys: "Click", Long: "select a row; click it again to open the diff or fold the directory; in the ref picker, click a branch to load its commits", Usage: true},
@@ -241,7 +243,7 @@ func (m model) helpKeymapLines() []string {
 		return "   " + fg(m.theme.Accent, fill(k, 15)) + fg(m.theme.Body, d)
 	}
 	var out []string
-	for _, sec := range []string{secTree, secRepo, secPicker, secDiff, secEditor, secClaude, secMouse} {
+	for _, sec := range []string{secNav, secTree, secRepo, secPicker, secDiff, secEditor, secClaude, secMouse} {
 		out = append(out, " "+badge(m.theme, sec))
 		for _, e := range keymap {
 			if e.HelpSec != sec {
@@ -260,7 +262,7 @@ func (m model) helpKeymapLines() []string {
 func KeymapUsageText() string {
 	var b strings.Builder
 	b.WriteString("keys:\n")
-	sections := []string{secTree, secRepo, secPicker, secDiff, secEditor, secClaude, secMouse}
+	sections := []string{secNav, secTree, secRepo, secPicker, secDiff, secEditor, secClaude, secMouse}
 	first := true
 	for _, sec := range sections {
 		entries := []keyEntry{}
@@ -306,6 +308,8 @@ func readmeKeymapMarkdown() string {
 		}
 		b.WriteString("\n")
 	}
+	heading("**Navigation (every page)**")
+	table(rmNav)
 	heading("**Repository picker (outside a git repository)**")
 	table(rmRepo)
 	heading("**Tree**")

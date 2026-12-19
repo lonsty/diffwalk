@@ -456,16 +456,6 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 			m.searchMode = false // keep the query and highlights
 			return m, nil
 		}
-	case "esc":
-		if m.searchMode || m.searchQuery != "" {
-			m.searchMode = false
-			m.searchQuery = ""
-			m.searchHits = nil
-			m.searchIdx = 0
-			return m, nil
-		}
-		m.closeDiff()
-		return m, nil
 	case "backspace":
 		if m.searchMode && m.searchQuery != "" {
 			r := []rune(m.searchQuery)

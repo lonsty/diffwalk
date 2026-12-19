@@ -596,7 +596,7 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 			m.rebuildDiffDisplay()
 		}
 		m.pendingConfirm = confirmDeleteComment
-	case "esc":
+	case "esc", "q":
 		if m.hasPreAttach {
 			m.clearPreAttach()
 			m.rebuildDiffDisplay()

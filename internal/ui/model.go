@@ -972,6 +972,13 @@ func (m model) handlePageKey(k string) (tea.Model, tea.Cmd) {
 		nm, cmd, _ := m.treeFilterKey(k)
 		return nm, cmd
 	}
+	// Esc and q share the unified back ladder. While a search input is active
+	// q is a typed character, not a back key, so it falls through to the page.
+	if k == "esc" || (k == "q" && !m.textInputActive()) {
+		if nm, cmd, ok := m.backStep(k); ok {
+			return nm, cmd
+		}
+	}
 	if k == "?" && !m.diffSearching() {
 		m.resetTransient()
 		m.showHelp = true
@@ -1029,13 +1036,6 @@ func (m model) handleOutdatedKey(k string) (tea.Model, tea.Cmd) {
 	m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
 	if k == "ctrl+c" {
 		return m, tea.Quit
-	}
-	// Esc always cancels reattach locally; only other keys may fall back
-	// to the repository picker.
-	if k != "esc" {
-		if nm, cmd, ok := m.backToRepoPickerKey(k); ok {
-			return nm, cmd
-		}
 	}
 	return m.updateReattachKey(k)
 }

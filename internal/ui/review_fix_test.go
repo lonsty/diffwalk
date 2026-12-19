@@ -108,8 +108,13 @@ func TestDiffEscFromPickerReturnsToList(t *testing.T) {
 	}
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	m = nm.(model)
+	if m.cur != pageTree {
+		t.Fatalf("Esc on diff should return to tree first, cur=%v", m.cur)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	m = nm.(model)
 	if m.cur != pageRepo {
-		t.Fatalf("Esc on diff should return to repo picker, cur=%v", m.cur)
+		t.Fatalf("q on tree after diff should return to repo picker, cur=%v", m.cur)
 	}
 }
 

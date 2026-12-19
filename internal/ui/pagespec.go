@@ -210,22 +210,9 @@ func init() {
 		},
 		Keys: func(m model, k string) (tea.Model, tea.Cmd, bool) {
 			// Quick action keys are dispatched by the framework before page
-			// keys; "?" and esc/q are shared; everything else is the tree's.
+			// keys; "?" and the back keys (esc/q) are shared via backStep.
 			// Filter input is handled in handlePageKey before these shared
 			// keys so typing digits/"?" never fires quick actions or help.
-			if nm, cmd, ok := m.backToRepoPickerKey(k); ok {
-				return nm, cmd, true
-			}
-			switch k {
-			case "esc", "q":
-				if k == "esc" && m.filter != "" {
-					m.filter = ""
-					m.rebuild()
-					m.cursor, m.offset = 0, 0
-					return m, nil, true
-				}
-				return m, tea.Quit, true
-			}
 			nm, cmd := m.updateTree(k)
 			return nm, cmd, true
 		},
@@ -322,28 +309,11 @@ func init() {
 		},
 		Keys: func(m model, k string) (tea.Model, tea.Cmd, bool) {
 			// While typing a search query, printable characters belong to the
-			// query rather than to shortcuts.
+			// query rather than to shortcuts. Esc clears the query/back ladder
+			// and the returned diff is handled by backStep before this runs.
 			if m.searchMode && len(k) == 1 && k[0] >= 0x20 && k[0] < 0x7f {
 				m.searchQuery += k
 				m.refreshSearch(true)
-				return m, nil, true
-			}
-			if k == "esc" && (m.searchMode || m.searchQuery != "") {
-				m.searchMode = false
-				m.searchQuery = ""
-				m.searchHits = nil
-				m.searchIdx = 0
-				return m, nil, true
-			}
-			switch k {
-			case "esc":
-				if nm, cmd, ok := m.backToRepoPickerKey(k); ok {
-					return nm, cmd, true
-				}
-				m.closeDiff()
-				return m, nil, true
-			case "q", "h", "left":
-				m.closeDiff()
 				return m, nil, true
 			}
 			nm, cmd := m.updateDiff(k)
@@ -552,18 +522,6 @@ func init() {
 			return nm, cmd, true
 		},
 	}
-}
-
-// backToRepoPickerKey is the shared "esc returns to the repository picker
-// when this model was entered from it" rule used by the pages inside a
-// selected repository. It reports handled=false when the model was started
-// directly, leaving the key to the page.
-func (m model) backToRepoPickerKey(k string) (tea.Model, tea.Cmd, bool) {
-	if k != "esc" || !m.fromPicker {
-		return m, nil, false
-	}
-	nm, cmd := m.backToRepoPicker()
-	return nm, cmd, true
 }
 
 // handleTreeMouse is the tree page's non-header mouse logic: wheel scroll,

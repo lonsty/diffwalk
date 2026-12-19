@@ -303,9 +303,6 @@ func (m model) updateRepoPicker(k string) (tea.Model, tea.Cmd) {
 
 	case "r":
 		return m, m.rescanCmd()
-
-	case "esc", "q":
-		return m, tea.Quit
 	}
 	return m, nil
 }

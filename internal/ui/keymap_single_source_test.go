@@ -101,6 +101,23 @@ func TestKeymapCopyConsistent(t *testing.T) {
 			t.Fatalf("--help missing %q for outdated mode:\n%s", want, usage)
 		}
 	}
+	// The unified back entry exists and the old h/left aliases are gone from
+	// the key tables and the generated docs.
+	if _, ok := keymapByID["back"]; !ok {
+		t.Fatal("keymap missing the unified back entry")
+	}
+	if !strings.Contains(help, "back one level") || !strings.Contains(usage, "back one level") {
+		t.Fatal("help and --help must document the unified back entry")
+	}
+	for _, id := range []string{"back", "tree-esc", "diff-esc", "picker-cancel", "claude-cancel"} {
+		e, ok := keymapByID[id]
+		if !ok {
+			t.Fatalf("keymap missing back-related entry %q", id)
+		}
+		if strings.Contains(e.Keys, "h") || strings.Contains(e.Keys, "←") || strings.Contains(e.ReadmeKeys, "h") || strings.Contains(e.ReadmeKeys, "←") {
+			t.Fatalf("back entry %q must not list h/left aliases: keys=%q readme=%q", id, e.Keys, e.ReadmeKeys)
+		}
+	}
 	// Every usage entry appears in the help page too.
 	for _, e := range keymap {
 		if e.Usage && e.Keys != "" && !strings.Contains(help, e.Keys) {

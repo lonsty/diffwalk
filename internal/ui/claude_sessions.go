@@ -169,8 +169,6 @@ func (m model) updateClaudePicker(k string) (tea.Model, tea.Cmd) {
 			m.rescanClaude()
 		}
 		return m, nil
-	case "esc", "q", "h", "left":
-		return m.closeClaudePicker()
 	case "?":
 		m.showHelp = true
 		m.helpOff = 0
