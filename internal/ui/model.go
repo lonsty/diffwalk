@@ -92,6 +92,39 @@ type outdatedState struct {
 	preAttachNew int
 }
 
+// diffState is the diff page feature unit: the file being shown, its raw and
+// rendered lines, parsed metadata, display list, cursor/viewport, whole-file
+// toggle, async load generation and the double-click code target. Embedded in
+// model so m.diffPath and friends keep working via field promotion.
+type diffState struct {
+	diffPath     string
+	diffOldPath  string
+	diffFile     *diff.FileEntry
+	diffRaw      string
+	diffLines    []string
+	diffPlain    []string
+	diffMeta     []diffLineMeta    // parsed line numbers, parallel to diffLines
+	diffLineText map[string]string // anchorKey -> complete original line text from the raw diff
+	diffHunks    []int
+	diffOff      int
+	diffCur      int // current line cursor (code line index)
+	diffDisplay  []diffDisplay
+	diffCodePos  []int // code line index -> display row index
+	diffFull     bool  // whole file vs changed hunks only
+	diffLoading  bool
+	diffOpened   bool // the pending diff load was triggered by opening a file
+	diffGen      int  // guards against stale async results
+	clickCode    int  // diffLines index of the last click (double-click target across rebuilds)
+}
+
+// searchState is the diff page search unit: query, matches and current match.
+type searchState struct {
+	searchMode  bool
+	searchQuery string
+	searchHits  []int // line indices with a match
+	searchIdx   int   // index into searchHits
+}
+
 type model struct {
 	repo  *git.Repository
 	opts  Options
@@ -129,47 +162,26 @@ type model struct {
 	ignoreErr string
 	notice    string
 
-	// diff page
-	cur          page
-	diffPath     string
-	diffOldPath  string
-	diffFile     *diff.FileEntry
-	diffRaw      string
-	diffLines    []string
-	diffPlain    []string
-	diffMeta     []diffLineMeta    // parsed line numbers, parallel to diffLines
-	diffLineText map[string]string // anchorKey -> complete original line text from the raw diff
-	diffHunks    []int
-	diffOff      int
-	diffCur      int // current line cursor (code line index)
-	diffDisplay  []diffDisplay
-	diffCodePos  []int // code line index -> display row index
-	diffFull     bool  // whole file vs changed hunks only
-	diffLoading  bool
-	diffOpened   bool   // the pending diff load was triggered by opening a file
-	listErr      string // the change list failed to load; shown on the tree
-	diffGen      int    // guards against stale async results
-	reloadGen    int
-	reloading    bool
-	fetching     bool   // an explicit R-key fetch is running
-	fetchErr     string // last fetch failure, shown in the status bar
-	fetchGen     int    // guards against stale fetch results
+	cur page
+	// diff page: grouped into the diff feature unit (display, cursor,
+	// loading and click state) and the search unit.
+	diffState
+	searchState
+	listErr   string // the change list failed to load; shown on the tree
+	reloadGen int
+	reloading bool
+	fetching  bool   // an explicit R-key fetch is running
+	fetchErr  string // last fetch failure, shown in the status bar
+	fetchGen  int    // guards against stale fetch results
 
 	// comments and export: grouped into the comment feature unit so new
 	// comment state has one home instead of growing the model flat.
 	commentState
 	// outdated processing mode state for the current diff file.
 	outdatedState
-	clickCode  int           // diffLines index of the last click (double-click target across rebuilds)
 	editor     commentEditor // inline comment editor (independent value type)
 	claudePage claudeState   // session picker state
 	prevPage   page          // page to return to when the session picker closes
-
-	// diff search
-	searchMode  bool
-	searchQuery string
-	searchHits  []int // line indices with a match
-	searchIdx   int   // index into searchHits
 
 	// repo picker mode: when diffwalk starts outside a git work tree
 	startDir   string
@@ -715,7 +727,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshQuickPicks()
 		// If the diff page is showing a file, reload it for the new state so
 		// a dropped in-flight load cannot leave the page stuck loading.
-		if m.cur == pageDiff && m.diffPath != "" {
+		if m.diffShowing() {
 			m.diffFile = m.fileAt(m.diffPath)
 			m.diffLoading = true
 			return m, m.loadCmdMode(m.diffPath, m.diffOpened)
@@ -759,13 +771,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// The comment editor is modal on the diff page: while it is open a
 		// click, wheel or hover must not reach header chips, quick buttons
 		// or the page behind it, and must not clear the discard prompt.
-		if m.cur == pageDiff && m.editor.open {
+		if m.diffEditorOpen() {
 			return m, nil
 		}
 		// Reattach mode is modal too: mouse events are handled by the mode
 		// itself (wheel scroll, click pre-attach, double-click attach) and
 		// must not reach header chips, quick buttons or the page behind.
-		if m.cur == pageDiff && m.reattachID != "" && !m.showHelp {
+		if m.diffOutdatedActive() {
 			return m.handleReattachMouse(msg)
 		}
 		if nm, cmd, ok := m.handleQuickMouse(msg); ok {
@@ -797,7 +809,7 @@ func (m model) dispatchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// The comment editor consumes the raw key message first: pasted multi-rune
 	// text and Shift+Enter must reach it intact, and page shortcuts must not
 	// fire while it is open.
-	if m.cur == pageDiff && m.editor.open {
+	if m.diffEditorOpen() {
 		if msg.Type == tea.KeyCtrlC {
 			return m, tea.Quit
 		}
@@ -867,7 +879,7 @@ func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 		}
 		switch armed {
 		case confirmDeleteComment:
-			if m.cur == pageDiff && m.reattachID != "" && !m.showHelp {
+			if m.diffOutdatedActive() {
 				id := m.reattachID
 				if !m.deleteCommentByID(m.diffPath, id) {
 					m.setNotice("cannot delete outdated comment")
@@ -895,7 +907,7 @@ func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 	// Reattach mode is modal on the diff page: only cursor movement, Enter
 	// and Esc reach the page; all other keys are consumed without triggering
 	// page shortcuts, help or header actions.
-	if m.cur == pageDiff && m.reattachID != "" && !m.showHelp {
+	if m.diffOutdatedActive() {
 		m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
 		// Esc always cancels reattach locally; only other keys may fall back
 		// to the repository picker.
@@ -921,7 +933,7 @@ func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 			m = next
 		}
 	}
-	if k == "?" && !(m.cur == pageDiff && m.searchMode) {
+	if k == "?" && !m.diffSearching() {
 		m.resetTransient()
 		m.showHelp = true
 		m.helpOff = 0

@@ -42,3 +42,36 @@ func TestModelFeatureStateGrouped(t *testing.T) {
 		t.Fatal("model should hold an independent commentEditor value")
 	}
 }
+
+// TestModelDiffStateGrouped guards that diff and search state live in the
+// embedded diffState/searchState units instead of growing the top-level
+// model.
+func TestModelDiffStateGrouped(t *testing.T) {
+	mt := reflect.TypeOf(model{})
+	direct := map[string]bool{}
+	for i := 0; i < mt.NumField(); i++ {
+		direct[mt.Field(i).Name] = true
+	}
+	diffUnit := reflect.TypeOf(diffState{})
+	for _, name := range []string{
+		"diffPath", "diffOldPath", "diffFile", "diffRaw", "diffLines", "diffPlain",
+		"diffMeta", "diffLineText", "diffHunks", "diffOff", "diffCur", "diffDisplay",
+		"diffCodePos", "diffFull", "diffLoading", "diffOpened", "diffGen", "clickCode",
+	} {
+		if direct[name] {
+			t.Fatalf("model must not declare %q directly; it belongs to diffState", name)
+		}
+		if _, ok := diffUnit.FieldByName(name); !ok {
+			t.Fatalf("diffState missing field %q", name)
+		}
+	}
+	searchUnit := reflect.TypeOf(searchState{})
+	for _, name := range []string{"searchMode", "searchQuery", "searchHits", "searchIdx"} {
+		if direct[name] {
+			t.Fatalf("model must not declare %q directly; it belongs to searchState", name)
+		}
+		if _, ok := searchUnit.FieldByName(name); !ok {
+			t.Fatalf("searchState missing field %q", name)
+		}
+	}
+}

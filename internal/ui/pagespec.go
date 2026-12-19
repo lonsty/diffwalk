@@ -218,13 +218,13 @@ func diffPageSpec() pageSpec {
 		},
 		Quick: func(m model) []quickAction { return nil },
 		Hint: func(m model) string {
-			if m.editor.open {
+			if m.diffEditorOpen() {
 				return hintGroup(m.keyHint("⏎", "save"), m.keyHint("shift+⏎", "newline"), m.keyHint("esc", "cancel"))
 			}
-			if m.searchMode {
+			if m.diffSearching() {
 				return hintGroup(m.keyHint("type", "to search"), m.keyHint("⌫", "delete"), m.keyHint("⏎", "keep"), m.keyHint("esc", "clear"))
 			}
-			if m.reattachID != "" {
+			if m.diffOutdatedActive() {
 				if m.pendingConfirm == confirmDeleteComment {
 					return hintGroup(m.keyHint("d", "confirm"), m.keyHint("other", "cancel"))
 				}
