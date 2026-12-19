@@ -38,14 +38,19 @@ func TestActiveModalResolvesPrecedence(t *testing.T) {
 	if got := m.activeModal(); got != modalOutdated {
 		t.Fatalf("outdated modal = %v", got)
 	}
-	// Help beats header.
+	// Help beats text input and header.
 	m.reattachID = ""
+	m.searchMode = true
 	m.showHelp = true
 	if got := m.activeModal(); got != modalHelp {
 		t.Fatalf("help modal = %v", got)
 	}
-	// Header last.
+	// Help above text input; text input above header.
 	m.showHelp = false
+	if got := m.activeModal(); got != modalTextInput {
+		t.Fatalf("text input modal = %v", got)
+	}
+	m.searchMode = false
 	if got := m.activeModal(); got != modalHeader {
 		t.Fatalf("header modal = %v", got)
 	}

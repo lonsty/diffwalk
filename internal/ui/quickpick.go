@@ -654,6 +654,9 @@ func (m model) handleQuickMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd, bool) {
 		return m, nil, false
 	}
 	m.hoverQuick = 0
+	// A header quick action click while a text input is active blurs the
+	// input first so two inputs are never active at once.
+	m.blurTextInput()
 	if m.quickClickKey == btn && m.quickClickAt > 0 && time.Since(time.UnixMilli(m.quickClickAt)) < doubleClickMs*time.Millisecond {
 		m.quickClickKey, m.quickClickAt = 0, 0
 		m.leaveHeaderMode()

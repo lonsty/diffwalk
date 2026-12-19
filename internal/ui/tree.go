@@ -6,7 +6,6 @@ import (
 	"math"
 	"os"
 	"strings"
-	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -141,43 +140,6 @@ func (m *model) jumpNextUnreviewed() {
 		}
 	}
 	m.setNotice("all files reviewed")
-}
-
-// treeFilterKey handles keys while the tree path filter input is active.
-// Printable runes extend the query (rebuilding the visible rows), Backspace
-// deletes the last rune, Enter keeps the filter and exits input, and Esc
-// clears the filter and exits input.
-func (m model) treeFilterKey(k string) (tea.Model, tea.Cmd, bool) {
-	switch k {
-	case "esc":
-		m.filterMode = false
-		m.filter = ""
-		m.rebuild()
-		m.cursor, m.offset = 0, 0
-		return m, nil, true
-	case "enter":
-		m.filterMode = false
-		return m, nil, true
-	case "backspace":
-		if m.filter != "" {
-			r := []rune(m.filter)
-			m.filter = string(r[:len(r)-1])
-			m.rebuild()
-			m.cursor, m.offset = 0, 0
-		}
-		return m, nil, true
-	case "ctrl+c":
-		return m, tea.Quit, true
-	}
-	if rs := []rune(k); len(rs) == 1 && unicode.IsPrint(rs[0]) {
-		m.filter += k
-		m.rebuild()
-		m.cursor, m.offset = 0, 0
-		return m, nil, true
-	}
-	// Non-printable keys in filter input are consumed so page shortcuts do
-	// not fire while typing.
-	return m, nil, true
 }
 
 func (m *model) parentRow(i int) int {

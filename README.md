@@ -467,7 +467,7 @@ the file to read when a terminal refuses OSC 52.
 | `Ctrl+U` / `PgUp` | half page up |
 | `g` / `G` | top / bottom |
 | `[` / `]` | previous / next hunk |
-| `/` | search in diff |
+| `/` | search in diff (type to search, Enter keeps, Esc clears) |
 | `n` / `N` | next / previous search match (no-op without an active search match) |
 | `J` / `K` | next / previous file |
 | `f` | whole file vs changed hunks |
@@ -518,7 +518,7 @@ on); the branch column stays visible and one click or `Tab` away.
 | `↑` `↓` / `k` `j` | move within the focused column |
 | `g` / `G` | first / last row |
 | `Tab` / `←` / `→` / `h` / `l` | switch column (opens focused on commits) |
-| `/` | fuzzy search branches |
+| `/` | fuzzy search branches (type to filter, Enter keeps, Esc clears; Enter again picks) |
 | `Enter` | pick the branch or commit under the cursor |
 | `s` / `t` | switch to the other ref |
 | `Esc` / `q` | back to the tree (leaves search first) |
@@ -586,9 +586,12 @@ branches on the left, the commits of the selected branch on the right.
   state, not a ref. Choosing it returns that side to the default.
 - `/` fuzzy-searches the branches: `rtw` finds
   `origin/feature/retro_review-workflow`. Matches are ranked by how early and how
-  tightly the characters line up. While searching, printable characters go into
-  the query instead of triggering shortcuts, so a branch name containing `s` or
-  `t` can still be typed; only control keys act as commands.
+  tightly the characters line up. While searching, any printable character
+  (including `?`, `s`, `t`, digits and non-ASCII) goes into the query instead of
+  triggering shortcuts; `Backspace` deletes, `Enter` accepts the query keeping
+  the filtered list (a second `Enter` picks the row), and `Esc` clears the
+  search first and then backs out. Tree path filter and diff search follow the
+  same text-input rules.
 
 Branch-only chips read `name` (that branch's latest commit); pinned commits
 read `name@hash`, plus ` ~N` when the commit is N behind the branch tip, so

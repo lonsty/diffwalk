@@ -4,20 +4,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// textInputActive reports whether a text-entry mode currently owns printable
-// characters (so q must be typed, not treated as the back key).
-func (m model) textInputActive() bool {
-	switch m.cur {
-	case pageDiff:
-		return m.searchMode
-	case pagePicker:
-		return m.picker.searching
-	case pageTree:
-		return m.filterMode
-	}
-	return false
-}
-
 // backStep implements the unified "back one level" ladder shared by Esc and q
 // on every non-input page:
 //

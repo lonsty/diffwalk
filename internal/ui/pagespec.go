@@ -308,14 +308,8 @@ func init() {
 			return tail
 		},
 		Keys: func(m model, k string) (tea.Model, tea.Cmd, bool) {
-			// While typing a search query, printable characters belong to the
-			// query rather than to shortcuts. Esc clears the query/back ladder
-			// and the returned diff is handled by backStep before this runs.
-			if m.searchMode && len(k) == 1 && k[0] >= 0x20 && k[0] < 0x7f {
-				m.searchQuery += k
-				m.refreshSearch(true)
-				return m, nil, true
-			}
+			// Search input is a modal (modalTextInput) handled before page
+			// keys; the page keymap only sees keys outside the input.
 			nm, cmd := m.updateDiff(k)
 			return nm, cmd, true
 		},
@@ -348,7 +342,13 @@ func init() {
 		},
 		Right: func(m model) string { return m.headerChips() },
 		Chips: true,
-		View:  func(m model) string { return m.viewPicker() },
+		Badge: func(m model) string {
+			if m.textInputKind() == inputPickerSearch {
+				return "search"
+			}
+			return ""
+		},
+		View: func(m model) string { return m.viewPicker() },
 		Status: func(m model) (string, string) {
 			if m.picker.commitsLoading {
 				return "loading commits…", m.theme.Dim
@@ -357,6 +357,9 @@ func init() {
 		},
 		Quick: func(m model) []quickAction { return nil },
 		Hint: func(m model) string {
+			if m.textInputKind() == inputPickerSearch {
+				return hintGroup(m.hintFor("search-type"), m.hintFor("search-backspace"), m.hintFor("search-keep"), m.hintFor("search-clear"))
+			}
 			return hintGroup(
 				m.hintFor("picker-move"),
 				m.hintFor("picker-column"),

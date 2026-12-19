@@ -27,12 +27,13 @@ func (m model) diffShowing() bool { return m.cur == pageDiff && m.diffPath != ""
 type modalKind int
 
 const (
-	modalNone     modalKind = iota
-	modalHeader             // inline input for an editable header quick action
-	modalHelp               // help overlay
-	modalOutdated           // diff page outdated-comment processing mode
-	modalConfirm            // destructive action waiting for a second confirming key
-	modalEditor             // diff page inline comment editor (incl. discard confirm)
+	modalNone      modalKind = iota
+	modalHeader              // inline input for an editable header quick action
+	modalTextInput           // page text input (tree filter, diff search, picker search)
+	modalHelp                // help overlay
+	modalOutdated            // diff page outdated-comment processing mode
+	modalConfirm             // destructive action waiting for a second confirming key
+	modalEditor              // diff page inline comment editor (incl. discard confirm)
 )
 
 // activeModal resolves the single modal layer that owns keyboard input. Key
@@ -48,6 +49,8 @@ func (m model) activeModal() modalKind {
 		return modalOutdated
 	case m.showHelp:
 		return modalHelp
+	case m.textInputActive():
+		return modalTextInput
 	case m.hdr != headerIdle:
 		return modalHeader
 	}

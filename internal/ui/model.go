@@ -937,6 +937,13 @@ func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 		}
 		m.resetTransient()
 		return m.updateHelp(k)
+	case modalTextInput:
+		m.setNotice("") // a notice lasts until the next key
+		m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
+		if k == "ctrl+c" {
+			return m, tea.Quit
+		}
+		return m.applyTextInput(k)
 	case modalHeader:
 		m.setNotice("") // a notice lasts until the next key
 		m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
@@ -965,21 +972,14 @@ func (m model) handlePageKey(k string) (tea.Model, tea.Cmd) {
 	if k == "ctrl+c" {
 		return m, tea.Quit
 	}
-	// The tree path filter input owns every key before the shared keys and
-	// quick actions, so typing digits or "?" edits the query instead of
-	// firing quick actions or opening help.
-	if m.cur == pageTree && m.filterMode {
-		nm, cmd, _ := m.treeFilterKey(k)
-		return nm, cmd
-	}
-	// Esc and q share the unified back ladder. While a search input is active
-	// q is a typed character, not a back key, so it falls through to the page.
-	if k == "esc" || (k == "q" && !m.textInputActive()) {
+	// Esc and q share the unified back ladder. Text inputs are modal and are
+	// dispatched by handleKey before this runs, so q here is always a back key.
+	if k == "esc" || k == "q" {
 		if nm, cmd, ok := m.backStep(k); ok {
 			return nm, cmd
 		}
 	}
-	if k == "?" && !m.diffSearching() {
+	if k == "?" {
 		m.resetTransient()
 		m.showHelp = true
 		m.helpOff = 0

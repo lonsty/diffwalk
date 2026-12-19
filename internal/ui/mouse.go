@@ -102,6 +102,13 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if isPress {
 		m.resetTransient()
 	}
+	// A left-click while a text input is active blurs the input (keeping the
+	// query and its filtered result) and is consumed instead of reaching the
+	// list row under the pointer. Wheel events still scroll the page.
+	wasTextInput := isPress && msg.Button == tea.MouseButtonLeft && m.textInputActive()
+	if wasTextInput {
+		m.blurTextInput()
+	}
 	// The ref chips are on the title bar of every page that declares them, so
 	// a click on them is handled before any page-specific logic.
 	if chips && isPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
@@ -111,6 +118,9 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if msg.X >= dstLo && msg.X < dstHi {
 			return m.openPicker(targetHead)
 		}
+		return m, nil
+	}
+	if wasTextInput {
 		return m, nil
 	}
 

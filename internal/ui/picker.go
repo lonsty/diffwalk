@@ -365,18 +365,10 @@ func (m *model) syncPickerViewport() {
 func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 	p := &m.picker
 	cur := p.cursor()
-	off := p.offset()
 	list := p.list()
 
-	// In search mode only control keys act as commands. Everything else that
-	// can be typed belongs in the query, otherwise "/s" would switch sides
-	// instead of searching for a branch containing "s".
-	if p.searching && len(k) == 1 && k[0] >= 0x20 && k[0] < 0x7f {
-		p.filter += k
-		p.bcursor, p.boffset = 0, 0
-		return m, p.loadCommits()
-	}
-
+	// Branch filter input is a modal (modalTextInput) handled before page
+	// keys; updatePicker only sees keys outside the input.
 	switch k {
 	// jump straight to the other side from inside the picker
 	case "s":
@@ -420,14 +412,6 @@ func (m model) updatePicker(k string) (tea.Model, tea.Cmd) {
 		*cur = max(0, len(list)-1)
 		if p.col == 0 {
 			p.wantCommit = ""
-			return m, p.loadCommits()
-		}
-
-	case "backspace":
-		if p.searching && p.filter != "" {
-			r := []rune(p.filter)
-			p.filter = string(r[:len(r)-1])
-			p.bcursor, *off = 0, 0
 			return m, p.loadCommits()
 		}
 
