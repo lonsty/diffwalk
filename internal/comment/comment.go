@@ -33,7 +33,7 @@ type Message struct {
 }
 
 // Comment is one inline review comment thread anchored to a diff line. ID is
-// a globally unique, never reused identifier (c + 8 lowercase base32 chars).
+// a globally unique, never reused identifier (8 lowercase base32 chars).
 // Old/New are the source line numbers on either side (New is 0 for deleted
 // lines, Old is 0 for added lines); Quote is the complete code line text when
 // the comment was written; Messages holds the root body and replies in seq
@@ -94,12 +94,12 @@ func AnchorKey(old, new int) string {
 // idAlphabet is the lowercase base32 alphabet used by comment ids.
 const idAlphabet = "abcdefghijklmnopqrstuvwxyz234567"
 
-// ValidID reports whether id has the c<8 lowercase base32 chars> form.
+// ValidID reports whether id has the 8 lowercase base32 chars form.
 func ValidID(id string) bool {
-	if len(id) != 9 || id[0] != 'c' {
+	if len(id) != 8 {
 		return false
 	}
-	for i := 1; i < len(id); i++ {
+	for i := 0; i < len(id); i++ {
 		c := id[i]
 		if c < 'a' || c > 'z' {
 			if c < '2' || c > '7' {
@@ -110,7 +110,7 @@ func ValidID(id string) bool {
 	return true
 }
 
-// NewID returns a new random comment id: c + 8 lowercase base32 characters
+// NewID returns a new random comment id: 8 lowercase base32 characters
 // (40 random bits from crypto/rand). Uniqueness is enforced by the store's
 // primary key with retry on collision.
 func NewID() string {
@@ -123,10 +123,9 @@ func NewID() string {
 			b[i] = byte(v >> (8 * i))
 		}
 	}
-	var out [9]byte
-	out[0] = 'c'
+	var out [8]byte
 	for i, v := range b {
-		out[1+i] = idAlphabet[int(v)%len(idAlphabet)]
+		out[i] = idAlphabet[int(v)%len(idAlphabet)]
 	}
 	return string(out[:])
 }

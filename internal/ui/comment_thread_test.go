@@ -180,10 +180,14 @@ func TestCardShowsThreadAuthorsAndResolver(t *testing.T) {
 	m.rereadComments()
 	m.rebuildDiffDisplay()
 	view := stripANSI(m.viewDiff())
-	for _, want := range []string{c.ID, "ann", "root text", "Claude:", "agent reply"} {
+	for _, want := range []string{c.ID, "ann", "root text", "Claude", "agent reply"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("card missing %q:\n%s", want, view)
 		}
+	}
+	// The reply is separated by a divider rule carrying its author and time.
+	if !strings.Contains(view, "─ Claude") || !strings.Contains(view, "───") {
+		t.Fatalf("card missing reply divider:\n%s", view)
 	}
 	// Resolve via x records the human actor.
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
@@ -342,5 +346,58 @@ func TestUnavailableStoreIsReportedAndKeepsCommentsInMemory(t *testing.T) {
 	}
 	if !strings.Contains(m.notice, "comment store unavailable") {
 		t.Fatalf("write notice = %q", m.notice)
+	}
+}
+
+func TestCardReplyDividerRobustness(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	m := repoCommentModel(t, repo)
+	m.width, m.height = 40, 30
+	m.actor = store.Actor{Name: "ann", Source: comment.SourceHuman}
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "root")
+	c, _ := m.commentFor(0, 2)
+	// Newline and control characters in the author must not break the row
+	// layout; a wide emoji label at a narrow width must not overflow the card.
+	m.comments["a.txt"][c.ID] = Comment{
+		ID: c.ID, Path: "a.txt", Old: c.Old, New: c.New, Quote: c.Quote, Blob: c.Blob,
+		Messages: []Message{
+			{Seq: 1, Author: "ann", Body: "root"},
+			{Seq: 2, Author: "evil\nname\x07", Body: "reply one"},
+			{Seq: 3, Author: "🚀🚀a", Body: "reply two"},
+		},
+	}
+	m.rebuildDiffDisplay()
+	inner := commentContentWidth(m.commentCardWidth())
+	card := m.comments["a.txt"][c.ID]
+	rows := m.commentCardBodyRows(&card, inner)
+	for _, r := range rows {
+		if strings.ContainsAny(r.text, "\n\r\x07") {
+			t.Fatalf("row contains control characters: %q", r.text)
+		}
+	}
+	// Every card row fits the card width exactly.
+	for row := 0; row < m.commentCardRows(&card, false, m.commentCardWidth()); row++ {
+		line := m.renderCommentCardRow(diffDisplay{cardRow: row, cardRows: m.commentCardRows(&card, false, m.commentCardWidth()), comment: &card}, m.commentCardWidth(), false)
+		if w := widthOf(line); w > m.commentCardWidth() {
+			t.Fatalf("card row %d width %d exceeds card width %d: %q", row, w, m.commentCardWidth(), stripANSI(line))
+		}
+	}
+	// A resolved thread renders its divider label in the dim colour.
+	resolved := card
+	resolved.Resolved = true
+	divider := m.renderCardDivider("Claude · 2026-12-20 10:00", 20, resolved.Resolved)
+	if !strings.Contains(divider, m.theme.Dim) || strings.Contains(divider, m.theme.CommentMeta) {
+		t.Fatalf("resolved divider should be dim: %q", divider)
+	}
+	// The outdated bottom info card uses the same divider format for replies.
+	content := m.outdatedCardContent(resolved, 20)
+	if len(content) == 0 {
+		t.Fatal("outdated card content empty")
+	}
+	plain := stripANSI(strings.Join(content, "\n"))
+	if !strings.Contains(plain, "reply one") || !strings.Contains(plain, "reply two") {
+		t.Fatalf("outdated card missing replies:\n%s", plain)
 	}
 }

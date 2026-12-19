@@ -333,18 +333,16 @@ func (m model) outdatedCardContent(c Comment, inner int) []string {
 	for _, ln := range quoteBlockLines(c.Quote, inner) {
 		content = append(content, fitWidth(fg(m.theme.Dim, ln), inner))
 	}
-	for i, msg := range c.Messages {
-		if i > 0 {
-			content = append(content, fitWidth(fg(m.theme.CommentMeta, msg.Author+":"), inner))
+	for _, row := range m.commentCardBodyRows(&c, inner) {
+		if row.divider {
+			content = append(content, m.renderCardDivider(row.text, inner, c.Resolved))
+			continue
 		}
-		for _, ln := range wrapCommentLines(msg.Body, inner) {
-			content = append(content, fitWidth(fg(m.theme.CommentFg, ln), inner))
+		textColor := m.theme.CommentFg
+		if c.Resolved {
+			textColor = m.theme.Dim
 		}
-	}
-	if len(c.Messages) == 0 {
-		for _, ln := range wrapCommentLines(c.RootText(), inner) {
-			content = append(content, fitWidth(fg(m.theme.CommentFg, ln), inner))
-		}
+		content = append(content, fitWidth(fg(textColor, row.text), inner))
 	}
 	return content
 }

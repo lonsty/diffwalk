@@ -40,11 +40,11 @@
 数据库 MUST 以评论（线程根）与消息两级存储：每条评论 MUST 有全局唯一 ID、所属仓库与范围键、锚点（文件路径、旧行号、新侧行号、引用原文、锚定侧 blob hash）、当前状态（resolved 布尔）、创建者（作者名与来源）以及创建/更新时间；每条消息 MUST 有评论 ID、序号、作者名、来源、正文与创建时间，序号为 1 的消息是根评论正文，后续消息为回复。线程状态 `resolved` MUST 记录当前解决人作者名、来源与解决时间；重新打开 MUST 清空解决人字段。作者来源 MUST 取值为 `human` 或 `claude`。
 
 #### Scenario: 根评论与回复存储为同一线程
-- **WHEN** 用户创建评论 `c7k2m6qxa` 后通过 CLI 以 `--as Claude` 回复一条消息
+- **WHEN** 用户创建评论 `7k2m6qxa` 后通过 CLI 以 `--as Claude` 回复一条消息
 - **THEN** 该评论线程包含 2 条按序号排列的消息：第 1 条为创建者（来源 `human`）的正文，第 2 条为作者 `Claude`（来源 `claude`）的回复
 
 #### Scenario: 解决记录解决人
-- **WHEN** 作者 `Claude` 以 `--as Claude` 解决评论 `c7k2m6qxa`
+- **WHEN** 作者 `Claude` 以 `--as Claude` 解决评论 `7k2m6qxa`
 - **THEN** 该评论 `resolved` 为真，并记录解决人 `Claude`、来源 `claude` 与解决时间；重新打开后解决人字段清空
 
 #### Scenario: 删除评论级联删除消息
@@ -52,15 +52,15 @@
 - **THEN** 该评论及其所有消息一并删除，后续查询不再返回
 
 ### Requirement: 全局唯一评论 ID
-系统 SHALL 为每条新评论分配数据库中全局唯一且不复用的不透明 ID，格式为 `c` 前缀加 8 位小写 base32 随机串（如 `c7k2m6qxa`），在数据库主键唯一约束下生成；ID MUST NOT 依赖顺序计数，MUST NOT 因删除或重新挂载而变化。旧的 `c<N>` 数字 ID 校验与按数字排序规则 MUST 移除，界面与 CLI 展示评论时 MUST 按创建时间与 ID 稳定排序。
+系统 SHALL 为每条新评论分配数据库中全局唯一且不复用的不透明 ID，格式为 8 位小写 base32 随机串（如 `7k2m6qxa`），在数据库主键唯一约束下生成；ID MUST NOT 带固定前缀，MUST NOT 依赖顺序计数，MUST NOT 因删除或重新挂载而变化。界面与 CLI 展示评论时 MUST 按创建时间与 ID 稳定排序。
 
 #### Scenario: 新评论获得随机 ID
 - **WHEN** 用户创建一条新评论
-- **THEN** 评论获得形如 `c7k2m6qxa` 的唯一 ID，创建多条评论时 ID 互不相同且不按数字递增
+- **THEN** 评论获得形如 `7k2m6qxa` 的 8 位唯一 ID，创建多条评论时 ID 互不相同且不按数字递增
 
 #### Scenario: 删除后 ID 不复用
-- **WHEN** 用户创建并删除评论 `c7k2m6qxa` 后再创建新评论
-- **THEN** 新评论获得不同的 ID，`c7k2m6qxa` 不再出现
+- **WHEN** 用户创建并删除评论 `7k2m6qxa` 后再创建新评论
+- **THEN** 新评论获得不同的 ID，`7k2m6qxa` 不再出现
 
 #### Scenario: 重新挂载 ID 不变
 - **WHEN** 用户把 outdated 评论重新挂载到另一代码行

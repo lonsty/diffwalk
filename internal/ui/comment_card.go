@@ -121,37 +121,95 @@ func (m model) dashedBoxRow(content string, inner, width int, bg string) string 
 	return trimWidth(row, width)
 }
 
-// commentCardBodyLines renders the interior lines of a comment thread card:
-// each message's author header followed by its wrapped body. The root message
-// carries its author on the header line; replies get their own author meta
-// line before the body. When the thread has no messages the comments's root
-// author and text are rendered.
-func (m model) commentCardBodyLines(c *Comment, inner int) []string {
-	var lines []string
+// cardBodyRow is one interior row of a comment thread card: either a message
+// body line or a divider separating messages (carrying the reply's author and
+// time).
+type cardBodyRow struct {
+	text    string // body text, or the divider's label ("author · time")
+	divider bool
+}
+
+// sanitizeLabel flattens a label to a single printable line: CR/LF become
+// spaces and other control characters are dropped, so a reply author with a
+// newline cannot break the one-row card layout.
+func sanitizeLabel(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '\r' || r == '\n' || r == '\t':
+			b.WriteByte(' ')
+		case r < 0x20 || (r >= 0x7f && r < 0xa0):
+			// drop control characters
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// commentCardMessageLabel formats a reply's author and creation time for its
+// divider label.
+func commentCardMessageLabel(msg Message) string {
+	author := sanitizeLabel(msg.Author)
+	if author == "" {
+		author = "unknown"
+	}
+	if msg.CreatedAt.IsZero() {
+		return author
+	}
+	return author + " · " + msg.CreatedAt.Local().Format("2006-01-02 15:04")
+}
+
+// commentCardBodyRows builds the interior rows of a comment thread card: the
+// root message's wrapped body first (its author and location live in the card
+// header), then for every reply a divider carrying its author and time
+// followed by its wrapped body. When the thread has no messages the root
+// author and text are rendered as a single message.
+func (m model) commentCardBodyRows(c *Comment, inner int) []cardBodyRow {
+	var rows []cardBodyRow
 	msgs := c.Messages
 	if len(msgs) == 0 {
 		msgs = []Message{{Seq: 1, Author: c.RootAuthor(), Body: c.RootText()}}
 	}
 	for i, msg := range msgs {
-		// The root message's author and location live in the card header;
-		// each reply carries its own author line above its body.
 		if i > 0 {
-			author := msg.Author
-			if author == "" {
-				author = "unknown"
-			}
-			for _, ln := range wrapCommentLines(author+":", inner) {
-				lines = append(lines, ln)
-			}
+			rows = append(rows, cardBodyRow{text: commentCardMessageLabel(msg), divider: true})
 		}
 		for _, ln := range wrapCommentLines(msg.Body, inner) {
-			lines = append(lines, ln)
-		}
-		if i < len(msgs)-1 {
-			lines = append(lines, "")
+			rows = append(rows, cardBodyRow{text: ln})
 		}
 	}
-	return lines
+	return rows
+}
+
+// commentCardBodyLines returns the plain texts of the card's interior rows.
+func (m model) commentCardBodyLines(c *Comment, inner int) []string {
+	rows := m.commentCardBodyRows(c, inner)
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = r.text
+	}
+	return out
+}
+
+// renderCardDivider renders a message divider row: a dim horizontal rule with
+// the reply's author and time label, filling the inner width. The label is
+// trimmed with the grapheme-aware width measurement and the assembled row is
+// clipped to inner, so wide/emoji labels cannot overflow the card border.
+func (m model) renderCardDivider(label string, inner int, resolved bool) string {
+	label = trimWidth(label, max(1, inner-4))
+	text := "─ " + label + " "
+	used := vw(text)
+	rest := inner - used
+	if rest < 1 {
+		rest = 1
+	}
+	rule := strings.Repeat("─", rest)
+	labelColor := m.theme.CommentMeta
+	if resolved {
+		labelColor = m.theme.Dim
+	}
+	return fitWidth(fg(m.theme.Dim, "─")+" "+fg(labelColor, label)+" "+fg(m.theme.Dim, rule), inner)
 }
 
 // renderPreAttachRow renders one row of the dashed pre-attach preview card
@@ -182,8 +240,8 @@ func (m model) renderCommentCardRow(d diffDisplay, width int, hovered bool) stri
 	inner := commentContentWidth(width)
 	switch d.cardRow {
 	case 0:
-		// Top border: ╭─ 󰆉 c7k2m6qa · new 2 · ann ──────╮
-		// resolved:     ✓ resolved · Claude · c7k2m6qa · new 2
+		// Top border: ╭─ 󰆉 7k2m6qxa · new 2 · ann ──────╮
+		// resolved:     ✓ resolved · Claude · 7k2m6qxa · new 2
 		loc := comment.LocationShort(c)
 		idPart := ""
 		if c.ID != "" {
@@ -208,17 +266,20 @@ func (m model) renderCommentCardRow(d diffDisplay, width int, hovered bool) stri
 	case d.cardRows - 1:
 		return m.commentBoxBottom(width)
 	default:
-		lines := m.commentCardBodyLines(c, inner)
+		rows := m.commentCardBodyRows(c, inner)
 		idx := d.cardRow - 1
-		text := ""
-		if idx >= 0 && idx < len(lines) {
-			text = lines[idx]
+		var row cardBodyRow
+		if idx >= 0 && idx < len(rows) {
+			row = rows[idx]
+		}
+		if row.divider {
+			return m.commentBoxRow(m.renderCardDivider(row.text, inner, c.Resolved), inner, width, bg)
 		}
 		textColor := m.theme.CommentFg
 		if c.Resolved {
 			textColor = m.theme.Dim
 		}
-		body := fitWidth(fg(textColor, text), inner)
+		body := fitWidth(fg(textColor, row.text), inner)
 		return m.commentBoxRow(body, inner, width, bg)
 	}
 }

@@ -45,12 +45,12 @@ func TestIDsAndAnchors(t *testing.T) {
 	if AnchorKey(2, 0) != "o:2" || AnchorKey(0, 2) != "n:2" || AnchorKey(1, 1) != "n:1" {
 		t.Fatal("AnchorKey mismatch")
 	}
-	for _, id := range []string{"cabcdefga", "c7k2m6qxa", "c22222222"} {
+	for _, id := range []string{"abcdefga", "7k2m6qxa", "22222222"} {
 		if !ValidID(id) {
 			t.Fatalf("%q should be valid", id)
 		}
 	}
-	for _, id := range []string{"", "c", "c0", "c1234567", "n:1", "x1abcdefg", "c1a", "cABCDEFGH", "c12345678"} {
+	for _, id := range []string{"", "c", "c0", "c123456", "n:1", "x1abcdef", "c1a", "ABCDEFGH", "12345678", "c1234567"} {
 		if ValidID(id) {
 			t.Fatalf("%q should be invalid", id)
 		}
@@ -84,7 +84,7 @@ func TestIDsAndAnchors(t *testing.T) {
 }
 
 func TestCommentBlobJSON(t *testing.T) {
-	c := Comment{ID: "c7k2m6qxa", New: 3, Quote: "x", Blob: "abc123", Messages: []Message{{Seq: 1, Author: "ann", Body: "note"}}}
+	c := Comment{ID: "7k2m6qxa", New: 3, Quote: "x", Blob: "abc123", Messages: []Message{{Seq: 1, Author: "ann", Body: "note"}}}
 	raw, err := json.Marshal(c)
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func TestCommentBlobJSON(t *testing.T) {
 	if got.RootText() != "note" || got.RootAuthor() != "ann" {
 		t.Fatalf("thread round-trip = %+v", got)
 	}
-	rawNoBlob, err := json.Marshal(Comment{ID: "c7k2m9qy", New: 1, Messages: []Message{{Seq: 1, Body: "n"}}})
+	rawNoBlob, err := json.Marshal(Comment{ID: "7k2m6qxa", New: 1, Messages: []Message{{Seq: 1, Body: "n"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

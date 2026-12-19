@@ -322,8 +322,8 @@ omitted), and the tree header shows the range summary. The tree row
 numerator and all comments in its denominator; `!N` and the diff footer's
 outdated count both use the outdated total.
 
-Each comment is a thread with a globally unique id (`c` plus eight lowercase
-base32 characters, e.g. `c7k2m6qxa`) that is never reused, its line anchors
+Each comment is a thread with a globally unique id (eight lowercase base32
+characters, e.g. `7k2m6qxa`) that is never reused, its line anchors
 (new-side line, or old-side line for deletions), the complete code line text
 as it was when the comment was written, the blob hash of the anchored-side
 file at that moment (the target side for new-side comments, the baseline side
@@ -342,7 +342,8 @@ editor is the same inline box as the comment editor (soft wrap, editing keys,
 mouse reporting off, discard confirmation) and appends a message without
 replacing the root. An empty reply does not add a message. Cards show the
 comment id, line label, root author (or the resolver after `✓ resolved`) and
-every reply with its author. Pressing `x` records the current git user as the
+every reply, separated by a dim divider rule that carries the reply author
+and local time (`author · YYYY-MM-DD HH:MM`). Pressing `x` records the current git user as the
 resolver and reopens clear it.
 
 A branch-pair comparison (a branch source against the working tree on a
@@ -433,7 +434,7 @@ leave open: no command needed; reply without --resolve keeps the thread open
 
 ## internal/logic/keyword.go
 
-### [c7k2m6qxa] new:42 old:40
+### [7k2m6qxa] new:42 old:40
 >         return strings.TrimSpace(v)
 
 **eilianxiao** (2026-12-20T01:00:00Z):
