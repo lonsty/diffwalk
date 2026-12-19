@@ -69,6 +69,82 @@ type fetchMsg struct {
 	err error
 }
 
+// changeListState is the change list and refs feature unit: comparison ends
+// and mode, fingerprints/scope, HEAD snapshot, repository status, the quick
+// bar, changed files/tree/rows, tree cursor and scroll, low-attention rules
+// and reload/fetch generations.
+type changeListState struct {
+	source       git.Ref           // what we diff from
+	target       git.Ref           // what we diff to (zero value = working tree)
+	compare      git.CompareMode   // two-dot (direct) or three-dot (merge-base to target)
+	fingerprints map[string]string // path -> "source:target" content fingerprint, computed in batch on load
+	rangeScope   string            // rangeKey of the currently loaded change list
+	head         git.HeadInfo      // one-shot HEAD snapshot taken by refreshQuickPicks
+	status       git.RepoStatus    // repository status summary for the tree root line
+	statusOK     bool              // status was read successfully (Err false)
+	quick        []quickPick       // shared quick-bar entries, recomputed on reload
+	lastN        int               // n for the "last n" quick button, default 1
+	files        []diff.FileEntry
+	maxChange    int // largest Added+Deleted across all files (incl. hidden low-attention), for the diff bar scale
+	tree         []*diff.TreeNode
+	rows         []diff.Row
+	cursor       int
+	offset       int
+	showAll      bool
+	ignore       *diff.IgnoreRules // low-attention rules loaded from the global ignore config
+	ignoreErr    string            // last ignore config load error (shown on the tree page)
+	listErr      string            // the change list failed to load; shown on the tree
+	reloadGen    int
+	reloading    bool
+	fetching     bool   // an explicit R-key fetch is running
+	fetchErr     string // last fetch failure, shown in the status bar
+	fetchGen     int    // guards against stale fetch results
+}
+
+// headerState is the transient header interaction state: the inline edit
+// mode for a quick action and the digits typed into it.
+type headerState struct {
+	hdr            headerMode // transient header interaction mode
+	headerEditKey  int        // quick action key being edited in headerEditing
+	quickN         string     // digits typed in headerEditing mode
+	quickNSelected bool       // the edit input's value is selected (first digit overwrites it)
+}
+
+// frameState is the frame and status-bar feedback state: terminal size,
+// current page, transient notice and its expiry dispatch, confirmation state
+// and help overlay scroll.
+type frameState struct {
+	width          int
+	height         int
+	cur            page
+	notice         string
+	noticeGen      int
+	dispatch       *statusDispatch // shared with the running program so expiry timers post back
+	pendingConfirm confirmKind     // destructive action waiting for a second press
+	showHelp       bool
+	helpOff        int
+	helpTotal      int // cached helpLines length for the current render
+}
+
+// inputState is pointer/keyboard transient input state: list click and
+// double-click tracking, hover feedback and the quick-bar double-click guard.
+type inputState struct {
+	clickRow  int   // row index of last click, for double-click detection
+	clickCol  int   // column of last click; left and right rows must not collide
+	lastClick int64 // unix milliseconds of the last click
+	// hoverRow is 1-based (0 = nothing hovered), hoverCol is the picker column
+	// under the pointer, hoverChip is 1 for the source chip and 2 for the
+	// target chip (0 = none).
+	hoverRow   int
+	hoverCol   int
+	hoverChip  int
+	hoverQuick int // 1-based quick-bar button under the pointer, 0 = none
+	// Double-click tracking for the quick bar, independent of list rows so a
+	// click on a quick button never collides with a row double-click.
+	quickClickKey int // quick action key of the last press, 0 = none
+	quickClickAt  int64
+}
+
 // commentState is the comment feature unit owned by the model: stored
 // comments for the current range, derived outdated state, per-view folded
 // state, id allocation and the export sink. Fields are embedded in model so
@@ -131,98 +207,28 @@ type model struct {
 	theme Theme
 	store *ReviewStore
 
-	source         git.Ref           // what we diff from
-	target         git.Ref           // what we diff to (zero value = working tree)
-	compare        git.CompareMode   // two-dot (direct) or three-dot (merge-base to target)
-	fingerprints   map[string]string // path -> "source:target" content fingerprint, computed in batch on load
-	rangeScope     string            // rangeKey of the currently loaded change list
-	head           git.HeadInfo      // one-shot HEAD snapshot taken by refreshQuickPicks
-	status         git.RepoStatus    // repository status summary for the tree root line
-	statusOK       bool              // status was read successfully (Err false)
-	quick          []quickPick       // shared quick-bar entries, recomputed on reload
-	lastN          int               // n for the "last n" quick button, default 1
-	hdr            headerMode        // transient header interaction mode
-	headerEditKey  int               // quick action key being edited in headerEditing
-	quickN         string            // digits typed in headerEditing mode
-	quickNSelected bool              // the edit input's value is selected (first digit overwrites it)
-	files          []diff.FileEntry
-	maxChange      int // largest Added+Deleted across all files (incl. hidden low-attention), for the diff bar scale
-	tree           []*diff.TreeNode
-	rows           []diff.Row
-	cursor         int
-	offset         int
-	width          int
-	height         int
-	showAll        bool
-
-	// Low-attention files: rules loaded from the global ignore config, the
-	// last load error (shown on the tree page), and a one-line notice for the
-	// last explicit action such as generating the default config.
-	ignore    *diff.IgnoreRules
-	ignoreErr string
-	notice    string
-
-	cur page
-	// diff page: grouped into the diff feature unit (display, cursor,
-	// loading and click state) and the search unit.
+	// Feature state units are embedded so their fields are promoted: m.files,
+	// m.cursor, m.notice and friends keep working, while the top-level model
+	// stays a thin shell of infrastructure and component values.
+	changeListState
+	headerState
+	frameState
+	inputState
 	diffState
 	searchState
-	listErr   string // the change list failed to load; shown on the tree
-	reloadGen int
-	reloading bool
-	fetching  bool   // an explicit R-key fetch is running
-	fetchErr  string // last fetch failure, shown in the status bar
-	fetchGen  int    // guards against stale fetch results
-
-	// comments and export: grouped into the comment feature unit so new
-	// comment state has one home instead of growing the model flat.
 	commentState
-	// outdated processing mode state for the current diff file.
 	outdatedState
+
 	editor     commentEditor // inline comment editor (independent value type)
-	claudePage claudeState   // session picker state
-	prevPage   page          // page to return to when the session picker closes
+	picker     pickerState   // ref picker page state
+	rps        repoPickerState
+	claudePage claudeState // session picker state
+	prevPage   page        // page to return to when the session picker closes
 
 	// repo picker mode: when diffwalk starts outside a git work tree
 	startDir   string
 	fromPicker bool // this single-repo model was entered from the repo picker
-	rps        repoPickerState
-
-	picker    pickerState
-	showHelp  bool
-	helpOff   int
-	helpTotal int // cached helpLines length for the current render
-	clickRow  int // row index of last click, for double-click detection
-	clickCol  int // column of last click; left and right rows must not collide
-	lastClick int64
-
-	// Mouse hover feedback: hoverRow is 1-based (0 = nothing hovered),
-	// hoverCol is the picker column under the pointer, hoverChip is 1 for the
-	// source chip and 2 for the target chip (0 = none).
-	hoverRow   int
-	hoverCol   int
-	hoverChip  int
-	hoverQuick int // 1-based quick-bar button under the pointer, 0 = none
-
-	// Double-click tracking for the quick bar, independent of list rows so a
-	// click on a quick button never collides with a row double-click.
-	quickClickKey int // quick action key of the last press, 0 = none
-	quickClickAt  int64
-
-	// Status feedback: notice is the temporary one-line message shown in the
-	// bottom status bar (see setNotice); noticeGen invalidates earlier expiry
-	// timers when a newer notice replaces it. dispatch is shared with the
-	// running program so expiry timers can post noticeExpiredMsg back into the
-	// event loop.
-	noticeGen int
-	dispatch  *statusDispatch
-
-	// Confirmation state for destructive or file-writing actions: the first
-	// press arms the action (status bar shows the confirmation prompt), a
-	// second press of the same key performs it; any other key cancels.
-	pendingConfirm confirmKind
-
-	quit bool
+	quit       bool
 }
 
 // confirmKind is the action waiting for a second confirming keypress.

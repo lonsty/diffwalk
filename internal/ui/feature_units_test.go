@@ -75,3 +75,45 @@ func TestModelDiffStateGrouped(t *testing.T) {
 		}
 	}
 }
+
+// TestModelIsThinShell guards the final layout: the top-level model keeps
+// only infrastructure, independent component values and the embedded feature
+// state units. New state belongs in a feature unit, not on the shell.
+func TestModelIsThinShell(t *testing.T) {
+	mt := reflect.TypeOf(model{})
+	allowed := map[string]bool{
+		// infrastructure
+		"repo": true, "opts": true, "theme": true, "store": true,
+		// embedded feature state units
+		"changeListState": true, "headerState": true, "frameState": true,
+		"inputState": true, "diffState": true, "searchState": true,
+		"commentState": true, "outdatedState": true,
+		// independent component values / repo picker mode
+		"editor": true, "picker": true, "rps": true, "claudePage": true,
+		"prevPage": true, "startDir": true, "fromPicker": true, "quit": true,
+	}
+	for i := 0; i < mt.NumField(); i++ {
+		name := mt.Field(i).Name
+		if !allowed[name] {
+			t.Fatalf("model declares %q directly; move it into a feature state unit", name)
+		}
+	}
+	// The grouped units own the rest.
+	type unitField struct {
+		typ   reflect.Type
+		names []string
+	}
+	units := []unitField{
+		{reflect.TypeOf(changeListState{}), []string{"source", "target", "compare", "fingerprints", "rangeScope", "head", "status", "statusOK", "quick", "lastN", "files", "maxChange", "tree", "rows", "cursor", "offset", "showAll", "ignore", "ignoreErr", "listErr", "reloadGen", "reloading", "fetching", "fetchErr", "fetchGen"}},
+		{reflect.TypeOf(headerState{}), []string{"hdr", "headerEditKey", "quickN", "quickNSelected"}},
+		{reflect.TypeOf(frameState{}), []string{"width", "height", "cur", "notice", "noticeGen", "dispatch", "pendingConfirm", "showHelp", "helpOff", "helpTotal"}},
+		{reflect.TypeOf(inputState{}), []string{"clickRow", "clickCol", "lastClick", "hoverRow", "hoverCol", "hoverChip", "hoverQuick", "quickClickKey", "quickClickAt"}},
+	}
+	for _, u := range units {
+		for _, name := range u.names {
+			if _, ok := u.typ.FieldByName(name); !ok {
+				t.Fatalf("%s missing field %q", u.typ.Name(), name)
+			}
+		}
+	}
+}
