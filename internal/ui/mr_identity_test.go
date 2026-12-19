@@ -420,3 +420,24 @@ func TestAsyncReloadCarriesAnchorBlobs(t *testing.T) {
 		t.Fatalf("async reload blob = %q, want current target blob", m.anchorBlobs.Target["a.txt"])
 	}
 }
+
+func TestStartupDoesNotReportAlreadyOutdatedComments(t *testing.T) {
+	repo, _ := mrRepo(t)
+	addMRComment(t, repo)
+	// Make the comment outdated in the working tree and persist a new model:
+	// startup loads it already outdated and must not report it as newly
+	// outdated.
+	if err := os.WriteFile(filepath.Join(repo.Dir, "a.txt"), []byte("one\nTWO changed\nthree\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m2, err := New(repo, "master", OptionsFromEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m2.isOutdated("a.txt", "c1") {
+		t.Fatalf("comment should be outdated after content change: %+v", m2.outdatedComments)
+	}
+	if strings.Contains(m2.notice, "outdated") {
+		t.Fatalf("startup must not report already-outdated comments: %q", m2.notice)
+	}
+}

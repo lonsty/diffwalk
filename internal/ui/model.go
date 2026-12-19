@@ -552,7 +552,12 @@ func (m *model) reload() error {
 	if !res.statusOK {
 		m.status, m.statusOK = git.RepoStatus{}, false
 	}
-	m.applyReloadOutdated(res.outdated, res.baseBefore, res.baseCommit, commentTotal(res.comments))
+	m.outdatedComments = res.outdated
+	// Startup/synchronous reload has no prior outdated snapshot to compare
+	// against, so it reports only a baseline move, never "newly outdated".
+	if notice := baseMovedNotice(res.baseBefore, res.baseCommit, commentTotal(res.comments), ""); notice != "" {
+		m.setNotice(notice)
+	}
 	return nil
 }
 
