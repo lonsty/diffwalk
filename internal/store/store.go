@@ -28,13 +28,12 @@ type Actor struct {
 
 // DB is an open handle to the global diffwalk database for one repository.
 type DB struct {
-	sql        *sql.DB
-	repoKey    string
-	repoName   string
-	repoRoot   string
-	readOnly   bool
-	lastErrMsg string
-	homeDir    string
+	sql      *sql.DB
+	repoKey  string
+	repoName string
+	repoRoot string
+	readOnly bool
+	homeDir  string
 }
 
 // HomeDir returns the diffwalk data directory: $DIFFWALK_HOME when set,
@@ -159,9 +158,6 @@ func (d *DB) Close() error {
 
 // RepoKey returns the repository identity key (git common dir).
 func (d *DB) RepoKey() string { return d.repoKey }
-
-// LastError returns the message of the last ignored write failure, if any.
-func (d *DB) LastError() string { return d.lastErrMsg }
 
 func nowMillis() int64 { return time.Now().UnixMilli() }
 
@@ -293,13 +289,7 @@ func (d *DB) RecordBase(scope, baseCommit string) {
 	if d.MetaBase(scope) == baseCommit {
 		return
 	}
-	d.recordError(d.ensureScopeDS(scope, "", "", baseCommit))
-}
-
-func (d *DB) recordError(err error) {
-	if err != nil {
-		d.lastErrMsg = err.Error()
-	}
+	_ = d.ensureScopeDS(scope, "", "", baseCommit)
 }
 
 // LoadMarks returns the paths marked reviewed for scope whose stored
@@ -311,7 +301,7 @@ func (d *DB) LoadMarks(scope string, files []string, fps map[string]string) map[
 	}
 	rows, err := d.sql.Query(`SELECT path, fingerprint FROM marks WHERE repo_key=? AND scope_key=?`, d.repoKey, scope)
 	if err != nil {
-		d.recordError(err)
+		_ = err
 		return out
 	}
 	defer rows.Close()
@@ -341,30 +331,30 @@ func (d *DB) SaveMarks(scope, mode, kind, baseCommit string, reviewed map[string
 	}
 	tx, err := d.sql.Begin()
 	if err != nil {
-		d.recordError(err)
+		_ = err
 		return
 	}
 	defer tx.Rollback()
 	if err := d.ensureScope(tx, scope, mode, kind, baseCommit); err != nil {
-		d.recordError(err)
+		_ = err
 		return
 	}
 	delStmt, err := tx.Prepare(`DELETE FROM marks WHERE repo_key=? AND scope_key=? AND path=?`)
 	if err != nil {
-		d.recordError(err)
+		_ = err
 		return
 	}
 	defer delStmt.Close()
 	for _, p := range removed {
 		if _, err := delStmt.Exec(d.repoKey, scope, p); err != nil {
-			d.recordError(err)
+			_ = err
 			return
 		}
 	}
 	stmt, err := tx.Prepare(`INSERT INTO marks(repo_key, scope_key, path, fingerprint) VALUES(?,?,?,?)
 		ON CONFLICT(repo_key, scope_key, path) DO UPDATE SET fingerprint=excluded.fingerprint`)
 	if err != nil {
-		d.recordError(err)
+		_ = err
 		return
 	}
 	defer stmt.Close()
@@ -373,11 +363,11 @@ func (d *DB) SaveMarks(scope, mode, kind, baseCommit string, reviewed map[string
 			continue
 		}
 		if _, err := stmt.Exec(d.repoKey, scope, p, fps[p]); err != nil {
-			d.recordError(err)
+			_ = err
 			return
 		}
 	}
-	d.recordError(tx.Commit())
+	_ = tx.Commit()
 }
 
 // ---------- comments ----------
@@ -431,19 +421,19 @@ func (d *DB) LoadComments(scope string) map[string]map[string]comment.Comment {
 	}
 	rows, err := d.sql.Query(`SELECT `+commentColumns+` FROM comments WHERE repo_key=? AND scope_key=? ORDER BY created_at, id`, d.repoKey, scope)
 	if err != nil {
-		d.recordError(err)
+		_ = err
 		return out
 	}
 	list, err := scanCommentRows(rows)
 	rows.Close()
 	if err != nil {
-		d.recordError(err)
+		_ = err
 		return out
 	}
 	for _, c := range list {
 		msgs, err := d.messages(c.ID)
 		if err != nil {
-			d.recordError(err)
+			_ = err
 			continue
 		}
 		c.Messages = msgs
@@ -730,7 +720,7 @@ func (d *DB) ListScopes() []ScopeInfo {
 		(SELECT COUNT(1) FROM comments c WHERE c.repo_key=s.repo_key AND c.scope_key=s.scope_key)
 		FROM scopes s WHERE s.repo_key=? ORDER BY s.updated_at DESC`, d.repoKey)
 	if err != nil {
-		d.recordError(err)
+		_ = err
 		return out
 	}
 	defer rows.Close()

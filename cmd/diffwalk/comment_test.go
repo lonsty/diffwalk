@@ -114,7 +114,7 @@ func TestCommentCLIListShowReplyResolveReopenDelete(t *testing.T) {
 
 	// list text and JSON.
 	code, out, errs := r.run(t, "", "list")
-	if code != 0 || !strings.Contains(out, id) || !strings.Contains(out, "root note") || !strings.Contains(out, "1 messages") {
+	if code != 0 || !strings.Contains(out, id) || !strings.Contains(out, "root note") || !strings.Contains(out, "1 message") {
 		t.Fatalf("list text: code=%d out=%q errs=%q", code, out, errs)
 	}
 	code, out, _ = r.run(t, "", "list", "--json")

@@ -536,7 +536,7 @@ the file to read when a terminal refuses OSC 52.
 | `s` / `t` | choose source / target ref and return to the tree |
 | `Esc` / `q` | back one level: clear the search query, then return to the tree |
 
-**Comment editor** (open from the diff page with `i` or double-click)
+**Comment editor** (open from the diff page with `i` or double-click; `a` opens the reply editor)
 
 | Key | Action |
 |---|---|

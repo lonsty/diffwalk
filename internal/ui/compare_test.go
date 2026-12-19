@@ -169,7 +169,7 @@ func TestReviewStoreModeIsolation(t *testing.T) {
 	paths := []string{"a.txt"}
 	s := NewReviewStore(repo)
 	fps := fingerprintsFor(repo, src, dst, paths)
-	s.Save(keyFor(repo, git.CompareTwoDot, src, dst), "", map[string]bool{"a.txt": true}, paths, fps)
+	s.SaveMarks(keyFor(repo, git.CompareTwoDot, src, dst), "", git.CompareTwoDot, "", map[string]bool{"a.txt": true}, nil, paths, fps)
 
 	if got := s.Load(keyFor(repo, git.CompareThreeDot, src, dst), paths, fps); got["a.txt"] {
 		t.Fatalf("two-dot mark leaked into three-dot")

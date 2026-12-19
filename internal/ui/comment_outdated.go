@@ -113,6 +113,7 @@ func (m *model) toggleResolveCommentByID(path, id string) (resolved, found bool)
 		if err == nil {
 			updated.Path = path
 			c = updated
+			m.markCommentLoaded(id)
 		} else {
 			if !ignorableStoreErr(err) {
 				m.setNotice("resolve failed: " + err.Error())
@@ -442,6 +443,56 @@ func (m *model) finishOutdatedAction(id, notice string) {
 	}
 }
 
+// revalidateOutdated repairs the outdated processing mode after a reread: when
+// the comment being processed no longer exists or is no longer outdated (for
+// example deleted or reattached by a CLI process), it selects the next
+// remaining outdated comment in the file (preferring unresolved ones, in
+// creation order) or leaves the mode when none remain, clearing any stale
+// pre-attach preview.
+func (m *model) revalidateOutdated() bool {
+	if m.reattachID == "" || m.diffPath == "" {
+		return false
+	}
+	ids := m.outdatedAllTargets(m.diffPath)
+	valid := false
+	for _, id := range ids {
+		if id == m.reattachID {
+			valid = true
+			break
+		}
+	}
+	if valid {
+		m.ensureDiffDisplayCurrent()
+		return false
+	}
+	m.pendingConfirm = confirmNone
+	m.clearPreAttach()
+	if len(ids) == 0 {
+		m.reattachID = ""
+		m.ensureDiffDisplayCurrent()
+		return true
+	}
+	pick := ids[0]
+	for _, id := range ids {
+		if c, ok := m.commentByID(m.diffPath, id); ok && !c.Resolved {
+			pick = id
+			break
+		}
+	}
+	m.reattachID = pick
+	m.ensureDiffDisplayCurrent()
+	return true
+}
+
+// ensureDiffDisplayCurrent rebuilds the diff display when it is already
+// loaded, so revalidation never runs a render before the diff page exists.
+func (m *model) ensureDiffDisplayCurrent() {
+	if len(m.diffLines) > 0 {
+		m.rebuildDiffDisplay()
+		m.ensureDiffCursorVisible(m.diffVisibleRows())
+	}
+}
+
 // reattachCurrent moves the comment identified by m.reattachID onto the line
 // under the diff cursor. It fails when the cursor is not on a commentable
 // line or the target line already carries a different comment (active or
@@ -518,6 +569,15 @@ func (m *model) confirmReattachTarget(old, new int) {
 // d (delete with confirmation) and Esc (exit). Every other key is consumed
 // without triggering page shortcuts or opening the editor.
 func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
+	m.rereadComments()
+	if m.reattachID != "" {
+		if _, ok := m.commentByID(m.diffPath, m.reattachID); !ok {
+			m.revalidateOutdated()
+			if m.reattachID == "" {
+				return m, nil
+			}
+		}
+	}
 	bodyH := m.bodyHeight()
 	rows := m.diffVisibleRows()
 	switch k {
@@ -630,6 +690,15 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 // and a double-click on the same line attaches directly without the pre-attach
 // confirmation stage. Non-code rows and header areas are ignored.
 func (m model) handleReattachMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	m.rereadComments()
+	if m.reattachID != "" {
+		if _, ok := m.commentByID(m.diffPath, m.reattachID); !ok {
+			m.revalidateOutdated()
+			if m.reattachID == "" {
+				return m, nil
+			}
+		}
+	}
 	if msg.Action == tea.MouseActionMotion {
 		if m.pendingConfirm != confirmNone {
 			return m, nil
@@ -728,6 +797,7 @@ func (m *model) applyAnchorUpdate(id string, c Comment) {
 		if updated, err := m.store.UpdateAnchor(id, c.Path, c.Old, c.New, c.Quote, c.Blob); err == nil {
 			updated.Path = c.Path
 			c = updated
+			m.markCommentLoaded(id)
 		} else if !ignorableStoreErr(err) {
 			m.setNotice("reattach failed: " + err.Error())
 		}

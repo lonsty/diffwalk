@@ -401,3 +401,167 @@ func TestCardReplyDividerRobustness(t *testing.T) {
 		t.Fatalf("outdated card missing replies:\n%s", plain)
 	}
 }
+
+func TestRereadDropsExternallyDeletedComment(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	m := repoCommentModel(t, repo)
+	m.actor = store.Actor{Name: "ann", Source: comment.SourceHuman}
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "root")
+	c, ok := m.commentFor(0, 2)
+	if !ok {
+		t.Fatal("comment not created")
+	}
+	// An external CLI process deletes the thread.
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.DeleteComment(c.ID); err != nil {
+		t.Fatal(err)
+	}
+	// r on the diff page rereads and must not resurrect the deleted comment.
+	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	m = nm.(model)
+	if cmd != nil {
+		m = runCmd(m, cmd)
+	}
+	if _, ok := m.commentFor(0, 2); ok {
+		t.Fatalf("deleted comment resurrected after r: %+v", m.comments["a.txt"])
+	}
+	if len(m.comments["a.txt"]) != 0 {
+		t.Fatalf("deleted comment still in memory: %+v", m.comments["a.txt"])
+	}
+}
+
+func TestOutdatedModeAdvancesWhenCurrentDeletedExternally(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	m := repoCommentModel(t, repo)
+	m.actor = store.Actor{Name: "ann", Source: comment.SourceHuman}
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "root")
+	c, ok := m.commentFor(0, 2)
+	if !ok {
+		t.Fatal("comment not created")
+	}
+	// Mark it outdated locally (both in memory and in the outdated map) and
+	// enter the mode.
+	m.outdatedComments = map[string]map[string]bool{"a.txt": {c.ID: true}}
+	m.rebuildDiffDisplay()
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	if m.reattachID != c.ID {
+		t.Fatalf("mode id = %q, want %q", m.reattachID, c.ID)
+	}
+	// External delete, then the next mode key rereads and leaves the mode
+	// instead of hanging on the missing id.
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.DeleteComment(c.ID); err != nil {
+		t.Fatal(err)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	m = nm.(model)
+	if m.reattachID != "" {
+		t.Fatalf("mode should exit after external delete, id=%q", m.reattachID)
+	}
+}
+
+func TestOutdatedModeAdvancesToNextRemainingAfterExternalDelete(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	m := repoCommentModel(t, repo)
+	m.actor = store.Actor{Name: "ann", Source: comment.SourceHuman}
+	m.applyDiffLoaded(unifiedLines(), "")
+	// Create two comments and mark both outdated.
+	m.diffCur = 1
+	m.setComment(1, 1, "one", "first")
+	first, _ := m.commentFor(1, 1)
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "second")
+	second, _ := m.commentFor(0, 2)
+	m.outdatedComments = map[string]map[string]bool{"a.txt": {first.ID: true, second.ID: true}}
+	m.rebuildDiffDisplay()
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	pick := m.reattachID
+	if pick != first.ID && pick != second.ID {
+		t.Fatalf("mode id = %q, want one of the two comments", pick)
+	}
+	other := second.ID
+	if pick == second.ID {
+		other = first.ID
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.DeleteComment(pick); err != nil {
+		t.Fatal(err)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	m = nm.(model)
+	if m.reattachID != other {
+		t.Fatalf("mode should advance to remaining %q, got %q", other, m.reattachID)
+	}
+}
+
+func TestRereadKeepsSessionOnlyCommentWhenStoreUnavailable(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	m := repoCommentModel(t, repo)
+	// Simulate a session-only comment that never reached the database.
+	m.comments = map[string]map[string]Comment{
+		"a.txt": {"session1": {ID: "session1", Path: "a.txt", New: 2, Messages: []Message{{Seq: 1, Body: "local"}}}},
+	}
+	m.loadedIDs = nil
+	m.rereadComments()
+	if _, ok := m.commentByID("a.txt", "session1"); !ok {
+		t.Fatalf("session-only comment dropped on reread: %+v", m.comments)
+	}
+}
+
+func TestOutdatedModeAdvancesOnDeleteAndKeepsKey(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	m := repoCommentModel(t, repo)
+	m.actor = store.Actor{Name: "ann", Source: comment.SourceHuman}
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "root")
+	c, _ := m.commentFor(0, 2)
+	m.diffCur = 1
+	m.setComment(1, 1, "one", "first")
+	first, _ := m.commentFor(1, 1)
+	m.outdatedComments = map[string]map[string]bool{"a.txt": {c.ID: true, first.ID: true}}
+	m.rebuildDiffDisplay()
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	if m.reattachID != c.ID {
+		t.Fatalf("mode should start on unresolved first comment, got %q", m.reattachID)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.DeleteComment(c.ID); err != nil {
+		t.Fatal(err)
+	}
+	// On the next key the reread drops the deleted comment, the mode advances
+	// to the remaining outdated comment and the key still acts (j moves the
+	// cursor) instead of being swallowed.
+	cur := m.diffCur
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	m = nm.(model)
+	if m.reattachID != first.ID {
+		t.Fatalf("mode should advance to remaining %q, got %q", first.ID, m.reattachID)
+	}
+	if m.diffCur == cur {
+		t.Fatal("j should still move the cursor after revalidation")
+	}
+}

@@ -38,14 +38,6 @@ func (s *ReviewStore) Available() bool {
 	return s != nil && s.db != nil && s.db.Available()
 }
 
-// LastError returns the most recent ignored write error message.
-func (s *ReviewStore) LastError() string {
-	if s == nil || s.db == nil {
-		return ""
-	}
-	return s.db.LastError()
-}
-
 // reviewIdentity decides whether a comparison is an MR (a branch pair) and
 // returns its storage key. It delegates to internal/store so the TUI and the
 // comment CLI derive identical scope keys.
@@ -87,15 +79,6 @@ func (s *ReviewStore) Load(key string, files []string, fps map[string]string) ma
 	}
 	return s.db.LoadMarks(key, files, fps)
 }
-
-// Save writes the marks for key using the cached fingerprint snapshot.
-func (s *ReviewStore) Save(key, baseCommit string, reviewed map[string]bool, files []string, fps map[string]string) {
-	s.SaveMarks(key, baseCommit, git.CompareTwoDot, "", reviewed, nil, files, fps)
-}
-
-// modeOf is overridden per model in SaveMarksWithMode; Save keeps the
-// default two-dot mode empty marker.
-func (s *ReviewStore) modeOf() git.CompareMode { return git.CompareTwoDot }
 
 func compareModeString(m git.CompareMode) string {
 	if m == git.CompareThreeDot {

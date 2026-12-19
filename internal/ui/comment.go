@@ -98,10 +98,35 @@ func (m *model) noteSessionOnlyWrites() {
 	}
 }
 
+// commentIDSet collects the comment ids present in comments.
+func commentIDSet(comments map[string]map[string]Comment) map[string]bool {
+	ids := map[string]bool{}
+	for _, byID := range comments {
+		for id := range byID {
+			ids[id] = true
+		}
+	}
+	return ids
+}
+
+// markCommentLoaded records that id came from the store or was persisted this
+// session, so a later reread may drop it when the database no longer has it.
+func (m *model) markCommentLoaded(id string) {
+	if id == "" {
+		return
+	}
+	if m.loadedIDs == nil {
+		m.loadedIDs = map[string]bool{}
+	}
+	m.loadedIDs[id] = true
+}
+
 // rereadComments reloads the current scope's comment threads from the store
 // so external (CLI/agent) writes made since the last load are merged before a
-// TUI write is applied. It also refreshes derived outdated state for the
-// current change list. Without a store (or when reading fails) it is a no-op.
+// TUI write is applied. Comments loaded from the store that no longer exist in
+// the database are dropped; comments that only exist in memory and were never
+// persisted (session-only comments) are kept. Without a store (or when reading
+// fails) it is a no-op.
 func (m *model) rereadComments() {
 	if m.store == nil || !m.store.Available() || m.repo == nil {
 		return
@@ -111,11 +136,16 @@ func (m *model) rereadComments() {
 		return
 	}
 	fresh := m.store.LoadComments(scope)
-	// Keep session-only comments the store does not know about (for example
-	// a comment created while the store was unavailable): comments that are
-	// absent from the database but present in memory are preserved.
+	dbIDs := commentIDSet(fresh)
+	// Keep session-only comments that were never loaded from or written to
+	// the store (for example a comment created while the store was
+	// unavailable, or injected in memory). A comment that was loaded and is
+	// absent from fresh was deleted externally and must not be resurrected.
 	for path, byID := range m.comments {
 		for id, c := range byID {
+			if m.loadedIDs[id] {
+				continue
+			}
 			if fresh[path] == nil {
 				fresh[path] = map[string]Comment{}
 			}
@@ -128,6 +158,7 @@ func (m *model) rereadComments() {
 	// recomputed on change-list reloads and diff loads); externally added
 	// comments start active until the next reload rechecks them.
 	m.comments = fresh
+	m.loadedIDs = dbIDs
 }
 
 // setComment stores or replaces the root message of the active comment for
@@ -182,6 +213,7 @@ func (m *model) applyDelete(c Comment) {
 			delete(m.comments, m.diffPath)
 		}
 	}
+	delete(m.loadedIDs, c.ID)
 	delete(m.foldedComments, foldKey(m.diffPath, c.ID))
 	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
 		delete(m.outdatedComments[m.diffPath], c.ID)
@@ -199,6 +231,7 @@ func (m *model) applyEditRoot(prev Comment, body string) {
 		if err == nil {
 			c = updated
 			c.Path = prev.Path
+			m.markCommentLoaded(c.ID)
 		} else if !ignorableStoreErr(err) {
 			m.setNotice("save comment failed: " + err.Error())
 		}
@@ -241,6 +274,7 @@ func (m *model) applyCreate(old, new int, quote, body string) {
 		}, m.actor)
 		if err == nil {
 			c = created
+			m.markCommentLoaded(c.ID)
 		} else if !ignorableStoreErr(err) {
 			m.setNotice("save comment failed: " + err.Error())
 		}
@@ -286,6 +320,7 @@ func (m *model) addReply(id, body string) (Comment, bool) {
 		updated, err := m.store.AddReply(id, body, m.actor, false, false)
 		if err == nil {
 			c = updated
+			m.markCommentLoaded(id)
 		} else if !ignorableStoreErr(err) {
 			m.setNotice("reply failed: " + err.Error())
 			return c, true
@@ -372,6 +407,7 @@ func (m *model) toggleCommentResolved() (resolved, found bool) {
 		if err == nil {
 			updated.Path = m.diffPath
 			c = updated
+			m.markCommentLoaded(c.ID)
 		} else {
 			if !ignorableStoreErr(err) {
 				m.setNotice("resolve failed: " + err.Error())
@@ -454,6 +490,7 @@ func (m model) isOutdated(path, id string) bool {
 // when active comments just became outdated.
 func (m *model) applyOutdated(next map[string]map[string]bool) {
 	m.applyReloadOutdated(next, "", "", 0)
+	m.revalidateOutdated()
 }
 
 // applyReloadOutdated applies a fresh outdated snapshot and shows the notice
@@ -474,6 +511,7 @@ func (m *model) applyReloadOutdated(next map[string]map[string]bool, baseBefore,
 	if notice := baseMovedNotice(baseBefore, baseAfter, total, outdatedNotice); notice != "" {
 		m.setNotice(notice)
 	}
+	m.revalidateOutdated()
 }
 
 // commentAtCursor reports the comment and metadata for the current diff line.

@@ -822,3 +822,9 @@ diff 页的显示、加载、光标、搜索与点击状态 MUST 归属于对应
 - **WHEN** 一条含 3 条消息的评论被折叠
 - **THEN** 不渲染卡片正文行，代码行高亮，展开后显示全部 3 条消息
 
+### Requirement: --help 环境变量说明完整性
+`diffwalk --help` 的环境变量说明 MUST 列出 `DIFFWALK_HOME`（覆盖全局 SQLite 数据目录，缺省 `~/.diffwalk`），与 README 的配置表保持一致。
+
+#### Scenario: --help 列出 DIFFWALK_HOME
+- **WHEN** 用户运行 `diffwalk --help`
+- **THEN** 环境变量说明包含 `DIFFWALK_HOME` 及其对全局数据目录的覆盖与默认路径

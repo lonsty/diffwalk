@@ -446,8 +446,12 @@ func (c *commentCLI) cmdList(args []string) int {
 		}
 		anchor := comment.LocationShort(&cm)
 		summary := commentSummarySingle(cm.RootText())
-		fmt.Fprintf(c.stdout, "%s  %s  %s  [%s]  %s: %s (%d messages)\n",
-			cm.ID, it.path, anchor, status, nonEmpty(cm.RootAuthor(), "unknown"), summary, len(cm.Messages))
+		noun := "messages"
+		if len(cm.Messages) == 1 {
+			noun = "message"
+		}
+		fmt.Fprintf(c.stdout, "%s  %s  %s  [%s]  %s: %s (%d %s)\n",
+			cm.ID, it.path, anchor, status, nonEmpty(cm.RootAuthor(), "unknown"), summary, len(cm.Messages), noun)
 	}
 	return 0
 }

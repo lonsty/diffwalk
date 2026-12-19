@@ -443,7 +443,7 @@ func readmeKeymapMarkdown() string {
 	table(rmTree)
 	heading("**Diff**")
 	table(rmDiff)
-	heading("**Comment editor** (open from the diff page with `i` or double-click)")
+	heading("**Comment editor** (open from the diff page with `i` or double-click; `a` opens the reply editor)")
 	table(rmEditor)
 	heading("**Claude session picker** (open from the diff or tree page with `Y`)")
 	table(rmClaude)

@@ -58,7 +58,7 @@ func TestReviewStoreSaveLoad(t *testing.T) {
 	paths := []string{"a.txt", "b.txt"}
 
 	s := NewReviewStore(repo)
-	s.Save(keyFor(repo, git.CompareTwoDot, src, dst), "", map[string]bool{"a.txt": true}, paths, fingerprintsFor(repo, src, dst, paths))
+	s.SaveMarks(keyFor(repo, git.CompareTwoDot, src, dst), "", git.CompareTwoDot, "", map[string]bool{"a.txt": true}, nil, paths, fingerprintsFor(repo, src, dst, paths))
 
 	// A fresh store simulates a restart.
 	s2 := NewReviewStore(repo)
@@ -74,7 +74,7 @@ func TestReviewStoreFingerprintInvalidates(t *testing.T) {
 	paths := []string{"a.txt"}
 
 	s := NewReviewStore(repo)
-	s.Save(keyFor(repo, git.CompareTwoDot, src, dst), "", map[string]bool{"a.txt": true}, paths, fingerprintsFor(repo, src, dst, paths))
+	s.SaveMarks(keyFor(repo, git.CompareTwoDot, src, dst), "", git.CompareTwoDot, "", map[string]bool{"a.txt": true}, nil, paths, fingerprintsFor(repo, src, dst, paths))
 
 	// Modify the working-tree file; the target fingerprint changes.
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("changed\n"), 0o644); err != nil {
@@ -90,7 +90,7 @@ func TestReviewStoreRangeIsolation(t *testing.T) {
 	repo, _ := setupStoreRepo(t)
 	paths := []string{"a.txt"}
 	s := NewReviewStore(repo)
-	s.Save(keyFor(repo, git.CompareTwoDot, git.Ref{Branch: "HEAD"}, git.Ref{}), "", map[string]bool{"a.txt": true}, paths, fingerprintsFor(repo, git.Ref{Branch: "HEAD"}, git.Ref{}, paths))
+	s.SaveMarks(keyFor(repo, git.CompareTwoDot, git.Ref{Branch: "HEAD"}, git.Ref{}), "", git.CompareTwoDot, "", map[string]bool{"a.txt": true}, nil, paths, fingerprintsFor(repo, git.Ref{Branch: "HEAD"}, git.Ref{}, paths))
 
 	got := s.Load(keyFor(repo, git.CompareTwoDot, git.Ref{Branch: "HEAD~1"}, git.Ref{}), paths, fingerprintsFor(repo, git.Ref{Branch: "HEAD~1"}, git.Ref{}, paths))
 	if got["a.txt"] {
@@ -110,7 +110,7 @@ func TestReviewStoreCommentsCoexistAndIsolate(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Save marks after comments: both survive each other.
-	s.Save(key2, "", map[string]bool{"b.txt": true}, paths, fingerprintsFor(repo, src, dst, paths))
+	s.SaveMarks(key2, "", git.CompareTwoDot, "", map[string]bool{"b.txt": true}, nil, paths, fingerprintsFor(repo, src, dst, paths))
 
 	s2 := NewReviewStore(repo)
 	if got := s2.Load(key2, paths, fingerprintsFor(repo, src, dst, paths)); !got["b.txt"] || got["a.txt"] {
@@ -122,7 +122,7 @@ func TestReviewStoreCommentsCoexistAndIsolate(t *testing.T) {
 	}
 
 	// Save marks again after comments: comments remain.
-	s2.Save(key2, "", map[string]bool{"a.txt": true}, paths, fingerprintsFor(repo, src, dst, paths))
+	s2.SaveMarks(key2, "", git.CompareTwoDot, "", map[string]bool{"a.txt": true}, nil, paths, fingerprintsFor(repo, src, dst, paths))
 	s3 := NewReviewStore(repo)
 	if got := s3.LoadComments(key2); got["a.txt"][c.ID].Quote != "one" {
 		t.Fatalf("comments lost after second mark save: %+v", got)
@@ -172,7 +172,7 @@ func TestReviewStoreRenamedFileFingerprint(t *testing.T) {
 	if want := "missing:" + repo.Fingerprint("HEAD", "renamed.txt"); fps["renamed.txt"] != want {
 		t.Fatalf("fingerprint = %q, want %q", fps["renamed.txt"], want)
 	}
-	s.Save(keyFor(repo, git.CompareTwoDot, src, dst), "", map[string]bool{"renamed.txt": true}, paths, fps)
+	s.SaveMarks(keyFor(repo, git.CompareTwoDot, src, dst), "", git.CompareTwoDot, "", map[string]bool{"renamed.txt": true}, nil, paths, fps)
 	if got := NewReviewStore(repo).Load(keyFor(repo, git.CompareTwoDot, src, dst), paths, fps); !got["renamed.txt"] {
 		t.Fatalf("renamed mark not restored: %v", got)
 	}
@@ -232,7 +232,7 @@ func TestReviewStoreMRCoexist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Save(mrA, "baseA", map[string]bool{"a.txt": true}, paths, fps)
+	s.SaveMarks(mrA, "baseA", git.CompareTwoDot, "", map[string]bool{"a.txt": true}, nil, paths, fps)
 	cb, err := s.CreateComment(store.NewComment{Scope: mrB, Base: "baseB", Path: "a.txt", New: 1, Quote: "one", Body: "from y"}, humanActor())
 	if err != nil {
 		t.Fatal(err)
@@ -295,7 +295,7 @@ func TestReviewStoreUnavailableKeepsSessionUsable(t *testing.T) {
 	if bad.Err() == nil {
 		t.Fatal("expected store open error")
 	}
-	bad.Save("s", "b", map[string]bool{"a.txt": true}, []string{"a.txt"}, map[string]string{"a.txt": "fp"})
+	bad.SaveMarks("s", "b", git.CompareTwoDot, "", map[string]bool{"a.txt": true}, nil, []string{"a.txt"}, map[string]string{"a.txt": "fp"})
 	if got := bad.Load("s", []string{"a.txt"}, map[string]string{"a.txt": "fp"}); len(got) != 0 {
 		t.Fatalf("load on unavailable store = %v", got)
 	}

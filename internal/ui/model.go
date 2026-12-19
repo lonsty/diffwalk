@@ -166,6 +166,7 @@ type inputState struct {
 // m.comments and friends keep working via field promotion.
 type commentState struct {
 	comments         map[string]map[string]Comment // path -> comment id -> comment thread (current range)
+	loadedIDs        map[string]bool               // comment ids that came from the store or were persisted this session
 	outdatedComments map[string]map[string]bool    // path -> comment id -> derived outdated state
 	foldedComments   map[string]bool               // path::id -> folded (view-only, current file)
 	actor            store.Actor                   // identity recorded for human writes in this repository
@@ -507,10 +508,13 @@ func (m *model) applyReloadResult(res reloadResult) {
 	// When the comment store is unavailable, reloads see no stored comments;
 	// keep the session-only comments already in memory.
 	prevComments := m.comments
+	prevLoaded := m.loadedIDs
 	if res.comments != nil {
 		m.comments = res.comments
+		m.loadedIDs = commentIDSet(res.comments)
 	} else {
 		m.comments = nil
+		m.loadedIDs = nil
 	}
 	if m.store != nil && !m.store.Available() {
 		merged := map[string]map[string]Comment{}
@@ -526,6 +530,9 @@ func (m *model) applyReloadResult(res reloadResult) {
 			}
 		}
 		m.comments = merged
+		if prevLoaded != nil {
+			m.loadedIDs = prevLoaded
+		}
 	}
 	m.maxChange = maxChangeOf(res.files)
 	m.listErr = ""

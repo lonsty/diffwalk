@@ -48,6 +48,7 @@ $XDG_CONFIG_HOME/diffwalk/ignore (~/.config/diffwalk/ignore), using
 gitignore-style syntax; without that file the built-in defaults apply.
 
 environment:
+  DIFFWALK_HOME     data directory for diffwalk.db (default ~/.diffwalk)
   DIFFWALK_BASE     initial source ref
   DIFFWALK_COMPARE  two-dot (default) or three-dot
   DIFFWALK_THEME    auto (default, detect terminal background), dark or light

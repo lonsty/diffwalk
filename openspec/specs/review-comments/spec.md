@@ -106,7 +106,7 @@
 - **THEN** 不进入确认态，状态栏提示该行没有评论
 
 ### Requirement: 评论随比较范围持久化
-系统 SHALL 把评论、回复消息与解决记录保存到全局 SQLite 数据库（见 `comment-storage`），按仓库与审阅（MR）身份或非分支对比较的稳定 range key 隔离；以相同 MR 或范围重启后 MUST 恢复评论线程及其稳定 ID；切换源/目标 ref、切换检出分支或切换 two-dot/three-dot 时 MUST NOT 把其他 MR 或范围的评论显示或导出到当前范围。文件内容之后发生变化时评论 MUST 保留（不自动删除），并在重新加载或打开文件时按内容判定为 active 或 outdated。TUI 的每次评论写操作前 MUST 从数据库重读当前范围，使 CLI/agent 进程写入的回复与解决状态不丢失并在界面可见。持久化失败 MUST NOT 崩溃或阻塞界面，评论在当前会话内保持可用。
+系统 SHALL 把评论、回复消息与解决记录保存到全局 SQLite 数据库（见 `comment-storage`），按仓库与审阅（MR）身份或非分支对比较的稳定 range key 隔离；以相同 MR 或范围重启后 MUST 恢复评论线程及其稳定 ID；切换源/目标 ref、切换检出分支或切换 two-dot/three-dot 时 MUST NOT 把其他 MR 或范围的评论显示或导出到当前范围。文件内容之后发生变化时评论 MUST 保留（不自动删除），并在重新加载或打开文件时按内容判定为 active 或 outdated。TUI 的每次评论写操作前 MUST 从数据库重读当前范围，使 CLI/agent 进程写入的回复与解决状态不丢失并在界面可见；外部删除的评论 MUST 在重读后从界面移除，外部新增的评论 MUST 在重读或重载后按当前文件内容判定 active 或 outdated。持久化失败 MUST NOT 崩溃或阻塞界面，评论在当前会话内保持可用。
 
 #### Scenario: 重启恢复评论
 - **WHEN** 用户添加评论与回复后退出，并以相同分支对与比较模式重启
@@ -123,6 +123,14 @@
 #### Scenario: 外部回复在 TUI 中可见
 - **WHEN** agent 通过 CLI 回复当前范围的一条评论后用户刷新或进行下一次评论写操作
 - **THEN** TUI 重读数据库后显示该回复及作者，CLI 的并发修改不被覆盖
+
+#### Scenario: 外部删除后不再显示
+- **WHEN** agent 通过 CLI 删除当前范围的一条评论，用户在 TUI 按 `r` 或继续操作
+- **THEN** 重读后该评论不再显示在其原锚点或评论计数中
+
+#### Scenario: 外部新增评论在重载后判定状态
+- **WHEN** agent 通过 CLI 新增一条锚定在已变化行的评论，用户在 TUI 刷新当前文件
+- **THEN** 重读并重新判定后该评论以 active 或 outdated 的对应状态显示
 
 ### Requirement: 发送评论到运行中的 Claude 会话
 系统 SHALL 在 diff 页与文件树页提供发送快捷键（`Y`），把与导出一致的 Markdown 评论文本（仅 open 评论）发送给用户选中的本机运行中 Claude Code 会话；发送 MUST 复用导出格式并把副本保存到 `.git/diffwalk/comments.md`。范围没有 open 评论时 MUST NOT 打开选择器或发送。运行中会话的发现、选择器与本地套接字投递协议见 `claude-session-send` 能力。
@@ -265,7 +273,7 @@
 - **THEN** 状态栏显示包含新变为 outdated 评论数量的提示
 
 ### Requirement: 人工重新挂载 outdated 评论
-系统 SHALL 在 diff 页提供 `m` 键进入 outdated 评论处理模式，逐条展示当前文件 outdated 评论（按创建顺序，含已解决评论）：底部信息卡 MUST 显示当前评论的 ID、序号 `i/n`、原行标签、原代码引用与完整线程正文；任何定位到可评论行的操作（键盘移动或鼠标单击）MUST 进入预挂载并在目标行下方显示预览卡，`Enter` MUST 把当前评论重挂到预挂载目标行并恢复 active、持久化，目标行已有其他评论时 MUST 拒绝并保持模式；`}` MUST 跳过并切下一条、`{` 切上一条，`x` MUST 在当前条上切换 resolved 状态并**留在当前条**（不跳转、不退出模式），`d` MUST 经二次确认后删除当前评论；只有 `Enter` 挂载与 `d` 删除使当前评论离开 outdated 列表，成功后 MUST 自动加载下一条剩余 outdated 评论，没有剩余时退出模式；`Esc`/`q` MUST 取消预挂载或退出模式；模式期间 `Enter` MUST NOT 打开评论编辑器，其他页面快捷键 MUST NOT 触发普通操作；当前文件没有 outdated 评论时按 `m` MUST 提示且不进入模式。重新挂载 MUST 更新锚点与 blob hash 但保留线程的全部消息与 ID；在模式中解决/重新打开 MUST 记录当前操作者。
+系统 SHALL 在 diff 页提供 `m` 键进入 outdated 评论处理模式，逐条展示当前文件 outdated 评论（按创建顺序，含已解决评论）：底部信息卡 MUST 显示当前评论的 ID、序号 `i/n`、原行标签、原代码引用与完整线程正文；任何定位到可评论行的操作（键盘移动或鼠标单击）MUST 进入预挂载并在目标行下方显示预览卡，`Enter` MUST 把当前评论重挂到预挂载目标行并恢复 active、持久化，目标行已有其他评论时 MUST 拒绝并保持模式；`}` MUST 跳过并切下一条、`{` 切上一条，`x` MUST 在当前条上切换 resolved 状态并**留在当前条**（不跳转、不退出模式），`d` MUST 经二次确认后删除当前评论；只有 `Enter` 挂载与 `d` 删除使当前评论离开 outdated 列表，成功后 MUST 自动加载下一条剩余 outdated 评论，没有剩余时退出模式；`Esc`/`q` MUST 取消预挂载或退出模式；模式期间 `Enter` MUST NOT 打开评论编辑器，其他页面快捷键 MUST NOT 触发普通操作；当前文件没有 outdated 评论时按 `m` MUST 提示且不进入模式。重新挂载 MUST 更新锚点与 blob hash 但保留线程的全部消息与 ID；在模式中解决/重新打开 MUST 记录当前操作者。外部重读使当前评论已不存在或不再属于 outdated 列表时，模式 MUST 自动切到下一条剩余 outdated 评论（优先未解决），没有剩余时退出模式。
 
 #### Scenario: 重新挂载到新的代码行
 - **WHEN** 当前文件有一条未解决 outdated 评论，用户按 `m` 后把光标移到新的可评论行并按 `Enter`
@@ -310,6 +318,10 @@
 #### Scenario: 删除 outdated 评论
 - **WHEN** 用户在模式中对当前 outdated 评论按 `d` 并再次按 `d`
 - **THEN** 该评论被删除并持久化，随后加载下一条或退出模式；第二次按键不是 `d` 时取消删除并保持当前评论
+
+#### Scenario: 当前评论被外部删除后自动前进
+- **WHEN** 模式打开时当前评论被 CLI 删除，用户触发重读或下一次模式操作
+- **THEN** 模式自动选中下一条剩余 outdated 评论，没有剩余时退出模式，不停留在已不存在的 ID
 
 ### Requirement: 导出与发送只包含 active 评论
 系统 SHALL 让评论导出与发送只包含当前比较范围内类型为 open 的评论，resolved 与 outdated 评论 MUST NOT 出现在导出内容、剪贴板、副本或发送文本中；导出与发送提示 MUST 按三类型不重叠地说明被跳过的 resolved 与 outdated 评论数量（`resolved` 只计非 outdated 的已解决，`outdated` 计全部 outdated）。导出文本中每条评论的标题 MUST 包含稳定评论 ID（格式 `### [<id>] <行锚点>`），正文 MUST 包含线程全部消息与作者，并 MUST 附带 `diffwalk comment reply/resolve` CLI 提示，供 agent 回复、解决或保持打开；当前范围没有 open 评论时 MUST NOT 改写剪贴板、副本或发送消息，并提示没有可导出/发送的 open 评论且说明跳过的数量。
