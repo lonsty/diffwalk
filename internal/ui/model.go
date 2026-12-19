@@ -69,6 +69,29 @@ type fetchMsg struct {
 	err error
 }
 
+// commentState is the comment feature unit owned by the model: stored
+// comments for the current range, derived outdated state, per-view folded
+// state, id allocation and the export sink. Fields are embedded in model so
+// m.comments and friends keep working via field promotion.
+type commentState struct {
+	comments         map[string]map[string]Comment // path -> comment id -> comment (current range)
+	outdatedComments map[string]map[string]bool    // path -> comment id -> derived outdated state
+	nextCommentID    int                           // next repo-wide comment id number (fallback when store is nil)
+	foldedComments   map[string]bool               // path::id -> folded (view-only, current file)
+	clipOut          io.Writer                     // OSC 52 sink; nil means os.Stdout
+	commentsDir      string                        // optional override for the exported comments.md directory (tests)
+	exported         string                        // last exported text (tests)
+}
+
+// outdatedState is the outdated processing mode unit: the comment being
+// processed and the pre-attach preview target.
+type outdatedState struct {
+	reattachID   string // outdated comment being processed in the diff view
+	hasPreAttach bool   // pre-attach target anchored to preAttachOld/preAttachNew
+	preAttachOld int    // logical anchor of the pre-attach preview target
+	preAttachNew int
+}
+
 type model struct {
 	repo  *git.Repository
 	opts  Options
@@ -132,22 +155,15 @@ type model struct {
 	fetchErr     string // last fetch failure, shown in the status bar
 	fetchGen     int    // guards against stale fetch results
 
-	// comments and export
-	comments         map[string]map[string]Comment // path -> comment id -> comment (current range)
-	outdatedComments map[string]map[string]bool    // path -> comment id -> derived outdated state
-	nextCommentID    int                           // next repo-wide comment id number (fallback when store is nil)
-	foldedComments   map[string]bool               // path::id -> folded (view-only, current file)
-	reattachID       string                        // outdated comment being processed in the diff view
-	hasPreAttach     bool                          // pre-attach target anchored to preAttachOld/preAttachNew
-	preAttachOld     int                           // logical anchor of the pre-attach preview target
-	preAttachNew     int
-	clickCode        int // diffLines index of the last click (double-click target across rebuilds)
-	editor           commentEditor
-	clipOut          io.Writer   // OSC 52 sink; nil means os.Stdout
-	commentsDir      string      // optional override for the exported comments.md directory (tests)
-	exported         string      // last exported text (tests)
-	claudePage       claudeState // session picker state
-	prevPage         page        // page to return to when the session picker closes
+	// comments and export: grouped into the comment feature unit so new
+	// comment state has one home instead of growing the model flat.
+	commentState
+	// outdated processing mode state for the current diff file.
+	outdatedState
+	clickCode  int           // diffLines index of the last click (double-click target across rebuilds)
+	editor     commentEditor // inline comment editor (independent value type)
+	claudePage claudeState   // session picker state
+	prevPage   page          // page to return to when the session picker closes
 
 	// diff search
 	searchMode  bool

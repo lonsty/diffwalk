@@ -1,0 +1,706 @@
+package ui
+
+import (
+	"sort"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/lonsty/diffwalk/internal/comment"
+)
+
+// comment_outdated.go holds the outdated comment processing mode: the loop
+// of outdated comments in the current file, pre-attach preview, the bottom
+// info card, key/mouse handling and attach/delete progression.
+
+// outdatedTargets returns the unresolved outdated comment ids in sorted id
+// order for a path (creation order, since ids increase monotonically).
+func (m model) outdatedTargets(path string) []string {
+	var ids []string
+	for id, c := range m.comments[path] {
+		if !c.Resolved && m.isOutdated(path, id) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return comment.IDNum(ids[i]) < comment.IDNum(ids[j]) })
+	return ids
+}
+
+// outdatedAllTargets returns every outdated comment id for a path (resolved
+// and unresolved) in sorted id order. The outdated processing mode cycles
+// through this list so resolved outdated comments stay visible and can be
+// reopened or deleted.
+func (m model) outdatedAllTargets(path string) []string {
+	var ids []string
+	for id := range m.comments[path] {
+		if m.isOutdated(path, id) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return comment.IDNum(ids[i]) < comment.IDNum(ids[j]) })
+	return ids
+}
+
+// startReattach enters the outdated processing mode: unresolved outdated
+// comments first (the earliest unresolved one), otherwise the earliest
+// resolved outdated comment so it can be reopened or deleted.
+func (m *model) startReattach() bool {
+	if m.diffPath == "" {
+		return false
+	}
+	ids := m.outdatedAllTargets(m.diffPath)
+	if len(ids) == 0 {
+		return false
+	}
+	pick := ids[0]
+	for _, id := range ids {
+		if c, ok := m.commentByID(m.diffPath, id); ok && !c.Resolved {
+			pick = id
+			break
+		}
+	}
+	m.reattachID = pick
+	return true
+}
+
+// deleteCommentByID removes the comment with the given id from path, cleaning
+// up per-view and derived state and persisting the store. It reports whether
+// the comment existed.
+func (m *model) deleteCommentByID(path, id string) bool {
+	byFile := m.comments[path]
+	if byFile == nil {
+		return false
+	}
+	if _, ok := byFile[id]; !ok {
+		return false
+	}
+	delete(byFile, id)
+	if len(byFile) == 0 {
+		delete(m.comments, path)
+	}
+	delete(m.foldedComments, foldKey(path, id))
+	if m.outdatedComments != nil && m.outdatedComments[path] != nil {
+		delete(m.outdatedComments[path], id)
+		if len(m.outdatedComments[path]) == 0 {
+			delete(m.outdatedComments, path)
+		}
+	}
+	m.persistComments()
+	return true
+}
+
+// toggleResolveCommentByID flips the resolved mark of the comment with the
+// given id in path and persists the store. It reports the new resolved state
+// and whether the comment existed. This matches the active-comment `x`
+// semantics: resolved outdated comments can be reopened.
+func (m *model) toggleResolveCommentByID(path, id string) (resolved, found bool) {
+	byFile := m.comments[path]
+	if byFile == nil {
+		return false, false
+	}
+	c, ok := byFile[id]
+	if !ok {
+		return false, false
+	}
+	c.Resolved = !c.Resolved
+	byFile[id] = c
+	delete(m.foldedComments, foldKey(path, id))
+	m.persistComments()
+	return c.Resolved, true
+}
+
+// currentOutdatedIndex returns the 0-based position of id in the current
+// file's outdated processing list (resolved and unresolved) and the total
+// count. idx is -1 when id is not in the list.
+func (m model) currentOutdatedIndex(id string) (idx, total int) {
+	ids := m.outdatedAllTargets(m.diffPath)
+	for i, tid := range ids {
+		if tid == id {
+			return i, len(ids)
+		}
+	}
+	return -1, len(ids)
+}
+
+// reattachSummary returns the compact mode label for the current outdated
+// comment: comment id and position in the file's outdated list.
+func (m model) reattachSummary() string {
+	idx, total := m.currentOutdatedIndex(m.reattachID)
+	if total > 0 && idx >= 0 {
+		return m.reattachID + " " + itoa(idx+1) + "/" + itoa(total)
+	}
+	return m.reattachID
+}
+
+// reattachInfoCardHeight returns the number of body rows the bottom info card
+// occupies while the outdated processing mode is active (0 outside the mode,
+// while the diff is loading, or while a pre-attach preview is shown).
+func (m model) reattachInfoCardHeight() int {
+	if m.reattachID == "" || m.diffPath == "" || m.diffLoading || m.hasPreAttach {
+		return 0
+	}
+	return len(m.reattachInfoCardLines(m.commentCardWidth()))
+}
+
+// preAttachAnchor returns the logical anchor of the pre-attach target.
+func (m model) preAttachAnchor() (old, new int, ok bool) {
+	if !m.hasPreAttach {
+		return 0, 0, false
+	}
+	return m.preAttachOld, m.preAttachNew, true
+}
+
+// preAttachLineIndex returns the first rendered diff line index whose anchor
+// matches the pre-attach target, or -1 when the anchor no longer exists in
+// the current diff.
+func (m model) preAttachLineIndex() int {
+	if !m.hasPreAttach {
+		return -1
+	}
+	for i, mt := range m.diffMeta {
+		if !mt.commentable || mt.continuation {
+			continue
+		}
+		if mt.old == m.preAttachOld && mt.new == m.preAttachNew {
+			return i
+		}
+	}
+	return -1
+}
+
+// clearPreAttach clears the pre-attach preview state.
+func (m *model) clearPreAttach() {
+	m.hasPreAttach = false
+	m.preAttachOld, m.preAttachNew = 0, 0
+}
+
+// preAttachAllowed reports whether mt can be pre-attached or attached, setting
+// the refusal notice when it cannot. It leaves state untouched on refusal.
+func (m *model) preAttachAllowed(mt diffLineMeta) bool {
+	if c, ok := m.commentByID(m.diffPath, m.reattachID); ok && c.Resolved {
+		m.setNotice("resolved outdated comment cannot be attached")
+		return false
+	}
+	if !mt.commentable {
+		m.setNotice("this line cannot be commented")
+		return false
+	}
+	if m.anyOtherCommentAtAnchor(m.diffPath, mt.old, mt.new, m.reattachID) {
+		m.setNotice("target line already has a comment")
+		return false
+	}
+	return true
+}
+
+// setPreAttach enters the pre-attach state for mt. It refuses non-commentable
+// lines and anchors already carrying another comment with a notice, keeping
+// any existing pre-attach state unchanged.
+func (m *model) setPreAttach(mt diffLineMeta) bool {
+	if !m.preAttachAllowed(mt) {
+		return false
+	}
+	m.hasPreAttach = true
+	m.preAttachOld, m.preAttachNew = mt.old, mt.new
+	m.rebuildDiffDisplay()
+	m.ensureDiffCursorVisible(m.diffVisibleRows())
+	return true
+}
+
+// followCursorPreAttach keeps the pre-attach preview in sync with the cursor
+// after any cursor movement. A commentable line with no conflicting comment
+// and an unresolved current comment enters/updates the pre-attach preview;
+// landing on a non-commentable or occupied line (or a resolved comment) clears
+// the preview and returns to the bottom info card.
+func (m *model) followCursorPreAttach() {
+	if m.diffCur < 0 || m.diffCur >= len(m.diffMeta) {
+		if m.hasPreAttach {
+			m.clearPreAttach()
+			m.rebuildDiffDisplay()
+		}
+		return
+	}
+	mt := m.diffMeta[m.diffCur]
+	c, ok := m.commentByID(m.diffPath, m.reattachID)
+	if !ok || c.Resolved || !mt.commentable || m.anyOtherCommentAtAnchor(m.diffPath, mt.old, mt.new, m.reattachID) {
+		if m.hasPreAttach {
+			m.clearPreAttach()
+			m.rebuildDiffDisplay()
+		}
+		m.ensureDiffCursorVisible(m.diffVisibleRows())
+		return
+	}
+	if m.hasPreAttach && m.preAttachOld == mt.old && m.preAttachNew == mt.new {
+		return
+	}
+	m.hasPreAttach = true
+	m.preAttachOld, m.preAttachNew = mt.old, mt.new
+	m.rebuildDiffDisplay()
+	m.ensureDiffCursorVisible(m.diffVisibleRows())
+}
+
+// preAttachCardLines renders the dashed preview card for the pre-attach target
+// using the same content as the bottom info card (id, position, original line
+// label, original quote and comment body).
+func (m model) preAttachCardLines(width int) []string {
+	if !m.hasPreAttach || m.reattachID == "" || m.diffPath == "" {
+		return nil
+	}
+	c, ok := m.commentByID(m.diffPath, m.reattachID)
+	if !ok {
+		return nil
+	}
+	bodyH := m.bodyHeight()
+	maxH := bodyH - 3
+	if maxH < 1 {
+		maxH = 1
+	}
+	if bodyH >= 2 && maxH > bodyH-1 {
+		maxH = bodyH - 1
+	}
+	inner := commentContentWidth(width)
+	idx, total := m.currentOutdatedIndex(c.ID)
+	pos := ""
+	if total > 0 && idx >= 0 {
+		pos = " (" + itoa(idx+1) + "/" + itoa(total) + ")"
+	}
+	title := fg(m.theme.CommentMeta, commentIcon(m.opts.Icons)+" pre-attach "+c.ID+pos)
+	if lbl := comment.OutdatedLocationLabel(c); lbl != "" {
+		title += fg(m.theme.Dim, " · "+lbl)
+	}
+	top := m.dashedBoxTop(title, width)
+	if maxH == 1 {
+		return []string{top}
+	}
+	content := m.outdatedCardContent(c, inner)
+	avail := maxH - 2
+	if avail < 0 {
+		avail = 0
+	}
+	if len(content) > avail {
+		content = content[:avail]
+	}
+	lines := make([]string, 0, len(content)+2)
+	lines = append(lines, top)
+	for _, row := range content {
+		lines = append(lines, m.dashedBoxRow(row, inner, width, m.theme.CommentBg))
+	}
+	lines = append(lines, m.dashedBoxBottom(width))
+	return lines
+}
+
+// quoteBlockLines renders an original code quote as a Markdown blockquote:
+// each line starts with "> " and wrapped continuation lines keep the prefix,
+// fitting within inner columns. Tabs expand to 4 spaces.
+func quoteBlockLines(quote string, inner int) []string {
+	if quote == "" {
+		return nil
+	}
+	q := strings.ReplaceAll(quote, "\t", "    ")
+	width := inner - 2
+	if width < 2 {
+		width = 2
+	}
+	var out []string
+	for _, ln := range wrapCommentLines(q, width) {
+		out = append(out, "> "+ln)
+	}
+	return out
+}
+
+// outdatedCardContent builds the wrapped interior lines shared by the bottom
+// info card and the pre-attach preview card: the Markdown blockquote of the
+// original code line followed by the comment body.
+func (m model) outdatedCardContent(c Comment, inner int) []string {
+	var content []string
+	for _, ln := range quoteBlockLines(c.Quote, inner) {
+		content = append(content, fitWidth(fg(m.theme.Dim, ln), inner))
+	}
+	for _, ln := range wrapCommentLines(c.Text, inner) {
+		content = append(content, fitWidth(fg(m.theme.CommentFg, ln), inner))
+	}
+	return content
+}
+
+// reattachInfoCardLines renders the fixed bottom info card for the current
+// outdated comment: id + position + original line label in the header, the
+// original code quote as a Markdown blockquote, and the wrapped comment body.
+// Resolved comments reuse the existing resolved style (green ✓ resolved marker
+// with a dim location label, same card colours). Its height is capped so the
+// code viewport keeps at least 3 rows when the body allows it.
+func (m model) reattachInfoCardLines(width int) []string {
+	if m.reattachID == "" || m.diffPath == "" {
+		return nil
+	}
+	c, ok := m.commentByID(m.diffPath, m.reattachID)
+	if !ok {
+		return nil
+	}
+	bodyH := m.bodyHeight()
+	maxH := bodyH - 3
+	if maxH < 1 {
+		maxH = 1
+	}
+	if bodyH >= 2 && maxH > bodyH-1 {
+		maxH = bodyH - 1
+	}
+	inner := commentContentWidth(width)
+	idx, total := m.currentOutdatedIndex(c.ID)
+	pos := ""
+	if total > 0 && idx >= 0 {
+		pos = " (" + itoa(idx+1) + "/" + itoa(total) + ")"
+	}
+	var title string
+	loc := comment.LocationShort(&c)
+	if c.Resolved {
+		title = fg(m.theme.Added, "✓ resolved") + fg(m.theme.Dim, " · "+c.ID+pos)
+		if lbl := comment.OutdatedLocationLabel(c); lbl != "" {
+			title += fg(m.theme.Dim, " · "+lbl)
+		}
+	} else {
+		title = fg(m.theme.CommentMeta, commentIcon(m.opts.Icons)+" "+c.ID+pos)
+		if lbl := comment.OutdatedLocationLabel(c); lbl != "" {
+			title += fg(m.theme.Dim, " · "+lbl)
+		}
+	}
+	_ = loc
+	top := m.commentBoxTop(title, "", width)
+	if maxH == 1 {
+		return []string{top}
+	}
+	content := m.outdatedCardContent(c, inner)
+	avail := maxH - 2
+	if avail < 0 {
+		avail = 0
+	}
+	if len(content) > avail {
+		content = content[:avail]
+	}
+	lines := make([]string, 0, len(content)+2)
+	lines = append(lines, top)
+	for _, row := range content {
+		lines = append(lines, m.commentBoxRow(row, inner, width, m.theme.CommentBg))
+	}
+	lines = append(lines, m.commentBoxBottom(width))
+	return lines
+}
+
+// finishOutdatedAction advances the outdated processing mode after the current
+// comment left the outdated list (reattached or deleted). It selects the next
+// remaining outdated comment (resolved or unresolved) after the acted one in
+// id order (wrapping to the smallest id), keeping the mode open, or exits the
+// mode when none remain. An empty notice writes no status-bar message: the
+// resulting card/list change is visible on screen already.
+func (m *model) finishOutdatedAction(id, notice string) {
+	m.pendingConfirm = confirmNone
+	m.hasPreAttach = false
+	m.preAttachOld, m.preAttachNew = 0, 0
+	m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
+	m.clickRow, m.lastClick, m.clickCode = -1, 0, -1
+	targets := m.outdatedAllTargets(m.diffPath)
+	if len(targets) > 0 {
+		actedNum := comment.IDNum(id)
+		next := targets[0]
+		for _, tid := range targets {
+			if comment.IDNum(tid) > actedNum {
+				next = tid
+				break
+			}
+		}
+		m.reattachID = next
+	} else {
+		m.reattachID = ""
+	}
+	m.rebuildDiffDisplay()
+	m.ensureDiffCursorVisible(m.diffVisibleRows())
+	if notice != "" {
+		m.setNotice(notice)
+	}
+}
+
+// reattachCurrent moves the comment identified by m.reattachID onto the line
+// under the diff cursor. It fails when the cursor is not on a commentable
+// line or the target line already carries a different comment (active or
+// outdated). On success the comment keeps its id and resolved state, gets its
+// outdated state cleared, and is persisted.
+func (m *model) reattachCurrent() (ok bool, targetLine string) {
+	mt, valid := m.commentAtCursor()
+	if !valid {
+		return false, ""
+	}
+	id := m.reattachID
+	c, exists := m.commentByID(m.diffPath, id)
+	if !exists {
+		return false, ""
+	}
+	if m.anyOtherCommentAtAnchor(m.diffPath, mt.old, mt.new, id) {
+		return false, ""
+	}
+	c.Old, c.New = mt.old, mt.new
+	c.Quote = m.lineQuote(mt)
+	m.comments[m.diffPath][id] = c
+	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
+		delete(m.outdatedComments[m.diffPath], id)
+		if len(m.outdatedComments[m.diffPath]) == 0 {
+			delete(m.outdatedComments, m.diffPath)
+		}
+	}
+	delete(m.foldedComments, foldKey(m.diffPath, id))
+	m.persistComments()
+	return true, comment.LocationShort(&c)
+}
+
+// confirmReattachTarget attempts to reattach the current outdated comment to
+// the anchor (old, new), following the same validation as Enter on a line:
+// non-commentable lines and anchors already carrying another comment are
+// refused with a notice and keep the mode and pre-attach state. On success it
+// advances the mode (next comment or exit) and clears pre-attach.
+func (m *model) confirmReattachTarget(old, new int) {
+	if c, ok := m.commentByID(m.diffPath, m.reattachID); ok && c.Resolved {
+		m.setNotice("resolved outdated comment cannot be attached")
+		return
+	}
+	if old == 0 && new == 0 {
+		m.setNotice("this line cannot be commented")
+		return
+	}
+	mt := diffLineMeta{old: old, new: new, commentable: true}
+	found := false
+	for _, dm := range m.diffMeta {
+		if dm.commentable && dm.old == old && dm.new == new {
+			mt = dm
+			found = true
+			break
+		}
+	}
+	if !found {
+		m.setNotice("this line cannot be commented")
+		return
+	}
+	if m.anyOtherCommentAtAnchor(m.diffPath, mt.old, mt.new, m.reattachID) {
+		m.setNotice("target line already has a comment")
+		return
+	}
+	id := m.reattachID
+	c, exists := m.commentByID(m.diffPath, id)
+	if !exists {
+		m.setNotice("cannot reattach here")
+		return
+	}
+	c.Old, c.New = mt.old, mt.new
+	c.Quote = m.lineQuote(mt)
+	m.comments[m.diffPath][id] = c
+	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
+		delete(m.outdatedComments[m.diffPath], id)
+		if len(m.outdatedComments[m.diffPath]) == 0 {
+			delete(m.outdatedComments, m.diffPath)
+		}
+	}
+	delete(m.foldedComments, foldKey(m.diffPath, id))
+	m.persistComments()
+	m.finishOutdatedAction(id, "reattached "+id+" to "+comment.LocationShort(&c))
+}
+
+// updateReattachKey handles keys while the outdated processing mode is
+// active: cursor movement, Enter (reattach), s/S/Tab (skip), x (resolve),
+// d (delete with confirmation) and Esc (exit). Every other key is consumed
+// without triggering page shortcuts or opening the editor.
+func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
+	bodyH := m.bodyHeight()
+	rows := m.diffVisibleRows()
+	switch k {
+	case "down", "j":
+		m.moveDiffCursor(1)
+		m.followCursorPreAttach()
+	case "up", "k":
+		m.moveDiffCursor(-1)
+		m.followCursorPreAttach()
+	case "ctrl+d", "pgdown", " ":
+		m.moveDiffCursor(max(1, bodyH/2))
+		m.followCursorPreAttach()
+	case "ctrl+u", "pgup":
+		m.moveDiffCursor(-max(1, bodyH/2))
+		m.followCursorPreAttach()
+	case "g", "home":
+		m.diffCur = 0
+		m.ensureDiffCursorVisible(rows)
+		m.followCursorPreAttach()
+	case "G", "end":
+		m.diffCur = m.logicalLine(max(0, len(m.diffLines)-1))
+		m.ensureDiffCursorVisible(rows)
+		m.followCursorPreAttach()
+	case "enter":
+		if m.hasPreAttach {
+			m.confirmReattachTarget(m.preAttachOld, m.preAttachNew)
+			return m, nil
+		}
+		mt, ok := m.commentAtCursor()
+		if !ok {
+			m.setNotice("this line cannot be commented")
+			return m, nil
+		}
+		m.confirmReattachTarget(mt.old, mt.new)
+	case "s", "tab":
+		m.clearPreAttach()
+		targets := m.outdatedAllTargets(m.diffPath)
+		if len(targets) == 0 {
+			m.finishOutdatedAction(m.reattachID, "no outdated comment")
+			return m, nil
+		}
+		idx, _ := m.currentOutdatedIndex(m.reattachID)
+		next := 0
+		if idx >= 0 {
+			next = (idx + 1) % len(targets)
+		}
+		m.reattachID = targets[next]
+		m.rebuildDiffDisplay()
+		m.ensureDiffCursorVisible(m.diffVisibleRows())
+	case "S", "shift+tab":
+		m.clearPreAttach()
+		targets := m.outdatedAllTargets(m.diffPath)
+		if len(targets) == 0 {
+			m.finishOutdatedAction(m.reattachID, "no outdated comment")
+			return m, nil
+		}
+		idx, _ := m.currentOutdatedIndex(m.reattachID)
+		prev := len(targets) - 1
+		if idx >= 0 {
+			prev = (idx - 1 + len(targets)) % len(targets)
+		}
+		m.reattachID = targets[prev]
+		m.rebuildDiffDisplay()
+		m.ensureDiffCursorVisible(m.diffVisibleRows())
+	case "x":
+		if m.hasPreAttach {
+			m.clearPreAttach()
+			m.rebuildDiffDisplay()
+		}
+		id := m.reattachID
+		resolved, found := m.toggleResolveCommentByID(m.diffPath, id)
+		if !found {
+			m.setNotice("cannot resolve outdated comment")
+			return m, nil
+		}
+		// Resolving or reopening keeps the comment in the loop and keeps the
+		// current item selected; only the card style changes. A reopened
+		// (now attachable) comment follows the cursor into pre-attach when the
+		// cursor is on an eligible line.
+		m.rebuildDiffDisplay()
+		m.ensureDiffCursorVisible(m.diffVisibleRows())
+		if !resolved {
+			m.followCursorPreAttach()
+		}
+	case "d":
+		if m.hasPreAttach {
+			m.clearPreAttach()
+			m.rebuildDiffDisplay()
+		}
+		m.pendingConfirm = confirmDeleteComment
+	case "esc":
+		if m.hasPreAttach {
+			m.clearPreAttach()
+			m.rebuildDiffDisplay()
+			m.ensureDiffCursorVisible(m.diffVisibleRows())
+			return m, nil
+		}
+		m.reattachID = ""
+		m.pendingConfirm = confirmNone
+		m.clickRow, m.lastClick, m.clickCode = -1, 0, -1
+	}
+	return m, nil
+}
+
+// ---------- export ----------
+
+// handleReattachMouse handles mouse events while the outdated processing mode
+// is active: wheel scrolls the diff without moving the cursor or preview,
+// a left click on a commentable line moves the cursor and enters pre-attach,
+// and a double-click on the same line attaches directly without the pre-attach
+// confirmation stage. Non-code rows and header areas are ignored.
+func (m model) handleReattachMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	if msg.Action == tea.MouseActionMotion {
+		if m.pendingConfirm != confirmNone {
+			return m, nil
+		}
+		line := m.bodyLineAt(msg.Y)
+		if line < 0 || line >= m.diffVisibleRows() {
+			m.hoverRow = 0
+			return m, nil
+		}
+		vp := m.diffViewport()
+		if idx := m.listIndexAt(msg.Y, vp, m.diffTop(), len(m.diffDisplay)); idx >= 0 {
+			m.hoverRow = idx + 1
+		} else {
+			m.hoverRow = 0
+		}
+		return m, nil
+	}
+	if msg.Action == tea.MouseActionPress && (msg.Button == tea.MouseButtonWheelDown || msg.Button == tea.MouseButtonWheelUp) {
+		if m.pendingConfirm != confirmNone {
+			armed := m.pendingConfirm
+			m.pendingConfirm = confirmNone
+			m.setNotice(armed.cancelNotice())
+			return m, nil
+		}
+		if msg.Button == tea.MouseButtonWheelDown {
+			m.scrollDiff(3)
+		} else {
+			m.scrollDiff(-3)
+		}
+		return m, nil
+	}
+	if msg.Action != tea.MouseActionPress || msg.Button != tea.MouseButtonLeft {
+		return m, nil
+	}
+	// A press while a confirmation is armed cancels it (matching the
+	// "any other key cancel" prompt) instead of acting on the diff.
+	if m.pendingConfirm != confirmNone {
+		armed := m.pendingConfirm
+		m.pendingConfirm = confirmNone
+		m.setNotice(armed.cancelNotice())
+		return m, nil
+	}
+	// Only rows actually drawn above the bottom info card are click targets;
+	// clicks on the card area must not map to hidden rows below the viewport.
+	line := m.bodyLineAt(msg.Y)
+	if line < 0 || line >= m.diffVisibleRows() {
+		return m, nil
+	}
+	vp := m.diffViewport()
+	idx := m.listIndexAt(msg.Y, vp, m.diffTop(), len(m.diffDisplay))
+	if idx < 0 || idx >= len(m.diffDisplay) {
+		return m, nil
+	}
+	d := m.diffDisplay[idx]
+	if d.isComment || d.isEditor || d.isPreAttach {
+		return m, nil
+	}
+	codeLine := m.logicalLine(d.codeIdx)
+	mt := diffLineMeta{}
+	if codeLine >= 0 && codeLine < len(m.diffMeta) {
+		mt = m.diffMeta[codeLine]
+	}
+	double := d.codeIdx == m.clickCode && m.lastClick > 0 &&
+		time.Since(time.UnixMilli(m.lastClick)) < doubleClickMs*time.Millisecond
+	m.clickCode, m.clickRow, m.lastClick = d.codeIdx, idx, time.Now().UnixMilli()
+	if double {
+		m.clickCode = -1
+		m.clickRow, m.lastClick = -1, 0
+		if !m.preAttachAllowed(mt) {
+			return m, nil
+		}
+		m.diffCur = codeLine
+		m.ensureDiffCursorVisible(m.diffVisibleRows())
+		m.confirmReattachTarget(mt.old, mt.new)
+		return m, nil
+	}
+	// Refuse before moving the cursor so a rejected click leaves the
+	// selection and any active pre-attach preview on the same line.
+	if !m.preAttachAllowed(mt) {
+		return m, nil
+	}
+	m.diffCur = codeLine
+	m.ensureDiffCursorVisible(m.diffVisibleRows())
+	m.setPreAttach(mt)
+	return m, nil
+}
