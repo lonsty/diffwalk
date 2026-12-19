@@ -30,7 +30,8 @@
 - **THEN** 该行被截断到终端宽度，不换行也不破坏框架
 
 ### Requirement: 文件树页面
-系统 SHALL 以树形展示变更文件（目录在前、同级按名称排序），目录 MUST 显示文件总数或已审阅数/总数并记忆折叠状态；树 MUST 支持移动、展开折叠、全展开全折叠、首尾跳转、低关注显示切换与刷新。行首 MUST NOT 保留固定的标记列，节点 MUST 紧贴分支线后渲染图标且目录与文件缩进一致。文件行最右端 MUST 显示固定列宽、左对齐的按比例改动量条（`+`/`-` 字符，宽行 16 列上限、窄行按终端宽度约五分之一收缩），使各行条起点对齐且长度可比；状态区 MUST 位于条形列左侧并右对齐，固定顺序为已审阅 `✓`、评论计数、低关注 `low`、差异统计，彼此以暗色 ` · ` 分隔；超出时按场景优先级裁剪。评论计数图标 MUST 为 `nf-md-comment_text_outline`（关闭图标时为 `◆`）且后跟一个空格。已审阅文件仍保持暗色样式，行宽 MUST 不变。低关注文件 MUST 由忽略规则判定并使用统一术语；`i`（二次确认）按需生成默认忽略配置，读取失败时页面 MUST 可见提示。
+系统 SHALL 以树形展示变更文件（目录在前、同级按名称排序），目录 MUST 显示文件总数或已审阅数/总数并记忆折叠状态；树 MUST 支持移动、展开折叠、全展开全折叠、首尾跳转、低关注显示切换与刷新。行首 MUST NOT 保留固定的标记列，节点 MUST 紧贴分支线后渲染图标且目录与文件缩进一致。文件行最右端 MUST 显示固定列宽、左对齐的按比例改动量条（`+`/`-` 字符，宽行 16 列上限、窄行按终端宽度约五分之一收缩），使各行条起点对齐且长度可比；状态区 MUST 位于条形列左侧并右对齐，固定顺序为已审阅 `✓`、评论计数、低关注 `low`、差异统计，彼此以暗色 ` · ` 分隔；超出时按场景优先级裁剪。评论计数图标 MUST 为 `nf-md-comment_text_outline`（关闭图标时为 `◆`）且后跟一个空格。评论计数 MUST 采用三类型口径：分子为当前文件中非 outdated 且已 resolved 的评论数，分母为文件评论总数（含 outdated）；`resolved == 0` 显示 `◆ 总数`，`0 < resolved < 总数` 显示 `◆ resolved/总数`，全部已 resolved 显示暗色 `◆ 总数/总数`；存在 outdated 评论时在评论计数后追加警告 `!N`（N 为文件 outdated 总数，含已解决 outdated）。未跟踪文件 MUST 使用独立状态字母 `?`，颜色 MUST 与已跟踪新增 `A`（`Added`）及主题强调色（`Accent`）不同；已审阅文件仍保持暗色样式，行宽 MUST 不变。低关注文件 MUST 由忽略规则判定并使用统一术语；`i`（二次确认）按需生成默认忽略配置，读取失败时页面 MUST 可见提示。
+
 #### Scenario: 目录计数
 - **WHEN** 某目录包含两个文件且其中一个已审阅
 - **THEN** 该目录行显示 `1/2`
@@ -70,6 +71,10 @@
 #### Scenario: 评论计数与分组分隔
 - **WHEN** 某文件有 3 条评论且其中 1 条已解决，或全部已解决
 - **THEN** 状态区显示评论图标 + 空格 + `1/3`（仍有未解决）或暗色 `3/3`（全部已解决）；所有 token 之间以暗色 ` · ` 分隔，例如 `✓ · <icon> 1/3 · +4 -2`，图标与数字不重叠
+
+#### Scenario: 未跟踪文件独立状态
+- **WHEN** 文件树中包含未跟踪文件与已跟踪新增文件
+- **THEN** 未跟踪文件的状态字母显示 `?` 且颜色不同于已跟踪新增 `A` 的 `Added` 色与主题强调色 `Accent`，两者可直接区分
 
 ### Requirement: ref picker 页面
 系统 SHALL 提供双列选择器：左列为分支（本地在前、远端在后，远端前缀以不同样式显示），右列为所选分支的最近提交，并在目标端为当前分支时提供 working tree 行。选择器打开时 MUST 默认高亮提交列（current focus 位于 commit 列），使键盘与滚轮直接作用于子节点；仍 MUST 支持用模糊匹配过滤分支（按匹配的早与紧排序）、切换列、记住某端所选的分支与提交组合、标记当前端所指向的值以及标记当前检出分支。在分支行确认 MUST 选择该分支，在提交行确认 MUST 选择该提交；鼠标单击分支行 MUST 只选中分支并在右列展示其提交，鼠标双击分支行 MUST 直接选中该分支的默认项（最新提交；目标端编辑当前分支时为 working tree 行）并关闭选择器。选择器页脚 MUST 在右侧显示当前聚焦列的位置/总数（`cursor/total`），并在分支列处于 `/` 过滤时于列头显示匹配数与总数（`matched/total`）。页脚主提示 MUST 包含切换编辑端（`s/t`）的提示。
@@ -281,7 +286,7 @@
 - **THEN** 帮助页列出 `i` 评论、`}`/`{` 评论导航、`y` 导出、`Y` 发送与编辑器键位，diff 页页脚显示 `i comment  y export  Y send` 提示及评论数量
 
 ### Requirement: 统一底部状态栏反馈
-系统 SHALL 用页面底部状态栏承载所有加载状态、操作结果提示与页面错误，其中各页面的错误与加载文案 MUST 来自该页面的声明（见 `page-spec`）；这些反馈 MUST NOT 再插入页面主体作为前缀行，页面主体行数 MUST 保持恒定。状态栏统一按优先级显示：页面级错误、页面级加载、临时操作提示、上下文/模式键帽提示、空闲键位提示；没有任何反馈时 MUST 显示空闲键位提示，有模式或输入态时 MUST 显示该上下文的键帽提示（必要时保留右侧位置/统计信息）。临时操作提示 MUST 使用主体色，错误与加载状态使用各自语义色。临时操作提示显示片刻后 MUST 自动消失（默认 3 秒），加载状态 MUST 保持到对应异步操作结束，错误状态 MUST 保持到被后续成功操作或新的错误替换；新反馈 MUST 立即替换旧反馈并重置计时。
+系统 SHALL 用页面底部状态栏承载所有加载状态、操作结果提示与页面错误，其中各页面的错误与加载文案 MUST 来自该页面的声明（见 `page-spec`）；这些反馈 MUST NOT 再插入页面主体作为前缀行，页面主体行数 MUST 保持恒定。状态栏统一按优先级显示：确认提示、页面级错误、页面级加载、临时操作提示、上下文/模式键帽提示、空闲键位提示；没有任何反馈时 MUST 显示空闲键位提示，有模式或输入态时 MUST 显示该上下文的键帽提示（必要时保留右侧位置/统计信息）。临时操作提示 MUST 使用主体色，错误与加载状态使用各自语义色。临时操作提示显示片刻后 MUST 自动消失（默认 3 秒），加载状态 MUST 保持到对应异步操作结束，错误状态 MUST 保持到被后续成功操作或新的错误替换；新反馈 MUST 立即替换旧反馈并重置计时。结果已在界面直接可见或属于预期行为的状态变更 MUST NOT 写临时提示（如保存/删除/resolved/reopen/skip/折叠/比较模式切换/quick 选中的成功结果与模式退出取消）；错误与拒绝、外部副作用结果（导出/发送/忽略配置写入/fetch）、`review invalidated`、新变为 outdated 与 `reattached cX to ...` MUST 保留可见提示。
 
 #### Scenario: 加载状态显示在底部
 - **WHEN** 用户触发重新加载或 diff 正在渲染
@@ -307,12 +312,20 @@
 - **WHEN** 处于模式中时发生一次会给出临时提示的操作
 - **THEN** 临时提示显示在状态栏左侧并保留右侧位置读数，约 3 秒后自动恢复该模式的键帽提示
 
+#### Scenario: 不写可见结果提示
+- **WHEN** 用户保存评论、标记 resolved/reopen、跳过当前 outdated 评论、折叠评论、切换比较模式或退出 outdated 模式
+- **THEN** 状态栏不出现该操作的成功或取消提示，界面通过卡片/标题/信息卡/光标变化体现结果
+
 ### Requirement: Header 信息层次与 ref chips
-系统 SHALL 使 header 左侧页面信息以页面上下文开头（标题、统计、模式徽标），MUST NOT 再以应用名 `diffwalk` 作为前缀；统计数量 MUST 使用中性/次级样式，比较模式 MUST 以方括号徽标（`[2-dot]` / `[3-dot]`）显示。文件树页在存在被过滤的低关注文件时 MUST 显示隐藏数量（`N hidden`），展开低关注文件后 MUST 显示低关注数量。单仓库页面右侧的 ref chips MUST 在各自前方带可点击的快捷键键帽（`s ‹source› → t ‹target›`），键帽与 chip 均可点击打开对应端的 ref picker，且鼠标命中区间 MUST 与渲染列一致；chip 名称 MUST 使用中性主体色而非主题强调色。仓库选择页标题栏右侧 MUST 显示扫描目录概要而 MUST NOT 显示 ref chip；Claude 会话页 MUST 显示当前仓库目录概要而 MUST NOT 显示 ref chip。
+系统 SHALL 使 header 左侧页面信息以页面上下文开头（标题、统计、模式徽标），MUST NOT 再以应用名 `diffwalk` 作为前缀；统计数量 MUST 使用中性/次级样式，比较模式 MUST 以方括号徽标（`[2-dot]` / `[3-dot]`）显示。文件树页标题统计 MUST 包含范围评论汇总（`N comments (X open, Y resolved, Z outdated)`，为零的类型省略，范围无评论时省略该段），并保留既有文件数/已审阅数与低关注隐藏/展开数量。文件树页在存在被过滤的低关注文件时 MUST 显示隐藏数量（`N hidden`），展开低关注文件后 MUST 显示低关注数量。单仓库页面右侧的 ref chips MUST 在各自前方带可点击的快捷键键帽（`s ‹source› → t ‹target›`），键帽与 chip 均可点击打开对应端的 ref picker，且鼠标命中区间 MUST 与渲染列一致；chip 名称 MUST 使用中性主体色而非主题强调色。仓库选择页标题栏右侧 MUST 显示扫描目录概要而 MUST NOT 显示 ref chip；Claude 会话页 MUST 显示当前仓库目录概要而 MUST NOT 显示 ref chip。
 
 #### Scenario: header 标题不带品牌前缀
 - **WHEN** 任一页面渲染
 - **THEN** header 左侧以页面上下文（如 `tree`、`diff`、`refs`、`repos`、`claude`、`help`）开头，不出现 `diffwalk ›` 前缀；比较模式以 `[2-dot]` 或 `[3-dot]` 徽标呈现
+
+#### Scenario: 树页范围评论汇总
+- **WHEN** 当前范围有 4 条 open、1 条 resolved、3 条 outdated 评论
+- **THEN** 文件树页标题显示 `8 comments (4 open, 1 resolved, 3 outdated)`
 
 #### Scenario: 树页隐藏数量
 - **WHEN** 变更集包含被过滤的低关注文件，且处于隐藏状态
@@ -365,7 +378,7 @@
 
 #### Scenario: 状态区 token 顺序与评论图标
 - **WHEN** 文件同时有已审阅、评论、低关注与差异统计
-- **THEN** 最右端为固定列宽的改动量条列槽，其左侧状态区按固定顺序排列为：`✓`、评论计数、`low`、差异统计，彼此以暗色 ` · ` 分隔；评论计数图标为 `nf-md-comment_text_outline`（关闭图标时为 `◆`），图标后跟一个空格，计数沿用目录 `reviewed/total` 惯例
+- **THEN** 最右端为固定列宽的改动量条列槽，其左侧状态区按固定顺序排列为：`✓`、评论计数、`low`、差异统计，彼此以暗色 ` · ` 分隔；评论计数图标为 `nf-md-comment_text_outline`（关闭图标时为 `◆`），图标后跟一个空格，计数沿用目录 `reviewed/total` 惯例；未跟踪文件状态字母显示 `?` 并使用独立于 `Added` 与 `Accent` 的颜色
 
 ### Requirement: 文件树中性配色与目录计数对齐
 文件树正文 MUST 不使用主题强调色：顶部仓库根行的名称 MUST 使用加粗主体色且 `/` 使用暗色；目录右侧的 `N` 或 `reviewed/total` 计数 MUST 使用中性递进（未开始弱化次级色、部分已审阅加粗主体色、全部已审阅已审阅暗色）。目录计数的右边缘 MUST 与文件行状态区右边缘对齐：同宽下有文件行显示改动量条轨道时对齐到该轨道左侧列（最右端仍为固定宽度条形槽），窄到不显示改动量条轨道时回退到行尾。
@@ -425,21 +438,21 @@
 - **THEN** 不发起 fetch，沿用该页面原有行为
 
 ### Requirement: 文件树 outdated 评论警告
-系统 SHALL 在文件树文件行的评论计数后，对存在未解决 outdated 评论的文件以警告样式追加 `!N`（N 为该文件未解决 outdated 评论数）；现有状态区 token 顺序（已审阅 `✓`、评论计数、低关注 `low`、差异统计）与评论计数统计全部评论的惯例 MUST 保持不变，`!N` 仅作为评论计数的附加警告且 MUST NOT 改变行宽与对齐。文件不再存在未解决 outdated 评论时 MUST 移除 `!N`。
+系统 SHALL 在文件树文件行的评论计数后，对存在 outdated 评论的文件以警告样式追加 `!N`（N 为该文件 outdated 评论总数，含已解决 outdated）；现有状态区 token 顺序（已审阅 `✓`、评论计数、低关注 `low`、差异统计）与评论三类型计数口径 MUST 保持不变，`!N` 仅作为评论计数的附加警告且 MUST NOT 改变行宽与对齐。文件不再存在 outdated 评论时 MUST 移除 `!N`。
 
 #### Scenario: 文件存在未解决 outdated 评论
-- **WHEN** 某文件有 1 条未解决 active 评论与 1 条未解决 outdated 评论
-- **THEN** 状态区在评论计数后以警告样式显示 `!1`，评论计数仍统计全部评论
+- **WHEN** 某文件有 1 条 open 评论与 2 条 outdated 评论（其中 1 条已解决）
+- **THEN** 状态区在评论计数后以警告样式显示 `!2`，评论计数仍统计全部评论
 
 #### Scenario: 没有 outdated 评论
-- **WHEN** 某文件的评论均为 active 或已解决
+- **WHEN** 某文件的评论均为 open 或 active 已解决
 - **THEN** 状态区不显示 `!` 警告标记
 
 ### Requirement: diff 页重新挂载与刷新键位
-系统 SHALL 在 diff 页提供 `m` outdated 评论处理与 `r` 刷新当前文件的快捷键：`m` 进入模式后 MUST 只响应光标移动、`Enter`、`s`/`S`/`Tab`、`x`、`d`、`Esc` 与模式内鼠标，其他可打印快捷键（如 `i`、`z`、`y`、`Y`）MUST NOT 触发页面普通操作；`r` MUST 重新加载并重新渲染当前文件，同时按最新文件内容重新判定该文件评论的 active 与 outdated 状态。帮助页与 `--help` MUST 列出 `m` 与 `r` 的说明；diff 页页脚在有评论时 MUST 显示评论数量，并在存在未解决 outdated 评论时显示 `K outdated`；重新挂载成功、失败或产生新的 outdated 评论时 MUST 给出可见的状态栏提示。
+系统 SHALL 在 diff 页提供 `m` outdated 评论处理与 `r` 刷新当前文件的快捷键：`m` 进入模式后 MUST 只响应光标移动、`Enter`、`s`/`S`/`Tab`、`x`、`d`、`Esc` 与模式内鼠标，其他可打印快捷键（如 `i`、`z`、`y`、`Y`）MUST NOT 触发页面普通操作；`r` MUST 重新加载并重新渲染当前文件，同时按最新文件内容重新判定该文件评论的 active 与 outdated 状态。帮助页与 `--help` MUST 列出 `m` 与 `r` 的说明；diff 页页脚在当前文件有评论时 MUST 显示当前文件的三类型评论计数（`N comments (X open, Y resolved, Z outdated)`），当前文件存在 outdated 评论时显示 `K outdated`（K 为该文件 outdated 总数，与 `m` 模式循环总数一致）；重新挂载成功、失败或产生新的 outdated 评论时 MUST 给出可见的状态栏提示。diff 标题中的文件状态字母与 tree 一致，未跟踪文件显示 `?`。
 
 #### Scenario: 重新挂载键与模式隔离
-- **WHEN** 当前文件存在未解决 outdated 评论，用户在 diff 页按 `m` 后按 `i` 或 `z`
+- **WHEN** 当前文件存在 outdated 评论，用户在 diff 页按 `m` 后按 `i` 或 `z`
 - **THEN** 进入模式，`i` 与 `z` 不打开编辑器也不切换折叠；按 `Esc` 退出模式且不改变状态
 
 #### Scenario: diff 页刷新当前文件
@@ -447,12 +460,16 @@
 - **THEN** 重新加载并渲染当前文件，评论按最新文件内容重新判定为 active 或 outdated，状态栏在产生新 outdated 时给出数量提示
 
 #### Scenario: 帮助与页脚提示
-- **WHEN** 用户打开帮助页或在 diff 页查看页脚且存在未解决 outdated 评论
-- **THEN** 帮助页列出 `m` 处理模式与 `r` 刷新键位，diff 页页脚显示 `K outdated`
+- **WHEN** 用户打开帮助页或在 diff 页查看页脚且当前文件存在 outdated 评论
+- **THEN** 帮助页列出 `m` 处理模式与 `r` 刷新键位，diff 页页脚显示当前文件的评论计数与 `K outdated`
 
 #### Scenario: 模式内处置键
 - **WHEN** 模式打开时用户按 `s`、`x` 或 `d`
 - **THEN** 分别执行跳过、resolve 或删除当前 outdated 评论，不触发普通模式的页面操作
+
+#### Scenario: 未跟踪文件标题状态
+- **WHEN** 用户打开未跟踪文件的 diff 页
+- **THEN** 标题显示 `? <path>`，而非 `A <path>`
 
 ### Requirement: outdated 评论处理模式信息卡
 outdated 评论处理模式（`m`）非预挂载时，diff 视图正文底部 MUST 固定显示当前评论的信息卡，不随代码滚动；信息卡 MUST 显示评论 ID、当前序号 `i/n`、原行标签（`was new N` 或 `was old N`）、原代码引用行与评论正文，并沿用评论卡片配色与边框；原代码引用 MUST 以 Markdown 引用块格式（`> <quote>`，暗色引用样式）显示，而不是 `orig:` 前缀。已解决（resolved）评论的信息卡 MUST 沿用现有已解决样式（绿色 `✓ resolved` 标记 + 暗色行号标签，卡片配色不变），与 active 已解决评论一致。信息卡高度 MUST 被限制以保证代码区至少保留 3 行可见。
@@ -478,20 +495,23 @@ outdated 评论处理模式（`m`）非预挂载时，diff 视图正文底部 MU
 - **THEN** 信息卡高度被裁到上限，代码区仍至少保留 3 行
 
 ### Requirement: outdated 评论处理模式状态栏与键位提示
-outdated 评论处理模式下底部状态栏 MUST 以紧凑模式标签显示当前评论 ID 与序号/总数（如 `outdated 1/2 · c1`），并显示键帽式操作提示（`↑↓ move`、`⏎ attach`、`s skip`、`x resolve`、`d delete`、`Esc cancel`）；评论摘要、原行标签、原代码引用与正文由底部信息卡/预览卡展示，状态栏 MUST NOT 重复拼接长摘要。右侧位置/计数读数 MUST 保持可见；跳过、解决、删除与挂载成功/失败 MUST 以临时提示形式显示在状态栏（优先于模式键帽提示，3 秒后恢复）。
+outdated 评论处理模式下底部状态栏 MUST 以紧凑模式标签显示当前评论 ID 与循环序号/循环总数（如 `outdated c4 1/2`，该总数等于当前文件 outdated 总数，与页脚 `K outdated` 一致），并显示键帽式操作提示（`↑↓ move`、`⏎ attach`、`s skip`、`x resolve`、`d delete`、`Esc cancel`）；评论摘要、原行标签、原代码引用与正文由底部信息卡/预览卡展示，状态栏 MUST NOT 重复拼接长摘要。右侧位置/计数读数 MUST 保持可见；挂载成功、失败与拒绝 MUST 以临时提示形式显示在状态栏（优先于模式键帽提示，3 秒后恢复）；`x` resolve/reopen、跳过、删除与 `Esc` 退出因结果在信息卡/界面直接可见 MUST NOT 写临时提示。
 
 #### Scenario: 模式状态栏
 - **WHEN** 用户按 `m` 进入模式
-- **THEN** 状态栏显示 `outdated 1/2 · c1` 形式的模式标签与 `↑↓ move ⏎ attach s skip x resolve d delete Esc cancel` 键帽提示
+- **THEN** 状态栏显示 `outdated c4 1/2` 形式的模式标签与 `↑↓ move ⏎ attach s skip x resolve d delete Esc cancel` 键帽提示
 
 #### Scenario: 页脚键位提示
 - **WHEN** 模式打开时查看 diff 页页脚
 - **THEN** 页脚列出 `Enter` 挂载、`s` 跳过、`x` resolve、`d` 删除、`Esc` 退出，且样式与空闲页脚键帽一致
 
 #### Scenario: 处置结果提示
-- **WHEN** 用户跳过、resolve、删除或挂载当前评论
-- **THEN** 状态栏显示对应临时提示，如 `reattached c1 to new 5`、`skipped c1`、`resolved c2`、`deleted c3`，约 3 秒后恢复模式键帽提示
+- **WHEN** 用户挂载当前评论或挂载被拒绝
+- **THEN** 状态栏显示对应临时提示（如 `reattached c1 to new 5` 或拒绝原因），约 3 秒后恢复模式键帽提示；resolve/reopen、跳过、删除与 `Esc` 退出不写提示
 
+#### Scenario: 模式计数与页脚一致
+- **WHEN** 当前文件有 2 条 outdated 评论（含已解决 outdated）并进入模式
+- **THEN** 模式标签序号/总数为 `i/2`，页脚显示 `2 outdated`，`!N` 只按文件存在 outdated 时显示上述计数；三者口径一致
 ### Requirement: 预挂载预览卡与模式提示
 outdated 评论处理模式进入预挂载后 MUST 隐藏底部信息卡，并在预挂载目标代码行下方显示虚线边框预览卡；预览卡 MUST 显示当前评论 ID、原行标签（`was new N`/`was old N`）、原代码引用行与评论正文，样式沿用评论卡片配色但边框为虚线；原代码引用 MUST 使用 Markdown 引用块格式（`> <quote>`）。预挂载按逻辑行锚点记录，并排布局续行与首行等价。预挂载状态下状态栏 MUST 提示 `Enter` 确认挂载与 `Esc` 取消预挂载，diff 页页脚键位提示 MUST 切换为 `⏎ attach`、`esc cancel`；普通模式状态栏须提示单击预挂载与双击一步挂载；已解决评论 MUST NOT 显示预览卡。
 

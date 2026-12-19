@@ -856,7 +856,7 @@ func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 					m.setNotice("cannot delete outdated comment")
 					return m, nil
 				}
-				m.finishOutdatedAction(id, "deleted "+id)
+				m.finishOutdatedAction(id, "")
 				return m, nil
 			}
 			if !m.deleteCommentAtCursor() {
@@ -865,7 +865,6 @@ func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 			}
 			m.rebuildDiffDisplay()
 			m.ensureDiffCursorVisible(m.diffVisibleRows())
-			m.setNotice("comment deleted")
 		case confirmIgnoreConfig:
 			m.generateIgnoreConfig()
 		}

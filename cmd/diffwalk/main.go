@@ -47,8 +47,8 @@ keys:
   a    show low-attention files
   i    generate the default ignore config when missing (press twice)
   f    whole file vs changed hunks
-  y    export unresolved comments to the clipboard and .git/diffwalk/comments.md
-  Y    send unresolved comments to a running Claude Code session
+  y    export open comments to the clipboard and .git/diffwalk/comments.md
+  Y    send open comments to a running Claude Code session
   esc  back to the repository list (when opened from it)
   q    quit
 
@@ -56,16 +56,16 @@ diff page keys:
   ↑↓ / j k     move the line cursor
   wheel        scroll any list viewport without moving its cursor
   i            comment on the current line (or double-click an uncommented line)
-  m            outdated mode: reattach, skip, resolve or delete outdated comments
+  m            outdated mode: reattach, skip, resolve (stays) or delete outdated comments
   r            reload the current file and recheck comment state
   } / {        next / previous comment (unfolds a folded comment)
   z            fold all comments in the file / unfold all (double-click a commented line or card for one)
-  x            mark the comment under the cursor resolved / reopened
+  x            mark the comment under the cursor resolved / reopened (outdated mode toggles current)
   d            delete the comment under the cursor (press twice to confirm)
   J / K        next / previous file
   n / N        next / previous search match (no-op without an active search)
-  y            export active unresolved comments (OSC 52 clipboard + comments.md copy)
-  Y            pick a running Claude Code session and send active unresolved comments
+  y            export open comments (OSC 52 clipboard + comments.md copy)
+  Y            pick a running Claude Code session and send open comments
   ?            keymap
 
 ref picker mouse:

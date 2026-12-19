@@ -111,6 +111,9 @@ func treePageSpec() pageSpec {
 		Title: func(m model) string {
 			files, reviewed, lowAttention := m.counts()
 			stats := fmt.Sprintf("%d files · %d reviewed", files, reviewed)
+			if comments := formatCommentCounts(m.rangeCommentCounts()); comments != "" {
+				stats += " · " + comments
+			}
 			if m.showAll && lowAttention > 0 {
 				stats += fmt.Sprintf(" · %d low-attention", lowAttention)
 			} else if !m.showAll && lowAttention > 0 {
@@ -253,18 +256,8 @@ func diffPageSpec() pageSpec {
 			if s, _ := statOf(m.diffFile, m.theme); s != "" {
 				tail = stripANSI(s) + "  "
 			}
-			if n := m.commentCount(); n > 0 {
-				unresolved := m.unresolvedCommentCount()
-				outdated := m.outdatedUnresolvedCount()
-				if unresolved != n || outdated > 0 {
-					detail := fmt.Sprintf("%d unresolved", unresolved)
-					if outdated > 0 {
-						detail += fmt.Sprintf(", %d outdated", outdated)
-					}
-					tail += fmt.Sprintf("%d comments (%s)  ", n, detail)
-				} else {
-					tail += fmt.Sprintf("%d comments  ", n)
-				}
+			if counts := m.fileCommentCounts(m.diffPath); counts.Total() > 0 {
+				tail += formatCommentCounts(counts) + "  "
 			}
 			if m.searchMode || m.searchQuery != "" {
 				tail += fmt.Sprintf(" /%s  %d/%d  ", m.searchQuery, matchDisplay(m.searchHits, m.searchIdx), len(m.searchHits))

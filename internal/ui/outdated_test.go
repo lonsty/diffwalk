@@ -205,9 +205,8 @@ func TestReloadMarksOutdatedAndFiltersExport(t *testing.T) {
 	if !reloaded.isOutdated("a.txt", "c1") {
 		t.Fatalf("rewritten line should mark c1 outdated: %+v", reloaded.outdatedComments)
 	}
-	if reloaded.unresolvedCommentCount() != 0 || reloaded.activeUnresolvedCount() != 0 || reloaded.outdatedUnresolvedCount() != 1 {
-		t.Fatalf("counts: unresolved=%d active=%d outdated=%d",
-			reloaded.unresolvedCommentCount(), reloaded.activeUnresolvedCount(), reloaded.outdatedUnresolvedCount())
+	if c := reloaded.rangeCommentCounts(); c.Open != 0 || c.Resolved != 0 || c.Outdated != 1 {
+		t.Fatalf("counts: %+v", c)
 	}
 	if _, ok := reloaded.exportText(); ok {
 		t.Fatal("outdated-only comment must not export")
@@ -255,8 +254,8 @@ func TestOutdatedCommentNotRenderedAndIgnoresActions(t *testing.T) {
 		t.Fatalf("i should open an empty editor rather than prefill the outdated comment: open=%v text=%q", m.editor.open, m.editor.text())
 	}
 	// The comment still counts as total/unresolved and is still stored.
-	if m.commentCount() != 1 || m.outdatedUnresolvedCount() != 1 {
-		t.Fatalf("counts: total=%d outdated=%d", m.commentCount(), m.outdatedUnresolvedCount())
+	if c := m.rangeCommentCounts(); c.Total() != 1 || c.Outdated != 1 {
+		t.Fatalf("counts: %+v", c)
 	}
 	if _, ok := m.commentByID("a.txt", "c1"); !ok {
 		t.Fatal("outdated comment should remain in the store")
@@ -314,14 +313,14 @@ func TestReattachModeFlow(t *testing.T) {
 	// x resolves the outdated comment; it stays in the mode loop as resolved.
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
 	m = nm.(model)
-	if m.reattachID != "c1" || !strings.Contains(m.notice, "resolved c1") {
-		t.Fatalf("x should mark resolved and keep the resolved comment in the loop: reattach=%q notice=%q", m.reattachID, m.notice)
+	if m.reattachID != "c1" || m.notice != "" {
+		t.Fatalf("x should mark resolved, keep the current comment, and add no notice: reattach=%q notice=%q", m.reattachID, m.notice)
 	}
 	if c, _ := m.commentByID("a.txt", "c1"); !c.Resolved || !m.isOutdated("a.txt", "c1") {
 		t.Fatalf("resolved outdated comment = %+v outdated=%v", c, m.isOutdated("a.txt", "c1"))
 	}
-	if m.outdatedUnresolvedCount() != 0 || m.fileOutdatedCount("a.txt") != 0 {
-		t.Fatal("resolved outdated comment must leave outdated counts")
+	if m.fileCommentCounts("a.txt").Outdated != 1 {
+		t.Fatal("resolved outdated comment still counts as outdated")
 	}
 	// Reopen for the remaining flow assertions (clear resolved and outdated).
 	c, _ = m.commentByID("a.txt", "c1")
@@ -454,7 +453,7 @@ func TestFooterShowsOutdatedCount(t *testing.T) {
 	m.outdatedComments = map[string]map[string]bool{"a.txt": {c.ID: true}}
 	m.rebuildDiffDisplay()
 	view := stripANSI(m.viewDiff())
-	if !strings.Contains(view, "2 comments (1 unresolved, 1 outdated)") {
+	if !strings.Contains(view, "2 comments (1 open, 1 outdated)") {
 		t.Fatalf("footer missing outdated count:\n%s", view)
 	}
 }
@@ -522,7 +521,7 @@ func TestExportIncludesCommentIDAndSkipsOutdated(t *testing.T) {
 	if buf.Len() != 0 {
 		t.Fatal("outdated-only export must not write the clipboard")
 	}
-	if !strings.Contains(m.notice, "no active comments") || !strings.Contains(m.notice, "2 outdated") {
+	if !strings.Contains(m.notice, "no open comments (2 outdated)") {
 		t.Fatalf("notice = %q", m.notice)
 	}
 }
@@ -539,7 +538,7 @@ func TestSendRefusesWhenOnlyOutdated(t *testing.T) {
 	if m.cur != pageDiff {
 		t.Fatalf("cur = %v, want diff", m.cur)
 	}
-	if !strings.Contains(m.notice, "no active comments") || !strings.Contains(m.notice, "1 outdated") {
+	if !strings.Contains(m.notice, "no open comments (1 outdated)") {
 		t.Fatalf("notice = %q", m.notice)
 	}
 }
@@ -722,7 +721,7 @@ func TestOutdatedModeSkipCycles(t *testing.T) {
 	}
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
 	m = nm.(model)
-	if m.reattachID != "c2" || !strings.Contains(m.notice, "skipped c1") {
+	if m.reattachID != "c2" || m.notice != "" {
 		t.Fatalf("skip next: id=%q notice=%q", m.reattachID, m.notice)
 	}
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
@@ -755,24 +754,33 @@ func TestOutdatedModeResolveAdvances(t *testing.T) {
 	m = nm.(model)
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
 	m = nm.(model)
-	if m.reattachID != "c2" {
-		t.Fatalf("after resolve next id = %q, want c2", m.reattachID)
+	if m.reattachID != "c1" {
+		t.Fatalf("resolve should keep the current comment, id = %q", m.reattachID)
 	}
-	if !strings.Contains(m.notice, "resolved c1") {
-		t.Fatalf("notice = %q", m.notice)
+	if m.notice != "" {
+		t.Fatalf("resolve should not add a notice, got %q", m.notice)
 	}
 	c, _ := m.commentByID("a.txt", "c1")
 	if !c.Resolved || !m.isOutdated("a.txt", "c1") {
 		t.Fatalf("c1 = %+v outdated=%v", c, m.isOutdated("a.txt", "c1"))
 	}
-	if m.fileOutdatedCount("a.txt") != 1 {
-		t.Fatalf("fileOutdatedCount = %d", m.fileOutdatedCount("a.txt"))
+	// A resolved outdated comment stays in the outdated bucket.
+	if c := m.fileCommentCounts("a.txt"); c.Resolved != 0 || c.Outdated != 2 || c.Open != 0 || c.Total() != 2 {
+		t.Fatalf("counts after resolving c1 = %+v", c)
 	}
-	// Resolving the remaining one keeps it in the loop too; Esc exits.
+	// Skip to c2 and resolve the remaining one; it stays current too.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	m = nm.(model)
+	if m.reattachID != "c2" {
+		t.Fatalf("skip from resolved c1 = %q, want c2", m.reattachID)
+	}
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
 	m = nm.(model)
-	if m.reattachID != "c1" || !strings.Contains(m.notice, "resolved c2") {
-		t.Fatalf("after resolving c2, the next loop item should be c1: id=%q notice=%q", m.reattachID, m.notice)
+	if m.reattachID != "c2" || m.notice != "" {
+		t.Fatalf("after resolving c2, current should stay c2: id=%q notice=%q", m.reattachID, m.notice)
+	}
+	if c := m.fileCommentCounts("a.txt"); c.Resolved != 0 || c.Outdated != 2 || c.Open != 0 || c.Total() != 2 {
+		t.Fatalf("counts after resolving c2 = %+v", c)
 	}
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	m = nm.(model)
@@ -807,7 +815,7 @@ func TestOutdatedModeDeleteConfirmAndAdvance(t *testing.T) {
 	if _, ok := m.commentByID("a.txt", "c1"); ok {
 		t.Fatal("second d should delete c1")
 	}
-	if m.reattachID != "c2" || !strings.Contains(m.notice, "deleted c1") {
+	if m.reattachID != "c2" || m.notice != "" {
 		t.Fatalf("after delete: id=%q notice=%q", m.reattachID, m.notice)
 	}
 	// Delete last: exits mode.
@@ -840,8 +848,8 @@ func TestOutdatedModeReattachAdvancesAndExits(t *testing.T) {
 	if m.reattachID != "" {
 		t.Fatalf("mode should exit after last reattach, id=%q", m.reattachID)
 	}
-	if m.outdatedUnresolvedCount() != 0 {
-		t.Fatalf("outdated remaining = %d", m.outdatedUnresolvedCount())
+	if m.rangeCommentCounts().Outdated != 0 {
+		t.Fatalf("outdated remaining = %+v", m.rangeCommentCounts())
 	}
 	// After exiting, the code viewport is back to full body height.
 	if m.diffVisibleRows() != m.bodyHeight() {
@@ -871,8 +879,7 @@ func TestOutdatedModeNoticePrecedenceAndNextOrder(t *testing.T) {
 	m := outdatedModeModel(t, 3)
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
 	m = nm.(model)
-	// Skip to c2, resolve it: the next target is c3 (the next after the acted
-	// comment), not the oldest remaining c1.
+	// Skip to c2, resolve it: x toggles resolved in place and keeps c2 current.
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
 	m = nm.(model)
 	if m.reattachID != "c2" {
@@ -880,19 +887,21 @@ func TestOutdatedModeNoticePrecedenceAndNextOrder(t *testing.T) {
 	}
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
 	m = nm.(model)
-	if m.reattachID != "c3" {
-		t.Fatalf("after resolving c2 next = %q, want c3", m.reattachID)
+	if m.reattachID != "c2" {
+		t.Fatalf("after resolving c2 current = %q, want c2", m.reattachID)
 	}
-	// The result notice is visible in the status bar while the mode stays open.
-	text, _ := m.statusBarText()
-	if !strings.Contains(text, "resolved c2") {
-		t.Fatalf("status bar missing result notice: %q", text)
+	if m.notice != "" {
+		t.Fatalf("resolve should not add a notice, got %q", m.notice)
 	}
-	// After resolving the last id order wraps to c1.
+	// x again reopens c2 in place.
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
 	m = nm.(model)
-	if m.reattachID != "c1" {
-		t.Fatalf("after resolving c3 wraps to c1, got %q", m.reattachID)
+	if m.reattachID != "c2" || m.comments["a.txt"]["c2"].Resolved {
+		t.Fatalf("reopen c2: id=%q comment=%+v", m.reattachID, m.comments["a.txt"]["c2"])
+	}
+	text, _ := m.statusBarText()
+	if strings.Contains(text, "resolved") || strings.Contains(text, "reopened") {
+		t.Fatalf("status bar should not show resolve/reopen notices: %q", text)
 	}
 	// Conflict rejection notice is visible too.
 	m.comments["a.txt"]["c9"] = Comment{ID: "c9", New: 1, Old: 1, Text: "active"}

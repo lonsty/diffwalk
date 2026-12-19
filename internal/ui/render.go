@@ -257,6 +257,9 @@ func statOf(f *diff.FileEntry, th Theme) (string, int) {
 	if f.Status == diff.Deleted {
 		return fg(th.Deleted, "D"), 1
 	}
+	if f.Status == diff.Untracked && f.Added == 0 && f.Deleted == 0 {
+		return fg(th.Untracked, "?"), 1
+	}
 	var parts []string
 	plain := 0
 	if f.Added > 0 {

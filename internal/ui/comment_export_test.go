@@ -299,8 +299,8 @@ func TestHelpListsCommentExportAndClaudeKeys(t *testing.T) {
 		"} {", "next / previous comment",
 		"x", "mark the comment under the cursor resolved",
 		"d", "delete the comment under the cursor",
-		"y", "export unresolved comments",
-		"Y", "send unresolved comments to a running Claude Code session",
+		"y", "export open comments",
+		"Y", "send open comments to a running Claude Code session",
 		"enter", "shift+enter", "esc", "ctrl+s",
 		"claude sessions", "rescan running sessions",
 	} {
@@ -344,7 +344,7 @@ func TestDiffFooterShowsHintAndCount(t *testing.T) {
 	}
 	m.setComment(0, 2, "TWO", "note")
 	m.rebuildDiffDisplay()
-	if !strings.Contains(stripANSI(m.viewDiff()), "1 comments") {
+	if !strings.Contains(stripANSI(m.viewDiff()), "1 comment") {
 		t.Fatal("diff footer missing comment count")
 	}
 }

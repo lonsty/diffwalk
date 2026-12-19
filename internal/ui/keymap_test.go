@@ -109,8 +109,8 @@ func TestDeleteCommentConfirmAndCancel(t *testing.T) {
 	if _, ok := m.commentFor(0, 2); ok {
 		t.Fatal("second d should delete the comment")
 	}
-	if !strings.Contains(m.notice, "deleted") {
-		t.Fatalf("delete notice = %q", m.notice)
+	if m.notice != "" {
+		t.Fatalf("delete should not add a notice, got %q", m.notice)
 	}
 }
 

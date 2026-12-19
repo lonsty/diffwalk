@@ -637,7 +637,6 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 		m.compare = otherCompare(m.compare)
 		m.closeDiff()
 		m.cursor, m.offset = 0, 0
-		m.setNotice("compare: " + m.compareLabel())
 		return m, m.reloadCmd()
 
 	case "i":
@@ -672,15 +671,9 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "z":
-		folded, ok := m.toggleAllCommentFold()
-		if !ok {
+		if _, ok := m.toggleAllCommentFold(); !ok {
 			m.setNotice("no comments in this file")
 			return m, nil
-		}
-		if folded {
-			m.setNotice("all comments folded")
-		} else {
-			m.setNotice("all comments unfolded")
 		}
 		return m, nil
 
@@ -688,18 +681,12 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 		if c, ok := m.commentOnLine(m.diffCur); ok {
 			delete(m.foldedComments, foldKey(m.diffPath, c.ID))
 		}
-		resolved, ok := m.toggleCommentResolved()
-		if !ok {
+		if _, ok := m.toggleCommentResolved(); !ok {
 			m.setNotice("no comment on this line")
 			return m, nil
 		}
 		m.rebuildDiffDisplay()
 		m.ensureDiffCursorVisible(m.diffVisibleRows())
-		if resolved {
-			m.setNotice("comment resolved")
-		} else {
-			m.setNotice("comment reopened")
-		}
 		return m, nil
 
 	case "d":
@@ -826,11 +813,6 @@ func (m *model) saveEditor() tea.Cmd {
 	m.editor = commentEditor{}
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
-	if body == "" {
-		m.setNotice("comment removed")
-	} else {
-		m.setNotice("comment saved")
-	}
 	return enableMouseCmd()
 }
 

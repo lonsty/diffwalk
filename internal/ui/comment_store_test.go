@@ -270,7 +270,7 @@ func TestCommentRowsAndFooterCount(t *testing.T) {
 	if !strings.Contains(plain, "new 2") || !strings.Contains(plain, "first line") {
 		t.Fatalf("comment card missing:\n%s", plain)
 	}
-	if !strings.Contains(plain, "1 comments") {
+	if !strings.Contains(plain, "1 comment") {
 		t.Fatalf("footer missing comment count:\n%s", plain)
 	}
 	// Delete removes the row.

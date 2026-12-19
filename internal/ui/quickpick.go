@@ -269,10 +269,9 @@ func (m *model) applyQuickPick(key int) tea.Cmd {
 }
 
 // applyQuickRef applies a resolved pair of refs and reloads asynchronously.
-func (m *model) applyQuickRef(source, target git.Ref, label string) tea.Cmd {
+func (m *model) applyQuickRef(source, target git.Ref, _ string) tea.Cmd {
 	m.source, m.target = source, target
 	m.cursor, m.offset = 0, 0
-	m.setNotice("quick pick: " + label)
 	return m.reloadCmd()
 }
 

@@ -460,7 +460,7 @@ func (r *Repository) ListChanged(mode CompareMode, base, head string, exclude fu
 				if _, ok := entries[p]; !ok {
 					entries[p] = diff.FileEntry{
 						Path:         p,
-						Status:       diff.Added,
+						Status:       diff.Untracked,
 						LowAttention: exclude != nil && exclude(p),
 					}
 				}

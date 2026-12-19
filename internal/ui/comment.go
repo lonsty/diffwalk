@@ -251,85 +251,88 @@ func (m *model) deleteCommentAtCursor() bool {
 	return true
 }
 
-// resolvedCommentCount is the number of resolved comments in the range.
-func (m model) resolvedCommentCount() int {
-	n := 0
-	for _, byFile := range m.comments {
-		for _, c := range byFile {
-			if c.Resolved {
-				n++
-			}
+// commentCounts is the mutually exclusive three-type view of comments: every
+// comment is exactly one of open, resolved or outdated, so
+// Total == Open + Resolved + Outdated. Outdated comments always count as
+// Outdated, even when they are also marked resolved; resolved only counts
+// non-outdated resolved comments.
+type commentCounts struct {
+	Open     int
+	Resolved int
+	Outdated int
+}
+
+// Total returns the number of comments across the three types.
+func (c commentCounts) Total() int { return c.Open + c.Resolved + c.Outdated }
+
+// countComments classifies one file's comments relative to the current
+// outdated state. byFile maps comment id to Comment; path is used to look up
+// outdated state.
+func (m model) countComments(path string, byFile map[string]Comment) commentCounts {
+	var c commentCounts
+	for id, cm := range byFile {
+		switch {
+		case m.isOutdated(path, id):
+			c.Outdated++
+		case cm.Resolved:
+			c.Resolved++
+		default:
+			c.Open++
 		}
 	}
-	return n
+	return c
+}
+
+// rangeCommentCounts classifies every comment in the current comparison range.
+func (m model) rangeCommentCounts() commentCounts {
+	var total commentCounts
+	for path, byFile := range m.comments {
+		c := m.countComments(path, byFile)
+		total.Open += c.Open
+		total.Resolved += c.Resolved
+		total.Outdated += c.Outdated
+	}
+	return total
+}
+
+// fileCommentCounts classifies the comments on one file. The tree and the diff
+// footer read it so both show the same numbers for that file.
+func (m model) fileCommentCounts(path string) commentCounts {
+	return m.countComments(path, m.comments[path])
 }
 
 // commentCount is the total number of comments in the current comparison range,
 // including resolved and outdated ones.
 func (m model) commentCount() int {
-	n := 0
-	for _, byFile := range m.comments {
-		n += len(byFile)
-	}
-	return n
+	return m.rangeCommentCounts().Total()
 }
 
-// unresolvedCommentCount is the number of active comments in the range that
-// have not been marked resolved.
-func (m model) unresolvedCommentCount() int {
-	return m.activeUnresolvedCount()
-}
-
-// activeUnresolvedCount is the number of active (not outdated) comments in
-// the range that have not been marked resolved. Export and send use it.
-func (m model) activeUnresolvedCount() int {
-	n := 0
-	for path, byFile := range m.comments {
-		for id, c := range byFile {
-			if !c.Resolved && !m.isOutdated(path, id) {
-				n++
-			}
-		}
+// formatCommentCounts renders a three-type summary: "N comments" when every
+// comment is open, otherwise "N comments (X open, Y resolved, Z outdated)"
+// with zero types omitted. An empty count renders "".
+func formatCommentCounts(c commentCounts) string {
+	n := c.Total()
+	if n == 0 {
+		return ""
 	}
-	return n
-}
-
-// outdatedUnresolvedCount is the number of unresolved outdated comments in
-// the range.
-func (m model) outdatedUnresolvedCount() int {
-	n := 0
-	for path, byFile := range m.comments {
-		for id, c := range byFile {
-			if !c.Resolved && m.isOutdated(path, id) {
-				n++
-			}
-		}
+	noun := "comments"
+	if n == 1 {
+		noun = "comment"
 	}
-	return n
-}
-
-// fileOutdatedCount is the number of unresolved outdated comments on path.
-func (m model) fileOutdatedCount(path string) int {
-	n := 0
-	for id, c := range m.comments[path] {
-		if !c.Resolved && m.isOutdated(path, id) {
-			n++
-		}
+	if c.Open == n {
+		return itoa(n) + " " + noun
 	}
-	return n
-}
-
-// fileCommentCounts returns the number of comments on one file and how many of
-// them are unresolved (active or outdated). The tree reads it per visible row
-// for its status zone.
-func (m model) fileCommentCounts(path string) (total, unresolved int) {
-	for _, c := range m.comments[path] {
-		total++
-		if !c.Resolved {
-			unresolved++
-		}
+	var parts []string
+	if c.Open > 0 {
+		parts = append(parts, itoa(c.Open)+" open")
 	}
-	return total, unresolved
+	if c.Resolved > 0 {
+		parts = append(parts, itoa(c.Resolved)+" resolved")
+	}
+	if c.Outdated > 0 {
+		parts = append(parts, itoa(c.Outdated)+" outdated")
+	}
+	return itoa(n) + " " + noun + " (" + strings.Join(parts, ", ") + ")"
 }
 
 // isOutdated reports whether the comment id in path is currently outdated.
@@ -1574,10 +1577,11 @@ func (m model) reattachInfoCardLines(width int) []string {
 }
 
 // finishOutdatedAction advances the outdated processing mode after the current
-// comment was reattached, resolved or deleted. It selects the next remaining
-// outdated comment (resolved or unresolved) after the acted one in id order
-// (wrapping to the smallest id), keeping the mode open, or exits the mode when
-// none remain.
+// comment left the outdated list (reattached or deleted). It selects the next
+// remaining outdated comment (resolved or unresolved) after the acted one in
+// id order (wrapping to the smallest id), keeping the mode open, or exits the
+// mode when none remain. An empty notice writes no status-bar message: the
+// resulting card/list change is visible on screen already.
 func (m *model) finishOutdatedAction(id, notice string) {
 	m.pendingConfirm = confirmNone
 	m.hasPreAttach = false
@@ -1600,7 +1604,9 @@ func (m *model) finishOutdatedAction(id, notice string) {
 	}
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
-	m.setNotice(notice)
+	if notice != "" {
+		m.setNotice(notice)
+	}
 }
 
 // reattachCurrent moves the comment identified by m.reattachID onto the line
@@ -1733,7 +1739,6 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		idx, _ := m.currentOutdatedIndex(m.reattachID)
-		oldID := m.reattachID
 		next := 0
 		if idx >= 0 {
 			next = (idx + 1) % len(targets)
@@ -1741,7 +1746,6 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 		m.reattachID = targets[next]
 		m.rebuildDiffDisplay()
 		m.ensureDiffCursorVisible(m.diffVisibleRows())
-		m.setNotice("skipped " + oldID)
 	case "S", "shift+tab":
 		m.clearPreAttach()
 		targets := m.outdatedAllTargets(m.diffPath)
@@ -1750,7 +1754,6 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		idx, _ := m.currentOutdatedIndex(m.reattachID)
-		oldID := m.reattachID
 		prev := len(targets) - 1
 		if idx >= 0 {
 			prev = (idx - 1 + len(targets)) % len(targets)
@@ -1758,7 +1761,6 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 		m.reattachID = targets[prev]
 		m.rebuildDiffDisplay()
 		m.ensureDiffCursorVisible(m.diffVisibleRows())
-		m.setNotice("skipped " + oldID)
 	case "x":
 		if m.hasPreAttach {
 			m.clearPreAttach()
@@ -1770,11 +1772,15 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 			m.setNotice("cannot resolve outdated comment")
 			return m, nil
 		}
-		notice := "resolved " + id
+		// Resolving or reopening keeps the comment in the loop and keeps the
+		// current item selected; only the card style changes. A reopened
+		// (now attachable) comment follows the cursor into pre-attach when the
+		// cursor is on an eligible line.
+		m.rebuildDiffDisplay()
+		m.ensureDiffCursorVisible(m.diffVisibleRows())
 		if !resolved {
-			notice = "reopened " + id
+			m.followCursorPreAttach()
 		}
-		m.finishOutdatedAction(id, notice)
 	case "d":
 		if m.hasPreAttach {
 			m.clearPreAttach()
@@ -1791,7 +1797,6 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 		m.reattachID = ""
 		m.pendingConfirm = confirmNone
 		m.clickRow, m.lastClick, m.clickCode = -1, 0, -1
-		m.setNotice("reattach cancelled")
 	}
 	return m, nil
 }
@@ -1930,18 +1935,12 @@ func (m model) exportableComments() map[string]map[string]Comment {
 }
 
 // skippedCommentCounts returns how many resolved and outdated comments the
-// current range skips on export/send.
+// current range skips on export/send, using the disjoint three-type counts:
+// resolved only counts non-outdated resolved comments and outdated counts all
+// outdated comments (including resolved outdated ones).
 func (m model) skippedCommentCounts() (resolved, outdated int) {
-	for path, byFile := range m.comments {
-		for id, c := range byFile {
-			if c.Resolved {
-				resolved++
-			} else if m.isOutdated(path, id) {
-				outdated++
-			}
-		}
-	}
-	return resolved, outdated
+	c := m.rangeCommentCounts()
+	return c.Resolved, c.Outdated
 }
 
 // skipSummary renders " (M resolved, K outdated skipped)" for notices.
@@ -1959,19 +1958,23 @@ func skipSummary(resolved, outdated int) string {
 	return " (" + strings.Join(parts, ", ") + " skipped)"
 }
 
-// noActiveNotice explains why export/send has nothing to do.
+// noActiveNotice explains why export/send has nothing to do, using the
+// three-type vocabulary (open / resolved / outdated).
 func (m model) noActiveNotice() string {
-	_, outdated := m.skippedCommentCounts()
-	if outdated > 0 {
-		return fmt.Sprintf("no active comments (%d outdated)", outdated)
+	c := m.rangeCommentCounts()
+	if c.Total() == 0 {
+		return "no comments"
 	}
-	return "no comments"
+	if c.Open == 0 && c.Outdated > 0 {
+		return fmt.Sprintf("no open comments (%d outdated)", c.Outdated)
+	}
+	return "no open comments"
 }
 
 // exportText builds the current range's export text and reports whether any
-// active unresolved comments exist.
+// open (active unresolved) comments exist.
 func (m model) exportText() (string, bool) {
-	if m.activeUnresolvedCount() == 0 {
+	if m.rangeCommentCounts().Open == 0 {
 		return "", false
 	}
 	repoName := m.projectName()
@@ -1986,7 +1989,7 @@ func (m *model) exportComments() {
 		m.setNotice(m.noActiveNotice() + " to export")
 		return
 	}
-	n := m.activeUnresolvedCount()
+	n := m.rangeCommentCounts().Open
 	resolved, outdated := m.skippedCommentCounts()
 	out := m.clipOut
 	if out == nil {
@@ -2034,7 +2037,6 @@ func (m model) updateCommentEditor(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.editor = commentEditor{}
 		m.rebuildDiffDisplay()
 		m.ensureDiffCursorVisible(m.diffVisibleRows())
-		m.setNotice("comment cancelled")
 		return m, enableMouseCmd()
 	}
 	if msg.Type == tea.KeyEsc && m.editor.dirty() {
@@ -2049,7 +2051,6 @@ func (m model) updateCommentEditor(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.editor = commentEditor{}
 		m.rebuildDiffDisplay()
 		m.ensureDiffCursorVisible(m.diffVisibleRows())
-		m.setNotice("comment cancelled")
 		return m, enableMouseCmd()
 	}
 	m.rebuildEditorDisplay()

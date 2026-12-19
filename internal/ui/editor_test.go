@@ -380,8 +380,8 @@ func TestCommentResolveAndDelete(t *testing.T) {
 	if !ok || !c.Resolved {
 		t.Fatalf("comment should be resolved: %+v ok=%v", c, ok)
 	}
-	if !strings.Contains(m.notice, "resolved") {
-		t.Fatalf("notice = %q", m.notice)
+	if m.notice != "" {
+		t.Fatalf("resolve should not add a notice, got %q", m.notice)
 	}
 	view := m.viewDiff()
 	plain := stripANSI(view)
@@ -450,8 +450,8 @@ func TestCommentResolveAndDelete(t *testing.T) {
 	if m.commentCount() != 0 {
 		t.Fatalf("commentCount = %d, want 0", m.commentCount())
 	}
-	if !strings.Contains(m.notice, "deleted") {
-		t.Fatalf("notice = %q", m.notice)
+	if m.notice != "" {
+		t.Fatalf("delete should not add a notice, got %q", m.notice)
 	}
 }
 
@@ -490,7 +490,7 @@ func TestExportSkipsResolvedAndReportsCount(t *testing.T) {
 	if buf.Len() != 0 {
 		t.Fatal("resolved-only export must not write the clipboard")
 	}
-	if !strings.Contains(m.notice, "no comments") {
+	if !strings.Contains(m.notice, "no open comments") {
 		t.Fatalf("notice = %q", m.notice)
 	}
 }
@@ -517,8 +517,8 @@ func TestResolvedCommentPersistsAcrossReload(t *testing.T) {
 	if !ok || !c.Resolved || c.Text != "resolve me" {
 		t.Fatalf("resolved state not restored: %+v ok=%v", c, ok)
 	}
-	if m2.unresolvedCommentCount() != 0 || m2.commentCount() != 1 {
-		t.Fatalf("counts after reload: total=%d unresolved=%d", m2.commentCount(), m2.unresolvedCommentCount())
+	if c := m2.rangeCommentCounts(); c.Open != 0 || c.Total() != 1 || c.Resolved != 1 {
+		t.Fatalf("counts after reload: %+v", c)
 	}
 }
 
@@ -563,8 +563,8 @@ func TestCommentsFoldAllAndResolvedDefaultFolded(t *testing.T) {
 	if foldedCodeRows() != 2 || commentCardRows() != 0 {
 		t.Fatalf("z should fold every comment: folded rows=%d card rows=%d", foldedCodeRows(), commentCardRows())
 	}
-	if !strings.Contains(m.notice, "all comments folded") {
-		t.Fatalf("notice = %q", m.notice)
+	if m.notice != "" {
+		t.Fatalf("fold all should not add a notice, got %q", m.notice)
 	}
 	// z again unfolds all.
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
@@ -572,8 +572,8 @@ func TestCommentsFoldAllAndResolvedDefaultFolded(t *testing.T) {
 	if foldedCodeRows() != 0 || commentCardRows() == 0 {
 		t.Fatalf("second z should unfold every comment: folded rows=%d card rows=%d", foldedCodeRows(), commentCardRows())
 	}
-	if !strings.Contains(m.notice, "all comments unfolded") {
-		t.Fatalf("notice = %q", m.notice)
+	if m.notice != "" {
+		t.Fatalf("unfold all should not add a notice, got %q", m.notice)
 	}
 	// Double-clicking one card toggles only that comment.
 	var cardDisp int = -1

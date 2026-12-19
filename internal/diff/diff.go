@@ -11,10 +11,11 @@ import (
 type Status byte
 
 const (
-	Added    Status = 'A'
-	Modified Status = 'M'
-	Deleted  Status = 'D'
-	Renamed  Status = 'R'
+	Added     Status = 'A'
+	Modified  Status = 'M'
+	Deleted   Status = 'D'
+	Renamed   Status = 'R'
+	Untracked Status = '?'
 )
 
 func (s Status) String() string { return string([]byte{byte(s)}) }

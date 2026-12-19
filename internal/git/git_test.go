@@ -153,8 +153,8 @@ func TestListChangedCrossRefStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e := findEntry(files, "untracked.txt"); e == nil || e.Status != diff.Added {
-		t.Fatalf("untracked.txt = %+v, want Added", e)
+	if e := findEntry(files, "untracked.txt"); e == nil || e.Status != diff.Untracked {
+		t.Fatalf("untracked.txt = %+v, want Untracked", e)
 	}
 }
 

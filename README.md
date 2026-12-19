@@ -186,7 +186,7 @@ The loop is: open a file, read it, go to the next one.
  ↑↓ move  ⏎ open  Space reviewed  a show hidden  c compare  s/t ref  ? help     7/13 · rows 1-13
 ```
 
-- **Status letters**: `A` added (green), `M` modified (yellow), `D` deleted (red).
+- **Status letters**: `A` added (green), `M` modified (yellow), `D` deleted (red), `?` untracked (its own colour, distinct from `A` and the accent colour).
 - **Directories** show `reviewed/total` on the right when a review is in
   progress, just the total before it starts, and dim out completely when done;
   the count uses neutral tones (dim → bold body → reviewed) and shares the file
@@ -199,16 +199,23 @@ The loop is: open a file, read it, go to the next one.
   the largest change in the set; `+` added, `-` deleted) so bars start at the
   same column on every row and lengths are directly comparable. To its
   left is one right-aligned column of tokens joined by a dim ` · ` in a fixed
-  order — reviewed `✓`; comment count as `<comment icon> N` (unresolved only),
+  order — reviewed `✓`; comment count as `<comment icon> N` (no active resolved),
   `<icon> resolved/total` while some are resolved, or dimmed `<icon> total/total`
   when all are (mirroring the directory `reviewed/total`; the icon is Nerd Font
-  `nf-md-comment_text_outline`, or `◆` with `DIFFWALK_ICONS=0`); `low` for
-  low-attention files shown by `a`; then the diff stat. Rows stay compact with
-  no marker column before the icons; on narrow terminals the name clips first,
-  then the bar column drops, then tokens drop from the left while the diff stat
-  stays visible.
+  `nf-md-comment_text_outline`, or `◆` with `DIFFWALK_ICONS=0`), followed by a
+  warning `!N` when the file has outdated comments (`N` = all outdated comments,
+  resolved outdated ones included); `low` for low-attention files shown by `a`;
+  then the diff stat. Rows stay compact with no marker column before the icons;
+  on narrow terminals the name clips first, then the bar column drops, then
+  tokens drop from the left while the diff stat stays visible.
 - **Hidden low-attention files** do not appear at all; `a` includes them,
   dimmed.
+
+The tree header also summarizes the comments of the whole range with the
+same three-type vocabulary as the diff footer (for example
+`8 comments (4 open, 1 resolved, 3 outdated)`; omitted when the range has no
+comments). The diff footer shows the comment counts of the **current file**
+only.
 
 Opening a file marks it reviewed. The diff page is a full screen; `J` / `K`
 move to the next and previous file without going back to the tree, and `n` /
@@ -294,8 +301,21 @@ the file (folded and resolved comments included; a folded comment unfolds as
 the cursor lands on it). Press `x` to mark the comment resolved (folded by default, or
 shown as a dimmed `✓ resolved · new 42` card when unfolded) or reopen
 it, and `d` twice to delete it (the status bar asks for confirmation first). Resolved comments stay visible and persisted but are
-skipped by export and send; the footer shows `N comments (M unresolved, K outdated)`
-when some are resolved or outdated. The diff footer shows the comment count.
+skipped by export and send.
+
+Comment counts use three mutually exclusive types with the identity
+`total = open + resolved + outdated`:
+
+- **open** — neither outdated nor resolved (what export and send include);
+- **resolved** — not outdated and marked resolved;
+- **outdated** — outdated, whether or not it is marked resolved.
+
+The diff footer shows the current file's counts (`N comments` when all are
+open, otherwise `N comments (X open, Y resolved, Z outdated)` with zero types
+omitted), and the tree header shows the range summary. The tree row
+`resolved/total` fraction counts non-outdated resolved comments in its
+numerator and all comments in its denominator; `!N` and the diff footer's
+outdated count both use the outdated total.
 
 Each comment has a repository-wide stable id (`c1`, `c2`, …) and stores the
 line anchors (new-side line, or old-side line for deletions) plus the complete
@@ -310,16 +330,19 @@ worktree in response to review), the comment's state is rechecked on reload or
 when the file is loaded:
 
 - **active** — the anchored line still exists and its current full text matches
-  the saved line text;
+  the saved line text; active comments are `open` or `resolved`;
 - **outdated** — the line was rewritten, deleted, or the file left the change
   set. Outdated comments do not render a comment card, are ignored by `x` /
   `d` / `i` / `}` / `{` / `z`, and are skipped by export and send.
 
-Files with unresolved outdated comments show a warning `!N` after the comment
-count in the tree, and the diff footer shows `K outdated`. After a reload turns
-an active comment outdated, the status bar reports `N comment(s) outdated · m
-outdated`. Press `m` in the diff page to enter the outdated processing mode
-(the diff footer idle hint labels `m` as `outdated`):
+Files with outdated comments show a warning `!N` after the comment count in
+the tree (`N` = all outdated comments, resolved ones included), and the diff
+footer counts the current file's outdated comments (`K outdated` inside its
+three-type summary). Both match the number of comments in the outdated
+processing mode loop. After a reload turns an active comment outdated, the
+status bar reports `N comment(s) outdated · m outdated`. Press `m` in the diff
+page to enter the outdated processing mode (the diff footer idle hint labels
+`m` as `outdated`):
 a fixed bottom info card shows the current comment's id, position (`i/n`),
 original line label (`was new N` / `was old N`), original code quote and comment
 body, while the code area above keeps at least 3 rows. Process the comment with:
@@ -333,20 +356,22 @@ body, while the code area above keeps at least 3 rows. Process the comment with:
   before; also works on the cursor line when no preview is shown);
 - `s` / `Tab` — skip to the next outdated comment (`S` / `Shift+Tab` goes
   back, wrapping at the ends);
-- `x` — toggle the comment's resolved state: unresolved becomes resolved
-  (leaves `!N` / `K outdated`, stays in the mode loop with the green
-  `✓ resolved` style, cannot be attached), and a resolved outdated comment is
-  reopened as unresolved;
+- `x` — toggle the comment's resolved state in place: unresolved becomes
+  resolved (stays in the outdated type, so `!N` / `K outdated` do not change,
+  shown in the mode loop with the green `✓ resolved` style, cannot be
+  attached), and a resolved outdated comment is reopened as unresolved. The
+  current item stays selected either way;
 - `d` twice — delete it (the status bar asks for confirmation first);
 - `Esc` — cancel pre-attach first (back to the bottom info card), or leave the
   mode when not pre-attaching without changing anything.
 
 Resolved outdated comments stay in the mode loop (shown with the same green
 `✓ resolved` marker as active resolved comments) so they remain visible,
-reopenable and deletable; they cannot be attached. After a reattach, resolve or
-delete, the next outdated comment in the file is loaded immediately and the
-mode stays open; when none remain the mode exits with a result notice. Skipping
-never changes comment state. In the mode you can also use the mouse: the wheel
+reopenable and deletable; they cannot be attached. Only `Enter` (attach) and
+`d` (delete) remove the current comment from the outdated list: after those
+the next outdated comment in the file is loaded immediately and the mode stays
+open; when none remain the mode exits. Resolve/reopen (`x`), skip and `Esc`
+never advance or change the loop. Skipping never changes comment state. In the mode you can also use the mouse: the wheel
 scrolls the diff without moving the cursor; clicking a commentable line moves
 the cursor and enters pre-attach; double-clicking a commentable line attaches
 directly (equivalent to moving there and confirming). Clicking a non-commentable line or a line that already
@@ -355,8 +380,8 @@ Press `r` on the diff page to reload the current file and recheck comment state.
 Outdated comments are never auto-relocated or auto-resolved; you decide whether
 to reattach, resolve or delete each one.
 
-Press `y` on the diff page or the tree page to export every active unresolved
-comment in the current range. The export is compact Markdown ordered by path
+Press `y` on the diff page or the tree page to export every open comment in
+the current range. The export is compact Markdown ordered by path
 then line. Files are grouped under one heading, each comment carries its id,
 line anchors, the quoted source line and the comment body:
 
@@ -374,8 +399,10 @@ This should preserve leading whitespace; trim only the trailing newline.
 
 The same text is written to the system clipboard as an OSC 52 escape and saved
 to `.git/diffwalk/comments.md` (inside the git dir, never the work tree). The
-footer reports how many comments were exported and the copy's path. With no
-comments, `y` does not touch the clipboard or the copy and says so.
+footer reports how many comments were exported and the copy's path, plus a
+non-overlapping skip summary when resolved or outdated comments were left out
+(`(M resolved, K outdated skipped)`). With no open comments, `y` does not touch
+the clipboard or the copy and says so.
 
 OSC 52 needs a terminal that permits clipboard writes (most local terminals and
 SSH clients do). Inside tmux the sequence is wrapped in tmux's passthrough form,
@@ -416,8 +443,8 @@ See [Repository picker](#repository-picker) for the status markers.
 | `i` | Generate the default ignore config (press twice to confirm; never overwrites an existing one) |
 | `s` / `t` | Choose the source / target ref |
 | `c` | Switch compare mode (two-dot direct vs three-dot from merge-base) |
-| `y` | Export unresolved comments to the clipboard and `.git/diffwalk/comments.md` |
-| `Y` | Send unresolved comments to a running Claude Code session |
+| `y` | Export open comments to the clipboard and `.git/diffwalk/comments.md` |
+| `Y` | Send open comments to a running Claude Code session |
 | `r` | Reload the change list |
 | `R` | Fetch from all remotes (non-interactive) and refresh refs |
 | `Esc` | Back to the repository list when opened from it, otherwise quit |
@@ -438,14 +465,14 @@ See [Repository picker](#repository-picker) for the status markers.
 | `J` / `K` | Next / previous file |
 | `f` | Whole file vs changed hunks |
 | `i` | Comment on the current line (or double-click an uncommented line; double-clicking a commented line toggles its fold) |
-| `m` | Outdated mode: process outdated comments in this file (`Enter` reattach, `s`/`Tab` skip, `x` resolve, `d` twice delete, `Esc` cancel) |
+| `m` | Outdated mode: process outdated comments in this file (`Enter` reattach, `s`/`Tab` skip, `x` resolve/reopen in place, `d` twice delete, `Esc` cancel) |
 | `r` | Reload the current file and recheck comment state |
 | `}` / `{` | Next / previous comment in the file (unfolds a folded comment) |
 | `z` | Fold all comments in the file / unfold all (double-click a commented line or card for one; folded comments leave no extra row and highlight the code line) |
 | `x` | Mark the comment under the cursor resolved / reopened |
 | `d` | Delete the comment under the cursor (press twice to confirm) |
-| `y` | Export active unresolved comments to the clipboard and `.git/diffwalk/comments.md` |
-| `Y` | Send active unresolved comments to a running Claude Code session |
+| `y` | Export open comments to the clipboard and `.git/diffwalk/comments.md` |
+| `Y` | Send open comments to a running Claude Code session |
 | `c` | Switch compare mode and return to the tree |
 | `Esc` | Back to the tree (after leaving search), or to the repository list when opened from it |
 | `q` / `h` / `←` | Back to the tree (leaves search first) |
@@ -520,7 +547,12 @@ on); the branch column stays visible and one click or `Tab` away.
 The help screen (`?`) shows the same keymap, scrolls when the terminal is too
 short for it, and closes with `Esc`.
 
-The bottom line of every page is the status bar. While a tree, diff, ref or
+The bottom line of every page is the status bar. Action results that are
+already visible on screen (saving, deleting, resolving or reopening, skipping
+an outdated comment, folding, switching compare mode, leaving the outdated
+mode) are not echoed as temporary notices; errors, rejections, export/send
+results, `review invalidated`, newly outdated counts and `reattached ...`
+still appear for about 3 seconds. While a tree, diff, ref or
 session list is loading, or when an operation or error happens (reload failed,
 ignore config unreadable, export result, comment saved/deleted/resolved, and so
 on), the status bar shows that feedback instead of the key hint and the page
@@ -680,8 +712,12 @@ keymap is on `?`.
 
 ### Status is letters, icons are file types
 
-Change status is `A` / `M` / `D` / `R`. A letter is unambiguous at a glance, while a
-pencil glyph has to be learned. Icons are used for what the path is: file
+Change status is `A` / `M` / `D` / `R` / `?`. Untracked files get their own
+status `?` (shown in the tree row and the diff header, with a dedicated theme
+colour that is neither `Added` nor the accent colour) so they are never
+confused with a tracked added file `A`; they only appear when the target is
+the working tree. A letter is unambiguous at a glance, while a pencil glyph
+has to be learned. Icons are used for what the path is: file
 types in the change tree, folders and a repository icon in the repository
 picker. With `DIFFWALK_ICONS=0` directories fall back to `▸` / `▾`, file rows
 lose their glyph, and repository rows keep the same column width without any
@@ -747,8 +783,9 @@ pointer's column, never by the keyboard focus column.
 ## Limitations
 
 - **No jumping to a line or symbol** — this is a reviewer, not an editor.
-- Comments can be marked resolved or deleted locally, and resolved comments are
-  skipped by export/send, but they are not synced to a remote service.
+- Comments can be marked resolved or deleted locally, and resolved and
+  outdated comments are skipped by export/send, but they are not synced to a
+  remote service.
 - Sending to Claude Code depends on its local cross-session messaging socket
   and session registry (see above); it never launches a new session.
 - Binary files are marked `bin` and the diff page shows git's own message.

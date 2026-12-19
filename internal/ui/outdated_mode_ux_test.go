@@ -164,11 +164,14 @@ func TestOutdatedModeResolvedStaysInLoop(t *testing.T) {
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
 	m = nm.(model)
 	c, _ := m.commentByID("a.txt", "c1")
-	if c.Resolved || !strings.Contains(m.notice, "reopened c1") {
-		t.Fatalf("x should reopen resolved c1: resolved=%v notice=%q", c.Resolved, m.notice)
+	if c.Resolved || m.notice != "" {
+		t.Fatalf("x should reopen resolved c1 without a notice: resolved=%v notice=%q", c.Resolved, m.notice)
 	}
-	if m.fileOutdatedCount("a.txt") != 2 {
-		t.Fatalf("reopened comment should count as unresolved outdated: %d", m.fileOutdatedCount("a.txt"))
+	if m.reattachID != "c1" {
+		t.Fatalf("x should keep the current outdated comment, got %q", m.reattachID)
+	}
+	if m.fileCommentCounts("a.txt").Outdated != 2 {
+		t.Fatalf("reopened comment is still outdated: %+v", m.fileCommentCounts("a.txt"))
 	}
 }
 

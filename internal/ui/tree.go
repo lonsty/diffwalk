@@ -89,7 +89,6 @@ func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 	case "c":
 		m.compare = otherCompare(m.compare)
 		m.cursor, m.offset = 0, 0
-		m.setNotice("compare: " + m.compareLabel())
 		return m, m.reloadCmd()
 
 	case "s":
@@ -411,8 +410,11 @@ func (m model) fileStatusZone(f *diff.FileEntry) []string {
 	if f.Reviewed {
 		tokens = append(tokens, fg(m.theme.Reviewed, "✓"))
 	}
-	if total, unresolved := m.fileCommentCounts(f.Path); total > 0 {
-		resolved := total - unresolved
+	if counts := m.fileCommentCounts(f.Path); counts.Total() > 0 {
+		total := counts.Total()
+		// The fraction's numerator is the active resolved count only
+		// (outdated comments, even resolved ones, belong to the !N warning).
+		resolved := counts.Resolved
 		ic := commentIcon(m.opts.Icons) + " "
 		label := ""
 		switch {
@@ -423,8 +425,8 @@ func (m model) fileStatusZone(f *diff.FileEntry) []string {
 		default:
 			label = fg(m.theme.CommentMeta, ic+itoa(resolved)+"/"+itoa(total))
 		}
-		if outdated := m.fileOutdatedCount(f.Path); outdated > 0 {
-			label += fg(m.theme.Modified, " !"+itoa(outdated))
+		if counts.Outdated > 0 {
+			label += fg(m.theme.Modified, " !"+itoa(counts.Outdated))
 		}
 		tokens = append(tokens, label)
 	}
@@ -575,6 +577,8 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 				nameColor = m.theme.Deleted
 			case 'R':
 				nameColor = m.theme.Modified
+			case '?':
+				nameColor = m.theme.Untracked
 			}
 		}
 		// Right-hand layout of a file row, right to left:

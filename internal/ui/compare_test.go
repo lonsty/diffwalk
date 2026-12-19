@@ -96,8 +96,8 @@ func TestCompareKeySwitchesMode(t *testing.T) {
 	if !strings.Contains(stripANSI(m.View()), "3-dot") {
 		t.Fatalf("tree title should show 3-dot:\n%s", stripANSI(m.View()))
 	}
-	if !strings.Contains(m.notice, "3-dot") {
-		t.Fatalf("notice = %q, want it to name the new mode", m.notice)
+	if m.notice != "" {
+		t.Fatalf("compare switch should not add a notice, got %q", m.notice)
 	}
 	// Clicking c again returns to two-dot.
 	nm, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})

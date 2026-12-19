@@ -31,9 +31,10 @@ type Theme struct {
 	Rule   string // horizontal separators
 	Guide  string // tree lines
 
-	Added    string
-	Deleted  string
-	Modified string
+	Added     string
+	Deleted   string
+	Modified  string
+	Untracked string // untracked files (working tree only, shown as ?)
 
 	Reviewed     string // dimmed rows that are done
 	LowAttention string // low-attention files
@@ -75,6 +76,7 @@ var themes = map[string]Theme{
 		Added:           "114",
 		Deleted:         "203",
 		Modified:        "214",
+		Untracked:       "183",
 		Reviewed:        "242",
 		LowAttention:    "239",
 		CommentBg:       "#161b22",
@@ -109,6 +111,7 @@ var themes = map[string]Theme{
 		Added:           "28",
 		Deleted:         "160",
 		Modified:        "130",
+		Untracked:       "92",
 		Reviewed:        "245",
 		LowAttention:    "248",
 		CommentBg:       "#f6f8fa",
@@ -490,6 +493,8 @@ func statusColor(f *diff.FileEntry, th Theme) string {
 		return th.Deleted
 	case 'R':
 		return th.Modified
+	case '?':
+		return th.Untracked
 	}
 	return th.Modified
 }
