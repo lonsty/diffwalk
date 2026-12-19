@@ -318,7 +318,8 @@ when the file is loaded:
 Files with unresolved outdated comments show a warning `!N` after the comment
 count in the tree, and the diff footer shows `K outdated`. After a reload turns
 an active comment outdated, the status bar reports `N comment(s) outdated · m
-reattach`. Press `m` in the diff page to enter the outdated processing mode:
+outdated`. Press `m` in the diff page to enter the outdated processing mode
+(the diff footer idle hint labels `m` as `outdated`):
 a fixed bottom info card shows the current comment's id, position (`i/n`),
 original line label (`was new N` / `was old N`), original code quote and comment
 body, while the code area above keeps at least 3 rows. Process the comment with:
@@ -428,7 +429,7 @@ See [Repository picker](#repository-picker) for the status markers.
 | `J` / `K` | Next / previous file |
 | `f` | Whole file vs changed hunks |
 | `i` | Comment on the current line (or double-click an uncommented line; double-clicking a commented line toggles its fold) |
-| `m` | Process outdated comments in this file (`Enter` reattach, `s`/`Tab` skip, `x` resolve, `d` twice delete, `Esc` cancel) |
+| `m` | Outdated mode: process outdated comments in this file (`Enter` reattach, `s`/`Tab` skip, `x` resolve, `d` twice delete, `Esc` cancel) |
 | `r` | Reload the current file and recheck comment state |
 | `}` / `{` | Next / previous comment in the file (unfolds a folded comment) |
 | `z` | Fold all comments in the file / unfold all (double-click a commented line or card for one; folded comments leave no extra row and highlight the code line) |

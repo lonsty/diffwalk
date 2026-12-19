@@ -470,3 +470,59 @@ func TestStatusBarFromPageDeclaration(t *testing.T) {
 		t.Fatalf("status with no page feedback = %q, want notice", got)
 	}
 }
+
+// TestFooterPriorityUnified verifies the status bar priority order is the same
+// for every page: confirmation prompt > editor discard prompt > page status >
+// transient notice > page hint, and mode/context hints come from the page
+// declaration as keycaps (no framework hard-coded mode branch).
+func TestFooterPriorityUnified(t *testing.T) {
+	m := outdatedModeModel(t, 2)
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	// Mode hint comes from the diff page declaration, not statusBarText.
+	if got, _ := m.statusBarText(); got != "" {
+		t.Fatalf("mode status bar should be empty (hint drives it), got %q", got)
+	}
+	hint := stripANSI(m.pageSpec().Hint(m))
+	for _, want := range []string{"outdated", "c1 1/2", "attach", "skip", "resolve", "delete", "cancel"} {
+		if !strings.Contains(hint, want) {
+			t.Fatalf("mode hint missing %q: %q", want, hint)
+		}
+	}
+	// A transient notice takes priority over the mode hint and disappears to
+	// restore it.
+	m.setNotice("skipped c1")
+	if got, _ := m.statusBarText(); got != "skipped c1" {
+		t.Fatalf("notice priority = %q", got)
+	}
+	// Page status (error/loading) takes priority over a notice.
+	m.diffLoading = true
+	if got, _ := m.statusBarText(); got != "rendering…" {
+		t.Fatalf("page status priority = %q", got)
+	}
+	m.diffLoading = false
+	// Confirmation prompt takes priority over everything.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = nm.(model)
+	if got, _ := m.statusBarText(); !strings.Contains(got, "delete comment?") {
+		t.Fatalf("confirm priority = %q", got)
+	}
+	// Footer hints for mode are keycap-styled like the idle hints.
+	if !strings.Contains(m.pageSpec().Hint(m), m.theme.Dim) {
+		t.Fatalf("mode hint label should use Dim style")
+	}
+}
+
+// TestDiffIdleHintUsesOutdatedName verifies the idle diff hint labels m as
+// outdated (not reattach).
+func TestDiffIdleHintUsesOutdatedName(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.width, m.height = 120, 30
+	hint := stripANSI(m.pageSpec().Hint(m))
+	if !strings.Contains(hint, "outdated") {
+		t.Fatalf("diff idle hint should mention outdated: %q", hint)
+	}
+	if strings.Contains(hint, "reattach") {
+		t.Fatalf("diff idle hint should not say reattach: %q", hint)
+	}
+}

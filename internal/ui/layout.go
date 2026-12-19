@@ -33,31 +33,18 @@ func (m model) View() string {
 }
 
 // statusBarText returns the feedback shown in the bottom status bar for the
-// current page, in priority order: an armed confirmation prompt, the page's
-// own error/loading status, then the transient notice. The confirmation prompt
-// comes first so a second press never happens without the user seeing what it
-// will do, even while a page-level error is showing. An empty string means the
-// bar shows the page's hint.
+// current page, in priority order: an armed confirmation prompt, the comment
+// editor discard prompt, the page's own error/loading status, then the
+// transient notice. The confirmation prompt comes first so a second press never
+// happens without the user seeing what it will do, even while a page-level
+// error is showing. An empty string means the bar shows the page's hint
+// (including mode/input context keycaps provided by the page declaration).
 func (m model) statusBarText() (text, color string) {
 	if m.pendingConfirm != confirmNone {
 		return m.pendingConfirm.prompt(), m.theme.Body
 	}
 	if m.editor.confirmDiscard {
 		return "discard unsaved comment? Esc confirm · any other key keep editing", m.theme.Body
-	}
-	if m.reattachID != "" {
-		if m.hasPreAttach {
-			prompt := "pre-attach " + m.reattachSummary() + " › Enter attach · Esc cancel"
-			if m.notice != "" {
-				prompt = "pre-attach " + m.reattachSummary() + " · " + m.notice
-			}
-			return prompt, m.theme.Body
-		}
-		prompt := "outdated " + m.reattachSummary() + " › Enter attach · s skip · x resolve · d delete · Esc cancel · click pre-attach · double-click attach"
-		if m.notice != "" {
-			prompt = "outdated " + m.reattachSummary() + " · " + m.notice
-		}
-		return prompt, m.theme.Body
 	}
 	if spec := m.pageSpec(); spec.Status != nil {
 		if text, color := spec.Status(m); text != "" {

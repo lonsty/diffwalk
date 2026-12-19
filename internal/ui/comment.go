@@ -456,7 +456,7 @@ func (m *model) applyOutdated(next map[string]map[string]bool) {
 		if added == 1 {
 			noun = "comment"
 		}
-		m.setNotice(fmt.Sprintf("%d %s outdated · m reattach", added, noun))
+		m.setNotice(fmt.Sprintf("%d %s outdated · m outdated", added, noun))
 	}
 }
 
@@ -1274,19 +1274,14 @@ func (m model) currentOutdatedIndex(id string) (idx, total int) {
 	return -1, len(ids)
 }
 
-// reattachSummary returns the one-line prompting text for the mode: comment
-// id, position in the file's outdated list, and a body summary.
+// reattachSummary returns the compact mode label for the current outdated
+// comment: comment id and position in the file's outdated list.
 func (m model) reattachSummary() string {
 	idx, total := m.currentOutdatedIndex(m.reattachID)
-	pos := ""
 	if total > 0 && idx >= 0 {
-		pos = " (" + itoa(idx+1) + "/" + itoa(total) + ")"
+		return m.reattachID + " " + itoa(idx+1) + "/" + itoa(total)
 	}
-	c, ok := m.commentByID(m.diffPath, m.reattachID)
-	if !ok {
-		return m.reattachID + pos
-	}
-	return m.reattachID + pos + " \"" + commentSummary(c.Text) + "\""
+	return m.reattachID
 }
 
 // outdatedLocationLabel renders the original anchor of a comment for the

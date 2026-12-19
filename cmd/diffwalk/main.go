@@ -56,7 +56,7 @@ diff page keys:
   ↑↓ / j k     move the line cursor
   wheel        scroll any list viewport without moving its cursor
   i            comment on the current line (or double-click an uncommented line)
-  m            reattach the oldest unresolved outdated comment to the cursor line
+  m            outdated mode: reattach, skip, resolve or delete outdated comments
   r            reload the current file and recheck comment state
   } / {        next / previous comment (unfolds a folded comment)
   z            fold all comments in the file / unfold all (double-click a commented line or card for one)

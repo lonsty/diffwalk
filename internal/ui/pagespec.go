@@ -225,10 +225,12 @@ func diffPageSpec() pageSpec {
 				if m.pendingConfirm == confirmDeleteComment {
 					return hintGroup(m.keyHint("d", "confirm"), m.keyHint("other", "cancel"))
 				}
+				label := fg(m.theme.Dim, "outdated "+m.reattachSummary())
 				if m.hasPreAttach {
-					return hintGroup(m.keyHint("⏎", "attach"), m.keyHint("esc", "cancel"))
+					label = fg(m.theme.Dim, "pre-attach "+m.reattachSummary())
+					return label + "  " + hintGroup(m.keyHint("⏎", "attach"), m.keyHint("esc", "cancel"))
 				}
-				return hintGroup(
+				return label + "  " + hintGroup(
 					m.keyHint("↑↓", "move"),
 					m.keyHint("⏎", "attach"),
 					m.keyHint("s", "skip"),
@@ -240,7 +242,7 @@ func diffPageSpec() pageSpec {
 			return hintGroup(
 				m.keyHint("↑↓", "move"),
 				m.keyHint("i", "comment"),
-				m.keyHint("m", "reattach"),
+				m.keyHint("m", "outdated"),
 				m.keyHint("y", "export"),
 				m.keyHint("Y", "send"),
 				m.keyHint("?", "help"),

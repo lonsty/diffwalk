@@ -279,9 +279,9 @@ func TestReattachModeFlow(t *testing.T) {
 	if m.reattachID != "c1" {
 		t.Fatalf("reattachID = %q, want c1", m.reattachID)
 	}
-	text, _ := m.statusBarText()
-	if !strings.Contains(text, "outdated c1 (1/1)") || !strings.Contains(text, "Esc cancel") {
-		t.Fatalf("status bar = %q", text)
+	hintText := stripANSI(m.pageSpec().Hint(m))
+	if !strings.Contains(hintText, "outdated c1 1/1") || !strings.Contains(hintText, "cancel") {
+		t.Fatalf("mode hint = %q", hintText)
 	}
 
 	// Page shortcuts are isolated while in reattach mode; x/d act on the
@@ -550,7 +550,7 @@ func TestReloadNoticeWhenCommentBecomesOutdated(t *testing.T) {
 	// Simulate the async reload result: the comment is now outdated.
 	c, _ := m.commentFor(0, 2)
 	m.applyOutdated(map[string]map[string]bool{"a.txt": {c.ID: true}})
-	if !strings.Contains(m.notice, "1 comment outdated") || !strings.Contains(m.notice, "m reattach") {
+	if !strings.Contains(m.notice, "1 comment outdated") || !strings.Contains(m.notice, "m outdated") {
 		t.Fatalf("notice = %q", m.notice)
 	}
 	// Applying the same snapshot again does not repeat the notice.
