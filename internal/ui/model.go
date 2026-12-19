@@ -250,7 +250,7 @@ func (c confirmKind) prompt() string {
 	case confirmDeleteComment:
 		return "delete comment? d confirm · any other key cancel"
 	case confirmIgnoreConfig:
-		return "write default ignore config? i confirm · any other key cancel"
+		return "write default ignore config? I confirm · any other key cancel"
 	}
 	return ""
 }
@@ -272,7 +272,7 @@ func (c confirmKind) confirmKey() string {
 	case confirmDeleteComment:
 		return "d"
 	case confirmIgnoreConfig:
-		return "i"
+		return "I"
 	}
 	return ""
 }

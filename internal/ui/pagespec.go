@@ -279,6 +279,7 @@ func init() {
 					m.hintFor("outdated-move"),
 					m.hintFor("outdated-attach"),
 					m.hintFor("outdated-skip"),
+					m.hintFor("outdated-prev"),
 					m.hintFor("outdated-resolve"),
 					m.hintFor("outdated-delete"),
 					m.hintFor("outdated-cancel"),

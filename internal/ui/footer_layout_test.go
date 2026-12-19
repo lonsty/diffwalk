@@ -35,7 +35,7 @@ func TestFooterBadgeAndTailPositions(t *testing.T) {
 		t.Fatalf("hint must not repeat the mode label: %q", hint)
 	}
 	after := foot[bi+len(badge):]
-	for _, want := range []string{"move", "attach", "skip", "resolve", "delete", "cancel"} {
+	for _, want := range []string{"move", "attach", "next", "prev", "resolve", "delete", "cancel"} {
 		if !strings.Contains(after, want) {
 			t.Fatalf("footer main segment missing %q: %q", want, foot)
 		}

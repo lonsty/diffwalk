@@ -162,7 +162,7 @@ func TestTreeJumpNextUnreviewed(t *testing.T) {
 	m.rebuild()
 	// Put the cursor on a row before the unreviewed file (row 0 is root dir).
 	m.cursor = 0
-	m = pressKey(m, "u")
+	m = pressKey(m, "n")
 	wantRow := -1
 	for i, r := range m.rows {
 		if !r.Node.IsDir && r.Node.File != nil && r.Node.File.Path == m.files[1].Path {
@@ -171,23 +171,23 @@ func TestTreeJumpNextUnreviewed(t *testing.T) {
 		}
 	}
 	if m.cursor != wantRow {
-		t.Fatalf("u moved cursor to %d, want unreviewed row %d", m.cursor, wantRow)
+		t.Fatalf("n moved cursor to %d, want unreviewed row %d", m.cursor, wantRow)
 	}
-	// Pressing u again with only one unreviewed wraps to the same row.
-	m = pressKey(m, "u")
+	// Pressing n again with only one unreviewed wraps to the same row.
+	m = pressKey(m, "n")
 	if m.cursor != wantRow {
-		t.Fatalf("u wrap should land on same unreviewed row %d, got %d", wantRow, m.cursor)
+		t.Fatalf("n wrap should land on same unreviewed row %d, got %d", wantRow, m.cursor)
 	}
-	// Mark everything reviewed: u sets a notice and keeps the cursor.
+	// Mark everything reviewed: n sets a notice and keeps the cursor.
 	m.files[1].Reviewed = true
 	m.rebuild()
 	cur := m.cursor
-	m = pressKey(m, "u")
+	m = pressKey(m, "n")
 	if m.cursor != cur {
-		t.Fatalf("all-reviewed u moved cursor %d -> %d", cur, m.cursor)
+		t.Fatalf("all-reviewed n moved cursor %d -> %d", cur, m.cursor)
 	}
 	if !strings.Contains(m.notice, "reviewed") {
-		t.Fatalf("all-reviewed u notice = %q", m.notice)
+		t.Fatalf("all-reviewed n notice = %q", m.notice)
 	}
 }
 
@@ -201,7 +201,7 @@ func TestTreeFilterHintAndHelpEntries(t *testing.T) {
 		}
 	}
 	help := stripANSI(strings.Join(m.helpLines(), "\n"))
-	if !strings.Contains(help, "filter files by path") || !strings.Contains(help, "jump to the next unreviewed file") {
+	if !strings.Contains(help, "filter files by path") || !strings.Contains(help, "jump to the next / previous unreviewed file") {
 		t.Fatalf("help missing filter/unreviewed entries")
 	}
 }

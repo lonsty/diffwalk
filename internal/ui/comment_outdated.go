@@ -540,7 +540,7 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.confirmReattachTarget(mt.old, mt.new)
-	case "s", "tab":
+	case "}":
 		m.clearPreAttach()
 		targets := m.outdatedAllTargets(m.diffPath)
 		if len(targets) == 0 {
@@ -555,7 +555,7 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 		m.reattachID = targets[next]
 		m.rebuildDiffDisplay()
 		m.ensureDiffCursorVisible(m.diffVisibleRows())
-	case "S", "shift+tab":
+	case "{":
 		m.clearPreAttach()
 		targets := m.outdatedAllTargets(m.diffPath)
 		if len(targets) == 0 {

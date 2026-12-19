@@ -116,7 +116,8 @@ func TestBackKeysDoNotUseHOrLeft(t *testing.T) {
 		{Type: tea.KeyRunes, Runes: []rune{'h'}},
 		{Type: tea.KeyLeft},
 	} {
-		m = pressKey(m, msg.String())
+		nm, _ := m.Update(msg)
+		m = nm.(model)
 		if m.cur != pageDiff {
 			t.Fatalf("%q on diff must not leave the page, cur=%v", msg.String(), m.cur)
 		}
@@ -126,7 +127,8 @@ func TestBackKeysDoNotUseHOrLeft(t *testing.T) {
 	cm.prevPage = pageDiff
 	cm.cur = pageClaude
 	cm = pressKey(cm, "h")
-	cm = pressKey(cm, "left")
+	nm, _ := cm.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	cm = nm.(model)
 	if cm.cur != pageClaude {
 		t.Fatalf("h/left on claude picker must not leave the page, cur=%v", cm.cur)
 	}

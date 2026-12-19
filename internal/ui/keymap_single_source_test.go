@@ -25,6 +25,24 @@ func TestKeymapIDsUnique(t *testing.T) {
 		if e.Long == "" && e.Short == "" {
 			t.Fatalf("keymap entry %q has no copy at all", e.ID)
 		}
+		// Every footer hint entry must carry a description: a keycap-only
+		// hint with an empty Short renders as a bare key name.
+		if e.HintKey != "" && e.Short == "" && e.Keys == "" {
+			t.Fatalf("footer hint entry %q has no Short description", e.ID)
+		}
+		if e.HintKey != "" && !strings.Contains(e.Short, "") && e.Short == "" && strings.HasPrefix(e.ID, "tree-") && e.Keys != "" && e.Long != "" && strings.Contains(e.Keys, " ") {
+			t.Fatalf("multi-key hint entry %q needs a Short description", e.ID)
+		}
+	}
+	// The tree footer's source/target hint must have a description.
+	if e := keymapByID["tree-source-target"]; e == nil || e.Short == "" {
+		t.Fatalf("tree-source-target must define Short for the tree footer hint: %+v", e)
+	}
+	if e := keymapByID["outdated-skip"]; e == nil || e.HintKey != "}" || e.Short != "next" {
+		t.Fatalf("outdated-skip entry = %+v, want } next", e)
+	}
+	if e := keymapByID["outdated-prev"]; e == nil || e.HintKey != "{" || e.Short != "prev" {
+		t.Fatalf("outdated-prev entry = %+v, want { prev", e)
 	}
 }
 
@@ -93,7 +111,7 @@ func TestKeymapCopyConsistent(t *testing.T) {
 	if strings.Contains(usage, "reattach") {
 		t.Fatalf("--help key block must not say reattach:\n%s", usage)
 	}
-	for _, want := range []string{"outdated", "attach", "skip", "resolve", "delete"} {
+	for _, want := range []string{"outdated", "attach", "} next", "resolve", "delete"} {
 		if !strings.Contains(help, want) {
 			t.Fatalf("help missing %q for outdated mode:\n%s", want, help)
 		}

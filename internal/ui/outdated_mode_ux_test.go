@@ -129,7 +129,7 @@ func TestOutdatedModeResolvedStaysInLoop(t *testing.T) {
 		t.Fatalf("entry should prefer unresolved c2, got %q", m.reattachID)
 	}
 	// Skip wraps to the resolved c1 and shows it in the loop.
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'}'}})
 	m = nm.(model)
 	if m.reattachID != "c1" {
 		t.Fatalf("skip should reach resolved c1, got %q", m.reattachID)

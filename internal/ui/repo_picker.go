@@ -252,6 +252,22 @@ func (m model) backToRepoPicker() (tea.Model, tea.Cmd) {
 
 // ---------- repo picker update ----------
 
+// expandAll expands (v=true) or collapses every directory in the repository
+// tree.
+func (p *repoPickerState) expandAll(v bool) {
+	var walk func([]*repoNode)
+	walk = func(ns []*repoNode) {
+		for _, n := range ns {
+			if n.IsDir {
+				n.Expanded = v
+				walk(n.Children)
+			}
+		}
+	}
+	walk(p.tree)
+	p.refreshRows()
+}
+
 func (m model) updateRepoPicker(k string) (tea.Model, tea.Cmd) {
 	p := &m.rps
 	cur := p.currentNode()
@@ -300,6 +316,10 @@ func (m model) updateRepoPicker(k string) (tea.Model, tea.Cmd) {
 			cur.Expanded = !cur.Expanded
 			p.refreshRows()
 		}
+	case "shift+down":
+		p.expandAll(true)
+	case "shift+up":
+		p.expandAll(false)
 
 	case "r":
 		return m, m.rescanCmd()

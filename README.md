@@ -114,7 +114,9 @@ commit: `‹main@d02eb61 ~2›` for the commit two places behind it. A branch ch
 at the branch's latest commit shows just the branch name (`‹main›`), except
 the target side when the working tree is dirty: then it reads
 `‹main@1c13fce›` to distinguish the tip from the uncommitted working tree.
-Both chips are clickable, and `s` / `t` open the same pickers.
+Both chips are clickable, and `s` / `t` open the same pickers on the tree
+page; on the diff page `s` / `t` open the pickers and return to the tree after
+choosing.
 
 The tree page's repository root row repeats the repository-picker status
 summary next to the repository name: the current branch and the `+N` staged,
@@ -356,16 +358,16 @@ body, while the code area above keeps at least 3 rows. Process the comment with:
   or already-commented line clears the preview and restores the bottom card;
 - `Enter` — confirm the attach to the pre-attached line (same validation as
   before; also works on the cursor line when no preview is shown);
-- `s` / `Tab` — skip to the next outdated comment (`S` / `Shift+Tab` goes
-  back, wrapping at the ends);
+- `}` / `{` — skip to the next / previous outdated comment (wrapping at
+  the ends);
 - `x` — toggle the comment's resolved state in place: unresolved becomes
   resolved (stays in the outdated type, so `!N` / `K outdated` do not change,
   shown in the mode loop with the green `✓ resolved` style, cannot be
   attached), and a resolved outdated comment is reopened as unresolved. The
   current item stays selected either way;
 - `d` twice — delete it (the status bar asks for confirmation first);
-- `Esc` — cancel pre-attach first (back to the bottom info card), or leave the
-  mode when not pre-attaching without changing anything.
+- `Esc` / `q` — cancel pre-attach first (back to the bottom info card), or
+  leave the mode when not pre-attaching without changing anything.
 
 Resolved outdated comments stay in the mode loop (shown with the same green
 `✓ resolved` marker as active resolved comments) so they remain visible,
@@ -429,6 +431,7 @@ the file to read when a terminal refuses OSC 52.
 | `Enter` / `l` / `→` | open the repository, or expand a group directory |
 | `h` / `←` | collapse the group directory, or go to its parent |
 | `Tab` / `Space` | fold or unfold a group directory |
+| `Shift+↓` / `Shift+↑` | expand all / collapse all |
 | `g` / `G` | first / last row |
 | `r` | rescan repositories |
 | `?` | show the keymap |
@@ -447,8 +450,8 @@ the file to read when a terminal refuses OSC 52.
 | `g` / `G` | first / last row |
 | `a` | include low-attention files |
 | `/` | filter files by path (type to filter, Enter keeps, Esc clears) |
-| `u` | jump to the next unreviewed file (wraps) |
-| `i` | generate default ignore config (press twice to confirm; never overwrites an existing one) |
+| `n` / `N` | jump to the next / previous unreviewed file (wraps) |
+| `I` | generate default ignore config (press twice to confirm; never overwrites an existing one) |
 | `1`–`2` | tree header quick buttons: baseline to working tree, last n commits |
 | `s` / `t` | choose source / target ref |
 | `c` | switch compare mode (2-dot direct / 3-dot from merge-base) |
@@ -472,7 +475,7 @@ the file to read when a terminal refuses OSC 52.
 | `J` / `K` | next / previous file |
 | `f` | whole file vs changed hunks |
 | `i` | comment on the current line (or double-click an uncommented line; double-clicking a commented line toggles its fold) |
-| `m` | outdated mode: process outdated comments in this file (move/click pre-attach, Enter attach, s/Tab skip, x resolve (stays), d delete) |
+| `m` | outdated mode: process outdated comments in this file (move/click pre-attach, Enter attach, } next { prev, x resolve (stays), d delete) |
 | `r` | reload the current file and recheck comment state |
 | `}` / `{` | next / previous comment in the file (unfolds a folded comment) |
 | `z` | fold all comments in the file / unfold all (double-click a commented line or card for one; folded comments leave no extra row and highlight the code line) |
@@ -481,6 +484,7 @@ the file to read when a terminal refuses OSC 52.
 | `y` | export open comments to clipboard and .git/diffwalk/comments.md |
 | `Y` | send open comments to a running Claude Code session |
 | `c` | switch compare mode and return to the tree |
+| `s` / `t` | choose source / target ref and return to the tree |
 | `Esc` / `q` | back one level: clear the search query, then return to the tree |
 
 **Comment editor** (open from the diff page with `i` or double-click)
@@ -680,7 +684,7 @@ $XDG_CONFIG_HOME/diffwalk/ignore   (fallback: ~/.config/diffwalk/ignore)
   matches directories and everything under them; a pattern containing `/` is
   anchored to the repository root; a pattern without `/` matches at any depth;
   `*`, `?`, `**` wildcards; the last matching rule wins.
-- Press `i` twice on the tree page to generate a commented copy of the default
+- Press `I` twice on the tree page to generate a commented copy of the default
   rules at that path for editing (the status bar asks for confirmation first).
   It never overwrites an existing file.
 - If the file exists but cannot be read, the page shows `ignore config: ...`

@@ -652,22 +652,22 @@ func TestOutdatedModeSkipCycles(t *testing.T) {
 	if m.reattachID != "c1" {
 		t.Fatalf("start = %q", m.reattachID)
 	}
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'}'}})
 	m = nm.(model)
 	if m.reattachID != "c2" || m.notice != "" {
 		t.Fatalf("skip next: id=%q notice=%q", m.reattachID, m.notice)
 	}
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'}'}})
 	m = nm.(model)
 	if m.reattachID != "c3" {
 		t.Fatalf("tab = %q", m.reattachID)
 	}
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'}'}})
 	m = nm.(model)
 	if m.reattachID != "c1" {
 		t.Fatalf("skip should wrap to c1, got %q", m.reattachID)
 	}
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'S'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'{'}})
 	m = nm.(model)
 	if m.reattachID != "c3" {
 		t.Fatalf("S should wrap back to c3, got %q", m.reattachID)
@@ -702,7 +702,7 @@ func TestOutdatedModeResolveAdvances(t *testing.T) {
 		t.Fatalf("counts after resolving c1 = %+v", c)
 	}
 	// Skip to c2 and resolve the remaining one; it stays current too.
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'}'}})
 	m = nm.(model)
 	if m.reattachID != "c2" {
 		t.Fatalf("skip from resolved c1 = %q, want c2", m.reattachID)
@@ -795,7 +795,7 @@ func TestOutdatedModeFooterHints(t *testing.T) {
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
 	m = nm.(model)
 	hint := stripANSI(m.pageSpec().Hint(m))
-	for _, want := range []string{"attach", "skip", "resolve", "delete", "cancel"} {
+	for _, want := range []string{"attach", "next", "prev", "resolve", "delete", "cancel"} {
 		if !strings.Contains(hint, want) {
 			t.Fatalf("footer hint missing %q: %q", want, hint)
 		}
@@ -813,7 +813,7 @@ func TestOutdatedModeNoticePrecedenceAndNextOrder(t *testing.T) {
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
 	m = nm.(model)
 	// Skip to c2, resolve it: x toggles resolved in place and keeps c2 current.
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'}'}})
 	m = nm.(model)
 	if m.reattachID != "c2" {
 		t.Fatalf("skip = %q", m.reattachID)
@@ -877,14 +877,14 @@ func TestOutdatedModeSkipWhenCurrentNoLongerOutdated(t *testing.T) {
 	m = nm.(model)
 	// Simulate a reload that made c1 active while the mode still shows it.
 	delete(m.outdatedComments["a.txt"], "c1")
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'}'}})
 	m = nm.(model)
 	if m.reattachID != "c2" {
 		t.Fatalf("skip from missing current should land on first target c2, got %q", m.reattachID)
 	}
 	// Same for S: wraps to the last target c3.
 	m.reattachID = "c1"
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'S'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'{'}})
 	m = nm.(model)
 	if m.reattachID != "c3" {
 		t.Fatalf("S from missing current should land on last target c3, got %q", m.reattachID)

@@ -487,7 +487,7 @@ func TestFooterPriorityUnified(t *testing.T) {
 		t.Fatalf("mode badge = %q, want outdated c1 1/2", badge)
 	}
 	hint := stripANSI(m.pageSpec().Hint(m))
-	for _, want := range []string{"attach", "skip", "resolve", "delete", "cancel"} {
+	for _, want := range []string{"attach", "next", "prev", "resolve", "delete", "cancel"} {
 		if !strings.Contains(hint, want) {
 			t.Fatalf("mode hint missing %q: %q", want, hint)
 		}

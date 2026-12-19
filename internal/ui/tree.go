@@ -81,8 +81,8 @@ func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 	case "a":
 		m.showAll = !m.showAll
 		m.rebuild()
-	case "i":
-		// Arm the confirmation; handleKey writes the config when i is
+	case "I":
+		// Arm the confirmation; handleKey writes the config when I is
 		// pressed again.
 		m.pendingConfirm = confirmIgnoreConfig
 
@@ -111,8 +111,10 @@ func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 	case "Y":
 		return m.openClaudePicker()
 
-	case "u":
-		m.jumpNextUnreviewed()
+	case "n":
+		m.jumpUnreviewed(1)
+	case "N":
+		m.jumpUnreviewed(-1)
 
 	case "/":
 		m.filterMode = true
@@ -122,16 +124,16 @@ func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// jumpNextUnreviewed moves the cursor to the next unreviewed file row after
-// the current cursor, wrapping around. With no unreviewed files it leaves the
-// cursor in place and sets a notice.
-func (m *model) jumpNextUnreviewed() {
+// jumpUnreviewed moves the cursor to the next (dir > 0) or previous
+// (dir < 0) unreviewed file row, wrapping around. With no unreviewed files it
+// leaves the cursor in place and sets a notice.
+func (m *model) jumpUnreviewed(dir int) {
 	n := len(m.rows)
 	if n == 0 {
 		return
 	}
 	for step := 1; step <= n; step++ {
-		idx := (m.cursor + step) % n
+		idx := (m.cursor + dir*step%n + n) % n
 		r := m.rows[idx]
 		if r.Node != nil && !r.Node.IsDir && r.Node.File != nil && !r.Node.File.Reviewed {
 			m.cursor = idx
@@ -269,7 +271,7 @@ func (m model) emptyTreeLines() []string {
 	return []string{
 		fg(m.theme.Body, head),
 		fg(m.theme.Dim, "locked, generated and test files are filtered by the ignore rules"),
-		fg(m.theme.Faint, "a include them · i generate default ignore config (press twice) · s or t pick another ref"),
+		fg(m.theme.Faint, "a include them · I generate default ignore config (press twice) · s or t pick another ref"),
 	}
 }
 

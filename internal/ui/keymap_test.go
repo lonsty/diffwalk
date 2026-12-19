@@ -167,10 +167,10 @@ func TestConfirmPromptBeatsPageStatus(t *testing.T) {
 	_, m := newModelRepo(t)
 	m.width, m.height = 100, 24
 	m.ignoreErr = "permission denied"
-	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'I'}})
 	m = nm.(model)
 	if m.pendingConfirm != confirmIgnoreConfig {
-		t.Fatalf("i should arm confirmation, got %v", m.pendingConfirm)
+		t.Fatalf("I should arm confirmation, got %v", m.pendingConfirm)
 	}
 	foot := lastLine(stripANSI(m.View()))
 	if !strings.Contains(foot, "write default ignore config?") {

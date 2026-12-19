@@ -284,12 +284,12 @@ func TestOutdatedModeEscAndSkipNoNotice(t *testing.T) {
 	m := outdatedModeModel(t, 3)
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
 	m = nm.(model)
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'}'}})
 	m = nm.(model)
 	if m.reattachID != "c2" || m.notice != "" {
 		t.Fatalf("skip: id=%q notice=%q", m.reattachID, m.notice)
 	}
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'S'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'{'}})
 	m = nm.(model)
 	if m.reattachID != "c1" || m.notice != "" {
 		t.Fatalf("skip back: id=%q notice=%q", m.reattachID, m.notice)

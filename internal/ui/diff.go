@@ -472,6 +472,11 @@ func (m model) updateDiff(k string) (tea.Model, tea.Cmd) {
 		m.cursor, m.offset = 0, 0
 		return m, m.reloadCmd()
 
+	case "s":
+		return m.openPicker(targetSource)
+	case "t":
+		return m.openPicker(targetHead)
+
 	case "i":
 		return m, m.openCommentEditor()
 

@@ -90,19 +90,19 @@ func TestGenerateIgnoreConfigOnDemand(t *testing.T) {
 	if _, err := os.Stat(diff.IgnoreConfigPath()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("config must not be auto-created: %v", err)
 	}
-	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'I'}})
 	m = nm.(model)
 	if _, err := os.Stat(diff.IgnoreConfigPath()); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("first i must only arm the confirmation, not write the config: %v", err)
+		t.Fatalf("first I must only arm the confirmation, not write the config: %v", err)
 	}
 	if !strings.Contains(stripANSI(m.View()), "write default ignore config?") {
 		t.Fatalf("status bar should show the ignore config confirmation prompt:\n%s", stripANSI(m.View()))
 	}
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'I'}})
 	m = nm.(model)
 	data, err := os.ReadFile(diff.IgnoreConfigPath())
 	if err != nil {
-		t.Fatalf("second i should create the default config: %v", err)
+		t.Fatalf("second I should create the default config: %v", err)
 	}
 	if !strings.Contains(string(data), "# diffwalk ignore rules") {
 		t.Fatalf("generated config missing header:\n%s", data)
@@ -118,9 +118,9 @@ func TestGenerateIgnoreConfigOnDemand(t *testing.T) {
 	if err := os.WriteFile(diff.IgnoreConfigPath(), []byte("*.md\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'I'}})
 	m = nm.(model)
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'I'}})
 	m = nm.(model)
 	if !strings.Contains(m.notice, "already exist") {
 		t.Fatalf("second press notice = %q, want already exist", m.notice)
@@ -145,9 +145,9 @@ func TestGenerateIgnoreConfigError(t *testing.T) {
 	}
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	_, m := newModelRepo(t)
-	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'I'}})
 	m = nm.(model)
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'I'}})
 	m = nm.(model)
 	if !strings.Contains(m.notice, "could not write") {
 		t.Fatalf("notice = %q, want an error notice", m.notice)
@@ -158,7 +158,7 @@ func TestGenerateIgnoreConfigConfirmCancel(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	_, m := newModelRepo(t)
-	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'I'}})
 	m = nm.(model)
 	if m.pendingConfirm != confirmIgnoreConfig {
 		t.Fatalf("pendingConfirm = %v, want confirmIgnoreConfig", m.pendingConfirm)
@@ -176,12 +176,12 @@ func TestGenerateIgnoreConfigConfirmCancel(t *testing.T) {
 		t.Fatalf("cancelling key must be consumed, cursor moved to %d", m.cursor)
 	}
 	// After cancelling, i arms again and can be confirmed.
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'I'}})
 	m = nm.(model)
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'I'}})
 	m = nm.(model)
 	if _, err := os.Stat(diff.IgnoreConfigPath()); err != nil {
-		t.Fatalf("confirmed i should create the config: %v", err)
+		t.Fatalf("confirmed I should create the config: %v", err)
 	}
 }
 
