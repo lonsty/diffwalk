@@ -58,6 +58,7 @@ All configuration is by environment variable.
 
 | Variable | Values | Default | Meaning |
 |---|---|---|---|
+| `DIFFWALK_HOME` | any directory path | `~/.diffwalk` | data directory for `diffwalk.db` (review marks and comments) |
 | `DIFFWALK_BASE` | any ref | auto-detected | initial source ref |
 | `DIFFWALK_COMPARE` | `two-dot`, `three-dot` | `two-dot` | comparison mode |
 | `DIFFWALK_THEME` | `auto`, `dark`, `light` | `auto` | colour theme; `auto` follows the terminal background |
@@ -696,7 +697,7 @@ through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
 diffwalk comment list [--json] [--scope KEY] [--base REF] [--target REF] [--compare MODE]
-diffwalk comment show <id> [--json]
+diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--target REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen]
 diffwalk comment resolve <id> --as Claude
 diffwalk comment reopen <id> --as Claude
@@ -709,9 +710,11 @@ diffwalk comment delete <id> --as Claude
 - `reply` appends a message to the thread (`--message -` reads standard input
   for multi-line replies) and may resolve or reopen in the same transaction;
   without those flags the comment stays in its current state.
-- `list` without `--scope` derives the current MR or range from the work tree
-  exactly like the TUI; `--scope` selects another stored scope key. `list`
-  and `show` never modify the database.
+- `list` and `show` without `--scope` derive the current MR or range from the
+  work tree exactly like the TUI; `--scope` selects another stored scope key.
+  `show` reports the comment's scope and its derived outdated state when the
+  comment belongs to the evaluated scope (`outdatedUnknown` in JSON
+  otherwise); `list` and `show` never modify the database.
 - Errors (unknown id, missing `--as`, empty message, comment in another
   repository) exit non-zero with a readable message.
 - The TUI rereads the current scope from the database before every comment

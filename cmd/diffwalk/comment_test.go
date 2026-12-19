@@ -294,3 +294,45 @@ func gitOut(t *testing.T, dir string, args ...string) string {
 	}
 	return string(out)
 }
+
+func TestCommentCLIShowReportsScopeAndOutdated(t *testing.T) {
+	r := newCLIRepo(t)
+	id := r.seedComment(t, "note")
+	// Not outdated yet: show --json reports the scope and outdated=false.
+	code, out, errs := r.run(t, "", "show", id, "--json")
+	if code != 0 {
+		t.Fatalf("show json failed: %s", errs)
+	}
+	var one cliComment
+	if err := json.Unmarshal([]byte(out), &one); err != nil {
+		t.Fatalf("show json: %v", err)
+	}
+	if one.Scope != "master...feature/x" || one.Outdated || one.OutdatedUnknown {
+		t.Fatalf("show before edit = %+v", one)
+	}
+	// Modify the working tree so the comment becomes outdated; show derives
+	// the same scope and reports it.
+	os.WriteFile(filepath.Join(r.dir, "a.txt"), []byte("one\nTWO edited\n"), 0o644)
+	code, out, _ = r.run(t, "", "show", id, "--json")
+	if code != 0 {
+		t.Fatalf("show json after edit failed")
+	}
+	json.Unmarshal([]byte(out), &one)
+	if one.Scope != "master...feature/x" || !one.Outdated || one.OutdatedUnknown {
+		t.Fatalf("show after edit = %+v", one)
+	}
+	// Text output carries the scope and outdated marker.
+	_, out, _ = r.run(t, "", "show", id)
+	if !strings.Contains(out, "scope: master...feature/x") || !strings.Contains(out, "(outdated)") {
+		t.Fatalf("show text = %q", out)
+	}
+	// Showing against a different explicit scope leaves outdated unknown.
+	code, out, _ = r.run(t, "", "show", id, "--scope", "master...feature/other", "--json")
+	if code != 0 {
+		t.Fatalf("show other scope failed")
+	}
+	json.Unmarshal([]byte(out), &one)
+	if one.Scope != "master...feature/x" || one.Outdated || !one.OutdatedUnknown {
+		t.Fatalf("show other scope = %+v", one)
+	}
+}

@@ -454,3 +454,33 @@ func TestSaveMarksMergesConcurrentWriters(t *testing.T) {
 		t.Fatalf("unmark merge = %v", got)
 	}
 }
+
+func TestCommentScopeScopedToRepo(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	r1, _ := testRepo(t)
+	r2, _ := testRepo(t)
+	d1, err := Open(r1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d1.Close()
+	d2, err := Open(r2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d2.Close()
+	c, err := d1.CreateComment(NewComment{Scope: "master...feature/x", Path: "a.txt", New: 1, Body: "note"}, actorHuman())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := d1.CommentScope(c.ID)
+	if err != nil || got != "master...feature/x" {
+		t.Fatalf("CommentScope = %q, %v", got, err)
+	}
+	if _, err := d2.CommentScope(c.ID); err != ErrCommentNotFound {
+		t.Fatalf("cross-repo CommentScope err = %v", err)
+	}
+	if _, err := d1.CommentScope("missing"); err != ErrCommentNotFound {
+		t.Fatalf("missing CommentScope err = %v", err)
+	}
+}

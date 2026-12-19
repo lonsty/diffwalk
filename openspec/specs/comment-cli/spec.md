@@ -75,7 +75,7 @@ CLI 的所有写入子命令 MUST 要求显式身份参数 `--as <name>`，未�
 - **THEN** 命令以非零退出码失败，说明当前仓库不存在该评论，仓库 A 的评论不变
 
 ### Requirement: 列表与详情输出
-`diffwalk comment list` 默认 MUST 以人类可读格式输出当前范围的评论线程：每条评论一行或多行包含 ID、状态（open/resolved/outdated/active 派生状态与 outdated 标记）、路径与行锚点、作者、正文摘要与回复数量，消息数量 MUST 使用正确的单复数（1 条为 `1 message`，多条为 `N messages`）；`--json` MUST 输出机器可读 JSON 数组，包含每条评论的 ID、路径、旧/新行号、引用、blob、resolved、解决人及来源与时间、作者、来源、创建/更新时间、derived outdated 状态以及全部消息（序号、作者、来源、正文、时间）。`diffwalk comment show <id>` 默认输出单条线程的完整消息与状态，`--json` 输出单个对象。列表与详情 MUST NOT 修改数据库。
+`diffwalk comment list` 默认 MUST 以人类可读格式输出当前范围的评论线程：每条评论一行或多行包含 ID、状态（open/resolved/outdated/active 派生状态与 outdated 标记）、路径与行锚点、作者、正文摘要与回复数量，消息数量 MUST 使用正确的单复数（1 条为 `1 message`，多条为 `N messages`）；`--json` MUST 输出机器可读 JSON 数组，包含每条评论的 ID、路径、旧/新行号、引用、blob、resolved、解决人及来源与时间、作者、来源、创建/更新时间、derived outdated 状态以及全部消息（序号、作者、来源、正文、时间）。`diffwalk comment show <id>` MUST 接受与 `list` 相同的范围标志（`--scope`、`--base`、`--target`、`--compare`）并从当前工作树推导默认范围；它 MUST 输出单条线程的完整消息、状态与范围键，当评论属于用于判定状态的范围时 MUST 报告实际的 `outdated` 派生状态；评论不在该范围或无法判定时 MUST 标记 `outdatedUnknown`（JSON 布尔字段）并保持评论可见；`--json` 输出单个对象。列表与详情 MUST NOT 修改数据库。
 
 #### Scenario: 列出线程
 - **WHEN** 当前范围有一条含 2 条消息的评论，用户运行 `diffwalk comment list`
@@ -91,9 +91,16 @@ CLI 的所有写入子命令 MUST 要求显式身份参数 `--as <name>`，未�
 
 #### Scenario: 查看单条线程
 - **WHEN** 用户运行 `diffwalk comment show 7k2m6qxa`
-- **THEN** 输出该评论的状态、锚点、解决人与全部消息及作者
+- **THEN** 输出该评论的状态、锚点、解决人、范围键与全部消息及作者
+
+#### Scenario: show JSON 报告真实范围与 outdated
+- **WHEN** agent 对当前范围的一条评论运行 `diffwalk comment show 7k2m6qxa --json`，且该评论因目标文件变化而为 outdated
+- **THEN** 输出对象包含该评论所属的 `scope` 与 `"outdated": true`，不设置 `outdatedUnknown`
+
+#### Scenario: show 评论不在当前推导范围
+- **WHEN** 用户对另一个范围的评论运行 `diffwalk comment show <id> --scope master...feature/other --json`
+- **THEN** 输出仍包含该评论与 `scope`，并设置 `"outdatedUnknown": true`
 
 #### Scenario: list 不修改数据库
 - **WHEN** 用户只运行 `diffwalk comment list` 或 `show`
 - **THEN** 数据库内容不变，不写入任何时间戳或状态
-

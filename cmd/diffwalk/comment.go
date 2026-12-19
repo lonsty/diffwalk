@@ -17,7 +17,7 @@ import (
 
 const commentUsage = `usage:
   diffwalk comment list [--json] [--scope KEY] [--base REF] [--target REF] [--compare MODE]
-  diffwalk comment show <id> [--json]
+  diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--target REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen]
   diffwalk comment resolve <id> --as NAME
   diffwalk comment reopen <id> --as NAME
@@ -472,7 +472,7 @@ func nonEmpty(s, fallback string) string {
 }
 
 func (c *commentCLI) cmdShow(args []string) int {
-	pf, err := parseFlags(args, nil, []string{"json"})
+	pf, err := parseFlags(args, []string{"scope", "base", "target", "compare"}, []string{"json"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment show: %v\n", err)
 		return 2
@@ -481,7 +481,7 @@ func (c *commentCLI) cmdShow(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment show: need exactly one comment id\n")
 		return 2
 	}
-	_, db, ok := c.openRepoDB()
+	repo, db, ok := c.openRepoDB()
 	if !ok {
 		return 1
 	}
@@ -490,10 +490,41 @@ func (c *commentCLI) cmdShow(args []string) int {
 	if err != nil {
 		return c.failLookup(err, pf.pos[0])
 	}
+	commentScope, err := db.CommentScope(cm.ID)
+	if err != nil {
+		return c.failLookup(err, pf.pos[0])
+	}
+	var spec scopeSpec
+	if sc := pf.values["scope"]; sc != "" {
+		spec = scopeSpec{repo: repo, key: sc, derived: false}
+		for _, si := range db.ListScopes() {
+			if si.Key == sc {
+				spec.mode, _ = git.ParseCompareMode(si.Mode)
+				spec.base = si.BaseCommit
+				spec.kind = si.Kind
+			}
+		}
+	} else {
+		spec, err = deriveScope(repo, pf.values["base"], pf.values["target"], pf.values["compare"])
+		if err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk comment show: %v\n", err)
+			return 1
+		}
+	}
+	scopeOut := commentScope
+	outdated := false
+	outdatedUnknown := true
+	if spec.key == commentScope {
+		comments := db.LoadComments(spec.key)
+		if outdatedMapAll, known := outdatedMap(spec, comments); known {
+			outdated = outdatedMapAll[cm.Path][cm.ID]
+			outdatedUnknown = false
+		}
+	}
 	if pf.bools["json"] {
 		enc := json.NewEncoder(c.stdout)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(toCLIComment(cm, "", false, true)); err != nil {
+		if err := enc.Encode(toCLIComment(cm, scopeOut, outdated, outdatedUnknown)); err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk comment show: %v\n", err)
 			return 1
 		}
@@ -509,7 +540,11 @@ func (c *commentCLI) cmdShow(args []string) int {
 			status += " at " + timeStr(cm.ResolvedAt)
 		}
 	}
+	if outdated {
+		status += " (outdated)"
+	}
 	fmt.Fprintf(c.stdout, "id: %s\n", cm.ID)
+	fmt.Fprintf(c.stdout, "scope: %s\n", scopeOut)
 	fmt.Fprintf(c.stdout, "path: %s  (%s)\n", cm.Path, comment.LocationShort(&cm))
 	fmt.Fprintf(c.stdout, "status: %s\n", status)
 	if cm.Quote != "" {

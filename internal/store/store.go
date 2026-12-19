@@ -32,8 +32,6 @@ type DB struct {
 	repoKey  string
 	repoName string
 	repoRoot string
-	readOnly bool
-	homeDir  string
 }
 
 // HomeDir returns the diffwalk data directory: $DIFFWALK_HOME when set,
@@ -129,7 +127,7 @@ func Open(repo *git.Repository) (*DB, error) {
 		sqldb.Close()
 		return nil, fmt.Errorf("init schema: %w", err)
 	}
-	d := &DB{sql: sqldb, homeDir: dir}
+	d := &DB{sql: sqldb}
 	if repo != nil {
 		d.repoKey = repo.CommonDir()
 		d.repoName = repo.ProjectName()
@@ -496,6 +494,23 @@ func (d *DB) GetComment(id string) (comment.Comment, error) {
 	return c, nil
 }
 
+// CommentScope returns the scope key of comment id, limited to this
+// repository. It returns ErrCommentNotFound when the comment does not exist
+// here.
+func (d *DB) CommentScope(id string) (string, error) {
+	if d == nil || d.sql == nil {
+		return "", ErrCommentNotFound
+	}
+	var scope string
+	if err := d.sql.QueryRow(`SELECT scope_key FROM comments WHERE repo_key=? AND id=?`, d.repoKey, id).Scan(&scope); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", ErrCommentNotFound
+		}
+		return "", err
+	}
+	return scope, nil
+}
+
 // NewComment is the data needed to create a comment thread.
 type NewComment struct {
 	Scope    string
@@ -507,7 +522,6 @@ type NewComment struct {
 	Quote    string
 	Blob     string
 	Body     string
-	Reattach bool
 }
 
 // CreateComment inserts a new comment thread with its root message in one
