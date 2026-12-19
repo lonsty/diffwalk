@@ -17,10 +17,20 @@ const (
 	inputTreeFilter
 	inputDiffSearch
 	inputPickerSearch
+	inputRepoFilter
+	inputHelpSearch
 )
 
-// textInputKind returns the active page text input, or inputNone.
+// textInputKind returns the active text input, or inputNone. The help overlay
+// owns its own search input while open, so it is checked before the page
+// underneath and suppresses that page's input.
 func (m model) textInputKind() textInputKind {
+	if m.showHelp {
+		if m.helpSearching {
+			return inputHelpSearch
+		}
+		return inputNone
+	}
 	switch m.cur {
 	case pageTree:
 		if m.filterMode {
@@ -33,6 +43,10 @@ func (m model) textInputKind() textInputKind {
 	case pagePicker:
 		if m.picker.searching {
 			return inputPickerSearch
+		}
+	case pageRepo:
+		if m.rps.filterMode {
+			return inputRepoFilter
 		}
 	}
 	return inputNone
@@ -52,6 +66,10 @@ func (m *model) blurTextInput() {
 		m.searchMode = false
 	case inputPickerSearch:
 		m.picker.searching = false
+	case inputRepoFilter:
+		m.rps.filterMode = false
+	case inputHelpSearch:
+		m.helpSearching = false
 	}
 }
 
@@ -87,6 +105,10 @@ func (m model) applyTextInput(k string) (tea.Model, tea.Cmd) {
 		return m.applyDiffSearchKey(k)
 	case inputPickerSearch:
 		return m.applyPickerSearchKey(k)
+	case inputRepoFilter:
+		return m.applyRepoFilterKey(k)
+	case inputHelpSearch:
+		return m.applyHelpSearchKey(k)
 	}
 	return m, nil
 }
@@ -171,6 +193,61 @@ func (m model) applyPickerSearchKey(k string) (tea.Model, tea.Cmd) {
 		p.filter += string(r)
 		p.bcursor, p.boffset = 0, 0
 		return m, p.loadCommits()
+	}
+	return m, nil
+}
+
+// applyRepoFilterKey applies a key to the repository picker's filter input.
+func (m model) applyRepoFilterKey(k string) (tea.Model, tea.Cmd) {
+	p := &m.rps
+	switch k {
+	case "esc":
+		p.filterMode = false
+		p.filter = ""
+		p.refreshRows()
+		p.cursor, p.offset = 0, 0
+		return m, nil
+	case "enter":
+		p.filterMode = false
+		return m, nil
+	case "backspace":
+		if p.filter != "" {
+			p.filter = dropLastRune(p.filter)
+			p.refreshRows()
+			p.cursor, p.offset = 0, 0
+		}
+		return m, nil
+	}
+	if r, ok := printableInputRune(k); ok {
+		p.filter += string(r)
+		p.refreshRows()
+		p.cursor, p.offset = 0, 0
+	}
+	return m, nil
+}
+
+// applyHelpSearchKey applies a key to the help overlay's keymap search input.
+// Esc clears the query and leaves the input without closing help.
+func (m model) applyHelpSearchKey(k string) (tea.Model, tea.Cmd) {
+	switch k {
+	case "esc":
+		m.helpSearching = false
+		m.helpQuery = ""
+		m.helpOff = 0
+		return m, nil
+	case "enter":
+		m.helpSearching = false
+		return m, nil
+	case "backspace":
+		if m.helpQuery != "" {
+			m.helpQuery = dropLastRune(m.helpQuery)
+			m.helpOff = 0
+		}
+		return m, nil
+	}
+	if r, ok := printableInputRune(k); ok {
+		m.helpQuery += string(r)
+		m.helpOff = 0
 	}
 	return m, nil
 }

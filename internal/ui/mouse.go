@@ -104,17 +104,26 @@ func (m model) updateHover(msg tea.MouseMsg) model {
 	return m
 }
 
+// handleHelpMouse routes mouse events on the help overlay: wheel scrolls the
+// help body and a left press only blurs the help search input (keeping the
+// query), never reaching the page underneath.
+func (m model) handleHelpMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonWheelDown {
+		m.scrollHelp(3)
+	} else if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonWheelUp {
+		m.scrollHelp(-3)
+	} else if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
+		m.blurTextInput()
+	}
+	return m, nil
+}
+
 func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if msg.Action == tea.MouseActionMotion {
 		return m.updateHover(msg), nil
 	}
 	if m.showHelp {
-		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonWheelDown {
-			m.scrollHelp(3)
-		} else if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonWheelUp {
-			m.scrollHelp(-3)
-		}
-		return m, nil
+		return m.handleHelpMouse(msg)
 	}
 	// A press clears any stale hover; the next motion event re-establishes it.
 	m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0

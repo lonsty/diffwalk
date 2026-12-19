@@ -36,16 +36,18 @@ type repoRow struct {
 }
 
 type repoPickerState struct {
-	root    string
-	tree    []*repoNode
-	rows    []repoRow
-	cursor  int
-	offset  int
-	loading bool
-	scanned bool
-	gen     int
-	err     string
-	openErr string // last failure entering a repository
+	root       string
+	tree       []*repoNode
+	rows       []repoRow
+	cursor     int
+	offset     int
+	filterMode bool   // repo filter input is active
+	filter     string // repo filter query (case-insensitive substring of Rel)
+	loading    bool
+	scanned    bool
+	gen        int
+	err        string
+	openErr    string // last failure entering a repository
 }
 
 type reposScannedMsg struct {
@@ -114,9 +116,64 @@ func visibleRepoRows(nodes []*repoNode, depth int, more []bool, out *[]repoRow) 
 	}
 }
 
+// filtering reports whether a non-empty filter query is currently applied.
+func (p *repoPickerState) filtering() bool { return strings.TrimSpace(p.filter) != "" }
+
+// repoMatches reports whether a repository leaf matches the filter query
+// (case-insensitive substring of its name or relative path).
+func repoMatches(n *repoNode, q string) bool {
+	if n.IsDir || n.Entry == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(n.Entry.Info.Rel), q) ||
+		strings.Contains(strings.ToLower(n.Entry.Info.Name), q)
+}
+
+// filteredRepoNodes keeps only repositories matching q plus the group
+// directories that lead to them, preserving the original ordering.
+func filteredRepoNodes(nodes []*repoNode, q string) []*repoNode {
+	var out []*repoNode
+	for _, n := range nodes {
+		if n.IsDir {
+			kids := filteredRepoNodes(n.Children, q)
+			if len(kids) == 0 {
+				continue
+			}
+			cp := *n
+			cp.Children = kids
+			out = append(out, &cp)
+			continue
+		}
+		if repoMatches(n, q) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// filteredRepoRows lays out the filtered tree with every surviving group
+// directory shown open, without changing the nodes' Expanded state.
+func filteredRepoRows(nodes []*repoNode, depth int, more []bool, out *[]repoRow) {
+	for i, n := range nodes {
+		last := i == len(nodes)-1
+		*out = append(*out, repoRow{Node: n, Depth: depth, Last: last, More: more})
+		if n.IsDir {
+			next := make([]bool, len(more)+1)
+			copy(next, more)
+			next[len(more)] = !last
+			filteredRepoRows(n.Children, depth+1, next, out)
+		}
+	}
+}
+
 func (p *repoPickerState) refreshRows() {
 	p.rows = p.rows[:0]
-	visibleRepoRows(p.tree, 0, nil, &p.rows)
+	if q := strings.TrimSpace(p.filter); q != "" {
+		q = strings.ToLower(q)
+		filteredRepoRows(filteredRepoNodes(p.tree, q), 0, nil, &p.rows)
+	} else {
+		visibleRepoRows(p.tree, 0, nil, &p.rows)
+	}
 	p.cursor = clamp(p.cursor, 0, max(0, len(p.rows)-1))
 }
 
@@ -220,6 +277,12 @@ func (m model) openRepo(path string) (tea.Model, tea.Cmd) {
 	nm.width, nm.height = m.width, m.height
 	nm.startDir = m.startDir
 	nm.fromPicker = true
+	// Entering a repository clears any list filter so returning to the
+	// picker shows the full repository tree again.
+	m.rps.filterMode = false
+	m.rps.filter = ""
+	m.rps.refreshRows()
+	m.rps.cursor, m.rps.offset = 0, 0
 	nm.rps = m.rps
 	nm.dispatch = m.dispatch // share the bound status sender across pages
 	nm.offset = 0
@@ -304,7 +367,14 @@ func (m model) repoOpen(k string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if cur.IsDir {
-		if !cur.Expanded {
+		// While a filter is kept, group directories are rendered open and the
+		// rows are rebuilt from filtered copies, so Enter moves into the
+		// visible children instead of toggling a discarded copy.
+		if p.filtering() {
+			if len(p.rows[p.cursor].Node.Children) > 0 && p.cursor < len(p.rows)-1 && p.rows[p.cursor+1].Depth > p.rows[p.cursor].Depth {
+				p.cursor++
+			}
+		} else if !cur.Expanded {
 			cur.Expanded = true
 			p.refreshRows()
 		} else if len(cur.Children) > 0 {
@@ -322,7 +392,7 @@ func (m model) repoBack(k string) (tea.Model, tea.Cmd) {
 	if cur == nil {
 		return m, nil
 	}
-	if cur.IsDir && cur.Expanded {
+	if cur.IsDir && cur.Expanded && !p.filtering() {
 		cur.Expanded = false
 		p.refreshRows()
 	} else if pr := p.parentRow(p.cursor); pr >= 0 {
@@ -333,6 +403,11 @@ func (m model) repoBack(k string) (tea.Model, tea.Cmd) {
 
 func (m model) repoFold(k string) (tea.Model, tea.Cmd) {
 	p := &m.rps
+	// Filtered rows are rebuilt from unexpanded copies shown open, so a fold
+	// toggle cannot persist while a filter is kept.
+	if p.filtering() {
+		return m, nil
+	}
 	if cur := p.currentNode(); cur != nil && cur.IsDir {
 		cur.Expanded = !cur.Expanded
 		p.refreshRows()
@@ -347,6 +422,12 @@ func (m model) repoExpandAll(k string) (tea.Model, tea.Cmd) {
 
 func (m model) repoRescan(k string) (tea.Model, tea.Cmd) {
 	return m, m.rescanCmd()
+}
+
+func (m model) repoStartFilter(k string) (tea.Model, tea.Cmd) {
+	m.rps.filterMode = true
+	m.rps.cursor, m.rps.offset = 0, 0
+	return m, nil
 }
 
 // ---------- repo picker view ----------
@@ -401,11 +482,19 @@ func (m model) viewRepoPicker() string {
 	if len(p.rows) == 0 && !p.loading && p.err == "" {
 		// The explanation starts at body line 0 so the first body line is
 		// the empty-state text rather than a blank row.
-		lines = append(lines, centerLines([]string{
-			fg(m.theme.Body, "no repositories found"),
-			fg(m.theme.Dim, "scanned "+shortHome(p.root)+" up to two group levels deep"),
-			fg(m.theme.Faint, "r rescan · q quit"),
-		}, w)...)
+		if q := strings.TrimSpace(p.filter); q != "" && len(p.tree) > 0 {
+			lines = append(lines, centerLines([]string{
+				fg(m.theme.Body, "no repositories match \""+p.filter+"\""),
+				fg(m.theme.Dim, "repo filter is case-insensitive and matches repo names and paths"),
+				fg(m.theme.Faint, "esc clear filter · / edit filter"),
+			}, w)...)
+		} else {
+			lines = append(lines, centerLines([]string{
+				fg(m.theme.Body, "no repositories found"),
+				fg(m.theme.Dim, "scanned "+shortHome(p.root)+" up to two group levels deep"),
+				fg(m.theme.Faint, "r rescan · q quit"),
+			}, w)...)
+		}
 	}
 	for i := start; i < len(p.rows) && len(lines) < bodyH; i++ {
 		lines = append(lines, m.renderRepoRow(p.rows[i], i == p.cursor, m.hoverRow == i+1, w))
@@ -434,13 +523,14 @@ func (m model) renderRepoRow(r repoRow, selected, hovered bool, width int) strin
 
 	n := r.Node
 	if n.IsDir {
+		open := n.Expanded || strings.TrimSpace(m.rps.filter) != ""
 		icon := iconDirOpen
-		if !n.Expanded {
+		if !open {
 			icon = iconDirShut
 		}
 		if !m.opts.Icons {
 			icon = "▸"
-			if n.Expanded {
+			if open {
 				icon = "▾"
 			}
 		}

@@ -1,0 +1,380 @@
+package ui
+
+import (
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/lonsty/diffwalk/internal/git"
+)
+
+// TestRepoStatusLegendAligned guards that every repo status legend row starts
+// its description in the same column as the keymap rows and that long key
+// names ((no commits), A ? M D R) do not push the description right.
+func TestRepoStatusLegendAligned(t *testing.T) {
+	m := testModel(0)
+	m.width, m.height = 100, 30
+	legend := m.repoStatusLegend()
+	keymapLines := m.helpKeymapLines()
+	if len(legend) < 9 || len(keymapLines) < 2 {
+		t.Fatalf("legend=%d keymap=%d", len(legend), len(keymapLines))
+	}
+	wantCol := 3 + helpKeyCol
+	for _, row := range []struct {
+		line string
+		desc string
+	}{
+		{legend[1], "staged changes"},
+		{legend[7], "repository has no commits yet"},
+		{legend[8], "change status: added, untracked (?)"},
+		{keymapLines[1], ""},
+	} {
+		if row.desc == "" {
+			continue
+		}
+		plain := stripANSI(row.line)
+		idx := strings.Index(plain, row.desc)
+		if idx < 0 {
+			t.Fatalf("description %q not found in %q", row.desc, plain)
+		}
+		if col := vw(plain[:idx]); col != wantCol {
+			t.Fatalf("description %q starts at column %d, want %d: %q", row.desc, col, wantCol, plain)
+		}
+	}
+}
+
+// TestHelpSearchFiltersAndKeepsSections guards that / in help filters rows by
+// key/description, keeps only sections with matches, keeps the search open
+// until Esc clears it, and treats ?, q and digits as query characters.
+func TestHelpSearchFiltersAndKeepsSections(t *testing.T) {
+	m := testModel(0)
+	m.width, m.height = 100, 20
+	m = pressKey(m, "?")
+	if !m.showHelp {
+		t.Fatal("? should open help")
+	}
+	m = pressKey(m, "/")
+	if !m.helpSearching {
+		t.Fatal("/ should enter help search input")
+	}
+	if b := m.pageSpec().Badge(m); b != "search" {
+		t.Fatalf("help search badge = %q, want search", b)
+	}
+	hint := stripANSI(m.pageSpec().Hint(m))
+	for _, want := range []string{"type", "delete", "keep", "clear"} {
+		if !strings.Contains(hint, want) {
+			t.Fatalf("help search hint missing %q: %q", want, hint)
+		}
+	}
+	for _, r := range "outdated" {
+		m = pressKey(m, string(r))
+	}
+	if m.helpQuery != "outdated" {
+		t.Fatalf("help query = %q", m.helpQuery)
+	}
+	lines := stripANSI(strings.Join(m.helpLines(), "\n"))
+	if !strings.Contains(lines, "outdated") {
+		t.Fatalf("filtered help missing outdated entry:\n%s", lines)
+	}
+	if strings.Contains(lines, "filter files by path") {
+		t.Fatalf("filtered help should drop non-matching tree rows:\n%s", lines)
+	}
+	// Section titles without matches are dropped; the diff section stays.
+	if strings.Contains(lines, "── navigation") {
+		t.Fatalf("filtered help should drop empty navigation section:\n%s", lines)
+	}
+	if !strings.Contains(lines, "── diff") {
+		t.Fatalf("filtered help missing diff section:\n%s", lines)
+	}
+	// Enter keeps the filter and exits the input; the query stays visible.
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	if m.helpSearching || m.helpQuery != "outdated" {
+		t.Fatalf("Enter should keep query and exit input: searching=%v q=%q", m.helpSearching, m.helpQuery)
+	}
+	if b := m.pageSpec().Badge(m); b != "search outdated" {
+		t.Fatalf("kept help search badge = %q, want search outdated", b)
+	}
+	if got := stripANSI(m.pageSpec().Tail(m)); !strings.Contains(got, "/outdated") {
+		t.Fatalf("kept help search tail missing query: %q", got)
+	}
+	// First Esc/q clears the kept query but leaves help open.
+	m = pressKey(m, "esc")
+	if !m.showHelp || m.helpQuery != "" {
+		t.Fatalf("first Esc should clear query and stay in help: show=%v q=%q", m.showHelp, m.helpQuery)
+	}
+	m = pressKey(m, "q")
+	if m.showHelp {
+		t.Fatal("second Esc/q should close help")
+	}
+}
+
+// TestHelpSearchNoMatchAndSpecialCharacters guards that a query with no
+// matches shows an explanation, and that ?/q/digits are typed while searching
+// instead of closing help or opening another modal.
+func TestHelpSearchNoMatchAndSpecialCharacters(t *testing.T) {
+	m := testModel(0)
+	m.width, m.height = 24, 10
+	m = pressKey(m, "?")
+	m = pressKey(m, "/")
+	for _, ch := range []string{"?", "q", "1"} {
+		m = pressKey(m, ch)
+		if !m.showHelp || !m.helpSearching {
+			t.Fatalf("%s should be typed in help search: show=%v searching=%v", ch, m.showHelp, m.helpSearching)
+		}
+	}
+	if m.helpQuery != "?q1" {
+		t.Fatalf("help query = %q, want ?q1", m.helpQuery)
+	}
+	out := stripANSI(strings.Join(m.helpLines(), "\n"))
+	if !strings.Contains(out, `no keys match "?q1"`) {
+		t.Fatalf("no-match help should explain:\n%s", out)
+	}
+	// Esc only clears the input (stays in help); a second Esc closes.
+	m = pressKey(m, "esc")
+	if m.helpSearching || !m.showHelp || m.helpQuery != "" {
+		t.Fatalf("Esc in search should clear and stay: searching=%v show=%v q=%q", m.helpSearching, m.showHelp, m.helpQuery)
+	}
+	m = pressKey(m, "esc")
+	if m.showHelp {
+		t.Fatal("second Esc should close help")
+	}
+	// ? closes help directly and resets any kept query.
+	m = pressKey(m, "?")
+	m = pressKey(m, "/")
+	m = pressKey(m, "j")
+	m = pressKey(m, "enter")
+	m = pressKey(m, "?")
+	if m.showHelp || m.helpQuery != "" || m.helpSearching {
+		t.Fatalf("? should close help and reset search: show=%v q=%q searching=%v", m.showHelp, m.helpQuery, m.helpSearching)
+	}
+}
+
+// TestHelpSearchClickBlursAndWheelScrolls guards that the help overlay only
+// scrolls on wheel, and that a click blurs the search keeping the query.
+func TestHelpSearchClickBlursAndWheelScrolls(t *testing.T) {
+	m := testModel(0)
+	m.width, m.height = 100, 8
+	m = pressKey(m, "?")
+	m = pressKey(m, "/")
+	for _, r := range "repo" {
+		m = pressKey(m, string(r))
+	}
+	nm, _ := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 4, Y: 4})
+	m = nm.(model)
+	if !m.showHelp || m.helpSearching || m.helpQuery != "repo" {
+		t.Fatalf("help click should blur search keeping query: show=%v searching=%v q=%q", m.showHelp, m.helpSearching, m.helpQuery)
+	}
+	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, X: 4, Y: 4})
+	m = nm.(model)
+	if m.helpOff == 0 {
+		t.Fatal("wheel should scroll filtered help when it overflows")
+	}
+}
+
+func repoFilterTestModel(t *testing.T) model {
+	t.Helper()
+	entries := []repoEntry{
+		{Info: git.RepoInfo{Path: "/root/go/proj1", Rel: "go/proj1", Name: "proj1"}},
+		{Info: git.RepoInfo{Path: "/root/go/sub/proj2", Rel: "go/sub/proj2", Name: "proj2"}},
+		{Info: git.RepoInfo{Path: "/root/mine/diffwalk", Rel: "mine/diffwalk", Name: "diffwalk"}},
+	}
+	m := NewRepoPicker("/root", DefaultOptions())
+	m.width, m.height = 100, 30
+	m.rps.tree = buildRepoTree(entries)
+	annotateRepos(m.rps.tree)
+	m.rps.scanned = true
+	m.rps.refreshRows()
+	return m
+}
+
+// TestRepoFilterFiltersAndKeepsAncestors guards the repo picker's / filter:
+// matching repos keep their group directories, rows lay out expanded while
+// filtering without changing node state, and the badge/hint reflect input.
+func TestRepoFilterFiltersAndKeepsAncestors(t *testing.T) {
+	m := repoFilterTestModel(t)
+	if len(m.rps.rows) != 6 {
+		t.Fatalf("unfiltered rows = %d, want 6", len(m.rps.rows))
+	}
+	m = pressKey(m, "/")
+	if !m.rps.filterMode {
+		t.Fatal("/ should enter repo filter input")
+	}
+	if b := m.pageSpec().Badge(m); b != "filter" {
+		t.Fatalf("empty repo filter badge = %q, want filter", b)
+	}
+	hint := stripANSI(m.pageSpec().Hint(m))
+	for _, want := range []string{"filter", "keep", "clear"} {
+		if !strings.Contains(hint, want) {
+			t.Fatalf("repo filter hint missing %q: %q", want, hint)
+		}
+	}
+	for _, r := range "proj2" {
+		m = pressKey(m, string(r))
+	}
+	if m.rps.filter != "proj2" {
+		t.Fatalf("repo filter = %q", m.rps.filter)
+	}
+	if b := m.pageSpec().Badge(m); b != "filter proj2" {
+		t.Fatalf("repo filter badge = %q, want filter proj2", b)
+	}
+	names := rowNames(m.rps.rows)
+	// go/, go/sub/, go/sub/proj2
+	if len(names) != 3 || names[0] != "go" || names[1] != "sub" || names[2] != "proj2" {
+		t.Fatalf("filtered repo rows = %v, want [go sub proj2]", names)
+	}
+	// Filtering does not mutate the nodes' Expanded state.
+	if !m.rps.tree[0].Expanded || !m.rps.tree[0].Children[0].Expanded {
+		t.Fatal("filter must not change node Expanded")
+	}
+	// Enter keeps the filter and exits the input.
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	if m.rps.filterMode || m.rps.filter != "proj2" || len(m.rps.rows) != 3 {
+		t.Fatalf("Enter should keep repo filter: mode=%v filter=%q rows=%d", m.rps.filterMode, m.rps.filter, len(m.rps.rows))
+	}
+	// Esc while outside input clears the kept filter; a second Esc quits.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	if m.rps.filter != "" || len(m.rps.rows) != 6 {
+		t.Fatalf("Esc should clear repo filter: %q rows=%d", m.rps.filter, len(m.rps.rows))
+	}
+	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	if !m.quit && cmd == nil {
+		t.Fatal("Esc with no filter should quit the repo picker")
+	}
+}
+
+// TestRepoFilterInputOwnsSpecialKeysAndBlur guards that ?/q/digits are typed
+// in repo filter input and a body click blurs keeping the filter.
+func TestRepoFilterInputOwnsSpecialKeysAndBlur(t *testing.T) {
+	m := repoFilterTestModel(t)
+	m = pressKey(m, "/")
+	for _, ch := range []string{"?", "q", "1"} {
+		m = pressKey(m, ch)
+		if m.showHelp || !m.rps.filterMode {
+			t.Fatalf("%s in repo filter should be typed: help=%v mode=%v", ch, m.showHelp, m.rps.filterMode)
+		}
+	}
+	if m.rps.filter != "?q1" {
+		t.Fatalf("repo filter = %q, want ?q1", m.rps.filter)
+	}
+	// Body click blurs the input keeping the query; no row action fires.
+	nm, _ := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 4, Y: 3})
+	m = nm.(model)
+	if m.rps.filterMode || m.rps.filter != "?q1" {
+		t.Fatalf("click should blur repo filter keeping query: mode=%v filter=%q", m.rps.filterMode, m.rps.filter)
+	}
+	// A no-match query shows the explanation instead of a blank body.
+	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 4, Y: 3})
+	m = nm.(model)
+	m.rps.filter = "zzz"
+	m.rps.refreshRows()
+	out := stripANSI(m.View())
+	if !strings.Contains(out, `no repositories match "zzz"`) {
+		t.Fatalf("no-match repo filter should show explanation:\n%s", out)
+	}
+}
+
+// TestRepoFilterClearedWhenOpeningRepo guards that entering a repository from
+// a filtered list clears the filter so returning shows the full list.
+func TestRepoFilterClearedWhenOpeningRepo(t *testing.T) {
+	m, _ := repoPickerModel(t)
+	m = pressKey(m, "/")
+	for _, r := range "proj1" {
+		m = pressKey(m, string(r))
+	}
+	m = pressKey(m, "enter")
+	// Find the repository row and open it.
+	for i, r := range m.rps.rows {
+		if r.Node.Entry != nil {
+			m.rps.cursor = i
+			break
+		}
+	}
+	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	mm, ok := nm.(model)
+	m = runCmd(mm, cmd)
+	if m.cur != pageTree || !m.fromPicker {
+		t.Fatalf("entering repo from filter: cur=%v fromPicker=%v", m.cur, m.fromPicker)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	if m.cur != pageRepo {
+		t.Fatalf("back to repo picker: cur=%v", m.cur)
+	}
+	if m.rps.filter != "" || m.rps.filterMode {
+		t.Fatalf("filter should be cleared after entering repo: %q mode=%v", m.rps.filter, m.rps.filterMode)
+	}
+	if len(m.rps.rows) != 4 {
+		t.Fatalf("returned repo rows = %d, want 4 (full list)", len(m.rps.rows))
+	}
+	_ = ok
+}
+
+// TestHelpSearchOwnsKeysOverPageInput guards that the help overlay's search
+// stays in the help modal layer: the underlying page keeps its kept filter,
+// help search keys never leak into it, and closing help restores the page.
+func TestHelpSearchOwnsKeysOverPageInput(t *testing.T) {
+	m := testModel(4)
+	m.width, m.height = 100, 20
+	m = pressKey(m, "/")
+	m = pressKey(m, "a")
+	m = pressKey(m, "enter")
+	if m.filterMode || m.filter != "a" {
+		t.Fatalf("kept tree filter setup: mode=%v filter=%q", m.filterMode, m.filter)
+	}
+	m = pressKey(m, "?")
+	m = pressKey(m, "/")
+	// Force the page input flag back on to prove the help layer still owns
+	// the key while its search is active.
+	m.filterMode = true
+	if m.textInputKind() != inputHelpSearch {
+		t.Fatalf("help search should outrank page input: kind=%v", m.textInputKind())
+	}
+	m = pressKey(m, "o")
+	if m.helpQuery != "o" || m.filter != "a" {
+		t.Fatalf("help search should own keys: helpQuery=%q treeFilter=%q", m.helpQuery, m.filter)
+	}
+	m = pressKey(m, "esc")
+	if m.helpSearching || !m.showHelp || m.helpQuery != "" {
+		t.Fatalf("Esc in help search should clear and stay in help: searching=%v show=%v q=%q", m.helpSearching, m.showHelp, m.helpQuery)
+	}
+	m = pressKey(m, "esc")
+	if m.showHelp || !m.filterMode || m.filter != "a" {
+		t.Fatalf("closing help should restore tree input: show=%v filterMode=%v filter=%q", m.showHelp, m.filterMode, m.filter)
+	}
+}
+
+// TestRepoFilterEnterMovesIntoVisibleChildren guards the review fix: while a
+// filter is kept, a group directory row is rendered open, so Enter moves to
+// its first visible child and fold does not silently mutate a discarded copy.
+func TestRepoFilterEnterMovesIntoVisibleChildren(t *testing.T) {
+	m := repoFilterTestModel(t)
+	// Collapse go/ before filtering: the filtered copy still shows it open.
+	m.rps.tree[0].Expanded = false
+	m.rps.refreshRows()
+	if len(m.rps.rows) != 3 {
+		t.Fatalf("setup: collapsed go/ rows = %d, want 3", len(m.rps.rows))
+	}
+	m = pressKey(m, "/")
+	for _, r := range "proj2" {
+		m = pressKey(m, string(r))
+	}
+	m = pressKey(m, "enter")
+	if len(m.rps.rows) != 3 || m.rps.cursor != 0 {
+		t.Fatalf("filtered rows=%d cursor=%d", len(m.rps.rows), m.rps.cursor)
+	}
+	m = pressKey(m, "enter")
+	if m.rps.cursor != 1 {
+		t.Fatalf("Enter on filtered group directory should move into children: cursor=%d", m.rps.cursor)
+	}
+	// Fold/Tab is a no-op while filtering and must not mutate the real tree.
+	before := m.rps.tree[0].Expanded
+	m = pressKey(m, "tab")
+	if m.rps.tree[0].Expanded != before || len(m.rps.rows) != 3 {
+		t.Fatalf("fold while filtering should be a no-op: expanded=%v rows=%d", m.rps.tree[0].Expanded, len(m.rps.rows))
+	}
+}

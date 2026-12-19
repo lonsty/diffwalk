@@ -87,20 +87,33 @@ func init() {
 		View:     func(m model) string { return m.viewHelp() },
 		Quick:    func(m model) []quickAction { return nil },
 		QuickOff: true,
-		Hint: func(m model) string {
-			if m.helpTotalLines() > m.bodyHeight() {
-				return hintGroup(m.hintFor("help-scroll"), m.hintFor("help-close"))
+		Badge: func(m model) string {
+			if m.helpSearching {
+				return "search"
 			}
-			return m.hintFor("help-close")
+			return ""
+		},
+		Hint: func(m model) string {
+			if m.helpSearching {
+				return hintGroup(m.hintFor("search-type"), m.hintFor("search-backspace"), m.hintFor("search-keep"), m.hintFor("search-clear"))
+			}
+			if m.helpTotalLines() > m.bodyHeight() {
+				return hintGroup(m.hintFor("help-search"), m.hintFor("help-scroll"), m.hintFor("help-close"))
+			}
+			return hintGroup(m.hintFor("help-search"), m.hintFor("help-close"))
 		},
 		Tail: func(m model) string {
 			lines, bodyH := m.helpTotalLines(), m.bodyHeight()
+			query := ""
+			if m.helpQuery != "" {
+				query = " /" + m.helpQuery
+			}
 			if lines <= bodyH {
-				return ""
+				return query + " "
 			}
 			off := clamp(m.helpOff, 0, max(0, lines-bodyH))
 			end := min(off+bodyH, lines)
-			return fmt.Sprintf("%d-%d/%d ", off+1, end, lines)
+			return fmt.Sprintf("%s %d-%d/%d ", query, off+1, end, lines)
 		},
 		Keys: func(m model, k string) (tea.Model, tea.Cmd, bool) {
 			nm, cmd := m.updateHelp(k)
@@ -117,7 +130,18 @@ func helpPageSpec(m model) pageSpec {
 	spec := helpPage
 	spec.Right = base.Right
 	spec.Chips = base.Chips
-	spec.Badge = base.Badge
+	spec.Badge = func(m model) string {
+		switch {
+		case m.helpSearching:
+			return "search"
+		case m.helpQuery != "":
+			return "search " + m.helpQuery
+		}
+		if base.Badge != nil {
+			return base.Badge(m)
+		}
+		return ""
+	}
 	return spec
 }
 
@@ -417,7 +441,17 @@ func init() {
 		},
 		Right: summaryRight,
 		Chips: false,
-		View:  func(m model) string { return m.viewRepoPicker() },
+		Badge: func(m model) string {
+			switch {
+			case m.rps.filterMode || m.rps.filter != "":
+				if m.rps.filter == "" {
+					return "filter"
+				}
+				return "filter " + m.rps.filter
+			}
+			return ""
+		},
+		View: func(m model) string { return m.viewRepoPicker() },
 		Status: func(m model) (string, string) {
 			errColor := m.theme.Deleted
 			if m.rps.err != "" {
@@ -433,10 +467,13 @@ func init() {
 		},
 		Quick: func(m model) []quickAction { return nil },
 		Hint: func(m model) string {
+			if m.rps.filterMode {
+				return hintGroup(m.hintFor("filter-type"), m.hintFor("filter-backspace"), m.hintFor("filter-keep"), m.hintFor("filter-clear"))
+			}
 			return hintGroup(
 				m.hintFor("repo-move"),
 				m.hintFor("repo-open"),
-				m.hintFor("repo-fold"),
+				m.hintFor("repo-filter"),
 				m.hintFor("repo-rescan"),
 				m.hintFor("repo-help"),
 				m.hintFor("repo-quit"),

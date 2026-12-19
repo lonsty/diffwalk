@@ -15,6 +15,7 @@ import (
 //	tree (filter kept)    -> clear the tree path filter, stay on tree
 //	tree (from picker)    -> back to the repository list
 //	tree (direct start)   -> quit
+//	repository list (filter kept) -> clear the repo filter, stay on repos
 //	repository list       -> quit
 //
 // The return key is handled here once so pages no longer each duplicate their
@@ -27,6 +28,8 @@ func (m model) backStep(k string) (tea.Model, tea.Cmd, bool) {
 	}
 	if m.showHelp {
 		m.showHelp = false
+		m.helpSearching = false
+		m.helpQuery = ""
 		return m, nil, true
 	}
 	switch m.cur {
@@ -66,6 +69,13 @@ func (m model) backStep(k string) (tea.Model, tea.Cmd, bool) {
 		}
 		return m, tea.Quit, true
 	case pageRepo:
+		if m.rps.filterMode || m.rps.filter != "" {
+			m.rps.filterMode = false
+			m.rps.filter = ""
+			m.rps.refreshRows()
+			m.rps.cursor, m.rps.offset = 0, 0
+			return m, nil, true
+		}
 		return m, tea.Quit, true
 	}
 	return m, nil, true

@@ -260,10 +260,10 @@ func (e *commentEditor) ensureVisible(inputRows, width int) {
 //
 // Keymap (web-editor convention, matching GitHub's comment box, with
 // Claude Code / readline editing keys):
-//   - Enter saves; Shift+Enter inserts a newline (Ctrl+J also inserts one)
+//   - Enter saves; Shift+Enter inserts a newline (Ctrl+J inserts one too,
+//     as a fallback where the terminal cannot report Shift+Enter distinctly)
 //   - Esc cancels without saving
-//   - Ctrl+S also saves, as a fallback where the terminal cannot report
-//     Shift+Enter distinctly
+//   - Ctrl+S also saves, the same as Enter
 //   - arrows / Home / End / Ctrl+A / Ctrl+E move; Up/Down follow wrapped rows
 //   - Ctrl+Left/Right or Alt+Left/Right move by word
 //   - Ctrl+W or Alt+Backspace deletes the previous word, Alt+Delete the next

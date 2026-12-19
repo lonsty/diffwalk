@@ -125,6 +125,8 @@ type frameState struct {
 	dispatch       *statusDispatch // shared with the running program so expiry timers post back
 	pendingConfirm confirmKind     // destructive action waiting for a second press
 	showHelp       bool
+	helpSearching  bool   // help overlay's keymap search input is active
+	helpQuery      string // help overlay search query (kept after Enter)
 	helpOff        int
 	helpTotal      int // cached helpLines length for the current render
 }
@@ -829,6 +831,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case modalOutdated:
 			return m.handleReattachMouse(msg)
 		}
+		// The help overlay stays above page inputs and clicks while open:
+		// wheel scrolls it and a left-click only blurs its search (keeping
+		// the query), never reaching the page underneath.
+		if m.showHelp {
+			return m.handleHelpMouse(msg)
+		}
 		if nm, cmd, ok := m.handleQuickMouse(msg); ok {
 			return nm, cmd
 		}
@@ -937,6 +945,9 @@ func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		m.resetTransient()
+		if m.helpSearching {
+			return m.applyTextInput(k)
+		}
 		return m.updateHelp(k)
 	case modalTextInput:
 		m.setNotice("") // a notice lasts until the next key
@@ -983,6 +994,8 @@ func (m model) handlePageKey(k string) (tea.Model, tea.Cmd) {
 	if k == "?" {
 		m.resetTransient()
 		m.showHelp = true
+		m.helpSearching = false
+		m.helpQuery = ""
 		m.helpOff = 0
 		return m, nil
 	}

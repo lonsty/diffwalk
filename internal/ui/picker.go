@@ -295,6 +295,8 @@ func (m model) openPicker(side pickTarget) (tea.Model, tea.Cmd) {
 	m.listClick.reset()
 	m.picker = newPicker(m, side)
 	m.showHelp = false
+	m.helpSearching = false
+	m.helpQuery = ""
 	m.cur = pagePicker
 	// newPicker may have started an async load; the state records the pending
 	// branch, so issue the command for it now.

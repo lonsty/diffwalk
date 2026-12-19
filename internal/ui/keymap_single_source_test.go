@@ -127,6 +127,17 @@ func TestKeymapCopyConsistent(t *testing.T) {
 	if !strings.Contains(help, "back one level") || !strings.Contains(usage, "back one level") {
 		t.Fatal("help and --help must document the unified back entry")
 	}
+	// The comment editor's Ctrl+S description names its real role: the same as
+	// Enter, never a Shift+Enter fallback (Ctrl+J is the newline fallback).
+	if strings.Contains(help, "fallback for terminals that cannot report Shift+Enter") {
+		t.Fatalf("help still describes Ctrl+S as a Shift+Enter fallback:\n%s", help)
+	}
+	if e := keymapByID["editor-save-alt"]; e == nil || !strings.Contains(e.Long, "same as Enter") {
+		t.Fatalf("editor-save-alt entry = %+v, want save (same as Enter)", e)
+	}
+	if e := keymapByID["editor-newline"]; e == nil || !strings.Contains(e.Long, "Ctrl+J") || !strings.Contains(e.Long, "Shift+Enter") {
+		t.Fatalf("editor-newline entry = %+v, want Ctrl+J fallback wording", e)
+	}
 	for _, id := range []string{"back", "tree-esc", "diff-esc", "picker-cancel", "claude-cancel"} {
 		e, ok := keymapByID[id]
 		if !ok {

@@ -106,7 +106,7 @@ func TestModelIsThinShell(t *testing.T) {
 	units := []unitField{
 		{reflect.TypeOf(changeListState{}), []string{"source", "target", "compare", "fingerprints", "rangeScope", "head", "status", "statusOK", "quick", "lastN", "files", "maxChange", "tree", "rows", "cursor", "offset", "showAll", "ignore", "ignoreErr", "listErr", "reloadGen", "reloading", "fetching", "fetchErr", "fetchGen"}},
 		{reflect.TypeOf(headerState{}), []string{"hdr", "headerEditKey", "quickN", "quickNSelected"}},
-		{reflect.TypeOf(frameState{}), []string{"width", "height", "cur", "notice", "noticeGen", "dispatch", "pendingConfirm", "showHelp", "helpOff", "helpTotal"}},
+		{reflect.TypeOf(frameState{}), []string{"width", "height", "cur", "notice", "noticeGen", "dispatch", "pendingConfirm", "showHelp", "helpSearching", "helpQuery", "helpOff", "helpTotal"}},
 		{reflect.TypeOf(inputState{}), []string{"listClick", "hoverRow", "hoverCol", "hoverChip", "hoverQuick", "quickClick"}},
 	}
 	for _, u := range units {

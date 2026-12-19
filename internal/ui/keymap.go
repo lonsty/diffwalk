@@ -75,6 +75,7 @@ const (
 	secDiff     = "diff"
 	secEditor   = "comment editor"
 	secClaude   = "claude sessions"
+	secHelp     = "help"
 	secMouse    = "mouse"
 	secRepoStat = "repo status"
 )
@@ -88,6 +89,7 @@ const (
 	rmEditor = "editor"
 	rmClaude = "claude"
 	rmPicker = "picker"
+	rmHelp   = "help"
 	rmMouse  = "mouse"
 )
 
@@ -145,9 +147,10 @@ var keymap = []keyEntry{
 	{ID: "repo-fold", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "tab space", ReadmeKeys: "`Tab` / `Space`", HintKey: "Tab", Short: "fold", Long: "fold or unfold a group directory", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoFold, "tab", " ")}},
 	{ID: "repo-expand-all", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "shift+↓ shift+↑", ReadmeKeys: "`Shift+↓` / `Shift+↑`", Long: "expand all / collapse all", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoExpandAll, "shift+down", "shift+up")}},
 	{ID: "repo-goto", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "g G", ReadmeKeys: "`g` / `G`", Long: "first / last row", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoGoto, "home", "g", "end", "G")}},
+	{ID: "repo-filter", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "filter", Long: "filter repositories by name or path (type to filter, Enter keeps, Esc clears)", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoStartFilter, "/")}},
 	{ID: "repo-rescan", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "r", ReadmeKeys: "`r`", HintKey: "r", Short: "rescan", Long: "rescan repositories", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoRescan, "r")}},
 	{ID: "repo-help", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "?", ReadmeKeys: "`?`", HintKey: "?", Short: "help", Long: "show the keymap", Usage: false},
-	{ID: "repo-quit", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "q", Short: "quit", Long: "quit the program", Usage: true},
+	{ID: "repo-quit", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "q", Short: "quit", Long: "quit the program (clears a kept filter first)", Usage: true},
 
 	// ---- ref picker ----
 	{ID: "picker-move", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j`", HintKey: "↑↓", Short: "move", Long: "move within the focused column", Usage: true, Ctx: ctxPicker, Bindings: []keyBinding{bindKey(model.pickerMove, "up", "k", "down", "j")}},
@@ -201,15 +204,16 @@ var keymap = []keyEntry{
 	{ID: "confirm-delete", HintKey: "d", Short: "confirm"},
 	{ID: "confirm-cancel", HintKey: "other", Short: "cancel"},
 
-	// Footer-only context hints for the help overlay.
-	{ID: "help-scroll", HintKey: "↑↓", Short: "scroll"},
-	{ID: "help-close", HintKey: "esc", Short: "close"},
+	// ---- help overlay ----
+	{ID: "help-search", HelpSec: secHelp, ReadmeSec: rmHelp, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "search", Long: "search the keymap (type to filter, Enter keeps, Esc clears)", Usage: true},
+	{ID: "help-scroll", HelpSec: secHelp, ReadmeSec: rmHelp, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j` / `PgUp` `PgDn` / `g` `G`", HintKey: "↑↓", Short: "scroll", Long: "scroll the help (PgUp/PgDn half page, g/G first/last)", Usage: true},
+	{ID: "help-close", HelpSec: secHelp, ReadmeSec: rmHelp, Keys: "esc q ?", ReadmeKeys: "`Esc` / `q` / `?`", HintKey: "esc", Short: "close", Long: "clear a kept search query first, then close help", Usage: true},
 
 	// ---- comment editor ----
 	{ID: "editor-note", HelpSec: secEditor, Keys: "", Long: "  inline below the edited line; replaces its comment card while open"},
 	{ID: "editor-save", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "enter", ReadmeKeys: "`Enter`", HintKey: "⏎", Short: "save", Long: "save (empty text deletes the comment)", Usage: true},
-	{ID: "editor-newline", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "shift+enter", ReadmeKeys: "`Shift+Enter`", HintKey: "shift+⏎", Short: "newline", Long: "new line (ctrl+j also works)", Usage: true},
-	{ID: "editor-save-fallback", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "ctrl+s", ReadmeKeys: "`Ctrl+S`", Long: "save (fallback for terminals that cannot report Shift+Enter)", Usage: true},
+	{ID: "editor-newline", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "shift+enter", ReadmeKeys: "`Shift+Enter`", HintKey: "shift+⏎", Short: "newline", Long: "new line (Ctrl+J also inserts one where the terminal cannot report Shift+Enter)", Usage: true},
+	{ID: "editor-save-alt", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "ctrl+s", ReadmeKeys: "`Ctrl+S`", Long: "save (same as Enter)", Usage: true},
 	{ID: "editor-backspace", ReadmeSec: rmEditor, Keys: "backspace delete", ReadmeKeys: "`Backspace` / `Delete`", Long: "delete before / after the cursor (joins lines at boundaries)", Usage: false},
 	{ID: "editor-move", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "← → ↑ ↓", ReadmeKeys: "`←` `→` `↑` `↓` / `Home` `End`", Long: "move by character / wrapped line; Home/End go to line start/end (ctrl+a / ctrl+e also work)", Usage: true},
 	{ID: "editor-move-word", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "ctrl+← →", ReadmeKeys: "`Ctrl+←` `Ctrl+→` / `Alt+←` `Alt+→`", Long: "move by word", Usage: true},
@@ -315,32 +319,76 @@ func (m model) hintDescFor(id, desc string) string {
 	return m.keyHint(hintKey(id), desc)
 }
 
-// helpKeymapLines renders the help-page keymap rows from the keymap table.
-func (m model) helpKeymapLines() []string {
-	row := func(k, d string) string {
-		return "   " + fg(m.theme.Accent, fill(k, 15)) + fg(m.theme.Body, d)
+// helpKeyCol is the fixed key-column width of the help page: both the keymap
+// sections and the repo status legend pad keys to this width so every
+// description starts at the same column.
+const helpKeyCol = 15
+
+// helpSections is the order the help page lists the keymap sections in.
+var helpSections = []string{secNav, secTree, secRepo, secPicker, secDiff, secEditor, secClaude, secHelp, secMouse}
+
+// helpRow renders one help-page row with the key in a fixed-width column.
+func (m model) helpRow(k, d string) string {
+	return "   " + fg(m.theme.Accent, fill(k, helpKeyCol)) + fg(m.theme.Body, d)
+}
+
+// helpMatch reports whether query occurs in any field, case-insensitively.
+func helpMatch(query string, fields ...string) bool {
+	q := strings.ToLower(query)
+	for _, f := range fields {
+		if strings.Contains(strings.ToLower(f), q) {
+			return true
+		}
 	}
+	return false
+}
+
+// helpEntryMatches reports whether a keymap entry matches the help search:
+// its key names, description, footer short text or notes.
+func helpEntryMatches(e keyEntry, query string) bool {
+	fields := make([]string, 0, 3+len(e.Notes))
+	fields = append(fields, e.Keys, e.Long, e.Short)
+	fields = append(fields, e.Notes...)
+	return helpMatch(query, fields...)
+}
+
+// helpKeymapLinesFor renders the help-page keymap rows from the keymap table,
+// keeping only entries matching query (all entries when query is empty). A
+// section header is shown only when the section has a matching entry.
+func (m model) helpKeymapLinesFor(query string) []string {
+	q := strings.TrimSpace(query)
 	var out []string
-	for _, sec := range []string{secNav, secTree, secRepo, secPicker, secDiff, secEditor, secClaude, secMouse} {
-		out = append(out, " "+badge(m.theme, sec))
+	for _, sec := range helpSections {
+		var rows []string
 		for _, e := range keymap {
 			if e.HelpSec != sec {
 				continue
 			}
-			out = append(out, row(e.Keys, e.Long))
+			if q != "" && !helpEntryMatches(e, q) {
+				continue
+			}
+			rows = append(rows, m.helpRow(e.Keys, e.Long))
 			for _, note := range e.Notes {
-				out = append(out, row("", note))
+				rows = append(rows, m.helpRow("", note))
 			}
 		}
+		if len(rows) == 0 {
+			continue
+		}
+		out = append(out, " "+badge(m.theme, sec))
+		out = append(out, rows...)
 	}
 	return out
 }
+
+// helpKeymapLines renders the unfiltered help-page keymap rows.
+func (m model) helpKeymapLines() []string { return m.helpKeymapLinesFor("") }
 
 // KeymapUsageText renders the keys block for diffwalk --help.
 func KeymapUsageText() string {
 	var b strings.Builder
 	b.WriteString("keys:\n")
-	sections := []string{secNav, secTree, secRepo, secPicker, secDiff, secEditor, secClaude, secMouse}
+	sections := []string{secNav, secTree, secRepo, secPicker, secDiff, secEditor, secClaude, secHelp, secMouse}
 	first := true
 	for _, sec := range sections {
 		entries := []keyEntry{}
@@ -398,6 +446,8 @@ func readmeKeymapMarkdown() string {
 	table(rmEditor)
 	heading("**Claude session picker** (open from the diff or tree page with `Y`)")
 	table(rmClaude)
+	heading("**Help overlay** (open with `?`)")
+	table(rmHelp)
 	heading("**Ref picker**")
 	b.WriteString("The picker opens with the **commit column** focused (the child list you act\non); the branch column stays visible and one click or `Tab` away.\n\n")
 	table(rmPicker)

@@ -270,9 +270,9 @@ The diff page has a line cursor (shown with a full-row selection background).
 Move it onto any line that has a line number and press `i` — or double-click
 an uncommented line — to write a multi-line comment:
 
-- `Enter` saves; `Shift+Enter` inserts a new line (the editor also accepts
-  `Ctrl+J` for a newline and `Ctrl+S` to save as fallbacks, for terminals that
-  cannot report `Shift+Enter`).
+- `Enter` saves; `Shift+Enter` inserts a new line (`Ctrl+J` also inserts a
+  newline, for terminals that cannot report `Shift+Enter`; `Ctrl+S` saves,
+  the same as `Enter`).
 - `Esc` cancels without changing anything; if you typed or changed text, the
   first `Esc` asks (`discard unsaved comment?`) and a second `Esc` discards,
   while any other key keeps editing. `Ctrl+C` still quits.
@@ -433,9 +433,10 @@ the file to read when a terminal refuses OSC 52.
 | `Tab` / `Space` | fold or unfold a group directory |
 | `Shift+↓` / `Shift+↑` | expand all / collapse all |
 | `g` / `G` | first / last row |
+| `/` | filter repositories by name or path (type to filter, Enter keeps, Esc clears) |
 | `r` | rescan repositories |
 | `?` | show the keymap |
-| `Esc` / `q` | quit the program |
+| `Esc` / `q` | quit the program (clears a kept filter first) |
 
 **Tree**
 
@@ -492,8 +493,8 @@ the file to read when a terminal refuses OSC 52.
 | Key | Action |
 |---|---|
 | `Enter` | save (empty text deletes the comment) |
-| `Shift+Enter` | new line (ctrl+j also works) |
-| `Ctrl+S` | save (fallback for terminals that cannot report Shift+Enter) |
+| `Shift+Enter` | new line (Ctrl+J also inserts one where the terminal cannot report Shift+Enter) |
+| `Ctrl+S` | save (same as Enter) |
 | `Backspace` / `Delete` | delete before / after the cursor (joins lines at boundaries) |
 | `←` `→` `↑` `↓` / `Home` `End` | move by character / wrapped line; Home/End go to line start/end (ctrl+a / ctrl+e also work) |
 | `Ctrl+←` `Ctrl+→` / `Alt+←` `Alt+→` | move by word |
@@ -511,6 +512,14 @@ the file to read when a terminal refuses OSC 52.
 | `Enter` / `l` / `→` | send comments to the selected running session |
 | `r` | rescan running sessions |
 | `Esc` / `q` | back to the previous page without sending |
+
+**Help overlay** (open with `?`)
+
+| Key | Action |
+|---|---|
+| `/` | search the keymap (type to filter, Enter keeps, Esc clears) |
+| `↑` `↓` / `k` `j` / `PgUp` `PgDn` / `g` `G` | scroll the help (PgUp/PgDn half page, g/G first/last) |
+| `Esc` / `q` / `?` | clear a kept search query first, then close help |
 
 **Ref picker**
 
@@ -538,8 +547,10 @@ on); the branch column stays visible and one click or `Tab` away.
 - **Shift+drag** — select text with the terminal; while the comment editor is open mouse reporting is off, so just drag to select and copy.
 <!-- keymap:end -->
 
-The help screen (`?`) shows the same keymap, scrolls when the terminal is too
-short for it, and closes with `Esc`.
+The help screen (`?`) shows the same keymap (plus a `repo status` legend whose
+columns line up with the key columns), scrolls when the terminal is too short
+for it, filters to matching keys and descriptions with `/` (Enter keeps the
+filter, Esc clears it without closing help), and closes with `Esc`.
 
 The bottom line of every page is the status bar. Action results that are
 already visible on screen (saving, deleting, resolving or reopening, skipping
@@ -622,9 +633,12 @@ branch, and status markers (starship/p10k style, each independently coloured):
 A clean repository in sync with its upstream shows no status marks after the
 branch name — the absence of markers is the clean signal.
 
-Selecting a repository with `Enter` enters the normal diffwalk view for it;
-`Esc` / `q` steps back one level: the diff returns to the tree first, then
-the tree returns to the picker. Review marks are stored per repository under each repository's
+Press `/` to filter the list by repository name or path (case-insensitive
+substring; matching repositories keep their group directories, Enter keeps the
+filter, Esc clears it). Selecting a repository with `Enter` enters the normal
+diffwalk view for it; `Esc` / `q` steps back one level: the diff returns to
+the tree first, then the tree returns to the picker (a kept filter is cleared
+before the picker itself quits). Review marks are stored per repository under each repository's
 own `.git/diffwalk/state.json`, so they are kept across visits.
 
 ## Sending comments to a running Claude Code session
