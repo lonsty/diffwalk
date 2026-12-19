@@ -311,6 +311,7 @@ func init() {
 			return hintGroup(
 				m.hintFor("diff-move"),
 				m.hintFor("diff-comment"),
+				m.hintFor("diff-reply"),
 				m.hintFor("diff-outdated"),
 				m.hintFor("diff-export"),
 				m.hintFor("diff-send"),

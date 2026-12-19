@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lonsty/diffwalk/internal/comment"
 	"github.com/lonsty/diffwalk/internal/git"
+	"github.com/lonsty/diffwalk/internal/store"
 )
 
 // mrRepo builds a repository on feature/x with master as the source. a.txt is
@@ -61,7 +63,7 @@ func addMRComment(t *testing.T, repo *git.Repository) model {
 	m.diffPath = "a.txt"
 	m.applyDiffLoaded(unifiedLines(), "")
 	m.setComment(1, 2, "TWO feature", "note")
-	if _, ok := m.comments["a.txt"]["c1"]; !ok {
+	if _, ok := onlyComment(m, "a.txt"); !ok {
 		t.Fatalf("comment not created: %+v", m.comments)
 	}
 	return m
@@ -85,10 +87,11 @@ func TestMRWorkingTreeAndBranchTargetShareComments(t *testing.T) {
 	if m2.rangeScope != m.rangeScope {
 		t.Fatalf("branch target scope %q != working-tree scope %q", m2.rangeScope, m.rangeScope)
 	}
-	if c, ok := m2.comments["a.txt"]["c1"]; !ok || c.Text != "note" {
+	c, ok := onlyComment(m2, "a.txt")
+	if !ok || c.RootText() != "note" {
 		t.Fatalf("same MR branch target did not restore comment: %+v", m2.comments)
 	}
-	if m2.isOutdated("a.txt", "c1") {
+	if m2.isOutdated("a.txt", c.ID) {
 		t.Fatal("comment should stay active on the same MR")
 	}
 }
@@ -212,11 +215,11 @@ func TestMRBaselineAdvanceInvalidatesOldSideAnchor(t *testing.T) {
 		"  2 ⋮    │two",
 	}, "")
 	m.setComment(1, 0, "one", "why delete")
-	c, ok := m.commentByID("a.txt", "c1")
+	c, ok := onlyComment(m, "a.txt")
 	if !ok || c.Blob == "" {
 		t.Fatalf("old-side comment missing blob: %+v", c)
 	}
-	if m.isOutdated("a.txt", "c1") {
+	if m.isOutdated("a.txt", c.ID) {
 		t.Fatalf("old-side comment should be active right after creation: %+v", m.outdatedComments)
 	}
 	// Advance master so the baseline-side blob of a.txt changes.
@@ -230,7 +233,7 @@ func TestMRBaselineAdvanceInvalidatesOldSideAnchor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !m2.isOutdated("a.txt", "c1") {
+	if !m2.isOutdated("a.txt", c.ID) {
 		t.Fatalf("old-side comment should be outdated after baseline blob change: %+v", m2.outdatedComments)
 	}
 	if !strings.Contains(m2.notice, "base moved") {
@@ -309,16 +312,16 @@ func TestReattachUpdatesAnchoredBlob(t *testing.T) {
 		{old: 0, new: 3, commentable: true, quote: "three"},
 		{old: 2, new: 0, commentable: true, quote: "two"},
 	}
-	c, _ := m.commentByID("a.txt", "c1")
-	m.outdatedComments = map[string]map[string]bool{"a.txt": {"c1": true}}
-	m.reattachID = "c1"
+	c, _ := onlyComment(m, "a.txt")
+	m.outdatedComments = map[string]map[string]bool{"a.txt": {c.ID: true}}
+	m.reattachID = c.ID
 	m.confirmReattachTarget(0, 3)
-	got, ok := m.commentByID("a.txt", "c1")
+	got, ok := m.commentByID("a.txt", c.ID)
 	if !ok {
 		t.Fatal("comment removed by reattach")
 	}
-	if got.ID != "c1" || got.New != 3 {
-		t.Fatalf("reattached comment = %+v, want id c1 at new 3", got)
+	if got.ID != c.ID || got.New != 3 {
+		t.Fatalf("reattached comment = %+v, want id %s at new 3", got, c.ID)
 	}
 	wantBlob := repo.Fingerprint("", "a.txt")
 	if got.Blob == "" || got.Blob != wantBlob || got.Blob == c.Blob {
@@ -329,7 +332,7 @@ func TestReattachUpdatesAnchoredBlob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m2.isOutdated("a.txt", "c1") {
+	if m2.isOutdated("a.txt", c.ID) {
 		t.Fatalf("reattached comment should stay active after reload: %+v", m2.outdatedComments)
 	}
 }
@@ -345,14 +348,17 @@ func TestCommentStoresAndPreservesAnchoredBlob(t *testing.T) {
 	m.diffPath = "a.txt"
 	m.applyDiffLoaded(unifiedLines(), "")
 	m.setComment(1, 2, "TWO feature", "first")
-	c, _ := m.commentByID("a.txt", "c1")
+	c, ok := m.commentFor(1, 2)
+	if !ok {
+		t.Fatal("comment not created")
+	}
 	want := repo.Fingerprint("", "a.txt")
 	if c.Blob != want {
 		t.Fatalf("created blob = %q, want target-side %q", c.Blob, want)
 	}
 	m.setComment(1, 2, "TWO feature", "edited")
-	c2, _ := m.commentByID("a.txt", "c1")
-	if c2.Blob != want || c2.Text != "edited" {
+	c2, _ := m.commentFor(1, 2)
+	if c2.ID != c.ID || c2.Blob != want || c2.RootText() != "edited" {
 		t.Fatalf("edited comment = %+v, want blob preserved %q", c2, want)
 	}
 }
@@ -372,14 +378,15 @@ func TestReloadBlobFetchIsBatchedNotPerFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	comments := map[string]map[string]Comment{}
-	id := 1
 	for _, p := range append([]string{"a.txt"}, names...) {
 		blob := repo.Fingerprint("", p)
-		comments[p] = map[string]Comment{"c" + itoa(id): {ID: "c" + itoa(id), New: 1, Quote: "x", Text: "n", Blob: blob}}
-		id++
+		if _, err := m.store.CreateComment(store.NewComment{
+			Scope: m.rangeKey(), Mode: "two-dot", Kind: "mr", Base: m.baseCommit,
+			Path: p, New: 1, Quote: "x", Blob: blob, Body: "n",
+		}, store.Actor{Name: "t", Source: comment.SourceHuman}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	m.store.SaveComments(repo, m.rangeKey(), m.baseCommit, comments)
 	repo2 := git.Open(dir)
 	counts := map[string]int{}
 	repo2.OnCommand = func(args []string) {
@@ -434,7 +441,7 @@ func TestStartupDoesNotReportAlreadyOutdatedComments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !m2.isOutdated("a.txt", "c1") {
+	if c, ok := onlyComment(m2, "a.txt"); !ok || !m2.isOutdated("a.txt", c.ID) {
 		t.Fatalf("comment should be outdated after content change: %+v", m2.outdatedComments)
 	}
 	if strings.Contains(m2.notice, "outdated") {

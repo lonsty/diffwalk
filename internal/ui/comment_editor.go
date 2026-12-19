@@ -31,6 +31,8 @@ func commentSummary(text string) string {
 // rows (Up/Down) and the box can grow with the comment.
 type commentEditor struct {
 	open     bool
+	mode     editorMode // comment (root message) or reply (append to thread)
+	replyTo  string     // comment id being replied to in editorReply mode
 	path     string
 	old, new int
 	quote    string
@@ -47,6 +49,15 @@ type commentEditor struct {
 	// and is consumed without reaching the editor.
 	confirmDiscard bool
 }
+
+// editorMode distinguishes the comment editor (create/edit the root message)
+// from the reply editor (append a message to an existing thread).
+type editorMode int
+
+const (
+	editorComment editorMode = iota
+	editorReply
+)
 
 func (e *commentEditor) text() string {
 	return strings.Join(e.lines, "\n")
@@ -825,7 +836,7 @@ func (m *model) openCommentEditor() tea.Cmd {
 	}
 	text := ""
 	if c, exists := m.commentFor(mt.old, mt.new); exists {
-		text = c.Text
+		text = c.RootText()
 	}
 	m.resetTransient()
 	m.editor = commentEditor{open: true, path: m.diffPath, old: mt.old, new: mt.new, quote: m.lineQuote(mt)}
@@ -836,15 +847,47 @@ func (m *model) openCommentEditor() tea.Cmd {
 	return disableMouseCmd()
 }
 
-// saveEditor writes or deletes the comment from the editor's text and
-// re-enables mouse reporting for the closed editor.
+// saveEditor writes or deletes the comment from the editor's text, or
+// appends a reply in reply mode, and re-enables mouse reporting for the
+// closed editor.
 func (m *model) saveEditor() tea.Cmd {
 	body := strings.TrimSpace(m.editor.text())
-	m.setComment(m.editor.old, m.editor.new, m.editor.quote, body)
+	mode, replyTo := m.editor.mode, m.editor.replyTo
+	if mode == editorReply {
+		if body != "" {
+			m.addReply(replyTo, body)
+		}
+	} else {
+		m.setComment(m.editor.old, m.editor.new, m.editor.quote, body)
+	}
 	m.editor = commentEditor{}
+	if mode == editorReply {
+		delete(m.foldedComments, foldKey(m.diffPath, replyTo))
+	}
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
 	return enableMouseCmd()
+}
+
+// openReplyEditor opens the inline reply editor for the active comment on the
+// current diff line. It returns nil and sets a notice when there is none.
+func (m *model) openReplyEditor() tea.Cmd {
+	mt, ok := m.commentAtCursor()
+	if !ok {
+		m.setNotice("this line cannot be commented")
+		return nil
+	}
+	m.rereadComments()
+	c, exists := m.commentFor(mt.old, mt.new)
+	if !exists {
+		m.setNotice("no comment on this line")
+		return nil
+	}
+	m.resetTransient()
+	m.editor = commentEditor{open: true, mode: editorReply, replyTo: c.ID, path: m.diffPath, old: mt.old, new: mt.new, quote: m.lineQuote(mt)}
+	m.editor.setText("")
+	m.rebuildEditorDisplay()
+	return disableMouseCmd()
 }
 
 // renderEditorRow renders one row of the inline comment editor box below the
@@ -866,7 +909,11 @@ func (m model) renderEditorRow(d diffDisplay, width int) string {
 	switch d.cardRow {
 	case 0:
 		loc := comment.LocationShort(&Comment{Old: e.old, New: e.new})
-		head := fg(m.theme.CommentMeta, commentIcon(m.opts.Icons)+" "+loc)
+		meta := commentIcon(m.opts.Icons) + " " + loc
+		if e.mode == editorReply {
+			meta = commentIcon(m.opts.Icons) + " reply to " + e.replyTo + " · " + loc
+		}
+		head := fg(m.theme.CommentMeta, meta)
 		return m.commentBoxTop(head, "", width)
 	case d.cardRows - 1:
 		return m.commentBoxBottom(width)

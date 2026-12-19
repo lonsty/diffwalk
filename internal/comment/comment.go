@@ -5,28 +5,81 @@
 package comment
 
 import (
+	"crypto/rand"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
-// Comment is one inline review comment anchored to a diff line. ID is a
-// repository-wide stable identifier (c<N>). Old/New are the source line
-// numbers on either side (New is 0 for deleted lines, Old is 0 for added
-// lines); Quote is the complete code line text when the comment was written;
-// Text is the comment body (may be multi-line).
+// Source records who performed a comment action.
+type Source string
+
+// Actor sources: human for TUI writes using the git identity, Claude for
+// CLI writes carrying an explicit --as identity.
+const (
+	SourceHuman  Source = "human"
+	SourceClaude Source = "claude"
+)
+
+// Message is one message in a comment thread. Seq 1 is the root comment body;
+// later seq numbers are replies.
+type Message struct {
+	Seq       int
+	Author    string
+	Source    Source
+	Body      string
+	CreatedAt time.Time
+}
+
+// Comment is one inline review comment thread anchored to a diff line. ID is
+// a globally unique, never reused identifier (c + 8 lowercase base32 chars).
+// Old/New are the source line numbers on either side (New is 0 for deleted
+// lines, Old is 0 for added lines); Quote is the complete code line text when
+// the comment was written; Messages holds the root body and replies in seq
+// order. Resolved records the current resolved state and who resolved it and
+// when; reopening clears those fields.
 type Comment struct {
-	ID       string `json:"id"`
-	Old      int    `json:"old,omitempty"`
-	New      int    `json:"new,omitempty"`
-	Quote    string `json:"quote,omitempty"`
-	Text     string `json:"text"`
-	Resolved bool   `json:"resolved,omitempty"`
+	ID    string `json:"id"`
+	Path  string `json:"path,omitempty"`
+	Old   int    `json:"old,omitempty"`
+	New   int    `json:"new,omitempty"`
+	Quote string `json:"quote,omitempty"`
 	// Blob is the blob hash of the file on the comment's anchored side when
 	// the comment was created or last reattached: the target side for
 	// new-side comments, the baseline side for old-side comments. A comment
 	// without a blob is outdated.
 	Blob string `json:"blob,omitempty"`
+
+	Resolved       bool       `json:"resolved"`
+	ResolvedBy     string     `json:"resolvedBy,omitempty"`
+	ResolvedSource Source     `json:"resolvedSource,omitempty"`
+	ResolvedAt     *time.Time `json:"resolvedAt,omitempty"`
+
+	Author    string    `json:"author,omitempty"`
+	Source    Source    `json:"source,omitempty"`
+	CreatedAt time.Time `json:"createdAt,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt,omitempty"`
+
+	Messages []Message `json:"messages,omitempty"`
+}
+
+// RootText returns the root comment body (the first message), or "" when the
+// thread has no messages.
+func (c Comment) RootText() string {
+	if len(c.Messages) == 0 {
+		return ""
+	}
+	return c.Messages[0].Body
+}
+
+// RootAuthor returns the author of the root message, falling back to the
+// thread's author field.
+func (c Comment) RootAuthor() string {
+	if len(c.Messages) > 0 && c.Messages[0].Author != "" {
+		return c.Messages[0].Author
+	}
+	return c.Author
 }
 
 // AnchorKey identifies a comment's line: the new-side line number when it has
@@ -38,31 +91,52 @@ func AnchorKey(old, new int) string {
 	return "o:" + strconv.Itoa(old)
 }
 
-// ValidID reports whether id has the c<N> form with N >= 1.
+// idAlphabet is the lowercase base32 alphabet used by comment ids.
+const idAlphabet = "abcdefghijklmnopqrstuvwxyz234567"
+
+// ValidID reports whether id has the c<8 lowercase base32 chars> form.
 func ValidID(id string) bool {
-	if len(id) < 2 || id[0] != 'c' {
+	if len(id) != 9 || id[0] != 'c' {
 		return false
 	}
-	n := 0
-	for _, r := range id[1:] {
-		if r < '0' || r > '9' {
-			return false
+	for i := 1; i < len(id); i++ {
+		c := id[i]
+		if c < 'a' || c > 'z' {
+			if c < '2' || c > '7' {
+				return false
+			}
 		}
-		n = n*10 + int(r-'0')
 	}
-	return n > 0
+	return true
 }
 
-// IDNum extracts N from a valid c<N> id (0 when invalid).
-func IDNum(id string) int {
-	if !ValidID(id) {
-		return 0
+// NewID returns a new random comment id: c + 8 lowercase base32 characters
+// (40 random bits from crypto/rand). Uniqueness is enforced by the store's
+// primary key with retry on collision.
+func NewID() string {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		// crypto/rand does not fail on supported platforms; fall back to the
+		// clock so an id is still returned rather than panicking.
+		v := uint64(time.Now().UnixNano())
+		for i := range b {
+			b[i] = byte(v >> (8 * i))
+		}
 	}
-	n := 0
-	for _, r := range id[1:] {
-		n = n*10 + int(r-'0')
+	var out [9]byte
+	out[0] = 'c'
+	for i, v := range b {
+		out[1+i] = idAlphabet[int(v)%len(idAlphabet)]
 	}
-	return n
+	return string(out[:])
+}
+
+// SortedIDs returns ids in ascending order (stable ordering for ids with no
+// numeric meaning).
+func SortedIDs(ids []string) []string {
+	out := append([]string(nil), ids...)
+	sort.Strings(out)
+	return out
 }
 
 // NormalizeQuote compares line text ignoring a trailing carriage return, so
@@ -163,13 +237,6 @@ func FormatCounts(c Counts) string {
 		parts = append(parts, strconv.Itoa(c.Outdated)+" outdated")
 	}
 	return strconv.Itoa(n) + " " + noun + " (" + strings.Join(parts, ", ") + ")"
-}
-
-// SortedIDs returns ids in ascending numeric id order.
-func SortedIDs(ids []string) []string {
-	out := append([]string(nil), ids...)
-	sort.Slice(out, func(i, j int) bool { return IDNum(out[i]) < IDNum(out[j]) })
-	return out
 }
 
 // AnchorLocations returns the location labels for a comment's anchors.

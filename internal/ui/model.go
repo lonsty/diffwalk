@@ -10,6 +10,7 @@ import (
 	"github.com/lonsty/diffwalk/internal/comment"
 	"github.com/lonsty/diffwalk/internal/diff"
 	"github.com/lonsty/diffwalk/internal/git"
+	"github.com/lonsty/diffwalk/internal/store"
 )
 
 type page int
@@ -62,6 +63,7 @@ type reloadMsg struct {
 	outdated     map[string]map[string]bool
 	fingerprints map[string]string
 	anchorBlobs  comment.AnchorBlobs
+	storedMarks  map[string]bool
 	status       git.RepoStatus
 	statusOK     bool
 	err          error
@@ -85,6 +87,7 @@ type changeListState struct {
 	rangeScope   string              // review identity key of the currently loaded change list
 	baseCommit   string              // resolved baseline commit of the loaded comparison
 	anchorBlobs  comment.AnchorBlobs // target/base blob hashes for the loaded change set
+	savedMarks   map[string]bool     // paths restored from the store for the current scope (for diffed saves)
 	head         git.HeadInfo        // one-shot HEAD snapshot taken by refreshQuickPicks
 	status       git.RepoStatus      // repository status summary for the tree root line
 	statusOK     bool                // status was read successfully (Err false)
@@ -162,10 +165,10 @@ type inputState struct {
 // state, id allocation and the export sink. Fields are embedded in model so
 // m.comments and friends keep working via field promotion.
 type commentState struct {
-	comments         map[string]map[string]Comment // path -> comment id -> comment (current range)
+	comments         map[string]map[string]Comment // path -> comment id -> comment thread (current range)
 	outdatedComments map[string]map[string]bool    // path -> comment id -> derived outdated state
-	nextCommentID    int                           // next repo-wide comment id number (fallback when store is nil)
 	foldedComments   map[string]bool               // path::id -> folded (view-only, current file)
+	actor            store.Actor                   // identity recorded for human writes in this repository
 	clipOut          io.Writer                     // OSC 52 sink; nil means os.Stdout
 	commentsDir      string                        // optional override for the exported comments.md directory (tests)
 	exported         string                        // last exported text (tests)
@@ -328,19 +331,21 @@ func New(repo *git.Repository, base string, opts Options) (model, error) {
 		opts.Theme = DefaultOptions().Theme
 	}
 	m := model{
-		repo:     repo,
-		opts:     opts,
-		theme:    opts.Theme,
-		source:   git.Ref{Branch: base},
-		compare:  opts.Compare,
-		store:    NewReviewStore(repo),
-		dispatch: &statusDispatch{},
+		repo:         repo,
+		opts:         opts,
+		theme:        opts.Theme,
+		source:       git.Ref{Branch: base},
+		compare:      opts.Compare,
+		store:        NewReviewStore(repo),
+		commentState: commentState{actor: store.Actor{Name: repo.UserIdentity(), Source: comment.SourceHuman}},
+		dispatch:     &statusDispatch{},
 	}
 	m.lastN = 1
 	m.loadIgnore()
 	if err := m.reload(); err != nil {
 		return model{}, err
 	}
+	m.warnStoreUnavailable()
 	return m, nil
 }
 
@@ -402,6 +407,7 @@ type reloadResult struct {
 	outdated     map[string]map[string]bool
 	fingerprints map[string]string
 	anchorBlobs  comment.AnchorBlobs
+	storedMarks  map[string]bool
 	status       git.RepoStatus
 	statusOK     bool
 	err          error
@@ -441,11 +447,13 @@ func performReload(in reloadInput) reloadResult {
 		}
 	}
 	var comments map[string]map[string]Comment
+	storedMarks := map[string]bool{}
 	if in.store != nil {
-		for p := range in.store.Load(scope, paths, fps) {
+		storedMarks = in.store.Load(scope, paths, fps)
+		for p := range storedMarks {
 			reviewed[p] = true
 		}
-		comments = in.store.LoadComments(in.repo, scope)
+		comments = in.store.LoadComments(scope)
 	}
 	for i := range files {
 		files[i].Reviewed = reviewed[files[i].Path]
@@ -455,7 +463,8 @@ func performReload(in reloadInput) reloadResult {
 		files: files, source: source, target: target, scope: scope,
 		baseCommit: baseCommit, baseBefore: baseBefore,
 		comments: comments, outdated: outdated, fingerprints: fps, anchorBlobs: blobs,
-		status: st, statusOK: !st.Err,
+		storedMarks: storedMarks,
+		status:      st, statusOK: !st.Err,
 	}
 }
 
@@ -491,13 +500,32 @@ func (m *model) applyReloadResult(res reloadResult) {
 	m.baseCommit = res.baseCommit
 	m.anchorBlobs = res.anchorBlobs
 	m.fingerprints = res.fingerprints
+	m.savedMarks = res.storedMarks
 	if res.statusOK {
 		m.status, m.statusOK = res.status, true
 	}
+	// When the comment store is unavailable, reloads see no stored comments;
+	// keep the session-only comments already in memory.
+	prevComments := m.comments
 	if res.comments != nil {
 		m.comments = res.comments
 	} else {
 		m.comments = nil
+	}
+	if m.store != nil && !m.store.Available() {
+		merged := map[string]map[string]Comment{}
+		for path, byID := range prevComments {
+			merged[path] = byID
+		}
+		for path, byID := range res.comments {
+			if merged[path] == nil {
+				merged[path] = map[string]Comment{}
+			}
+			for id, c := range byID {
+				merged[path][id] = c
+			}
+		}
+		m.comments = merged
 	}
 	m.maxChange = maxChangeOf(res.files)
 	m.listErr = ""
@@ -613,7 +641,8 @@ func (m *model) reloadCmd() tea.Cmd {
 			scope: res.scope, baseCommit: res.baseCommit, baseBefore: res.baseBefore,
 			comments: res.comments, outdated: res.outdated,
 			fingerprints: res.fingerprints, anchorBlobs: res.anchorBlobs,
-			status: res.status, statusOK: res.statusOK,
+			storedMarks: res.storedMarks,
+			status:      res.status, statusOK: res.statusOK,
 		}
 	}
 }
@@ -849,7 +878,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			baseCommit: msg.baseCommit, baseBefore: msg.baseBefore,
 			comments: msg.comments, outdated: msg.outdated,
 			fingerprints: msg.fingerprints, anchorBlobs: msg.anchorBlobs,
-			status: msg.status, statusOK: msg.statusOK,
+			storedMarks: msg.storedMarks,
+			status:      msg.status, statusOK: msg.statusOK,
 		})
 		m.applyReloadOutdated(msg.outdated, msg.baseBefore, msg.baseCommit, commentTotal(msg.comments))
 		// If the diff page is showing a file, reload it for the new state so
@@ -1302,7 +1332,22 @@ func (m *model) persist(refresh ...string) {
 			m.fingerprints[p] = fp
 		}
 	}
-	m.store.Save(m.rangeKey(), m.baseCommit, reviewed, paths, m.fingerprints)
+	headBranch := m.head.Branch
+	if headBranch == "" && m.repo != nil {
+		headBranch = m.repo.HeadBranchName()
+	}
+	kind := "range"
+	if _, mr := reviewIdentity(m.repo, m.compare, m.source, m.target, headBranch); mr {
+		kind = "mr"
+	}
+	var removed []string
+	for p := range m.savedMarks {
+		if !reviewed[p] {
+			removed = append(removed, p)
+		}
+	}
+	m.store.SaveMarks(m.rangeKey(), m.baseCommit, m.compare, kind, reviewed, removed, paths, m.fingerprints)
+	m.savedMarks = reviewed
 }
 
 // syncReviewed writes tree-side marks back to m.files (the tree holds a copy)

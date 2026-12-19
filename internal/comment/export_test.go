@@ -3,46 +3,78 @@ package comment
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lonsty/diffwalk/internal/git"
 )
 
-func TestFormatExact(t *testing.T) {
+func ts(s string) time.Time {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+func rootMsg(author, body string, at time.Time) Message {
+	return Message{Seq: 1, Author: author, Source: SourceHuman, Body: body, CreatedAt: at}
+}
+
+func TestFormatThreadsAndCLIHints(t *testing.T) {
+	t0 := ts("2026-12-20T01:00:00Z")
 	comments := map[string]map[string]Comment{
 		"b.go": {
-			"c2": {ID: "c2", Old: 6, New: 7, Quote: "b line", Text: "fix b\nsecond line"},
+			"cbbbbbbb": {ID: "cbbbbbbb", Old: 6, New: 7, Quote: "b line", Author: "ann", CreatedAt: t0,
+				Messages: []Message{
+					rootMsg("ann", "fix b\nsecond line", t0),
+					{Seq: 2, Author: "Claude", Source: SourceClaude, Body: "done in b.go", CreatedAt: t0.Add(time.Minute)},
+				}},
 		},
 		"a.go": {
-			"c1": {ID: "c1", Old: 0, New: 42, Quote: "a line", Text: "fix a"},
-			"c3": {ID: "c3", Old: 3, New: 0, Quote: "gone", Text: "deleted note"},
+			"caaaaaaa": {ID: "caaaaaaa", Old: 0, New: 42, Quote: "a line", Author: "ann", CreatedAt: t0,
+				Messages: []Message{rootMsg("ann", "fix a", t0)}},
+			"caaaaaab": {ID: "caaaaaab", Old: 3, New: 0, Quote: "gone", Author: "ann", CreatedAt: t0,
+				Messages: []Message{rootMsg("ann", "deleted note", t0)}},
 		},
 	}
 	got := Format("svc", git.Ref{Branch: "master"}, git.Ref{}, git.CompareTwoDot, comments)
 	want := `# diffwalk review comments
 repo: svc | source: master | target: working tree | compare: two-dot | comments: 3
+reply with: diffwalk comment reply <id> --as Claude --message <text> [--resolve]
+resolve with: diffwalk comment resolve <id> --as Claude
+leave open: no command needed; reply without --resolve keeps the thread open
 
 ## a.go
 
-### [c3] old:3
+### [caaaaaab] old:3
 > gone
 
+**ann** (2026-12-20T01:00:00Z):
 deleted note
 
-### [c1] new:42
+### [caaaaaaa] new:42
 > a line
 
+**ann** (2026-12-20T01:00:00Z):
 fix a
 
 ## b.go
 
-### [c2] new:7 old:6
+### [cbbbbbbb] new:7 old:6
 > b line
 
+**ann** (2026-12-20T01:00:00Z):
 fix b
 second line
+
+**Claude** (2026-12-20T01:01:00Z):
+done in b.go
 `
 	if got != want {
 		t.Fatalf("Format mismatch:\n--- got ---\n%s\n--- want ---\n%s", got, want)
+	}
+	if !strings.Contains(got, "diffwalk comment reply") || !strings.Contains(got, "diffwalk comment resolve") {
+		t.Fatal("missing CLI hints")
 	}
 }
 
@@ -52,11 +84,11 @@ func TestFormatThreeDotEmptyAndSkipsResolved(t *testing.T) {
 	}
 	got := Format("svc", git.Ref{Branch: "main"}, git.Ref{Branch: "feat"}, git.CompareThreeDot, map[string]map[string]Comment{
 		"a.go": {
-			"c1": {ID: "c1", New: 1, Text: "done", Resolved: true},
-			"c2": {ID: "c2", New: 2, Text: "open"},
+			"caaaaaaa": {ID: "caaaaaaa", New: 1, Resolved: true, Messages: []Message{{Seq: 1, Author: "ann", Body: "done"}}},
+			"caaaaaab": {ID: "caaaaaab", New: 2, Messages: []Message{{Seq: 1, Author: "ann", Body: "open"}}},
 		},
 	})
-	if strings.Contains(got, "done") || !strings.Contains(got, "comments: 1") || strings.Contains(got, "[c1]") {
+	if strings.Contains(got, "done") || !strings.Contains(got, "comments: 1") || strings.Contains(got, "[caaaaaaa]") {
 		t.Fatalf("resolved should be skipped:\n%s", got)
 	}
 }

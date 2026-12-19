@@ -85,7 +85,7 @@ func TestOutdatedModeCursorOnNonCommentableClearsPreAttach(t *testing.T) {
 func TestOutdatedModeQuoteBlockFormat(t *testing.T) {
 	m := outdatedModeModel(t, 1)
 	m.comments["a.txt"]["c1"] = Comment{
-		ID: "c1", Old: 0, New: 12, Quote: "TWO\tline\nsecond line", Text: "fix note", Resolved: false,
+		ID: "c1", Old: 0, New: 12, Quote: "TWO\tline\nsecond line", Messages: []Message{{Seq: 1, Body: "fix note"}}, Resolved: false,
 	}
 	m.outdatedComments["a.txt"]["c1"] = true
 	m.rebuildDiffDisplay()

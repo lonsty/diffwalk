@@ -423,7 +423,7 @@ func TestCommentResolveAndDelete(t *testing.T) {
 	// Edit preserves resolved state.
 	m.toggleCommentResolved()
 	m.setComment(0, 2, "TWO", "edited while resolved")
-	if c, _ := m.commentFor(0, 2); !c.Resolved || c.Text != "edited while resolved" {
+	if c, _ := m.commentFor(0, 2); !c.Resolved || c.RootText() != "edited while resolved" {
 		t.Fatalf("edit lost resolved state: %+v", c)
 	}
 	// d arms the delete confirmation; a second d deletes the comment.
@@ -513,8 +513,8 @@ func TestResolvedCommentPersistsAcrossReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, ok := m2.comments["a.txt"]["c1"]
-	if !ok || !c.Resolved || c.Text != "resolve me" {
+	c, ok := onlyComment(m2, "a.txt")
+	if !ok || !c.Resolved || c.RootText() != "resolve me" {
 		t.Fatalf("resolved state not restored: %+v ok=%v", c, ok)
 	}
 	if c := m2.rangeCommentCounts(); c.Open != 0 || c.Total() != 1 || c.Resolved != 1 {

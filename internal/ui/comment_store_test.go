@@ -35,6 +35,17 @@ func unifiedLines() []string {
 	}
 }
 
+// onlyComment returns the single comment thread of path in m, if any.
+func onlyComment(m model, path string) (Comment, bool) {
+	var found Comment
+	n := 0
+	for _, c := range m.comments[path] {
+		found = c
+		n++
+	}
+	return found, n == 1
+}
+
 func TestCommentAnchorKeysAndSetDelete(t *testing.T) {
 	if got := anchorKey(2, 0); got != "o:2" {
 		t.Fatalf("deleted anchor = %q", got)
@@ -48,12 +59,12 @@ func TestCommentAnchorKeysAndSetDelete(t *testing.T) {
 
 	m := diffModelWithLines(t, unifiedLines())
 	m.setComment(0, 2, "TWO", "first comment")
-	if c, ok := m.commentFor(0, 2); !ok || c.Text != "first comment" || c.New != 2 || c.Quote != "TWO" {
+	if c, ok := m.commentFor(0, 2); !ok || c.RootText() != "first comment" || c.New != 2 || c.Quote != "TWO" {
 		t.Fatalf("stored comment = %+v ok=%v", c, ok)
 	}
 	// Replace.
 	m.setComment(0, 2, "TWO", "updated")
-	if c, _ := m.commentFor(0, 2); c.Text != "updated" {
+	if c, _ := m.commentFor(0, 2); c.RootText() != "updated" {
 		t.Fatalf("replace failed: %+v", c)
 	}
 	// Empty body deletes.
@@ -86,7 +97,7 @@ func TestCommentReloadRestoresAndIsolatesRanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c, ok := m3.comments["a.txt"]["c1"]; !ok || c.Text != "check this" {
+	if c, ok := onlyComment(m3, "a.txt"); !ok || c.RootText() != "check this" {
 		t.Fatalf("comment not restored on restart: %+v", m3.comments)
 	}
 
@@ -95,7 +106,7 @@ func TestCommentReloadRestoresAndIsolatesRanges(t *testing.T) {
 	if err := m3.Reload(); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := m3.comments["a.txt"]["c1"]; ok {
+	if _, ok := onlyComment(m3, "a.txt"); ok {
 		t.Fatalf("two-dot comment leaked into three-dot range: %+v", m3.comments)
 	}
 
@@ -108,7 +119,7 @@ func TestCommentReloadRestoresAndIsolatesRanges(t *testing.T) {
 	if err := m4.Reload(); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := m4.comments["a.txt"]["c1"]; ok {
+	if _, ok := onlyComment(m4, "a.txt"); ok {
 		t.Fatalf("comment leaked across target refs: %+v", m4.comments)
 	}
 }
@@ -133,7 +144,7 @@ func TestCommentPreservedAfterContentChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c, ok := m3.comments["a.txt"]["c1"]; !ok || c.Text != "keep me" {
+	if c, ok := onlyComment(m3, "a.txt"); !ok || c.RootText() != "keep me" {
 		t.Fatalf("comment should survive content change: %+v", m3.comments)
 	}
 }
@@ -174,7 +185,7 @@ func TestEditorInputIsolationAndSave(t *testing.T) {
 		t.Fatal("enter should save and close the editor")
 	}
 	c, ok := m.commentFor(0, 2)
-	if !ok || c.Text != "qcy/\n?!" || c.Quote != "TWO" {
+	if !ok || c.RootText() != "qcy/\n?!" || c.Quote != "TWO" {
 		t.Fatalf("saved comment = %+v ok=%v", c, ok)
 	}
 	// Reopen prefilled.
@@ -605,7 +616,8 @@ func TestCommentCardFoldToggle(t *testing.T) {
 	m.diffCur = 3
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
 	m = nm.(model)
-	if !m.foldedComments[foldKey(m.diffPath, "c1")] {
+	c, _ := m.commentFor(0, 2)
+	if !m.foldedComments[foldKey(m.diffPath, c.ID)] {
 		t.Fatal("z should fold the comment")
 	}
 	if len(m.diffDisplay) != full-4 {

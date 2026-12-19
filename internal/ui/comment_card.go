@@ -9,14 +9,14 @@ import (
 // comment_card.go holds comment card, pre-attach preview card and box
 // rendering helpers shared by the diff view: borders, wrapping and rows.
 
-// commentCardRows is the card height for a comment at the current width: a
-// top border, header, each wrapped body line, and a bottom border. Folded
-// comments collapse to a single summary row.
-func commentCardRows(text string, folded bool, width int) int {
+// commentCardRows is the card height for a comment thread at the current
+// width: a top border, every wrapped body line (all messages), and a bottom
+// border. Folded comments collapse to a single summary row.
+func (m model) commentCardRows(c *Comment, folded bool, width int) int {
 	if folded {
 		return 1
 	}
-	return 2 + len(wrapCommentLines(text, commentContentWidth(width)))
+	return 2 + len(m.commentCardBodyLines(c, commentContentWidth(width)))
 }
 
 // commentContentWidth is the text width inside a comment card or editor box
@@ -121,6 +121,39 @@ func (m model) dashedBoxRow(content string, inner, width int, bg string) string 
 	return trimWidth(row, width)
 }
 
+// commentCardBodyLines renders the interior lines of a comment thread card:
+// each message's author header followed by its wrapped body. The root message
+// carries its author on the header line; replies get their own author meta
+// line before the body. When the thread has no messages the comments's root
+// author and text are rendered.
+func (m model) commentCardBodyLines(c *Comment, inner int) []string {
+	var lines []string
+	msgs := c.Messages
+	if len(msgs) == 0 {
+		msgs = []Message{{Seq: 1, Author: c.RootAuthor(), Body: c.RootText()}}
+	}
+	for i, msg := range msgs {
+		// The root message's author and location live in the card header;
+		// each reply carries its own author line above its body.
+		if i > 0 {
+			author := msg.Author
+			if author == "" {
+				author = "unknown"
+			}
+			for _, ln := range wrapCommentLines(author+":", inner) {
+				lines = append(lines, ln)
+			}
+		}
+		for _, ln := range wrapCommentLines(msg.Body, inner) {
+			lines = append(lines, ln)
+		}
+		if i < len(msgs)-1 {
+			lines = append(lines, "")
+		}
+	}
+	return lines
+}
+
 // renderPreAttachRow renders one row of the dashed pre-attach preview card
 // below the pre-attach target line.
 func (m model) renderPreAttachRow(d diffDisplay, width int) string {
@@ -149,19 +182,33 @@ func (m model) renderCommentCardRow(d diffDisplay, width int, hovered bool) stri
 	inner := commentContentWidth(width)
 	switch d.cardRow {
 	case 0:
-		// Top border: ╭─ 󰆉 new 2 ──────╮ (resolved: ✓ resolved · new 2)
+		// Top border: ╭─ 󰆉 c7k2m6qa · new 2 · ann ──────╮
+		// resolved:     ✓ resolved · Claude · c7k2m6qa · new 2
 		loc := comment.LocationShort(c)
+		idPart := ""
+		if c.ID != "" {
+			idPart = c.ID + " · "
+		}
 		var marker string
 		if c.Resolved {
-			marker = fg(m.theme.Added, "✓ resolved") + fg(m.theme.Dim, " · "+loc)
+			who := "resolved"
+			if c.ResolvedBy != "" {
+				who = "resolved · " + c.ResolvedBy
+			}
+			marker = fg(m.theme.Added, "✓ "+who) + fg(m.theme.Dim, " · "+idPart+loc)
 		} else {
-			marker = fg(m.theme.CommentMeta, commentIcon(m.opts.Icons)+" "+loc)
+			author := c.RootAuthor()
+			meta := commentIcon(m.opts.Icons) + " " + idPart + loc
+			if author != "" {
+				meta += " · " + author
+			}
+			marker = fg(m.theme.CommentMeta, meta)
 		}
 		return m.commentBoxTop(marker, "", width)
 	case d.cardRows - 1:
 		return m.commentBoxBottom(width)
 	default:
-		lines := wrapCommentLines(c.Text, inner)
+		lines := m.commentCardBodyLines(c, inner)
 		idx := d.cardRow - 1
 		text := ""
 		if idx >= 0 && idx < len(lines) {

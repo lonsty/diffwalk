@@ -338,7 +338,7 @@ func TestTreeRowStatusZone(t *testing.T) {
 	f := m.rows[row].Node.File
 	f.Reviewed = true
 	m.comments = map[string]map[string]Comment{
-		f.Path: {"n:1": {New: 1, Text: "one"}, "n:2": {New: 2, Text: "two", Resolved: true}},
+		f.Path: {"n:1": {New: 1, Messages: []Message{{Seq: 1, Body: "one"}}}, "n:2": {New: 2, Messages: []Message{{Seq: 1, Body: "two"}}, Resolved: true}},
 	}
 	m.syncReviewed()
 	line := stripANSI(m.renderRow(m.rows[row], false, false, m.width))
@@ -380,8 +380,8 @@ func TestTreeRowStatusZone(t *testing.T) {
 	g.Reviewed = false
 	g.LowAttention = true
 	m.comments[g.Path] = map[string]Comment{
-		"n:1": {New: 1, Text: "one", Resolved: true},
-		"n:2": {New: 2, Text: "two", Resolved: true},
+		"n:1": {New: 1, Messages: []Message{{Seq: 1, Body: "one"}}, Resolved: true},
+		"n:2": {New: 2, Messages: []Message{{Seq: 1, Body: "two"}}, Resolved: true},
 	}
 	line = stripANSI(m.renderRow(m.rows[row], false, false, m.width))
 	if !strings.Contains(line, "low") {
@@ -428,7 +428,7 @@ func TestTreeStatusZoneNarrowWidth(t *testing.T) {
 	f.Reviewed = true
 	f.LowAttention = true
 	m.comments = map[string]map[string]Comment{
-		f.Path: {"n:1": {New: 1, Text: "one"}, "n:5": {New: 5, Text: "two"}},
+		f.Path: {"n:1": {New: 1, Messages: []Message{{Seq: 1, Body: "one"}}}, "n:5": {New: 5, Messages: []Message{{Seq: 1, Body: "two"}}}},
 	}
 	for _, w := range []int{40, 60, 100} {
 		line := m.renderRow(m.rows[row], true, false, w)
@@ -562,7 +562,7 @@ func TestTreeStatusZoneDropsBarFirstOnNarrow(t *testing.T) {
 	m.opts.Icons = false
 	m.maxChange = 60
 	f := &diff.FileEntry{Path: "a.go", Status: diff.Modified, Added: 30, Deleted: 30, Reviewed: true}
-	m.comments = map[string]map[string]Comment{f.Path: {"n:1": {New: 1, Text: "c"}}}
+	m.comments = map[string]map[string]Comment{f.Path: {"n:1": {New: 1, Messages: []Message{{Seq: 1, Body: "c"}}}}}
 	row := diff.Row{Node: &diff.TreeNode{Name: "a.go", Path: "a.go", File: f}, Last: true}
 	// Wide row keeps both the bar column and the tokens.
 	wide := stripANSI(m.renderRow(row, false, false, 60))
@@ -609,7 +609,7 @@ func TestDiffBarColumnConsistentAcrossRows(t *testing.T) {
 	m.maxChange = 40
 	bare := &diff.FileEntry{Path: "bare.go", Status: diff.Modified, Added: 30, Deleted: 10}
 	rich := &diff.FileEntry{Path: "rich.go", Status: diff.Modified, Added: 30, Deleted: 10, Reviewed: true}
-	m.comments = map[string]map[string]Comment{"rich.go": {"n:1": {New: 1, Text: "c"}}}
+	m.comments = map[string]map[string]Comment{"rich.go": {"n:1": {New: 1, Messages: []Message{{Seq: 1, Body: "c"}}}}}
 	rows := []diff.Row{
 		{Node: &diff.TreeNode{Name: "bare.go", Path: "bare.go", File: bare}, Last: true},
 		{Node: &diff.TreeNode{Name: "rich.go", Path: "rich.go", File: rich}, Last: true},

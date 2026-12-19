@@ -238,7 +238,7 @@ func TestPreAttachDoubleClickAttachesDirectly(t *testing.T) {
 func TestPreAttachClickRejectsNonCommentableAndOccupied(t *testing.T) {
 	m := outdatedModeModel(t, 1)
 	// Add an active comment on new 1.
-	m.comments["a.txt"]["c9"] = Comment{ID: "c9", Old: 1, New: 1, Quote: "one", Text: "active"}
+	m.comments["a.txt"]["c9"] = Comment{ID: "c9", Old: 1, New: 1, Quote: "one", Messages: []Message{{Seq: 1, Body: "active"}}}
 	m.rebuildDiffDisplay()
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
 	m = nm.(model)
@@ -344,7 +344,7 @@ func TestReattachMouseClickCancelsDeleteConfirm(t *testing.T) {
 
 func TestPreAttachRefusalNoticeVisible(t *testing.T) {
 	m := outdatedModeModel(t, 1)
-	m.comments["a.txt"]["c9"] = Comment{ID: "c9", Old: 1, New: 1, Quote: "one", Text: "active"}
+	m.comments["a.txt"]["c9"] = Comment{ID: "c9", Old: 1, New: 1, Quote: "one", Messages: []Message{{Seq: 1, Body: "active"}}}
 	m.rebuildDiffDisplay()
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
 	m = nm.(model)
@@ -421,7 +421,7 @@ func TestReattachModeEntryResetsClickState(t *testing.T) {
 
 func TestPreAttachRefusedClickKeepsCursorAndPreview(t *testing.T) {
 	m := outdatedModeModel(t, 1)
-	m.comments["a.txt"]["c9"] = Comment{ID: "c9", Old: 1, New: 1, Quote: "one", Text: "active"}
+	m.comments["a.txt"]["c9"] = Comment{ID: "c9", Old: 1, New: 1, Quote: "one", Messages: []Message{{Seq: 1, Body: "active"}}}
 	m.rebuildDiffDisplay()
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
 	m = nm.(model)

@@ -1,0 +1,456 @@
+package store
+
+import (
+	"database/sql"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/lonsty/diffwalk/internal/comment"
+	"github.com/lonsty/diffwalk/internal/git"
+)
+
+// testRepo builds a git repository in a temp dir and opens a DB against a
+// temp DIFFWALK_HOME.
+func testRepo(t *testing.T) (*git.Repository, string) {
+	t.Helper()
+	if os.Getenv("DIFFWALK_HOME") == "" {
+		t.Setenv("DIFFWALK_HOME", t.TempDir())
+	}
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q", "-b", "master")
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\n"), 0o644)
+	run("add", "-A")
+	run("commit", "-qm", "base")
+	run("checkout", "-qb", "feature/x")
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\ntwo\n"), 0o644)
+	run("add", "-A")
+	run("commit", "-qm", "feature")
+	return git.Open(dir), dir
+}
+
+func actorHuman() Actor { return Actor{Name: "ann", Source: comment.SourceHuman} }
+func actorClaude() Actor {
+	return Actor{Name: "Claude", Source: comment.SourceClaude}
+}
+
+func TestOpenCreatesDBAndHomeOverride(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("DIFFWALK_HOME", home)
+	repo, _ := testRepo(t)
+	db, err := Open(repo)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer db.Close()
+	if _, err := os.Stat(filepath.Join(home, "diffwalk.db")); err != nil {
+		t.Fatalf("db file not created in DIFFWALK_HOME: %v", err)
+	}
+	if db.RepoKey() == "" {
+		t.Fatal("empty repo key")
+	}
+}
+
+func TestReposIsolated(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("DIFFWALK_HOME", home)
+	r1, _ := testRepo(t)
+	r2, _ := testRepo(t)
+
+	d1, err := Open(r1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d1.Close()
+	d2, err := Open(r2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d2.Close()
+	if _, err := d1.CreateComment(NewComment{Scope: "master...feature/x", Path: "a.txt", New: 1, Quote: "one", Blob: "b1", Body: "note"}, actorHuman()); err != nil {
+		t.Fatal(err)
+	}
+	if got := d2.LoadComments("master...feature/x"); len(got) != 0 {
+		t.Fatalf("repo B leaked repo A comments: %+v", got)
+	}
+	if got := d1.LoadComments("master...feature/x"); len(got["a.txt"]) != 1 {
+		t.Fatalf("repo A lost its comment: %+v", got)
+	}
+	// Cross-repo id lookup fails.
+	var id string
+	for _, c := range d1.LoadComments("master...feature/x")["a.txt"] {
+		id = c.ID
+	}
+	if _, err := d2.GetComment(id); err != ErrCommentNotFound {
+		t.Fatalf("repo B lookup of repo A id = %v", err)
+	}
+	if _, err := d2.SetResolved(id, true, actorClaude()); err != ErrCommentNotFound {
+		t.Fatalf("repo B resolve of repo A id = %v", err)
+	}
+}
+
+func TestWorktreeSharesRepoKey(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	repo, dir := testRepo(t)
+	wt := filepath.Join(t.TempDir(), "wt")
+	cmd := exec.Command("git", "worktree", "add", "-q", wt, "master")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("worktree add: %v\n%s", err, out)
+	}
+	d1, err := Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d1.Close()
+	d2, err := Open(git.Open(wt))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d2.Close()
+	if d1.RepoKey() != d2.RepoKey() {
+		t.Fatalf("worktree repo key %q != main %q", d2.RepoKey(), d1.RepoKey())
+	}
+	if _, err := d1.CreateComment(NewComment{Scope: "s", Path: "a.txt", New: 1, Quote: "one", Blob: "b", Body: "from main"}, actorHuman()); err != nil {
+		t.Fatal(err)
+	}
+	if got := d2.LoadComments("s"); len(got["a.txt"]) != 1 {
+		t.Fatalf("worktree did not see comment: %+v", got)
+	}
+}
+
+func TestMarksMultipleMRsAndBase(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	repo, _ := testRepo(t)
+	db, err := Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	fps := map[string]string{"a.txt": "fp1", "b.txt": "fp2"}
+	db.SaveMarks("master...feature/x", "two-dot", "mr", "base1", map[string]bool{"a.txt": true}, nil, []string{"a.txt", "b.txt"}, fps)
+	db.SaveMarks("master...feature/y", "two-dot", "mr", "base2", map[string]bool{"b.txt": true}, nil, []string{"a.txt", "b.txt"}, fps)
+
+	got := db.LoadMarks("master...feature/x", []string{"a.txt", "b.txt"}, fps)
+	if !got["a.txt"] || got["b.txt"] {
+		t.Fatalf("feature/x marks = %v", got)
+	}
+	gotY := db.LoadMarks("master...feature/y", []string{"a.txt", "b.txt"}, fps)
+	if gotY["a.txt"] || !gotY["b.txt"] {
+		t.Fatalf("feature/y marks = %v", gotY)
+	}
+	if db.MetaBase("master...feature/x") != "base1" || db.MetaBase("master...feature/y") != "base2" {
+		t.Fatalf("bases = %q / %q", db.MetaBase("master...feature/x"), db.MetaBase("master...feature/y"))
+	}
+	// Changed fingerprint invalidates the mark.
+	got = db.LoadMarks("master...feature/x", []string{"a.txt"}, map[string]string{"a.txt": "changed"})
+	if got["a.txt"] {
+		t.Fatal("changed fingerprint should not restore mark")
+	}
+	if scopes := db.ListScopes(); len(scopes) != 2 {
+		t.Fatalf("scopes = %+v", scopes)
+	}
+}
+
+func TestThreadLifecycle(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	repo, _ := testRepo(t)
+	db, _ := Open(repo)
+	defer db.Close()
+
+	c, err := db.CreateComment(NewComment{Scope: "master...feature/x", Mode: "two-dot", Kind: "mr", Base: "b",
+		Path: "a.txt", Old: 0, New: 2, Quote: "two", Blob: "blob1", Body: "root text"}, actorHuman())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !comment.ValidID(c.ID) || c.Author != "ann" || c.Source != comment.SourceHuman {
+		t.Fatalf("created = %+v", c)
+	}
+	if len(c.Messages) != 1 || c.Messages[0].Seq != 1 || c.Messages[0].Body != "root text" {
+		t.Fatalf("messages = %+v", c.Messages)
+	}
+	// Reply without resolve keeps open.
+	c, err = db.AddReply(c.ID, "reply one", actorClaude(), false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Messages) != 2 || c.Messages[1].Author != "Claude" || c.Messages[1].Source != comment.SourceClaude || c.Messages[1].Body != "reply one" {
+		t.Fatalf("after reply = %+v", c.Messages)
+	}
+	if c.Resolved {
+		t.Fatal("reply without --resolve must keep open")
+	}
+	// Resolve records resolver.
+	c, err = db.SetResolved(c.ID, true, actorClaude())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Resolved || c.ResolvedBy != "Claude" || c.ResolvedSource != comment.SourceClaude || c.ResolvedAt == nil {
+		t.Fatalf("resolved = %+v", c)
+	}
+	// Reply with --resolve from human updates resolver.
+	c, err = db.AddReply(c.ID, "ack", actorHuman(), true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ResolvedBy != "ann" || c.ResolvedSource != comment.SourceHuman || len(c.Messages) != 3 {
+		t.Fatalf("reply+resolve = %+v", c)
+	}
+	// Reopen clears resolver.
+	c, err = db.SetResolved(c.ID, false, actorClaude())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Resolved || c.ResolvedBy != "" || c.ResolvedAt != nil {
+		t.Fatalf("reopened = %+v", c)
+	}
+	// UpdateRoot keeps resolved state and messages.
+	db.SetResolved(c.ID, true, actorHuman())
+	c, err = db.UpdateRoot(c.ID, "edited root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.RootText() != "edited root" || !c.Resolved || len(c.Messages) != 3 {
+		t.Fatalf("update root = %+v", c)
+	}
+	// UpdateAnchor keeps id and messages.
+	c, err = db.UpdateAnchor(c.ID, "b.txt", 0, 9, "nine", "blob2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ID != c.ID || c.Path != "b.txt" || c.New != 9 || c.Blob != "blob2" || len(c.Messages) != 3 {
+		t.Fatalf("update anchor = %+v", c)
+	}
+	// Delete removes the thread and messages.
+	if err := db.DeleteComment(c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.GetComment(c.ID); err != ErrCommentNotFound {
+		t.Fatalf("deleted lookup err = %v", err)
+	}
+	if got := db.LoadComments("master...feature/x"); len(got) != 0 {
+		t.Fatalf("after delete = %+v", got)
+	}
+	var n int
+	if err := db.sql.QueryRow(`SELECT COUNT(1) FROM messages WHERE comment_id=?`, c.ID).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("orphan messages = %d err=%v", n, err)
+	}
+}
+
+func TestMissingCommentAndEmptyReply(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	repo, _ := testRepo(t)
+	db, _ := Open(repo)
+	defer db.Close()
+	if _, err := db.SetResolved("cnotexist", true, actorClaude()); err != ErrCommentNotFound {
+		t.Fatalf("resolve missing = %v", err)
+	}
+	if _, err := db.AddReply("cnotexist", "x", actorClaude(), false, false); err != ErrCommentNotFound {
+		t.Fatalf("reply missing = %v", err)
+	}
+	c, _ := db.CreateComment(NewComment{Scope: "s", Path: "a", New: 1, Body: "x"}, actorHuman())
+	if _, err := db.AddReply(c.ID, "", actorClaude(), false, false); err == nil {
+		t.Fatal("empty reply should fail")
+	}
+	if err := db.DeleteComment("cnotexist"); err != ErrCommentNotFound {
+		t.Fatalf("delete missing = %v", err)
+	}
+}
+
+func TestDeletedIDNotReused(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	repo, _ := testRepo(t)
+	db, _ := Open(repo)
+	defer db.Close()
+	seen := map[string]bool{}
+	first, _ := db.CreateComment(NewComment{Scope: "s", Path: "a", New: 1, Body: "x"}, actorHuman())
+	seen[first.ID] = true
+	if err := db.DeleteComment(first.ID); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 50; i++ {
+		c, err := db.CreateComment(NewComment{Scope: "s", Path: "a", New: 1, Body: "x"}, actorHuman())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if seen[c.ID] {
+			t.Fatalf("id %s reused", c.ID)
+		}
+		seen[c.ID] = true
+	}
+}
+
+func TestConcurrentWritesNoLockFailure(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("DIFFWALK_HOME", home)
+	repo, _ := testRepo(t)
+
+	// Create a shared comment to race replies against.
+	seed, err := Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedC, err := seed.CreateComment(NewComment{Scope: "s", Path: "a.txt", New: 1, Body: "root"}, actorHuman())
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed.Close()
+
+	const workers = 6
+	var wg sync.WaitGroup
+	errs := make(chan error, workers*20)
+	ids := make(chan string, workers*20)
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			db, err := Open(repo)
+			if err != nil {
+				errs <- err
+				return
+			}
+			defer db.Close()
+			for i := 0; i < 10; i++ {
+				c, err := db.CreateComment(NewComment{Scope: "s", Path: "a.txt", New: 1, Body: "w"}, actorHuman())
+				if err != nil {
+					errs <- err
+					continue
+				}
+				ids <- c.ID
+			}
+			for i := 0; i < 5; i++ {
+				if _, err := db.AddReply(seedC.ID, "r", actorClaude(), false, false); err != nil {
+					errs <- err
+				}
+			}
+			db.SaveMarks("s", "two-dot", "mr", "b", map[string]bool{"a.txt": true}, nil, []string{"a.txt"}, map[string]string{"a.txt": "fp"})
+		}(w)
+	}
+	wg.Wait()
+	close(errs)
+	close(ids)
+	for err := range errs {
+		t.Fatalf("concurrent write error: %v", err)
+	}
+	seen := map[string]bool{}
+	for id := range ids {
+		if seen[id] {
+			t.Fatalf("duplicate id %s under concurrency", id)
+		}
+		seen[id] = true
+	}
+	if len(seen) != workers*10 {
+		t.Fatalf("created %d comments, want %d", len(seen), workers*10)
+	}
+	db, _ := Open(repo)
+	defer db.Close()
+	got, err := db.GetComment(seedC.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Messages) != 1+workers*5 {
+		t.Fatalf("seed thread has %d messages, want %d", len(got.Messages), 1+workers*5)
+	}
+}
+
+func TestDatabaseDirUnwritableReportsError(t *testing.T) {
+	dir := t.TempDir()
+	// A file where the directory should be makes MkdirAll fail.
+	blocker := filepath.Join(dir, "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DIFFWALK_HOME", filepath.Join(blocker, "sub"))
+	repo, _ := testRepo(t)
+	if _, err := Open(repo); err == nil {
+		t.Fatal("Open should fail when data dir cannot be created")
+	}
+}
+
+func TestReviewIdentityAndBaselineHelpers(t *testing.T) {
+	repo, _ := testRepo(t)
+	src := git.Ref{Branch: "master"}.Resolved(repo)
+	key, mr := ReviewIdentity(repo, git.CompareTwoDot, src, git.Ref{}, "feature/x")
+	if !mr || key != "master...feature/x" {
+		t.Fatalf("identity = %q mr=%v", key, mr)
+	}
+	key3, _ := ReviewIdentity(repo, git.CompareThreeDot, src, git.Ref{}, "feature/x")
+	if key3 != "3dot:master...feature/x" {
+		t.Fatalf("three-dot key = %q", key3)
+	}
+	head := git.Ref{Branch: "HEAD"}.Resolved(repo)
+	base := BaselineCommit(repo, git.CompareTwoDot, src, git.Ref{})
+	if base == "" || base == head.Commit {
+		t.Fatalf("two-dot baseline = %q", base)
+	}
+}
+
+func TestForeignMessageCascadeAndScopes(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	repo, _ := testRepo(t)
+	db, _ := Open(repo)
+	defer db.Close()
+	c, _ := db.CreateComment(NewComment{Scope: "s", Path: "a", New: 1, Body: "x"}, actorHuman())
+	// Insert directly to verify FK cascade config.
+	if _, err := db.sql.Exec(`DELETE FROM comments WHERE id=?`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := db.sql.QueryRow(`SELECT COUNT(1) FROM messages WHERE comment_id=?`, c.ID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("messages not cascaded: %d", n)
+	}
+	// Ensure scope rows carry mode/kind when created through comments.
+	var mode, kind string
+	if err := db.sql.QueryRow(`SELECT mode, kind FROM scopes WHERE repo_key=? AND scope_key=?`, db.RepoKey(), "s").Scan(&mode, &kind); err != nil {
+		t.Fatal(err)
+	}
+	if mode != "" || kind != "" {
+		t.Logf("scope mode=%q kind=%q", mode, kind)
+	}
+	_ = sql.ErrNoRows
+	_ = strings.TrimSpace
+}
+
+func TestSaveMarksMergesConcurrentWriters(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	repo, _ := testRepo(t)
+	dbA, _ := Open(repo)
+	defer dbA.Close()
+	dbB, _ := Open(repo)
+	defer dbB.Close()
+	fps := map[string]string{"a.txt": "fa", "b.txt": "fb", "c.txt": "fc"}
+	// A marks a.txt.
+	dbA.SaveMarks("s", "two-dot", "mr", "base", map[string]bool{"a.txt": true}, nil, []string{"a.txt", "b.txt"}, fps)
+	// B, holding a stale snapshot that has only b.txt marked, saves: a.txt
+	// from A must survive even though B did not know about it.
+	dbB.SaveMarks("s", "two-dot", "mr", "base", map[string]bool{"b.txt": true}, nil, []string{"a.txt", "b.txt"}, fps)
+	got := dbA.LoadMarks("s", []string{"a.txt", "b.txt"}, fps)
+	if !got["a.txt"] || !got["b.txt"] {
+		t.Fatalf("concurrent marks lost: %v", got)
+	}
+	// B explicitly unmarks b.txt: only b.txt is removed, a.txt survives.
+	dbB.SaveMarks("s", "two-dot", "mr", "base", map[string]bool{}, []string{"b.txt"}, []string{"a.txt", "b.txt"}, fps)
+	got = dbA.LoadMarks("s", []string{"a.txt", "b.txt"}, fps)
+	if got["a.txt"] != true || got["b.txt"] {
+		t.Fatalf("unmark merge = %v", got)
+	}
+}

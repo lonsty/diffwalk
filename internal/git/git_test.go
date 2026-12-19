@@ -676,3 +676,43 @@ func TestFileLinesEmptyFile(t *testing.T) {
 		t.Fatalf("empty file lines = %q ok=%v", lines, ok)
 	}
 }
+
+func TestCommonDirSharedAcrossWorktrees(t *testing.T) {
+	tr := newTestRepo(t)
+	tr.write("a.txt", "one\n")
+	tr.commit("one")
+	wt := filepath.Join(t.TempDir(), "wt")
+	tr.git("worktree", "add", "-q", "-b", "wt-branch", wt)
+
+	main := tr.CommonDir()
+	linked := Open(wt).CommonDir()
+	if filepath.Base(main) != ".git" {
+		t.Fatalf("main CommonDir = %q, want path ending in .git", main)
+	}
+	if main != linked {
+		t.Fatalf("worktree CommonDir %q != main %q", linked, main)
+	}
+}
+
+func TestUserIdentityFallbacks(t *testing.T) {
+	// Isolate from the machine's global git config so removals fall through to
+	// the next source.
+	empty := t.TempDir()
+	t.Setenv("HOME", empty)
+	t.Setenv("XDG_CONFIG_HOME", empty)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	tr := newTestRepo(t)
+	if got := tr.UserIdentity(); got != "t" {
+		t.Fatalf("user.name lookup = %q, want t", got)
+	}
+	tr.git("config", "--unset", "user.name")
+	tr.git("config", "user.email", "mail@example.com")
+	if got := tr.UserIdentity(); got != "mail@example.com" {
+		t.Fatalf("email fallback = %q, want mail@example.com", got)
+	}
+	tr.git("config", "--unset", "user.email")
+	t.Setenv("USER", "envuser")
+	if got := tr.UserIdentity(); got != "envuser" {
+		t.Fatalf("env fallback = %q, want envuser", got)
+	}
+}

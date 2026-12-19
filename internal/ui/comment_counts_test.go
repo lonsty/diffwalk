@@ -16,16 +16,16 @@ func TestCommentThreeTypeCountsRangeAndFile(t *testing.T) {
 	// b.txt: 2 open, 1 outdated.
 	m.comments = map[string]map[string]Comment{
 		"a.txt": {
-			"c1": {ID: "c1", New: 1, Text: "open one"},
-			"c2": {ID: "c2", New: 2, Text: "open two"},
-			"c3": {ID: "c3", New: 3, Text: "resolved", Resolved: true},
-			"c4": {ID: "c4", Old: 1, Text: "outdated resolved", Resolved: true},
-			"c5": {ID: "c5", Old: 2, Text: "outdated open"},
+			"c1": {ID: "c1", New: 1, Messages: []Message{{Seq: 1, Body: "open one"}}},
+			"c2": {ID: "c2", New: 2, Messages: []Message{{Seq: 1, Body: "open two"}}},
+			"c3": {ID: "c3", New: 3, Messages: []Message{{Seq: 1, Body: "resolved"}}, Resolved: true},
+			"c4": {ID: "c4", Old: 1, Messages: []Message{{Seq: 1, Body: "outdated resolved"}}, Resolved: true},
+			"c5": {ID: "c5", Old: 2, Messages: []Message{{Seq: 1, Body: "outdated open"}}},
 		},
 		"b.txt": {
-			"c6": {ID: "c6", New: 1, Text: "open a"},
-			"c7": {ID: "c7", New: 2, Text: "open b"},
-			"c8": {ID: "c8", Old: 1, Text: "outdated"},
+			"c6": {ID: "c6", New: 1, Messages: []Message{{Seq: 1, Body: "open a"}}},
+			"c7": {ID: "c7", New: 2, Messages: []Message{{Seq: 1, Body: "open b"}}},
+			"c8": {ID: "c8", Old: 1, Messages: []Message{{Seq: 1, Body: "outdated"}}},
 		},
 	}
 	m.outdatedComments = map[string]map[string]bool{
@@ -114,10 +114,10 @@ func TestTreeCommentZoneThreeTypes(t *testing.T) {
 	// 1 open, 1 active resolved, 2 outdated (one resolved outdated).
 	m.comments = map[string]map[string]Comment{
 		f.Path: {
-			"c1": {ID: "c1", New: 1, Text: "open"},
-			"c2": {ID: "c2", New: 2, Text: "resolved", Resolved: true},
-			"c3": {ID: "c3", Old: 1, Text: "outdated resolved", Resolved: true},
-			"c4": {ID: "c4", Old: 2, Text: "outdated"},
+			"c1": {ID: "c1", New: 1, Messages: []Message{{Seq: 1, Body: "open"}}},
+			"c2": {ID: "c2", New: 2, Messages: []Message{{Seq: 1, Body: "resolved"}}, Resolved: true},
+			"c3": {ID: "c3", Old: 1, Messages: []Message{{Seq: 1, Body: "outdated resolved"}}, Resolved: true},
+			"c4": {ID: "c4", Old: 2, Messages: []Message{{Seq: 1, Body: "outdated"}}},
 		},
 	}
 	m.outdatedComments = map[string]map[string]bool{f.Path: {"c3": true, "c4": true}}

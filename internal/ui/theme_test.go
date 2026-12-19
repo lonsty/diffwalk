@@ -77,7 +77,16 @@ func TestOptionsFromEnvThemeAuto(t *testing.T) {
 // probe override terminalIsDark themselves and restore it.
 func TestMain(m *testing.M) {
 	terminalIsDark = func() bool { return true }
-	os.Exit(m.Run())
+	// Pin DIFFWALK_HOME to a temporary directory so tests never touch the
+	// user's real global diffwalk database.
+	dir, err := os.MkdirTemp("", "diffwalk-test-home-*")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("DIFFWALK_HOME", dir)
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 func TestColorHelpersSupportTrueColorHex(t *testing.T) {

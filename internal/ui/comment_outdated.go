@@ -22,7 +22,7 @@ func (m model) outdatedTargets(path string) []string {
 			ids = append(ids, id)
 		}
 	}
-	sort.Slice(ids, func(i, j int) bool { return comment.IDNum(ids[i]) < comment.IDNum(ids[j]) })
+	sort.Slice(ids, func(i, j int) bool { return m.commentCreatedBefore(path, ids[i], ids[j]) })
 	return ids
 }
 
@@ -37,7 +37,7 @@ func (m model) outdatedAllTargets(path string) []string {
 			ids = append(ids, id)
 		}
 	}
-	sort.Slice(ids, func(i, j int) bool { return comment.IDNum(ids[i]) < comment.IDNum(ids[j]) })
+	sort.Slice(ids, func(i, j int) bool { return m.commentCreatedBefore(path, ids[i], ids[j]) })
 	return ids
 }
 
@@ -67,12 +67,18 @@ func (m *model) startReattach() bool {
 // up per-view and derived state and persisting the store. It reports whether
 // the comment existed.
 func (m *model) deleteCommentByID(path, id string) bool {
+	m.rereadComments()
 	byFile := m.comments[path]
 	if byFile == nil {
 		return false
 	}
 	if _, ok := byFile[id]; !ok {
 		return false
+	}
+	if m.store != nil && m.store.Available() && m.repo != nil {
+		if err := m.store.DeleteComment(id); err != nil && !ignorableStoreErr(err) {
+			m.setNotice("delete comment failed: " + err.Error())
+		}
 	}
 	delete(byFile, id)
 	if len(byFile) == 0 {
@@ -85,7 +91,6 @@ func (m *model) deleteCommentByID(path, id string) bool {
 			delete(m.outdatedComments, path)
 		}
 	}
-	m.persistComments()
 	return true
 }
 
@@ -94,6 +99,7 @@ func (m *model) deleteCommentByID(path, id string) bool {
 // and whether the comment existed. This matches the active-comment `x`
 // semantics: resolved outdated comments can be reopened.
 func (m *model) toggleResolveCommentByID(path, id string) (resolved, found bool) {
+	m.rereadComments()
 	byFile := m.comments[path]
 	if byFile == nil {
 		return false, false
@@ -102,10 +108,22 @@ func (m *model) toggleResolveCommentByID(path, id string) (resolved, found bool)
 	if !ok {
 		return false, false
 	}
-	c.Resolved = !c.Resolved
+	if m.store != nil && m.store.Available() && m.repo != nil {
+		updated, err := m.store.SetResolved(id, !c.Resolved, m.actor)
+		if err == nil {
+			updated.Path = path
+			c = updated
+		} else {
+			if !ignorableStoreErr(err) {
+				m.setNotice("resolve failed: " + err.Error())
+			}
+			c.Resolved = !c.Resolved
+		}
+	} else {
+		c.Resolved = !c.Resolved
+	}
 	byFile[id] = c
 	delete(m.foldedComments, foldKey(path, id))
-	m.persistComments()
 	return c.Resolved, true
 }
 
@@ -315,8 +333,18 @@ func (m model) outdatedCardContent(c Comment, inner int) []string {
 	for _, ln := range quoteBlockLines(c.Quote, inner) {
 		content = append(content, fitWidth(fg(m.theme.Dim, ln), inner))
 	}
-	for _, ln := range wrapCommentLines(c.Text, inner) {
-		content = append(content, fitWidth(fg(m.theme.CommentFg, ln), inner))
+	for i, msg := range c.Messages {
+		if i > 0 {
+			content = append(content, fitWidth(fg(m.theme.CommentMeta, msg.Author+":"), inner))
+		}
+		for _, ln := range wrapCommentLines(msg.Body, inner) {
+			content = append(content, fitWidth(fg(m.theme.CommentFg, ln), inner))
+		}
+	}
+	if len(c.Messages) == 0 {
+		for _, ln := range wrapCommentLines(c.RootText(), inner) {
+			content = append(content, fitWidth(fg(m.theme.CommentFg, ln), inner))
+		}
 	}
 	return content
 }
@@ -398,11 +426,10 @@ func (m *model) finishOutdatedAction(id, notice string) {
 	m.listClick.reset()
 	targets := m.outdatedAllTargets(m.diffPath)
 	if len(targets) > 0 {
-		actedNum := comment.IDNum(id)
 		next := targets[0]
-		for _, tid := range targets {
-			if comment.IDNum(tid) > actedNum {
-				next = tid
+		for i, tid := range targets {
+			if tid == id && i+1 < len(targets) {
+				next = targets[i+1]
 				break
 			}
 		}
@@ -427,6 +454,7 @@ func (m *model) reattachCurrent() (ok bool, targetLine string) {
 	if !valid {
 		return false, ""
 	}
+	m.rereadComments()
 	id := m.reattachID
 	c, exists := m.commentByID(m.diffPath, id)
 	if !exists {
@@ -438,15 +466,7 @@ func (m *model) reattachCurrent() (ok bool, targetLine string) {
 	c.Old, c.New = mt.old, mt.new
 	c.Quote = m.lineQuote(mt)
 	c.Blob = m.anchorBlobFor(m.diffPath, m.diffOldPath, mt.old, mt.new)
-	m.comments[m.diffPath][id] = c
-	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
-		delete(m.outdatedComments[m.diffPath], id)
-		if len(m.outdatedComments[m.diffPath]) == 0 {
-			delete(m.outdatedComments, m.diffPath)
-		}
-	}
-	delete(m.foldedComments, foldKey(m.diffPath, id))
-	m.persistComments()
+	m.applyAnchorUpdate(id, c)
 	return true, comment.LocationShort(&c)
 }
 
@@ -456,6 +476,7 @@ func (m *model) reattachCurrent() (ok bool, targetLine string) {
 // refused with a notice and keep the mode and pre-attach state. On success it
 // advances the mode (next comment or exit) and clears pre-attach.
 func (m *model) confirmReattachTarget(old, new int) {
+	m.rereadComments()
 	if c, ok := m.commentByID(m.diffPath, m.reattachID); ok && c.Resolved {
 		m.setNotice("resolved outdated comment cannot be attached")
 		return
@@ -490,15 +511,7 @@ func (m *model) confirmReattachTarget(old, new int) {
 	c.Old, c.New = mt.old, mt.new
 	c.Quote = m.lineQuote(mt)
 	c.Blob = m.anchorBlobFor(m.diffPath, m.diffOldPath, mt.old, mt.new)
-	m.comments[m.diffPath][id] = c
-	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
-		delete(m.outdatedComments[m.diffPath], id)
-		if len(m.outdatedComments[m.diffPath]) == 0 {
-			delete(m.outdatedComments, m.diffPath)
-		}
-	}
-	delete(m.foldedComments, foldKey(m.diffPath, id))
-	m.persistComments()
+	m.applyAnchorUpdate(id, c)
 	m.finishOutdatedAction(id, "reattached "+id+" to "+comment.LocationShort(&c))
 }
 
@@ -699,4 +712,37 @@ func (m model) handleReattachMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
 	m.setPreAttach(mt)
 	return m, nil
+}
+
+// commentCreatedBefore orders two comments in path by creation time, then id.
+func (m model) commentCreatedBefore(path, a, b string) bool {
+	ca, cb := m.comments[path][a], m.comments[path][b]
+	if !ca.CreatedAt.Equal(cb.CreatedAt) {
+		return ca.CreatedAt.Before(cb.CreatedAt)
+	}
+	return a < b
+}
+
+// applyAnchorUpdate persists a reattached comment through the store and
+// updates the in-memory maps, clearing its outdated entry.
+func (m *model) applyAnchorUpdate(id string, c Comment) {
+	if m.store != nil && m.store.Available() && m.repo != nil {
+		if updated, err := m.store.UpdateAnchor(id, c.Path, c.Old, c.New, c.Quote, c.Blob); err == nil {
+			updated.Path = c.Path
+			c = updated
+		} else if !ignorableStoreErr(err) {
+			m.setNotice("reattach failed: " + err.Error())
+		}
+	}
+	if m.comments[m.diffPath] == nil {
+		m.comments[m.diffPath] = map[string]Comment{}
+	}
+	m.comments[m.diffPath][id] = c
+	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
+		delete(m.outdatedComments[m.diffPath], id)
+		if len(m.outdatedComments[m.diffPath]) == 0 {
+			delete(m.outdatedComments, m.diffPath)
+		}
+	}
+	delete(m.foldedComments, foldKey(m.diffPath, id))
 }

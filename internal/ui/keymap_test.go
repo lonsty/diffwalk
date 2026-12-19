@@ -283,7 +283,7 @@ func TestEditorDiscardConfirmFlow(t *testing.T) {
 	}
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	m = nm.(model)
-	if c, ok := m.commentFor(0, 2); !ok || c.Text != "keep" {
+	if c, ok := m.commentFor(0, 2); !ok || c.RootText() != "keep" {
 		t.Fatalf("discarding an edit must keep the old comment: %+v ok=%v", c, ok)
 	}
 	// Reopen, change nothing but add trailing space: not dirty, one Esc closes.
@@ -410,7 +410,7 @@ func TestCommentNavigationJumpsAndUnfolds(t *testing.T) {
 	// the cursor stays put.
 	hidden := diffModelWithLines(t, unifiedLines())
 	hidden.comments = map[string]map[string]Comment{
-		"a.txt": {"c9": {ID: "c9", New: 99, Text: "not rendered"}},
+		"a.txt": {"c9": {ID: "c9", New: 99, Messages: []Message{{Seq: 1, Body: "not rendered"}}}},
 	}
 	hidden.diffCur = 3
 	nm, _ = hidden.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'}'}})

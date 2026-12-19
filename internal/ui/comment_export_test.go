@@ -283,7 +283,7 @@ func TestEditorEnterSavesShiftEnterNewline(t *testing.T) {
 	if m.editor.open {
 		t.Fatal("enter should save and close the editor")
 	}
-	if c, ok := m.commentFor(0, 2); !ok || c.Text != "a\nb" {
+	if c, ok := m.commentFor(0, 2); !ok || c.RootText() != "a\nb" {
 		t.Fatalf("comment = %+v ok=%v", c, ok)
 	}
 }

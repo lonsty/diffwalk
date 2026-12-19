@@ -64,7 +64,7 @@ func TestComputeOutdated(t *testing.T) {
 	blobs := blobsFor(t, repo, src.Rev(), dst.Rev(), files)
 	targetBlob := blobs.Target["a.txt"]
 	c := map[string]map[string]Comment{
-		"a.txt": {"c1": {ID: "c1", New: 1, Quote: "one", Text: "note", Blob: targetBlob}},
+		"a.txt": {"c1": {ID: "c1", New: 1, Quote: "one", Messages: []Message{{Seq: 1, Body: "note"}}, Blob: targetBlob}},
 	}
 	if o := ComputeOutdated(repo, src.Rev(), dst, files, blobs, c); len(o) != 0 {
 		t.Fatalf("unchanged line should stay active: %+v", o)
@@ -99,7 +99,7 @@ func TestComputeOutdated(t *testing.T) {
 	if o := ComputeOutdated(repo, src.Rev(), dst, nil, blobs, c); !o["a.txt"]["c1"] {
 		t.Fatalf("file out of range should be outdated: %+v", o)
 	}
-	c["a.txt"]["c1"] = Comment{ID: "c1", New: 1, Quote: "one", Text: "note"}
+	c["a.txt"]["c1"] = Comment{ID: "c1", New: 1, Quote: "one", Messages: []Message{{Seq: 1, Body: "note"}}}
 	if o := ComputeOutdated(repo, src.Rev(), dst, files, blobsFor(t, repo, src.Rev(), dst.Rev(), files), c); !o["a.txt"]["c1"] {
 		t.Fatalf("comment without blob should be outdated: %+v", o)
 	}
@@ -118,7 +118,7 @@ func TestComputeOutdatedBlobChangedSameQuote(t *testing.T) {
 	before := blobsFor(t, repo, src.Rev(), dst.Rev(), files)
 	blob := before.Target["a.txt"]
 	c := map[string]map[string]Comment{
-		"a.txt": {"c1": {ID: "c1", New: 1, Quote: "one", Text: "note", Blob: blob}},
+		"a.txt": {"c1": {ID: "c1", New: 1, Quote: "one", Messages: []Message{{Seq: 1, Body: "note"}}, Blob: blob}},
 	}
 	// Inserting a line above shifts the quoted text to line 2 while line 1
 	// still exists; the blob differs from the recorded one.
@@ -152,12 +152,12 @@ func TestComputeOutdatedDeletedLineUsesBaseSide(t *testing.T) {
 	blobs := blobsFor(t, repo, src.Rev(), dst.Rev(), files)
 	baseBlob := blobs.Base["a.txt"]
 	c := map[string]map[string]Comment{
-		"a.txt": {"c1": {ID: "c1", Old: 1, Quote: "one", Text: "why delete", Blob: baseBlob}},
+		"a.txt": {"c1": {ID: "c1", Old: 1, Quote: "one", Messages: []Message{{Seq: 1, Body: "why delete"}}, Blob: baseBlob}},
 	}
 	if o := ComputeOutdated(repo, src.Rev(), dst, files, blobs, c); len(o) != 0 {
 		t.Fatalf("unchanged deleted line should be active: %+v", o)
 	}
-	c["a.txt"]["c1"] = Comment{ID: "c1", Old: 1, Quote: "different", Text: "why delete", Blob: baseBlob}
+	c["a.txt"]["c1"] = Comment{ID: "c1", Old: 1, Quote: "different", Messages: []Message{{Seq: 1, Body: "why delete"}}, Blob: baseBlob}
 	if o := ComputeOutdated(repo, src.Rev(), dst, files, blobs, c); !o["a.txt"]["c1"] {
 		t.Fatalf("changed source line should be outdated: %+v", o)
 	}
@@ -204,7 +204,7 @@ func TestComputeOutdatedOldSideUsesMergeBaseInThreeDot(t *testing.T) {
 	}
 	blobs := blobsFor(t, repo, mb, dst.Rev(), files)
 	c := map[string]map[string]Comment{
-		"a.txt": {"c1": {ID: "c1", Old: 1, Quote: "one", Text: "why delete", Blob: blobs.Base["a.txt"]}},
+		"a.txt": {"c1": {ID: "c1", Old: 1, Quote: "one", Messages: []Message{{Seq: 1, Body: "why delete"}}, Blob: blobs.Base["a.txt"]}},
 	}
 	// With the merge-base as baseline the deleted line is still "one".
 	if o := ComputeOutdated(repo, mb, dst, files, blobs, c); len(o) != 0 {

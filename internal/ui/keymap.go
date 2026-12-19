@@ -177,6 +177,7 @@ var keymap = []keyEntry{
 		"  (bottom info card shows id, original line quote and comment text; resolved stay with the ✓ resolved marker)",
 		"  (mouse: wheel scroll, click pre-attach dashed preview, double-click attach)",
 	}, Usage: true},
+	{ID: "diff-reply", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "a", ReadmeKeys: "`a`", HintKey: "a", Short: "reply", Long: "reply to the comment thread on the current line", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffReply, "a")}},
 	{ID: "diff-reload", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "r", ReadmeKeys: "`r`", Long: "reload the current file and recheck comment state", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffReload, "r")}},
 	{ID: "diff-comment-nav", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "} {", ReadmeKeys: "`}` / `{`", Long: "next / previous comment in the file (unfolds a folded comment)", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffCommentNav, "}", "{")}},
 	{ID: "diff-fold", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "z", ReadmeKeys: "`z`", Long: "fold all comments in the file / unfold all (double-click a commented line or card for one; folded comments leave no extra row and highlight the code line)", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffFold, "z")}},
@@ -211,7 +212,7 @@ var keymap = []keyEntry{
 
 	// ---- comment editor ----
 	{ID: "editor-note", HelpSec: secEditor, Keys: "", Long: "  inline below the edited line; replaces its comment card while open"},
-	{ID: "editor-save", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "enter", ReadmeKeys: "`Enter`", HintKey: "⏎", Short: "save", Long: "save (empty text deletes the comment)", Usage: true},
+	{ID: "editor-save", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "enter", ReadmeKeys: "`Enter`", HintKey: "⏎", Short: "save", Long: "save (empty text deletes the comment; in a reply editor an empty reply is not added)", Usage: true},
 	{ID: "editor-newline", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "shift+enter", ReadmeKeys: "`Shift+Enter`", HintKey: "shift+⏎", Short: "newline", Long: "new line (Ctrl+J also inserts one where the terminal cannot report Shift+Enter)", Usage: true},
 	{ID: "editor-save-alt", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "ctrl+s", ReadmeKeys: "`Ctrl+S`", Long: "save (same as Enter)", Usage: true},
 	{ID: "editor-backspace", ReadmeSec: rmEditor, Keys: "backspace delete", ReadmeKeys: "`Backspace` / `Delete`", Long: "delete before / after the cursor (joins lines at boundaries)", Usage: false},

@@ -1,0 +1,346 @@
+package ui
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/lonsty/diffwalk/internal/comment"
+	"github.com/lonsty/diffwalk/internal/diff"
+	"github.com/lonsty/diffwalk/internal/store"
+)
+
+func TestReplyKeyAppendsMessageWithHumanAuthor(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	m := repoCommentModel(t, repo)
+	m.actor = store.Actor{Name: "eilianxiao", Source: comment.SourceHuman}
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "root text")
+	c, ok := m.commentFor(0, 2)
+	if !ok || c.Author != "eilianxiao" || c.Source != comment.SourceHuman {
+		t.Fatalf("created comment = %+v", c)
+	}
+	if len(c.Messages) != 1 || c.Messages[0].Body != "root text" {
+		t.Fatalf("root messages = %+v", c.Messages)
+	}
+	// Press a to open the reply editor, type a reply and save.
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	m = nm.(model)
+	if !m.editor.open || m.editor.mode != editorReply || m.editor.replyTo != c.ID {
+		t.Fatalf("reply editor not open: %+v", m.editor)
+	}
+	for _, r := range "fixed" {
+		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = nm.(model)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	if m.editor.open {
+		t.Fatal("reply editor should close after save")
+	}
+	updated, ok := m.commentByID("a.txt", c.ID)
+	if !ok {
+		t.Fatal("comment lost after reply")
+	}
+	if len(updated.Messages) != 2 || updated.Messages[1].Body != "fixed" || updated.Messages[1].Author != "eilianxiao" || updated.Messages[1].Source != comment.SourceHuman {
+		t.Fatalf("after reply = %+v", updated.Messages)
+	}
+	if updated.RootText() != "root text" {
+		t.Fatalf("reply must not replace root: %q", updated.RootText())
+	}
+	// View still shows both messages.
+	view := stripANSI(m.viewDiff())
+	if !strings.Contains(view, "root text") || !strings.Contains(view, "fixed") {
+		t.Fatalf("card missing thread messages:\n%s", view)
+	}
+}
+
+func TestReplyEditorEmptyDoesNotAddAndEscapeCancels(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	m := repoCommentModel(t, repo)
+	m.actor = store.Actor{Name: "ann", Source: comment.SourceHuman}
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "root")
+	c, _ := m.commentFor(0, 2)
+
+	// Empty reply: enter closes without appending.
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	m = nm.(model)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	if m.editor.open {
+		t.Fatal("empty reply should close the editor")
+	}
+	if got, _ := m.commentByID("a.txt", c.ID); len(got.Messages) != 1 {
+		t.Fatalf("empty reply must not append: %+v", got.Messages)
+	}
+
+	// Escape after typing discards.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	m = nm.(model)
+	for _, r := range "draft" {
+		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = nm.(model)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	if !m.editor.open || !m.editor.confirmDiscard {
+		t.Fatalf("first esc on dirty reply should confirm discard: %+v", m.editor)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	if m.editor.open {
+		t.Fatal("second esc should close reply editor")
+	}
+	if got, _ := m.commentByID("a.txt", c.ID); len(got.Messages) != 1 {
+		t.Fatalf("cancelled reply appended: %+v", got.Messages)
+	}
+	// Input isolation: 'q' in reply editor does not quit or trigger shortcuts.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	m = nm.(model)
+	for _, r := range "qy/" {
+		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = nm.(model)
+	}
+	if m.editor.text() != "qy/" || !m.editor.open {
+		t.Fatalf("reply editor input isolation broken: %q open=%v", m.editor.text(), m.editor.open)
+	}
+}
+
+func TestReplyKeyWithoutCommentShowsNotice(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.diffCur = 3
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	m = nm.(model)
+	if m.editor.open {
+		t.Fatal("reply must not open without a comment")
+	}
+	if !strings.Contains(m.notice, "no comment") {
+		t.Fatalf("notice = %q", m.notice)
+	}
+}
+
+func TestCLIWriteVisibleInTUIAndTUIWritePreservesIt(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	m := repoCommentModel(t, repo)
+	m.actor = store.Actor{Name: "ann", Source: comment.SourceHuman}
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "root text")
+	c, _ := m.commentFor(0, 2)
+
+	// Simulate an agent writing through the CLI against the same database.
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.AddReply(c.ID, "agent reply", store.Actor{Name: "Claude", Source: comment.SourceClaude}, true, false); err != nil {
+		t.Fatal(err)
+	}
+
+	// A TUI write rereads first, then applies the edit without losing the
+	// CLI reply or resolved state.
+	m.setComment(0, 2, "TWO", "edited in TUI")
+	got, ok := m.commentFor(0, 2)
+	if !ok {
+		t.Fatal("comment lost")
+	}
+	if got.RootText() != "edited in TUI" {
+		t.Fatalf("root = %q", got.RootText())
+	}
+	if len(got.Messages) != 2 || got.Messages[1].Body != "agent reply" || got.Messages[1].Author != "Claude" {
+		t.Fatalf("CLI reply lost by TUI write: %+v", got.Messages)
+	}
+	if !got.Resolved || got.ResolvedBy != "Claude" || got.ResolvedSource != comment.SourceClaude {
+		t.Fatalf("CLI resolve lost by TUI write: %+v", got)
+	}
+}
+
+func TestCardShowsThreadAuthorsAndResolver(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	m := repoCommentModel(t, repo)
+	m.width, m.height = 100, 30
+	m.actor = store.Actor{Name: "ann", Source: comment.SourceHuman}
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "root text")
+	c, _ := m.commentFor(0, 2)
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.AddReply(c.ID, "agent reply", store.Actor{Name: "Claude", Source: comment.SourceClaude}, false, false)
+	m.rereadComments()
+	m.rebuildDiffDisplay()
+	view := stripANSI(m.viewDiff())
+	for _, want := range []string{c.ID, "ann", "root text", "Claude:", "agent reply"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("card missing %q:\n%s", want, view)
+		}
+	}
+	// Resolve via x records the human actor.
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	m = nm.(model)
+	got, _ := m.commentByID("a.txt", c.ID)
+	if !got.Resolved || got.ResolvedBy != "ann" || got.ResolvedSource != comment.SourceHuman {
+		t.Fatalf("resolved by = %+v", got)
+	}
+}
+
+func TestTUIDefaultActorFromGitConfig(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	// newModelRepo configures no user.name; the repo has no user.name set
+	// either, so the actor falls back without failing.
+	m := repoCommentModel(t, repo)
+	if m.actor.Name == "" || m.actor.Source != comment.SourceHuman {
+		t.Fatalf("actor = %+v", m.actor)
+	}
+}
+
+func TestDiffReloadRereadsCLICommentUpdates(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	m := repoCommentModel(t, repo)
+	m.actor = store.Actor{Name: "ann", Source: comment.SourceHuman}
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "root")
+	c, _ := m.commentFor(0, 2)
+
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.AddReply(c.ID, "agent reply", store.Actor{Name: "Claude", Source: comment.SourceClaude}, true, false)
+
+	// `r` on the diff page rereads comments from the store before reloading.
+	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	m = nm.(model)
+	if cmd != nil {
+		m = runCmd(m, cmd)
+	}
+	got, ok := m.commentFor(0, 2)
+	if !ok {
+		t.Fatal("comment missing after r")
+	}
+	if len(got.Messages) != 2 || got.Messages[1].Body != "agent reply" || !got.Resolved || got.ResolvedBy != "Claude" {
+		t.Fatalf("r did not reread CLI updates: %+v", got)
+	}
+}
+
+func TestOpenDiffRereadsCLICommentUpdates(t *testing.T) {
+	repo, m := newModelRepo(t)
+	m.actor = store.Actor{Name: "ann", Source: comment.SourceHuman}
+	m.cur = pageDiff
+	m.diffPath = "a.txt"
+	m.diffFile = &m.files[0]
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "root")
+	c, _ := m.commentFor(0, 2)
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.AddReply(c.ID, "later reply", store.Actor{Name: "Claude", Source: comment.SourceClaude}, false, false)
+
+	// Reopen the file from the tree: openDiff rereads comments first.
+	var node *diff.TreeNode
+	for _, r := range m.rows {
+		if !r.Node.IsDir && r.Node.File != nil && r.Node.File.Path == "a.txt" {
+			node = r.Node
+			break
+		}
+	}
+	if node == nil {
+		t.Fatal("a.txt row not found")
+	}
+	cmd := m.openDiff(node)
+	if cmd != nil {
+		m = runCmd(m, cmd)
+	}
+	got, ok := m.commentFor(0, 2)
+	if !ok || len(got.Messages) != 2 || got.Messages[1].Body != "later reply" {
+		t.Fatalf("openDiff did not reread CLI reply: %+v ok=%v", got, ok)
+	}
+}
+
+func TestResolveRereadsCLIBeforeToggling(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	m := repoCommentModel(t, repo)
+	m.actor = store.Actor{Name: "ann", Source: comment.SourceHuman}
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "root")
+	c, _ := m.commentFor(0, 2)
+
+	db, _ := store.Open(repo)
+	defer db.Close()
+	// Agent resolves first; TUI still thinks it is open.
+	if _, err := db.SetResolved(c.ID, true, store.Actor{Name: "Claude", Source: comment.SourceClaude}); err != nil {
+		t.Fatal(err)
+	}
+	// x rereads first and therefore reopens instead of re-resolving.
+	resolved, ok := m.toggleCommentResolved()
+	if !ok || resolved {
+		t.Fatalf("toggle after CLI resolve: resolved=%v ok=%v", resolved, ok)
+	}
+	got, _ := m.commentByID("a.txt", c.ID)
+	if got.ResolvedBy != "" {
+		t.Fatalf("reopen should clear resolver: %+v", got)
+	}
+}
+
+func TestUnavailableStoreIsReportedAndKeepsCommentsInMemory(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DIFFWALK_HOME", filepath.Join(blocker, "sub"))
+	m, err := New(repo, "HEAD", OptionsFromEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.width, m.height = 100, 30
+	m.cur = pageDiff
+	m.diffPath = "a.txt"
+	m.diffFile = &m.files[0]
+	m.source = m.source.Resolved(m.repo)
+	m.target = m.target.Resolved(m.repo)
+	m.applyDiffLoaded(unifiedLines(), "")
+	if !strings.Contains(m.notice, "comment store unavailable") {
+		t.Fatalf("startup notice = %q, want store unavailable", m.notice)
+	}
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "first")
+	c, ok := m.commentFor(0, 2)
+	if !ok || c.ID == "" {
+		t.Fatal("comment should stay usable in memory")
+	}
+	// Editing keeps the same comment instead of wiping it via an empty reread.
+	m.setComment(0, 2, "TWO", "second")
+	c2, ok := m.commentFor(0, 2)
+	if !ok || c2.ID != c.ID || c2.RootText() != "second" {
+		t.Fatalf("edit with unavailable store = %+v ok=%v", c2, ok)
+	}
+	// Replying appends rather than panicking.
+	if _, ok := m.addReply(c.ID, "reply"); !ok {
+		t.Fatal("reply on in-memory comment failed")
+	}
+	got, _ := m.commentByID("a.txt", c.ID)
+	if len(got.Messages) != 2 || got.Messages[1].Body != "reply" {
+		t.Fatalf("in-memory reply = %+v", got.Messages)
+	}
+	if !strings.Contains(m.notice, "comment store unavailable") {
+		t.Fatalf("write notice = %q", m.notice)
+	}
+}

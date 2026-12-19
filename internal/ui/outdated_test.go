@@ -10,6 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/lonsty/diffwalk/internal/comment"
 	"github.com/lonsty/diffwalk/internal/git"
 )
 
@@ -45,31 +46,27 @@ func TestCommentIDStableAndUnique(t *testing.T) {
 
 	m.setComment(0, 2, "TWO", "first")
 	c1, ok := m.commentFor(0, 2)
-	if !ok || c1.ID != "c1" {
-		t.Fatalf("first comment = %+v ok=%v, want id c1", c1, ok)
+	if !ok || !comment.ValidID(c1.ID) {
+		t.Fatalf("first comment = %+v ok=%v, want a valid random id", c1, ok)
 	}
 	// Editing the same line keeps its id.
 	m.setComment(0, 2, "TWO", "first edited")
 	c1b, _ := m.commentFor(0, 2)
-	if c1b.ID != "c1" || c1b.Text != "first edited" {
-		t.Fatalf("edited comment = %+v, want id c1", c1b)
+	if c1b.ID != c1.ID || c1b.RootText() != "first edited" {
+		t.Fatalf("edited comment = %+v, want id %s", c1b, c1.ID)
 	}
-	// A second line gets the next id, and deleting the first never reuses it.
+	// A second line gets a different id, and deleting the first never reuses it.
 	m.setComment(1, 1, "one", "second")
 	c2, ok := m.commentFor(1, 1)
-	if !ok || c2.ID != "c2" {
-		t.Fatalf("second comment = %+v ok=%v, want id c2", c2, ok)
-	}
-	c3, _ := m.commentByID("a.txt", "c2")
-	if c3.ID != "c2" {
-		t.Fatalf("commentByID = %+v", c3)
+	if !ok || c2.ID == c1.ID {
+		t.Fatalf("second comment = %+v ok=%v, want distinct id", c2, ok)
 	}
 	m.diffCur = 3
 	m.deleteCommentAtCursor()
 	m.setComment(0, 2, "TWO", "third")
-	c3, ok = m.commentFor(0, 2)
-	if !ok || c3.ID != "c3" {
-		t.Fatalf("re-created comment = %+v ok=%v, want id c3 (ids not reused)", c3, ok)
+	c3, ok := m.commentFor(0, 2)
+	if !ok || c3.ID == c1.ID || c3.ID == c2.ID {
+		t.Fatalf("re-created comment = %+v ok=%v, want fresh id", c3, ok)
 	}
 }
 
@@ -83,11 +80,11 @@ func TestCommentIDsPersistAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, ok := m2.comments["a.txt"]["c1"]
-	if !ok || c.ID != "c1" || c.Text != "check this" {
+	c, ok := onlyComment(m2, "a.txt")
+	if !ok || !comment.ValidID(c.ID) || c.RootText() != "check this" {
 		t.Fatalf("comment after restart = %+v ok=%v", c, ok)
 	}
-	// Another comment created after the restart continues the counter.
+	// Another comment created after the restart gets a fresh id.
 	m2.source = m2.source.Resolved(m2.repo)
 	m2.target = m2.target.Resolved(m2.repo)
 	m2.cur = pageDiff
@@ -95,8 +92,8 @@ func TestCommentIDsPersistAcrossRestart(t *testing.T) {
 	m2.applyDiffLoaded(unifiedLines(), "")
 	m2.setComment(1, 1, "one", "new after restart")
 	c2, _ := m2.commentFor(1, 1)
-	if c2.ID != "c2" {
-		t.Fatalf("id after restart = %q, want c2", c2.ID)
+	if !comment.ValidID(c2.ID) || c2.ID == c.ID {
+		t.Fatalf("id after restart = %q, want fresh id distinct from %q", c2.ID, c.ID)
 	}
 }
 
@@ -108,7 +105,7 @@ func TestReloadMarksOutdatedAndFiltersExport(t *testing.T) {
 	m.applyDiffLoaded(unifiedLines(), "")
 	m.setComment(0, 2, "TWO", "fix this")
 	c, ok := m.commentFor(0, 2)
-	if !ok || c.ID != "c1" {
+	if !ok || !comment.ValidID(c.ID) {
 		t.Fatalf("comment = %+v ok=%v", c, ok)
 	}
 	// Change line 2 in the working tree, then reload.
@@ -119,8 +116,8 @@ func TestReloadMarksOutdatedAndFiltersExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reloaded.isOutdated("a.txt", "c1") {
-		t.Fatalf("rewritten line should mark c1 outdated: %+v", reloaded.outdatedComments)
+	if !reloaded.isOutdated("a.txt", c.ID) {
+		t.Fatalf("rewritten line should mark %s outdated: %+v", c.ID, reloaded.outdatedComments)
 	}
 	if c := reloaded.rangeCommentCounts(); c.Open != 0 || c.Resolved != 0 || c.Outdated != 1 {
 		t.Fatalf("counts: %+v", c)
@@ -174,7 +171,7 @@ func TestOutdatedCommentNotRenderedAndIgnoresActions(t *testing.T) {
 	if c := m.rangeCommentCounts(); c.Total() != 1 || c.Outdated != 1 {
 		t.Fatalf("counts: %+v", c)
 	}
-	if _, ok := m.commentByID("a.txt", "c1"); !ok {
+	if _, ok := onlyComment(m, "a.txt"); !ok {
 		t.Fatal("outdated comment should remain in the store")
 	}
 }
@@ -192,11 +189,11 @@ func TestReattachModeFlow(t *testing.T) {
 	// m enters reattach mode for the oldest (only) outdated comment.
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
 	m = nm.(model)
-	if m.reattachID != "c1" {
-		t.Fatalf("reattachID = %q, want c1", m.reattachID)
+	if m.reattachID != c.ID {
+		t.Fatalf("reattachID = %q, want %s", m.reattachID, c.ID)
 	}
-	if badge := m.pageSpec().Badge(m); !strings.Contains(badge, "outdated c1 1/1") {
-		t.Fatalf("mode badge = %q, want outdated c1 1/1", badge)
+	if badge := m.pageSpec().Badge(m); !strings.Contains(badge, "outdated "+c.ID+" 1/1") {
+		t.Fatalf("mode badge = %q, want outdated %s 1/1", badge, c.ID)
 	}
 	hintText := stripANSI(m.pageSpec().Hint(m))
 	if !strings.Contains(hintText, "cancel") {
@@ -209,11 +206,11 @@ func TestReattachModeFlow(t *testing.T) {
 		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
 		m = nm.(model)
 	}
-	if m.editor.open || m.pendingConfirm != confirmNone || m.reattachID != "c1" {
+	if m.editor.open || m.pendingConfirm != confirmNone || m.reattachID != c.ID {
 		t.Fatalf("shortcut leaked in reattach mode: editor=%v confirm=%v reattach=%q",
 			m.editor.open, m.pendingConfirm, m.reattachID)
 	}
-	if _, ok := m.commentByID("a.txt", "c1"); !ok {
+	if _, ok := m.commentByID("a.txt", c.ID); !ok {
 		t.Fatal("comment must survive ignored shortcuts")
 	}
 	// d arms a deletion confirmation; a non-d key cancels without deleting.
@@ -224,29 +221,31 @@ func TestReattachModeFlow(t *testing.T) {
 	}
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
 	m = nm.(model)
-	if m.pendingConfirm != confirmNone || m.reattachID != "c1" {
+	if m.pendingConfirm != confirmNone || m.reattachID != c.ID {
 		t.Fatalf("cancel d: confirm=%v reattach=%q", m.pendingConfirm, m.reattachID)
 	}
-	if _, ok := m.commentByID("a.txt", "c1"); !ok {
+	if _, ok := m.commentByID("a.txt", c.ID); !ok {
 		t.Fatal("cancelled delete must keep the comment")
 	}
 	// x resolves the outdated comment; it stays in the mode loop as resolved.
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
 	m = nm.(model)
-	if m.reattachID != "c1" || m.notice != "" {
+	if m.reattachID != c.ID || m.notice != "" {
 		t.Fatalf("x should mark resolved, keep the current comment, and add no notice: reattach=%q notice=%q", m.reattachID, m.notice)
 	}
-	if c, _ := m.commentByID("a.txt", "c1"); !c.Resolved || !m.isOutdated("a.txt", "c1") {
-		t.Fatalf("resolved outdated comment = %+v outdated=%v", c, m.isOutdated("a.txt", "c1"))
+	if c, _ := m.commentByID("a.txt", c.ID); !c.Resolved || !m.isOutdated("a.txt", c.ID) {
+		t.Fatalf("resolved outdated comment = %+v outdated=%v", c, m.isOutdated("a.txt", c.ID))
 	}
 	if m.fileCommentCounts("a.txt").Outdated != 1 {
 		t.Fatal("resolved outdated comment still counts as outdated")
 	}
 	// Reopen for the remaining flow assertions (clear resolved and outdated).
-	c, _ = m.commentByID("a.txt", "c1")
-	c.Resolved = false
-	m.comments["a.txt"]["c1"] = c
-	m.outdatedComments = map[string]map[string]bool{"a.txt": {"c1": true}}
+	// Reopen through the store and restore the derived outdated state.
+	m.outdatedComments = map[string]map[string]bool{"a.txt": {c.ID: true}}
+	if _, ok := m.toggleResolveCommentByID("a.txt", c.ID); !ok {
+		t.Fatal("reopen outdated comment failed")
+	}
+	m.outdatedComments = map[string]map[string]bool{"a.txt": {c.ID: true}}
 	m.rebuildDiffDisplay()
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
 	m = nm.(model)
@@ -257,8 +256,8 @@ func TestReattachModeFlow(t *testing.T) {
 	if m.reattachID != "" {
 		t.Fatalf("esc should leave reattach mode, id=%q", m.reattachID)
 	}
-	if c, _ := m.commentByID("a.txt", "c1"); c.New != 2 || !m.isOutdated("a.txt", "c1") {
-		t.Fatalf("esc must not change the comment: %+v outdated=%v", c, m.isOutdated("a.txt", "c1"))
+	if c, _ := m.commentByID("a.txt", c.ID); c.New != 2 || !m.isOutdated("a.txt", c.ID) {
+		t.Fatalf("esc must not change the comment: %+v outdated=%v", c, m.isOutdated("a.txt", c.ID))
 	}
 
 	// Re-enter, move to a different commentable line, and confirm.
@@ -270,14 +269,14 @@ func TestReattachModeFlow(t *testing.T) {
 	if m.reattachID != "" {
 		t.Fatalf("enter should exit reattach mode, id=%q", m.reattachID)
 	}
-	cc, _ := m.commentByID("a.txt", "c1")
-	if cc.New != 1 || cc.Old != 1 || cc.Quote != "one" || cc.ID != "c1" {
+	cc, _ := m.commentByID("a.txt", c.ID)
+	if cc.New != 1 || cc.Old != 1 || cc.Quote != "one" || cc.ID != c.ID {
 		t.Fatalf("reattached comment = %+v", cc)
 	}
-	if m.isOutdated("a.txt", "c1") {
+	if m.isOutdated("a.txt", c.ID) {
 		t.Fatal("reattached comment should be active")
 	}
-	if !strings.Contains(m.notice, "reattached c1 to new 1") {
+	if !strings.Contains(m.notice, "reattached "+c.ID+" to new 1") {
 		t.Fatalf("notice = %q", m.notice)
 	}
 	if _, ok := m.commentFor(1, 1); !ok {
@@ -302,7 +301,7 @@ func TestReattachConflictAndNonCommentableLine(t *testing.T) {
 
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
 	m = nm.(model)
-	if m.reattachID != "c1" {
+	if m.reattachID != c.ID {
 		t.Fatalf("reattachID = %q, want c1", m.reattachID)
 	}
 	// Target line already has another comment: refuse and stay in mode.
@@ -312,10 +311,10 @@ func TestReattachConflictAndNonCommentableLine(t *testing.T) {
 	if !strings.Contains(m.notice, "already has a comment") {
 		t.Fatalf("conflict notice = %q", m.notice)
 	}
-	if m.reattachID != "c1" {
+	if m.reattachID != c.ID {
 		t.Fatalf("conflict should keep reattach mode: %q", m.reattachID)
 	}
-	if c, _ := m.commentByID("a.txt", "c1"); c.New != 2 || !m.isOutdated("a.txt", "c1") {
+	if c, _ := m.commentByID("a.txt", c.ID); c.New != 2 || !m.isOutdated("a.txt", c.ID) {
 		t.Fatalf("conflict must not change the comment: %+v", c)
 	}
 	// Non-commentable line (hunk header) is rejected too.
@@ -325,7 +324,7 @@ func TestReattachConflictAndNonCommentableLine(t *testing.T) {
 	if !strings.Contains(m.notice, "cannot be commented") {
 		t.Fatalf("non-commentable notice = %q", m.notice)
 	}
-	if m.reattachID != "c1" {
+	if m.reattachID != c.ID {
 		t.Fatalf("non-commentable line should keep reattach mode: %q", m.reattachID)
 	}
 }
@@ -358,7 +357,7 @@ func TestReattachUsesCompleteQuoteWhenAvailable(t *testing.T) {
 	m.diffCur = 1 // context line "one"
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = nm.(model)
-	cc, _ := m.commentByID("a.txt", "c1")
+	cc, _ := m.commentByID("a.txt", c.ID)
 	if cc.Quote != "one" || cc.New != 1 {
 		t.Fatalf("reattached comment = %+v", cc)
 	}
@@ -389,8 +388,8 @@ func TestTreeShowsOutdatedWarning(t *testing.T) {
 	f := m.rows[row].Node.File
 	m.comments = map[string]map[string]Comment{
 		f.Path: {
-			"c1": {ID: "c1", New: 1, Text: "active"},
-			"c2": {ID: "c2", New: 2, Text: "outdated"},
+			"c1": {ID: "c1", New: 1, Messages: []Message{{Seq: 1, Body: "active"}}},
+			"c2": {ID: "c2", New: 2, Messages: []Message{{Seq: 1, Body: "outdated"}}},
 		},
 	}
 	m.outdatedComments = map[string]map[string]bool{f.Path: {"c2": true}}
@@ -412,6 +411,7 @@ func TestExportIncludesCommentIDAndSkipsOutdated(t *testing.T) {
 	m.clipOut = &buf
 	m.commentsDir = t.TempDir()
 	m.setComment(0, 2, "TWO", "still open")
+	c1, _ := m.commentFor(0, 2)
 	m.setComment(1, 1, "one", "became outdated")
 	c2, _ := m.commentFor(1, 1)
 	m.outdatedComments = map[string]map[string]bool{"a.txt": {c2.ID: true}}
@@ -420,8 +420,8 @@ func TestExportIncludesCommentIDAndSkipsOutdated(t *testing.T) {
 	if !ok {
 		t.Fatal("one active comment should export")
 	}
-	if !strings.Contains(text, "### [c1] new:2") {
-		t.Fatalf("export title missing comment id:\n%s", text)
+	if !strings.Contains(text, "### ["+c1.ID+"] new:2") {
+		t.Fatalf("export title missing comment id %s:\n%s", c1.ID, text)
 	}
 	if strings.Contains(text, "became outdated") {
 		t.Fatalf("outdated comment must not be exported:\n%s", text)
@@ -434,7 +434,6 @@ func TestExportIncludesCommentIDAndSkipsOutdated(t *testing.T) {
 		t.Fatalf("notice = %q", m.notice)
 	}
 	// Now make the remaining comment outdated too: export refuses.
-	c1, _ := m.commentFor(0, 2)
 	m.outdatedComments["a.txt"][c1.ID] = true
 	buf.Reset()
 	m.exportComments()
@@ -516,7 +515,7 @@ func TestDiffPageRefreshesFileAndComments(t *testing.T) {
 	mt := m.diffMeta[m.diffCur]
 	m.setComment(mt.old, mt.new, m.lineQuote(mt), "check this")
 	cc, ok := m.commentFor(mt.old, mt.new)
-	if !ok || cc.ID != "c1" {
+	if !ok || !comment.ValidID(cc.ID) {
 		t.Fatalf("comment on loaded line = %+v ok=%v", cc, ok)
 	}
 	if err := os.WriteFile(filepath.Join(repo.Dir, "b.txt"), []byte("beta\n"), 0o644); err != nil {
@@ -560,11 +559,11 @@ func outdatedModeModel(t *testing.T, counts int) model {
 	for i := 0; i < counts; i++ {
 		id := "c" + itoa(i+1)
 		m.comments["a.txt"][id] = Comment{
-			ID:    id,
-			Old:   i + 1,
-			New:   0,
-			Quote: "old line " + itoa(i+1),
-			Text:  "fix note " + itoa(i+1),
+			ID:       id,
+			Old:      i + 1,
+			New:      0,
+			Quote:    "old line " + itoa(i+1),
+			Messages: []Message{{Seq: 1, Body: "fix note " + itoa(i+1)}},
 		}
 		m.outdatedComments["a.txt"][id] = true
 	}
@@ -817,7 +816,7 @@ func TestOutdatedModeNoticePrecedenceAndNextOrder(t *testing.T) {
 		t.Fatalf("status bar should not show resolve/reopen notices: %q", text)
 	}
 	// Conflict rejection notice is visible too.
-	m.comments["a.txt"]["c9"] = Comment{ID: "c9", New: 1, Old: 1, Text: "active"}
+	m.comments["a.txt"]["c9"] = Comment{ID: "c9", New: 1, Old: 1, Messages: []Message{{Seq: 1, Body: "active"}}}
 	m.outdatedComments = map[string]map[string]bool{"a.txt": {"c1": true}}
 	m.rebuildDiffDisplay()
 	m.diffCur = 1 // context line new 1 with c9

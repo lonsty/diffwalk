@@ -1,15 +1,22 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/lonsty/diffwalk/internal/comment"
+	"github.com/lonsty/diffwalk/internal/git"
+	"github.com/lonsty/diffwalk/internal/store"
 )
 
 // Comment is the review comment domain record; the implementation lives in
 // internal/comment so the rules stay free of terminal UI dependencies.
 type Comment = comment.Comment
+
+// Message is one message in a comment thread (root or reply).
+type Message = comment.Message
 
 // commentAnchor is the storage key for a line: the new-side number when
 // available, otherwise the old-side number.
@@ -17,46 +24,6 @@ func commentAnchor(old, new int) string { return anchorKey(old, new) }
 
 // foldKey is the per-view folded-state key for one comment.
 func foldKey(path, id string) string { return path + "::" + id }
-
-// maxCommentID returns the largest numeric comment id currently loaded.
-func (m model) maxCommentID() int {
-	maxID := 0
-	for _, byFile := range m.comments {
-		for id := range byFile {
-			if n := comment.IDNum(id); n > maxID {
-				maxID = n
-			}
-		}
-	}
-	return maxID
-}
-
-func (m model) commentIDExists(n int) bool {
-	id := "c" + itoa(n)
-	for _, byFile := range m.comments {
-		if _, ok := byFile[id]; ok {
-			return true
-		}
-	}
-	return false
-}
-
-// newCommentID allocates the next repository-wide stable comment id. Ids are
-// never reused, even after deletions.
-func (m *model) newCommentID() string {
-	next := m.maxCommentID() + 1
-	if m.nextCommentID > next {
-		next = m.nextCommentID
-	}
-	if m.store != nil && m.store.NextCommentID() > next {
-		next = m.store.NextCommentID()
-	}
-	for m.commentIDExists(next) {
-		next++
-	}
-	m.nextCommentID = next + 1
-	return "c" + itoa(next)
-}
 
 // commentAtAnchor returns the active comment in the current file anchored to
 // old/new, if any. Outdated comments are not attached to visible code lines.
@@ -114,69 +81,234 @@ func (m model) commentOnLine(idx int) (Comment, bool) {
 	return m.commentFor(mt.old, mt.new)
 }
 
-// setComment stores or replaces the active comment for the current file at
-// anchor. An empty (whitespace-only) body deletes the comment instead.
-func (m *model) setComment(old, new int, quote, text string) {
-	if m.comments == nil {
-		m.comments = map[string]map[string]Comment{}
+// warnStoreUnavailable sets a startup notice when the global comment store
+// could not be opened, so in-memory-only writes are not mistaken for saved
+// ones.
+func (m *model) warnStoreUnavailable() {
+	if m.store != nil && m.store.Err() != nil {
+		m.notice = "comment store unavailable: " + m.store.Err().Error()
 	}
+}
+
+// noteSessionOnlyWrites records that a write could not reach the database and
+// stayed in memory for this session.
+func (m *model) noteSessionOnlyWrites() {
+	if m.store != nil && !m.store.Available() {
+		m.notice = "comment store unavailable · changes kept in memory only"
+	}
+}
+
+// rereadComments reloads the current scope's comment threads from the store
+// so external (CLI/agent) writes made since the last load are merged before a
+// TUI write is applied. It also refreshes derived outdated state for the
+// current change list. Without a store (or when reading fails) it is a no-op.
+func (m *model) rereadComments() {
+	if m.store == nil || !m.store.Available() || m.repo == nil {
+		return
+	}
+	scope := m.rangeKey()
+	if scope == "" {
+		return
+	}
+	fresh := m.store.LoadComments(scope)
+	// Keep session-only comments the store does not know about (for example
+	// a comment created while the store was unavailable): comments that are
+	// absent from the database but present in memory are preserved.
+	for path, byID := range m.comments {
+		for id, c := range byID {
+			if fresh[path] == nil {
+				fresh[path] = map[string]Comment{}
+			}
+			if _, ok := fresh[path][id]; !ok {
+				fresh[path][id] = c
+			}
+		}
+	}
+	// Derived outdated state is preserved for comments already known (it is
+	// recomputed on change-list reloads and diff loads); externally added
+	// comments start active until the next reload rechecks them.
+	m.comments = fresh
+}
+
+// setComment stores or replaces the root message of the active comment for
+// the current file at anchor. An empty (whitespace-only) body deletes the
+// comment instead. Writes go through the store (re-reading the scope first)
+// so concurrent CLI writes are never overwritten; without a store the model
+// mutates its in-memory map for the current session.
+func (m *model) setComment(old, new int, quote, text string) {
 	path := m.diffPath
 	if path == "" {
 		return
 	}
 	body := strings.TrimSpace(text)
-	byFile := m.comments[path]
+	m.rereadComments()
 	// Find an existing active comment at this anchor: editing a line keeps its
 	// id and resolved state. An outdated comment at the same anchor is a
-	// different comment and is left untouched (the user reattaches or deletes
-	// it through m).
-	var prevID string
+	// different comment and is left untouched.
 	var prev Comment
-	if byFile != nil {
-		for id, c := range byFile {
-			if commentAnchor(c.Old, c.New) == commentAnchor(old, new) && !m.isOutdated(path, id) {
-				prevID, prev = id, c
-				break
-			}
+	found := false
+	for id, c := range m.comments[path] {
+		if commentAnchor(c.Old, c.New) == commentAnchor(old, new) && !m.isOutdated(path, id) {
+			prev, found = c, true
+			break
 		}
 	}
+	m.noteSessionOnlyWrites()
 	if body == "" {
-		if prevID != "" {
-			delete(byFile, prevID)
-			delete(m.foldedComments, foldKey(path, prevID))
-			delete(m.outdatedComments[path], prevID)
-			if len(byFile) == 0 {
-				delete(m.comments, path)
-			}
+		if found {
+			m.applyDelete(prev)
 		}
-	} else {
-		if byFile == nil {
-			byFile = map[string]Comment{}
-			m.comments[path] = byFile
-		}
-		id := prevID
-		resolved := false
-		blob := ""
-		if id == "" {
-			id = m.newCommentID()
-			blob = m.anchorBlobFor(path, m.diffOldPath, old, new)
-		} else {
-			resolved = prev.Resolved
-			blob = prev.Blob
-		}
-		byFile[id] = Comment{ID: id, Old: old, New: new, Quote: comment.NormalizeQuote(quote), Text: body, Resolved: resolved, Blob: blob}
-		if m.outdatedComments != nil && m.outdatedComments[path] != nil {
-			delete(m.outdatedComments[path], id)
-		}
+		return
 	}
-	m.persistComments()
+	if found {
+		m.applyEditRoot(prev, body)
+		return
+	}
+	m.applyCreate(old, new, quote, body)
 }
 
-// persistComments saves the comment map to the review store, if any.
-func (m *model) persistComments() {
-	if m.store != nil {
-		m.store.SaveComments(m.repo, m.rangeKey(), m.baseCommit, m.comments)
+// applyDelete removes c through the store (falling back to memory) and
+// updates the in-memory maps.
+func (m *model) applyDelete(c Comment) {
+	if m.store != nil && m.store.Available() && m.repo != nil {
+		if err := m.store.DeleteComment(c.ID); err != nil && !ignorableStoreErr(err) {
+			m.setNotice("delete comment failed: " + err.Error())
+		}
 	}
+	byFile := m.comments[m.diffPath]
+	if byFile != nil {
+		delete(byFile, c.ID)
+		if len(byFile) == 0 {
+			delete(m.comments, m.diffPath)
+		}
+	}
+	delete(m.foldedComments, foldKey(m.diffPath, c.ID))
+	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
+		delete(m.outdatedComments[m.diffPath], c.ID)
+		if len(m.outdatedComments[m.diffPath]) == 0 {
+			delete(m.outdatedComments, m.diffPath)
+		}
+	}
+}
+
+// applyEditRoot replaces the root message body of prev through the store.
+func (m *model) applyEditRoot(prev Comment, body string) {
+	c := prev
+	if m.store != nil && m.store.Available() && m.repo != nil {
+		updated, err := m.store.UpdateRoot(prev.ID, body)
+		if err == nil {
+			c = updated
+			c.Path = prev.Path
+		} else if !ignorableStoreErr(err) {
+			m.setNotice("save comment failed: " + err.Error())
+		}
+	}
+	if c.Messages == nil {
+		c.Messages = []Message{{Seq: 1, Author: c.Author, Source: c.Source, Body: body}}
+	} else {
+		c.Messages = append([]Message(nil), c.Messages...)
+		c.Messages[0].Body = body
+	}
+	if c.Path == "" {
+		c.Path = m.diffPath
+	}
+	if m.comments[m.diffPath] == nil {
+		m.comments[m.diffPath] = map[string]Comment{}
+	}
+	m.comments[m.diffPath][prev.ID] = c
+	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
+		delete(m.outdatedComments[m.diffPath], prev.ID)
+	}
+}
+
+// applyCreate inserts a new comment thread through the store (or in memory
+// when no store is available) and updates the in-memory maps.
+func (m *model) applyCreate(old, new int, quote, body string) {
+	q := comment.NormalizeQuote(quote)
+	blob := m.anchorBlobFor(m.diffPath, m.diffOldPath, old, new)
+	var c Comment
+	if m.store != nil && m.store.Available() && m.repo != nil {
+		modeStr, kind := "two-dot", "range"
+		if m.compare == git.CompareThreeDot {
+			modeStr = "three-dot"
+		}
+		if _, mr := reviewIdentity(m.repo, m.compare, m.source, m.target, m.head.Branch); mr {
+			kind = "mr"
+		}
+		created, err := m.store.CreateComment(store.NewComment{
+			Scope: m.rangeKey(), Mode: modeStr, Kind: kind, Base: m.baseCommit,
+			Path: m.diffPath, Old: old, New: new, Quote: q, Blob: blob, Body: body,
+		}, m.actor)
+		if err == nil {
+			c = created
+		} else if !ignorableStoreErr(err) {
+			m.setNotice("save comment failed: " + err.Error())
+		}
+	}
+	if c.ID == "" {
+		now := time.Now().UTC()
+		c = Comment{
+			ID: comment.NewID(), Path: m.diffPath, Old: old, New: new, Quote: q, Blob: blob,
+			Author: m.actor.Name, Source: m.actor.Source, CreatedAt: now, UpdatedAt: now,
+			Messages: []Message{{Seq: 1, Author: m.actor.Name, Source: m.actor.Source, Body: body, CreatedAt: now}},
+		}
+	}
+	if m.comments == nil {
+		m.comments = map[string]map[string]Comment{}
+	}
+	if m.comments[m.diffPath] == nil {
+		m.comments[m.diffPath] = map[string]Comment{}
+	}
+	m.comments[m.diffPath][c.ID] = c
+	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
+		delete(m.outdatedComments[m.diffPath], c.ID)
+	}
+}
+
+// addReply appends a reply to thread id through the store (re-reading the
+// scope first), falling back to memory when no store is available. It
+// returns the updated thread.
+func (m *model) addReply(id, body string) (Comment, bool) {
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return Comment{}, false
+	}
+	c, ok := m.commentByID(m.diffPath, id)
+	if !ok {
+		return Comment{}, false
+	}
+	m.noteSessionOnlyWrites()
+	m.rereadComments()
+	if fresh, ok := m.commentByID(m.diffPath, id); ok {
+		c = fresh
+	}
+	if m.store != nil && m.store.Available() && m.repo != nil {
+		updated, err := m.store.AddReply(id, body, m.actor, false, false)
+		if err == nil {
+			c = updated
+		} else if !ignorableStoreErr(err) {
+			m.setNotice("reply failed: " + err.Error())
+			return c, true
+		}
+	}
+	if updated, ok := m.commentByID(m.diffPath, id); ok && len(updated.Messages) > len(c.Messages) {
+		c = updated
+	}
+	if len(c.Messages) == len(m.comments[m.diffPath][id].Messages) {
+		now := time.Now().UTC()
+		c.Messages = append(append([]Message(nil), c.Messages...), Message{
+			Seq: len(c.Messages) + 1, Author: m.actor.Name, Source: m.actor.Source, Body: body, CreatedAt: now,
+		})
+		c.UpdatedAt = now
+	}
+	if c.Path == "" {
+		c.Path = m.diffPath
+	}
+	if m.comments[m.diffPath] == nil {
+		m.comments[m.diffPath] = map[string]Comment{}
+	}
+	m.comments[m.diffPath][id] = c
+	return c, true
 }
 
 // anchorBlobFor returns the current blob hash of the file on a comment's
@@ -230,13 +362,28 @@ func (m *model) toggleCommentResolved() (resolved, found bool) {
 	if !ok {
 		return false, false
 	}
-	byFile := m.comments[m.diffPath]
-	if byFile == nil {
-		return false, false
+	m.noteSessionOnlyWrites()
+	m.rereadComments()
+	if fresh, ok := m.commentByID(m.diffPath, c.ID); ok {
+		c = fresh
 	}
-	c.Resolved = !c.Resolved
-	byFile[c.ID] = c
-	m.persistComments()
+	if m.store != nil && m.store.Available() && m.repo != nil {
+		updated, err := m.store.SetResolved(c.ID, !c.Resolved, m.actor)
+		if err == nil {
+			updated.Path = m.diffPath
+			c = updated
+		} else {
+			if !ignorableStoreErr(err) {
+				m.setNotice("resolve failed: " + err.Error())
+			}
+			c.Resolved = !c.Resolved
+		}
+	} else {
+		c.Resolved = !c.Resolved
+	}
+	if byFile := m.comments[m.diffPath]; byFile != nil {
+		byFile[c.ID] = c
+	}
 	return c.Resolved, true
 }
 
@@ -251,19 +398,7 @@ func (m *model) deleteCommentAtCursor() bool {
 	if !ok {
 		return false
 	}
-	byFile := m.comments[m.diffPath]
-	if byFile == nil {
-		return false
-	}
-	delete(byFile, c.ID)
-	if len(byFile) == 0 {
-		delete(m.comments, m.diffPath)
-	}
-	delete(m.foldedComments, foldKey(m.diffPath, c.ID))
-	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
-		delete(m.outdatedComments[m.diffPath], c.ID)
-	}
-	m.persistComments()
+	m.applyDelete(c)
 	return true
 }
 
@@ -464,4 +599,12 @@ func (m *model) toggleAllCommentFold() (folded, found bool) {
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
 	return target, true
+}
+
+// ignorableStoreErr reports store errors that mean the comment is session-only
+// (not persisted in the database), such as comments injected directly into the
+// in-memory maps by tests. Those fall back to the in-memory map silently; an
+// unavailable store is reported to the user instead.
+func ignorableStoreErr(err error) bool {
+	return errors.Is(err, store.ErrCommentNotFound)
 }

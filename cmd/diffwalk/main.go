@@ -20,6 +20,7 @@ const usageHead = `diffwalk — review a change set file by file in the terminal
 
 usage:
   diffwalk [options] [source-ref] [target-ref]
+  diffwalk comment <list|show|reply|resolve|reopen|delete> [options]
 
   With no argument the source ref is detected:
   origin/main, origin/master, origin/HEAD, the upstream branch,
@@ -38,7 +39,11 @@ options:
 
 `
 
-const usageTail = `low-attention files (lock files, generated code, tests) follow the rules in
+const usageTail = `comments live in a global SQLite database at $DIFFWALK_HOME/diffwalk.db
+(default ~/.diffwalk/diffwalk.db); run "diffwalk comment --help" for the
+comment CLI subcommands.
+
+low-attention files (lock files, generated code, tests) follow the rules in
 $XDG_CONFIG_HOME/diffwalk/ignore (~/.config/diffwalk/ignore), using
 gitignore-style syntax; without that file the built-in defaults apply.
 
@@ -56,6 +61,11 @@ diagnostics:
 `
 
 func main() {
+	// The comment subcommand group is a non-interactive CLI: dispatch it before
+	// the TUI flag parsing so `diffwalk comment ...` never starts the TUI.
+	if len(os.Args) > 1 && os.Args[1] == "comment" {
+		os.Exit(runCommentCLI(os.Args[2:]))
+	}
 	debugArgs := make([]string, 0, len(os.Args))
 	for _, a := range os.Args[1:] {
 		switch a {

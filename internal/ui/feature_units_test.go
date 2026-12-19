@@ -19,7 +19,7 @@ func TestModelFeatureStateGrouped(t *testing.T) {
 	}
 
 	for _, name := range []string{
-		"comments", "outdatedComments", "foldedComments", "nextCommentID",
+		"comments", "outdatedComments", "foldedComments",
 		"clipOut", "commentsDir", "exported",
 	} {
 		if direct[name] {

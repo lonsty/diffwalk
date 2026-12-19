@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lonsty/diffwalk/internal/comment"
 	"github.com/lonsty/diffwalk/internal/git"
+	"github.com/lonsty/diffwalk/internal/store"
 )
 
 func setupStoreRepo(t *testing.T) (*git.Repository, string) {
@@ -48,8 +50,10 @@ func keyFor(repo *git.Repository, mode git.CompareMode, src, dst git.Ref) string
 	return k
 }
 
+func humanActor() store.Actor { return store.Actor{Name: "ann", Source: comment.SourceHuman} }
+
 func TestReviewStoreSaveLoad(t *testing.T) {
-	repo, dir := setupStoreRepo(t)
+	repo, _ := setupStoreRepo(t)
 	src, dst := git.Ref{Branch: "HEAD"}, git.Ref{}
 	paths := []string{"a.txt", "b.txt"}
 
@@ -61,11 +65,6 @@ func TestReviewStoreSaveLoad(t *testing.T) {
 	got := s2.Load(keyFor(repo, git.CompareTwoDot, src, dst), paths, fingerprintsFor(repo, src, dst, paths))
 	if !got["a.txt"] || got["b.txt"] {
 		t.Fatalf("restored = %v, want only a.txt", got)
-	}
-
-	// State lives under the git dir, not the work tree.
-	if _, err := os.Stat(filepath.Join(dir, ".git", "diffwalk", "state.json")); err != nil {
-		t.Fatalf("state file not in .git: %v", err)
 	}
 }
 
@@ -99,72 +98,51 @@ func TestReviewStoreRangeIsolation(t *testing.T) {
 	}
 }
 
-func TestReviewStoreReadOnlyDirDoesNotPanic(t *testing.T) {
-	repo, dir := setupStoreRepo(t)
-	// Make the git dir read-only so MkdirAll/WriteFile fail.
-	if err := os.Chmod(filepath.Join(dir, ".git"), 0o555); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chmod(filepath.Join(dir, ".git"), 0o755)
-	s := NewReviewStore(repo)
-	s.Save(keyFor(repo, git.CompareTwoDot, git.Ref{Branch: "HEAD"}, git.Ref{}), "", map[string]bool{"a.txt": true}, []string{"a.txt"}, fingerprintsFor(repo, git.Ref{Branch: "HEAD"}, git.Ref{}, []string{"a.txt"}))
-	// Saving and loading comments on a read-only git dir must not panic.
-	comments := map[string]map[string]Comment{"a.txt": {"c1": {ID: "c1", New: 1, Quote: "one", Text: "note"}}}
-	s.SaveComments(repo, keyFor(repo, git.CompareTwoDot, git.Ref{Branch: "HEAD"}, git.Ref{}), "", comments)
-	if got := s.LoadComments(repo, keyFor(repo, git.CompareTwoDot, git.Ref{Branch: "HEAD"}, git.Ref{})); got["a.txt"]["c1"].Text != "note" {
-		t.Fatalf("in-memory comments lost on read-only dir: %+v", got)
-	}
-}
-
 func TestReviewStoreCommentsCoexistAndIsolate(t *testing.T) {
 	repo, _ := setupStoreRepo(t)
 	src, dst := git.Ref{Branch: "HEAD"}, git.Ref{}
 	paths := []string{"a.txt", "b.txt"}
+	key2 := keyFor(repo, git.CompareTwoDot, src, dst)
 	s := NewReviewStore(repo)
 
-	comments := map[string]map[string]Comment{
-		"a.txt": {"c1": {ID: "c1", Old: 0, New: 1, Quote: "one", Text: "multi\nline"}},
+	c, err := s.CreateComment(store.NewComment{Scope: key2, Path: "a.txt", New: 1, Quote: "one", Blob: "blob", Body: "multi\nline"}, humanActor())
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Save comments first, then review marks: both survive each other.
-	s.SaveComments(repo, keyFor(repo, git.CompareTwoDot, src, dst), "", comments)
-	s.Save(keyFor(repo, git.CompareTwoDot, src, dst), "", map[string]bool{"b.txt": true}, paths, fingerprintsFor(repo, src, dst, paths))
+	// Save marks after comments: both survive each other.
+	s.Save(key2, "", map[string]bool{"b.txt": true}, paths, fingerprintsFor(repo, src, dst, paths))
 
 	s2 := NewReviewStore(repo)
-	if got := s2.Load(keyFor(repo, git.CompareTwoDot, src, dst), paths, fingerprintsFor(repo, src, dst, paths)); !got["b.txt"] || got["a.txt"] {
+	if got := s2.Load(key2, paths, fingerprintsFor(repo, src, dst, paths)); !got["b.txt"] || got["a.txt"] {
 		t.Fatalf("marks lost after comment save: %v", got)
 	}
-	gotC := s2.LoadComments(repo, keyFor(repo, git.CompareTwoDot, src, dst))
-	if gotC["a.txt"]["c1"].Text != "multi\nline" {
+	gotC := s2.LoadComments(key2)
+	if gotC["a.txt"][c.ID].RootText() != "multi\nline" {
 		t.Fatalf("comments lost after mark save: %+v", gotC)
 	}
 
 	// Save marks again after comments: comments remain.
-	s2.Save(keyFor(repo, git.CompareTwoDot, src, dst), "", map[string]bool{"a.txt": true}, paths, fingerprintsFor(repo, src, dst, paths))
+	s2.Save(key2, "", map[string]bool{"a.txt": true}, paths, fingerprintsFor(repo, src, dst, paths))
 	s3 := NewReviewStore(repo)
-	if got := s3.LoadComments(repo, keyFor(repo, git.CompareTwoDot, src, dst)); got["a.txt"]["c1"].Quote != "one" {
+	if got := s3.LoadComments(key2); got["a.txt"][c.ID].Quote != "one" {
 		t.Fatalf("comments lost after second mark save: %+v", got)
 	}
 
 	// Three-dot mode has its own comment map.
-	if got := s3.LoadComments(repo, keyFor(repo, git.CompareThreeDot, src, dst)); len(got) != 0 {
+	key3 := keyFor(repo, git.CompareThreeDot, src, dst)
+	if got := s3.LoadComments(key3); len(got) != 0 {
 		t.Fatalf("two-dot comments leaked into three-dot: %+v", got)
 	}
-	s3.SaveComments(repo, keyFor(repo, git.CompareThreeDot, src, dst), "", map[string]map[string]Comment{
-		"a.txt": {"c2": {ID: "c2", New: 1, Text: "three-dot only"}},
-	})
+	c3, err := s3.CreateComment(store.NewComment{Scope: key3, Path: "a.txt", New: 1, Quote: "one", Blob: "blob", Body: "three-dot only"}, humanActor())
+	if err != nil {
+		t.Fatal(err)
+	}
 	s4 := NewReviewStore(repo)
-	if got := s4.LoadComments(repo, keyFor(repo, git.CompareTwoDot, src, dst)); got["a.txt"]["c1"].Text != "multi\nline" {
+	if got := s4.LoadComments(key2); got["a.txt"][c.ID].RootText() != "multi\nline" {
 		t.Fatalf("two-dot comments changed by three-dot save: %+v", got)
 	}
-	if got := s4.LoadComments(repo, keyFor(repo, git.CompareThreeDot, src, dst)); got["a.txt"]["c2"].Text != "three-dot only" {
+	if got := s4.LoadComments(key3); got["a.txt"][c3.ID].RootText() != "three-dot only" {
 		t.Fatalf("three-dot comments not restored: %+v", got)
-	}
-
-	// Clearing a range's comments removes the range key from the file.
-	s4.SaveComments(repo, keyFor(repo, git.CompareThreeDot, src, dst), "", map[string]map[string]Comment{})
-	s5 := NewReviewStore(repo)
-	if got := s5.LoadComments(repo, keyFor(repo, git.CompareThreeDot, src, dst)); len(got) != 0 {
-		t.Fatalf("cleared comments still present: %+v", got)
 	}
 }
 
@@ -221,17 +199,14 @@ func TestReviewIdentityMRKeys(t *testing.T) {
 	if wtKey != branchKey || wtKey != "origin/master...feature/x" {
 		t.Fatalf("MR key mismatch: wt=%q branch=%q", wtKey, branchKey)
 	}
-	// Another feature branch gets a different MR key.
 	otherKey, _ := reviewIdentity(repo, git.CompareTwoDot, src, git.Ref{}, "feature/y")
 	if otherKey == wtKey {
 		t.Fatalf("different feature branches share key %q", wtKey)
 	}
-	// Compare mode stays part of the MR identity.
 	threeKey, _ := reviewIdentity(repo, git.CompareThreeDot, src, git.Ref{}, "feature/x")
 	if threeKey == wtKey || threeKey != "3dot:origin/master...feature/x" {
 		t.Fatalf("three-dot MR key = %q, want prefixed distinct key", threeKey)
 	}
-	// A pinned source commit is not an MR.
 	pinned := git.Ref{Branch: "origin/master", Commit: "0123456789abcdef0123456789abcdef01234567"}
 	key, mr := reviewIdentity(repo, git.CompareTwoDot, pinned, git.Ref{}, "feature/x")
 	if mr {
@@ -240,7 +215,6 @@ func TestReviewIdentityMRKeys(t *testing.T) {
 	if strings.Contains(key, "...") || !strings.HasPrefix(key, pinned.Commit+"..") {
 		t.Fatalf("pinned range key = %q", key)
 	}
-	// Detached HEAD working tree is not an MR.
 	key, mr = reviewIdentity(repo, git.CompareTwoDot, src, git.Ref{}, "")
 	if mr || !strings.HasPrefix(key, "origin/master..") || !strings.Contains(key, "wt@") {
 		t.Fatalf("detached range key = %q mr=%v", key, mr)
@@ -254,19 +228,21 @@ func TestReviewStoreMRCoexist(t *testing.T) {
 	mrB := "origin/master...feature/y"
 	s := NewReviewStore(repo)
 	fps := fingerprintsFor(repo, git.Ref{Branch: "HEAD"}, git.Ref{}, paths)
-	s.SaveComments(repo, mrA, "baseA", map[string]map[string]Comment{
-		"a.txt": {"c1": {ID: "c1", New: 1, Quote: "one", Text: "from x"}},
-	})
+	ca, err := s.CreateComment(store.NewComment{Scope: mrA, Base: "baseA", Path: "a.txt", New: 1, Quote: "one", Body: "from x"}, humanActor())
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.Save(mrA, "baseA", map[string]bool{"a.txt": true}, paths, fps)
-	s.SaveComments(repo, mrB, "baseB", map[string]map[string]Comment{
-		"a.txt": {"c2": {ID: "c2", New: 1, Quote: "one", Text: "from y"}},
-	})
+	cb, err := s.CreateComment(store.NewComment{Scope: mrB, Base: "baseB", Path: "a.txt", New: 1, Quote: "one", Body: "from y"}, humanActor())
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	s2 := NewReviewStore(repo)
-	if got := s2.LoadComments(repo, mrA); got["a.txt"]["c1"].Text != "from x" {
+	if got := s2.LoadComments(mrA); got["a.txt"][ca.ID].RootText() != "from x" {
 		t.Fatalf("MR A comments lost: %+v", got)
 	}
-	if got := s2.LoadComments(repo, mrB); got["a.txt"]["c2"].Text != "from y" {
+	if got := s2.LoadComments(mrB); got["a.txt"][cb.ID].RootText() != "from y" {
 		t.Fatalf("MR B comments lost: %+v", got)
 	}
 	if got := s2.Load(mrA, paths, fps); !got["a.txt"] {
@@ -292,7 +268,6 @@ func TestReviewStoreBaselineCommitPersistsAndRecords(t *testing.T) {
 	if got := s2.MetaBase(key); got != "commitA" {
 		t.Fatalf("persisted base = %q, want commitA", got)
 	}
-	// Recording the same commit does not change it; a new commit updates it.
 	s2.RecordBase(key, "commitA")
 	if got := NewReviewStore(repo).MetaBase(key); got != "commitA" {
 		t.Fatalf("base changed unexpectedly: %q", got)
@@ -300,5 +275,31 @@ func TestReviewStoreBaselineCommitPersistsAndRecords(t *testing.T) {
 	s2.RecordBase(key, "commitB")
 	if got := NewReviewStore(repo).MetaBase(key); got != "commitB" {
 		t.Fatalf("updated base = %q, want commitB", got)
+	}
+}
+
+func TestReviewStoreUnavailableKeepsSessionUsable(t *testing.T) {
+	repo, _ := setupStoreRepo(t)
+	s := NewReviewStore(repo)
+	if err := s.Err(); err != nil {
+		t.Fatalf("store open: %v", err)
+	}
+	// Unwritable data directory: NewReviewStore reports the error and every
+	// operation is a no-op instead of panicking.
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DIFFWALK_HOME", filepath.Join(blocker, "sub"))
+	bad := NewReviewStore(repo)
+	if bad.Err() == nil {
+		t.Fatal("expected store open error")
+	}
+	bad.Save("s", "b", map[string]bool{"a.txt": true}, []string{"a.txt"}, map[string]string{"a.txt": "fp"})
+	if got := bad.Load("s", []string{"a.txt"}, map[string]string{"a.txt": "fp"}); len(got) != 0 {
+		t.Fatalf("load on unavailable store = %v", got)
+	}
+	if _, err := bad.CreateComment(store.NewComment{Scope: "s", Path: "a.txt", New: 1, Body: "x"}, humanActor()); err == nil {
+		t.Fatal("expected create on unavailable store to fail")
 	}
 }

@@ -4,15 +4,19 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/lonsty/diffwalk/internal/git"
 )
 
-// Format renders the given comments as compact Markdown for LLM-based fixes.
-// Comments are ordered by path and then by line number, grouped under one
-// heading per file so the path is not repeated for each comment. Each entry
-// carries its stable comment id alongside the line anchors (new and/or old),
-// the quoted source line and the comment body; resolved comments are skipped.
+// Format renders the given comment threads as compact Markdown for LLM-based
+// fixes. Comments are ordered by path, then line number, then creation time
+// and id, grouped under one heading per file so the path is not repeated for
+// each comment. Each entry carries its stable comment id alongside the line
+// anchors (new and/or old), the quoted source line and every message in the
+// thread with its author; resolved comments are skipped. The header includes
+// CLI usage hints so an agent receiving the text knows how to reply, resolve
+// or leave a comment open.
 func Format(repoName string, source, target git.Ref, mode git.CompareMode, comments map[string]map[string]Comment) string {
 	type item struct {
 		path string
@@ -35,12 +39,19 @@ func Format(repoName string, source, target git.Ref, mode git.CompareMode, comme
 		if li != lj {
 			return li < lj
 		}
-		return IDNum(items[i].c.ID) < IDNum(items[j].c.ID)
+		ti, tj := items[i].c.CreatedAt, items[j].c.CreatedAt
+		if !ti.Equal(tj) {
+			return ti.Before(tj)
+		}
+		return items[i].c.ID < items[j].c.ID
 	})
 	var b strings.Builder
 	fmt.Fprintf(&b, "# diffwalk review comments\n")
 	fmt.Fprintf(&b, "repo: %s | source: %s | target: %s | compare: %s | comments: %d\n",
 		repoName, source.Label(), target.Label(), mode, len(items))
+	b.WriteString("reply with: diffwalk comment reply <id> --as Claude --message <text> [--resolve]\n")
+	b.WriteString("resolve with: diffwalk comment resolve <id> --as Claude\n")
+	b.WriteString("leave open: no command needed; reply without --resolve keeps the thread open\n")
 	lastPath := ""
 	for _, it := range items {
 		if it.path != lastPath {
@@ -59,8 +70,29 @@ func Format(repoName string, source, target git.Ref, mode git.CompareMode, comme
 			b.WriteString("> " + it.c.Quote + "\n")
 		}
 		b.WriteString("\n")
-		b.WriteString(strings.TrimRight(it.c.Text, "\n"))
-		b.WriteString("\n")
+		for i, m := range it.c.Messages {
+			if i > 0 {
+				b.WriteString("\n")
+			}
+			author := m.Author
+			if author == "" {
+				author = it.c.Author
+			}
+			if author == "" {
+				author = "unknown"
+			}
+			stamp := ""
+			if !m.CreatedAt.IsZero() {
+				stamp = " (" + m.CreatedAt.UTC().Format(time.RFC3339) + ")"
+			}
+			b.WriteString("**" + author + "**" + stamp + ":\n")
+			b.WriteString(strings.TrimRight(m.Body, "\n"))
+			b.WriteString("\n")
+		}
+		if len(it.c.Messages) == 0 {
+			b.WriteString(strings.TrimRight(it.c.RootText(), "\n"))
+			b.WriteString("\n")
+		}
 	}
-	return b.String()
+	return strings.TrimRight(b.String(), "\n") + "\n"
 }

@@ -1,0 +1,746 @@
+// Package store persists review comments and review marks in a global SQLite
+// database shared by the TUI and the comment CLI. The database lives at
+// $DIFFWALK_HOME/diffwalk.db (default ~/.diffwalk/diffwalk.db) and is keyed by
+// repository (git common dir) and review scope (MR or range identity).
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/lonsty/diffwalk/internal/comment"
+	"github.com/lonsty/diffwalk/internal/git"
+)
+
+// Actor is who performed a comment action: a display name and its source
+// (human for the TUI, claude for CLI writes carrying --as).
+type Actor struct {
+	Name   string
+	Source comment.Source
+}
+
+// DB is an open handle to the global diffwalk database for one repository.
+type DB struct {
+	sql        *sql.DB
+	repoKey    string
+	repoName   string
+	repoRoot   string
+	readOnly   bool
+	lastErrMsg string
+	homeDir    string
+}
+
+// HomeDir returns the diffwalk data directory: $DIFFWALK_HOME when set,
+// otherwise ~/.diffwalk.
+func HomeDir() string {
+	if h := strings.TrimSpace(os.Getenv("DIFFWALK_HOME")); h != "" {
+		return h
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		home = "."
+	}
+	return filepath.Join(home, ".diffwalk")
+}
+
+// DBPath returns the path of the global database file.
+func DBPath() string { return filepath.Join(HomeDir(), "diffwalk.db") }
+
+const schemaSQL = `
+CREATE TABLE IF NOT EXISTS repos (
+  repo_key   TEXT PRIMARY KEY,
+  name       TEXT NOT NULL,
+  root       TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS scopes (
+  repo_key    TEXT NOT NULL REFERENCES repos(repo_key) ON DELETE CASCADE,
+  scope_key   TEXT NOT NULL,
+  mode        TEXT NOT NULL DEFAULT '',
+  kind        TEXT NOT NULL DEFAULT '',
+  base_commit TEXT NOT NULL DEFAULT '',
+  updated_at  INTEGER NOT NULL,
+  PRIMARY KEY (repo_key, scope_key)
+);
+CREATE TABLE IF NOT EXISTS marks (
+  repo_key    TEXT NOT NULL,
+  scope_key   TEXT NOT NULL,
+  path        TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  PRIMARY KEY (repo_key, scope_key, path),
+  FOREIGN KEY (repo_key, scope_key) REFERENCES scopes(repo_key, scope_key) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS comments (
+  id              TEXT PRIMARY KEY,
+  repo_key        TEXT NOT NULL,
+  scope_key       TEXT NOT NULL,
+  path            TEXT NOT NULL,
+  old_line        INTEGER NOT NULL DEFAULT 0,
+  new_line        INTEGER NOT NULL DEFAULT 0,
+  quote           TEXT NOT NULL DEFAULT '',
+  blob            TEXT NOT NULL DEFAULT '',
+  resolved        INTEGER NOT NULL DEFAULT 0,
+  resolved_by     TEXT NOT NULL DEFAULT '',
+  resolved_source TEXT NOT NULL DEFAULT '',
+  resolved_at     INTEGER,
+  author          TEXT NOT NULL,
+  source          TEXT NOT NULL,
+  created_at      INTEGER NOT NULL,
+  updated_at      INTEGER NOT NULL,
+  FOREIGN KEY (repo_key, scope_key) REFERENCES scopes(repo_key, scope_key) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS comments_scope ON comments(repo_key, scope_key);
+CREATE TABLE IF NOT EXISTS messages (
+  comment_id TEXT NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+  seq        INTEGER NOT NULL,
+  author     TEXT NOT NULL,
+  source     TEXT NOT NULL,
+  body       TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (comment_id, seq)
+);
+`
+
+// Open opens the global database for repo, creating it and the repository
+// registration when needed. A nil repo opens the bare database without a
+// repository (used for diagnostics).
+func Open(repo *git.Repository) (*DB, error) {
+	dir := HomeDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("create data dir %s: %w", dir, err)
+	}
+	path := filepath.Join(dir, "diffwalk.db")
+	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_txlock=immediate"
+	sqldb, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
+	// SQLite allows one writer at a time; a single connection per process
+	// serialises this process's operations and lets busy_timeout handle other
+	// processes instead of returning SQLITE_BUSY to callers.
+	sqldb.SetMaxOpenConns(1)
+	if _, err := sqldb.Exec(schemaSQL); err != nil {
+		sqldb.Close()
+		return nil, fmt.Errorf("init schema: %w", err)
+	}
+	d := &DB{sql: sqldb, homeDir: dir}
+	if repo != nil {
+		d.repoKey = repo.CommonDir()
+		d.repoName = repo.ProjectName()
+		d.repoRoot = repo.Dir
+		if _, err := d.sql.Exec(
+			`INSERT INTO repos(repo_key, name, root, created_at) VALUES(?,?,?,?)
+			 ON CONFLICT(repo_key) DO UPDATE SET name=excluded.name, root=excluded.root`,
+			d.repoKey, d.repoName, d.repoRoot, nowMillis()); err != nil {
+			sqldb.Close()
+			return nil, fmt.Errorf("register repo: %w", err)
+		}
+	}
+	return d, nil
+}
+
+// Available reports whether the handle is open and usable.
+func (d *DB) Available() bool { return d != nil && d.sql != nil }
+
+// Close closes the database handle.
+func (d *DB) Close() error {
+	if d == nil || d.sql == nil {
+		return nil
+	}
+	return d.sql.Close()
+}
+
+// RepoKey returns the repository identity key (git common dir).
+func (d *DB) RepoKey() string { return d.repoKey }
+
+// LastError returns the message of the last ignored write failure, if any.
+func (d *DB) LastError() string { return d.lastErrMsg }
+
+func nowMillis() int64 { return time.Now().UnixMilli() }
+
+func fromMillis(ms int64) time.Time {
+	if ms == 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(ms).UTC()
+}
+
+// ---------- identity helpers ----------
+
+// ModePrefix returns the key prefix for a compare mode: three-dot keys are
+// isolated from two-dot keys by a "3dot:" prefix.
+func ModePrefix(mode git.CompareMode) string {
+	if mode == git.CompareThreeDot {
+		return "3dot:"
+	}
+	return ""
+}
+
+// ResolvedCommit returns the full commit hash a ref points at, or its raw
+// Rev() when it cannot be resolved.
+func ResolvedCommit(repo *git.Repository, ref git.Ref) string {
+	if ref.Commit != "" {
+		return ref.Commit
+	}
+	if repo == nil || ref.Branch == "" {
+		return ""
+	}
+	if out, err := repo.Out("rev-parse", "--verify", ref.Branch+"^{commit}"); err == nil && out != "" {
+		return out
+	}
+	return ref.Branch
+}
+
+// ResolvedTargetKey returns the commit key for the target end: the resolved
+// commit for a ref target, or "wt@<HEAD>" when the target is the working tree.
+func ResolvedTargetKey(repo *git.Repository, target git.Ref) string {
+	if target.Rev() != "" {
+		return ResolvedCommit(repo, target)
+	}
+	head := ResolvedCommit(repo, git.Ref{Branch: "HEAD"})
+	return "wt@" + head
+}
+
+// ReviewIdentity decides whether a comparison is an MR (a branch pair) and
+// returns its storage key and whether it is an MR.
+func ReviewIdentity(repo *git.Repository, mode git.CompareMode, source, target git.Ref, headBranch string) (key string, mr bool) {
+	prefix := ModePrefix(mode)
+	srcBranch := source.Branch != "" && source.Commit == ""
+	if srcBranch {
+		feature := ""
+		switch {
+		case target.Branch == "" && target.Commit == "":
+			feature = headBranch
+		case target.Branch != "" && target.Commit == "":
+			feature = target.Branch
+		}
+		if feature != "" {
+			return prefix + source.Branch + "..." + feature, true
+		}
+	}
+	srcCommit := ResolvedCommit(repo, source)
+	targetKey := ResolvedTargetKey(repo, target)
+	return prefix + srcCommit + ".." + targetKey, false
+}
+
+// BaselineCommit returns the commit the comparison's baseline is at: the
+// resolved source commit for two-dot, or the merge-base of source and target
+// for three-dot. Empty when it cannot be resolved.
+func BaselineCommit(repo *git.Repository, mode git.CompareMode, source, target git.Ref) string {
+	if repo == nil {
+		return ""
+	}
+	from := source.Rev()
+	if mode == git.CompareThreeDot {
+		if mb, err := repo.MergeBase(from, target.Rev()); err == nil {
+			return mb
+		}
+	}
+	if from == "" {
+		from = "HEAD"
+	}
+	return ResolvedCommit(repo, git.Ref{Branch: from})
+}
+
+// ---------- scopes and review marks ----------
+
+func (d *DB) ensureScope(tx *sql.Tx, scope, mode, kind, baseCommit string) error {
+	_, err := tx.Exec(
+		`INSERT INTO scopes(repo_key, scope_key, mode, kind, base_commit, updated_at) VALUES(?,?,?,?,?,?)
+		 ON CONFLICT(repo_key, scope_key) DO UPDATE SET mode=CASE WHEN excluded.mode<>'' THEN excluded.mode ELSE mode END,
+		   kind=CASE WHEN excluded.kind<>'' THEN excluded.kind ELSE kind END,
+		   base_commit=CASE WHEN excluded.base_commit<>'' THEN excluded.base_commit ELSE base_commit END,
+		   updated_at=excluded.updated_at`,
+		d.repoKey, scope, mode, kind, baseCommit, nowMillis())
+	return err
+}
+
+// ensureScopeDS is the non-transaction variant used by read paths that record
+// a scope row lazily.
+func (d *DB) ensureScopeDS(scope, mode, kind, baseCommit string) error {
+	_, err := d.sql.Exec(
+		`INSERT INTO scopes(repo_key, scope_key, mode, kind, base_commit, updated_at) VALUES(?,?,?,?,?,?)
+		 ON CONFLICT(repo_key, scope_key) DO UPDATE SET updated_at=excluded.updated_at,
+		   base_commit=CASE WHEN excluded.base_commit<>'' THEN excluded.base_commit ELSE base_commit END`,
+		d.repoKey, scope, mode, kind, baseCommit, nowMillis())
+	return err
+}
+
+// MetaBase returns the recorded baseline commit for a scope, or "".
+func (d *DB) MetaBase(scope string) string {
+	if d == nil || d.sql == nil {
+		return ""
+	}
+	var base string
+	if err := d.sql.QueryRow(`SELECT base_commit FROM scopes WHERE repo_key=? AND scope_key=?`, d.repoKey, scope).Scan(&base); err != nil {
+		return ""
+	}
+	return base
+}
+
+// RecordBase stores the resolved baseline commit for a scope when it changed.
+func (d *DB) RecordBase(scope, baseCommit string) {
+	if d == nil || d.sql == nil || scope == "" || baseCommit == "" {
+		return
+	}
+	if d.MetaBase(scope) == baseCommit {
+		return
+	}
+	d.recordError(d.ensureScopeDS(scope, "", "", baseCommit))
+}
+
+func (d *DB) recordError(err error) {
+	if err != nil {
+		d.lastErrMsg = err.Error()
+	}
+}
+
+// LoadMarks returns the paths marked reviewed for scope whose stored
+// fingerprint matches the current one.
+func (d *DB) LoadMarks(scope string, files []string, fps map[string]string) map[string]bool {
+	out := map[string]bool{}
+	if d == nil || d.sql == nil || scope == "" {
+		return out
+	}
+	rows, err := d.sql.Query(`SELECT path, fingerprint FROM marks WHERE repo_key=? AND scope_key=?`, d.repoKey, scope)
+	if err != nil {
+		d.recordError(err)
+		return out
+	}
+	defer rows.Close()
+	stored := map[string]string{}
+	for rows.Next() {
+		var p, fp string
+		if err := rows.Scan(&p, &fp); err == nil {
+			stored[p] = fp
+		}
+	}
+	for _, p := range files {
+		if fp, ok := stored[p]; ok && fp == fps[p] {
+			out[p] = true
+		}
+	}
+	return out
+}
+
+// SaveMarks persists the mark changes for scope: reviewed paths in files are
+// upserted, and paths in removed are deleted. Rows for paths not mentioned
+// are left untouched, so a concurrent writer's marks in the same scope are
+// never overwritten. baseCommit, when non-empty, is recorded as the scope's
+// baseline.
+func (d *DB) SaveMarks(scope, mode, kind, baseCommit string, reviewed map[string]bool, removed []string, files []string, fps map[string]string) {
+	if d == nil || d.sql == nil || scope == "" {
+		return
+	}
+	tx, err := d.sql.Begin()
+	if err != nil {
+		d.recordError(err)
+		return
+	}
+	defer tx.Rollback()
+	if err := d.ensureScope(tx, scope, mode, kind, baseCommit); err != nil {
+		d.recordError(err)
+		return
+	}
+	delStmt, err := tx.Prepare(`DELETE FROM marks WHERE repo_key=? AND scope_key=? AND path=?`)
+	if err != nil {
+		d.recordError(err)
+		return
+	}
+	defer delStmt.Close()
+	for _, p := range removed {
+		if _, err := delStmt.Exec(d.repoKey, scope, p); err != nil {
+			d.recordError(err)
+			return
+		}
+	}
+	stmt, err := tx.Prepare(`INSERT INTO marks(repo_key, scope_key, path, fingerprint) VALUES(?,?,?,?)
+		ON CONFLICT(repo_key, scope_key, path) DO UPDATE SET fingerprint=excluded.fingerprint`)
+	if err != nil {
+		d.recordError(err)
+		return
+	}
+	defer stmt.Close()
+	for _, p := range files {
+		if !reviewed[p] {
+			continue
+		}
+		if _, err := stmt.Exec(d.repoKey, scope, p, fps[p]); err != nil {
+			d.recordError(err)
+			return
+		}
+	}
+	d.recordError(tx.Commit())
+}
+
+// ---------- comments ----------
+
+// Thread row scanning.
+
+type commentRow struct {
+	id, path, quote, blob      string
+	oldLine, newLine           int
+	resolved                   bool
+	resolvedBy, resolvedSource string
+	resolvedAt                 sql.NullInt64
+	author, source             string
+	createdAt, updatedAt       int64
+}
+
+func scanCommentRows(rows *sql.Rows) ([]*comment.Comment, error) {
+	var out []*comment.Comment
+	for rows.Next() {
+		var r commentRow
+		var resolved int
+		if err := rows.Scan(&r.id, &r.path, &r.oldLine, &r.newLine, &r.quote, &r.blob,
+			&resolved, &r.resolvedBy, &r.resolvedSource, &r.resolvedAt,
+			&r.author, &r.source, &r.createdAt, &r.updatedAt); err != nil {
+			return nil, err
+		}
+		c := &comment.Comment{
+			ID: r.id, Path: r.path, Old: r.oldLine, New: r.newLine, Quote: r.quote, Blob: r.blob,
+			Resolved:   resolved != 0,
+			ResolvedBy: r.resolvedBy, ResolvedSource: comment.Source(r.resolvedSource),
+			Author: r.author, Source: comment.Source(r.source),
+			CreatedAt: fromMillis(r.createdAt), UpdatedAt: fromMillis(r.updatedAt),
+		}
+		if r.resolvedAt.Valid {
+			t := fromMillis(r.resolvedAt.Int64)
+			c.ResolvedAt = &t
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+const commentColumns = `id, path, old_line, new_line, quote, blob, resolved, resolved_by, resolved_source, resolved_at, author, source, created_at, updated_at`
+
+// LoadComments returns every comment thread stored for scope, keyed by file
+// path and comment id, with messages in seq order.
+func (d *DB) LoadComments(scope string) map[string]map[string]comment.Comment {
+	out := map[string]map[string]comment.Comment{}
+	if d == nil || d.sql == nil || scope == "" {
+		return out
+	}
+	rows, err := d.sql.Query(`SELECT `+commentColumns+` FROM comments WHERE repo_key=? AND scope_key=? ORDER BY created_at, id`, d.repoKey, scope)
+	if err != nil {
+		d.recordError(err)
+		return out
+	}
+	list, err := scanCommentRows(rows)
+	rows.Close()
+	if err != nil {
+		d.recordError(err)
+		return out
+	}
+	for _, c := range list {
+		msgs, err := d.messages(c.ID)
+		if err != nil {
+			d.recordError(err)
+			continue
+		}
+		c.Messages = msgs
+		if out[c.Path] == nil {
+			out[c.Path] = map[string]comment.Comment{}
+		}
+		out[c.Path][c.ID] = *c
+	}
+	return out
+}
+
+func (d *DB) messages(commentID string) ([]comment.Message, error) {
+	rows, err := d.sql.Query(`SELECT seq, author, source, body, created_at FROM messages WHERE comment_id=? ORDER BY seq`, commentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []comment.Message
+	for rows.Next() {
+		var m comment.Message
+		var src string
+		var at int64
+		if err := rows.Scan(&m.Seq, &m.Author, &src, &m.Body, &at); err != nil {
+			return nil, err
+		}
+		m.Source = comment.Source(src)
+		m.CreatedAt = fromMillis(at)
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// ErrCommentNotFound is returned when a comment id does not exist in this
+// repository.
+var ErrCommentNotFound = errors.New("comment not found")
+
+// GetComment loads one comment thread by id, scoped to this repository.
+func (d *DB) GetComment(id string) (comment.Comment, error) {
+	if d == nil || d.sql == nil {
+		return comment.Comment{}, ErrCommentNotFound
+	}
+	rows, err := d.sql.Query(`SELECT `+commentColumns+` FROM comments WHERE repo_key=? AND id=?`, d.repoKey, id)
+	if err != nil {
+		return comment.Comment{}, err
+	}
+	list, err := scanCommentRows(rows)
+	rows.Close()
+	if err != nil {
+		return comment.Comment{}, err
+	}
+	if len(list) == 0 {
+		return comment.Comment{}, ErrCommentNotFound
+	}
+	msgs, err := d.messages(id)
+	if err != nil {
+		return comment.Comment{}, err
+	}
+	c := *list[0]
+	c.Messages = msgs
+	return c, nil
+}
+
+// NewComment is the data needed to create a comment thread.
+type NewComment struct {
+	Scope    string
+	Mode     string
+	Kind     string
+	Base     string
+	Path     string
+	Old, New int
+	Quote    string
+	Blob     string
+	Body     string
+	Reattach bool
+}
+
+// CreateComment inserts a new comment thread with its root message in one
+// transaction, retrying on primary-key collision. It returns the created
+// thread.
+func (d *DB) CreateComment(nc NewComment, actor Actor) (comment.Comment, error) {
+	if d == nil || d.sql == nil {
+		return comment.Comment{}, errors.New("store not open")
+	}
+	var created comment.Comment
+	for attempt := 0; attempt < 8; attempt++ {
+		id := comment.NewID()
+		err := d.inTx(func(tx *sql.Tx) error {
+			if err := d.ensureScope(tx, nc.Scope, nc.Mode, nc.Kind, nc.Base); err != nil {
+				return err
+			}
+			now := nowMillis()
+			if _, err := tx.Exec(`INSERT INTO comments(id, repo_key, scope_key, path, old_line, new_line, quote, blob, resolved, resolved_by, resolved_source, resolved_at, author, source, created_at, updated_at)
+				VALUES(?,?,?,?,?,?,?,?,0,'','',NULL,?,?,?,?)`,
+				id, d.repoKey, nc.Scope, nc.Path, nc.Old, nc.New, nc.Quote, nc.Blob, actor.Name, string(actor.Source), now, now); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO messages(comment_id, seq, author, source, body, created_at) VALUES(?,1,?,?,?,?)`,
+				id, actor.Name, string(actor.Source), nc.Body, now); err != nil {
+				return err
+			}
+			created = comment.Comment{
+				ID: id, Path: nc.Path, Old: nc.Old, New: nc.New, Quote: nc.Quote, Blob: nc.Blob,
+				Author: actor.Name, Source: actor.Source,
+				CreatedAt: fromMillis(now), UpdatedAt: fromMillis(now),
+				Messages: []comment.Message{{Seq: 1, Author: actor.Name, Source: actor.Source, Body: nc.Body, CreatedAt: fromMillis(now)}},
+			}
+			return nil
+		})
+		if err == nil {
+			return created, nil
+		}
+		if !isUniqueConstraint(err) {
+			return comment.Comment{}, err
+		}
+	}
+	return comment.Comment{}, errors.New("could not allocate a unique comment id")
+}
+
+func isUniqueConstraint(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToUpper(err.Error())
+	return strings.Contains(msg, "UNIQUE") || strings.Contains(msg, "PRIMARY KEY")
+}
+
+func (d *DB) inTx(fn func(*sql.Tx) error) error {
+	tx, err := d.sql.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// UpdateRoot replaces the root message body of id (editing the comment) and
+// keeps the resolved state. It returns the updated comment.
+func (d *DB) UpdateRoot(id, body string) (comment.Comment, error) {
+	err := d.inTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE comments SET updated_at=? WHERE repo_key=? AND id=?`, nowMillis(), d.repoKey, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrCommentNotFound
+		}
+		_, err = tx.Exec(`UPDATE messages SET body=? WHERE comment_id=? AND seq=1`, body, id)
+		return err
+	})
+	if err != nil {
+		return comment.Comment{}, err
+	}
+	return d.GetComment(id)
+}
+
+// UpdateAnchor updates the anchor (and optionally path) of id, used when a
+// comment is reattached to a new line; its messages and id are preserved.
+func (d *DB) UpdateAnchor(id, path string, old, new int, quote, blob string) (comment.Comment, error) {
+	err := d.inTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE comments SET path=?, old_line=?, new_line=?, quote=?, blob=?, updated_at=? WHERE repo_key=? AND id=?`,
+			path, old, new, quote, blob, nowMillis(), d.repoKey, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrCommentNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		return comment.Comment{}, err
+	}
+	return d.GetComment(id)
+}
+
+// AddReply appends a reply message to the thread id. resolve/reopen may be
+// applied in the same transaction when set to true (one of them).
+func (d *DB) AddReply(id, body string, actor Actor, resolve, reopen bool) (comment.Comment, error) {
+	if body == "" {
+		return comment.Comment{}, errors.New("empty reply")
+	}
+	err := d.inTx(func(tx *sql.Tx) error {
+		var maxSeq sql.NullInt64
+		if err := tx.QueryRow(`SELECT MAX(seq) FROM messages WHERE comment_id=?`, id).Scan(&maxSeq); err != nil {
+			return err
+		}
+		if !maxSeq.Valid {
+			return ErrCommentNotFound
+		}
+		var exists int
+		if err := tx.QueryRow(`SELECT COUNT(1) FROM comments WHERE repo_key=? AND id=?`, d.repoKey, id).Scan(&exists); err != nil {
+			return err
+		}
+		if exists == 0 {
+			return ErrCommentNotFound
+		}
+		now := nowMillis()
+		if _, err := tx.Exec(`INSERT INTO messages(comment_id, seq, author, source, body, created_at) VALUES(?,?,?,?,?,?)`,
+			id, maxSeq.Int64+1, actor.Name, string(actor.Source), body, now); err != nil {
+			return err
+		}
+		if resolve {
+			if _, err := tx.Exec(`UPDATE comments SET resolved=1, resolved_by=?, resolved_source=?, resolved_at=?, updated_at=? WHERE id=?`,
+				actor.Name, string(actor.Source), now, now, id); err != nil {
+				return err
+			}
+		} else if reopen {
+			if _, err := tx.Exec(`UPDATE comments SET resolved=0, resolved_by='', resolved_source='', resolved_at=NULL, updated_at=? WHERE id=?`, now, id); err != nil {
+				return err
+			}
+		} else if _, err := tx.Exec(`UPDATE comments SET updated_at=? WHERE id=?`, now, id); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return comment.Comment{}, err
+	}
+	return d.GetComment(id)
+}
+
+// SetResolved marks id resolved (recording actor and time) or reopened
+// (clearing the resolver fields).
+func (d *DB) SetResolved(id string, resolved bool, actor Actor) (comment.Comment, error) {
+	err := d.inTx(func(tx *sql.Tx) error {
+		var res sql.Result
+		var err error
+		now := nowMillis()
+		if resolved {
+			res, err = tx.Exec(`UPDATE comments SET resolved=1, resolved_by=?, resolved_source=?, resolved_at=?, updated_at=? WHERE repo_key=? AND id=?`,
+				actor.Name, string(actor.Source), now, now, d.repoKey, id)
+		} else {
+			res, err = tx.Exec(`UPDATE comments SET resolved=0, resolved_by='', resolved_source='', resolved_at=NULL, updated_at=? WHERE repo_key=? AND id=?`,
+				now, d.repoKey, id)
+		}
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrCommentNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		return comment.Comment{}, err
+	}
+	return d.GetComment(id)
+}
+
+// DeleteComment removes the comment thread and all its messages.
+func (d *DB) DeleteComment(id string) error {
+	return d.inTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`DELETE FROM comments WHERE repo_key=? AND id=?`, d.repoKey, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrCommentNotFound
+		}
+		return nil
+	})
+}
+
+// ScopeInfo describes one stored scope for the CLI list/diagnostics.
+type ScopeInfo struct {
+	Key        string
+	Mode       string
+	Kind       string
+	BaseCommit string
+	UpdatedAt  time.Time
+	Comments   int
+}
+
+// ListScopes returns every scope stored for this repository.
+func (d *DB) ListScopes() []ScopeInfo {
+	var out []ScopeInfo
+	if d == nil || d.sql == nil {
+		return out
+	}
+	rows, err := d.sql.Query(`SELECT s.scope_key, s.mode, s.kind, s.base_commit, s.updated_at,
+		(SELECT COUNT(1) FROM comments c WHERE c.repo_key=s.repo_key AND c.scope_key=s.scope_key)
+		FROM scopes s WHERE s.repo_key=? ORDER BY s.updated_at DESC`, d.repoKey)
+	if err != nil {
+		d.recordError(err)
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var si ScopeInfo
+		var at int64
+		if err := rows.Scan(&si.Key, &si.Mode, &si.Kind, &si.BaseCommit, &at, &si.Comments); err == nil {
+			si.UpdatedAt = fromMillis(at)
+			out = append(out, si)
+		}
+	}
+	return out
+}

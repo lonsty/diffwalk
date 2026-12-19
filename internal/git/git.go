@@ -829,3 +829,46 @@ func (r *Repository) hashObjectPaths(paths []string) ([]string, error) {
 	}
 	return lines, nil
 }
+
+// CommonDir returns the absolute path of the repository's shared git
+// directory (the common dir): the main .git of a normal clone, shared by all
+// linked worktrees created with `git worktree add`. It identifies one
+// repository across its worktrees.
+func (r *Repository) CommonDir() string {
+	if out, err := r.Out("rev-parse", "--path-format=absolute", "--git-common-dir"); err == nil && out != "" {
+		if filepath.IsAbs(out) {
+			return out
+		}
+		if abs, err := filepath.Abs(filepath.Join(r.Dir, out)); err == nil {
+			return abs
+		}
+	}
+	if out, err := r.Out("rev-parse", "--git-common-dir"); err == nil && out != "" {
+		if filepath.IsAbs(out) {
+			return out
+		}
+		if abs, err := filepath.Abs(filepath.Join(r.Dir, out)); err == nil {
+			return abs
+		}
+		return out
+	}
+	return filepath.Join(r.Dir, ".git")
+}
+
+// UserIdentity returns the name recorded as the author of human actions: the
+// repository's effective git user.name, falling back to user.email and then
+// to the USER environment variable. The git config is read from the
+// repository's effective config (worktree, repository and global); callers in
+// a repository get its configured identity, others get the global one.
+func (r *Repository) UserIdentity() string {
+	if name, err := r.Out("config", "user.name"); err == nil && strings.TrimSpace(name) != "" {
+		return strings.TrimSpace(name)
+	}
+	if email, err := r.Out("config", "user.email"); err == nil && strings.TrimSpace(email) != "" {
+		return strings.TrimSpace(email)
+	}
+	if u := strings.TrimSpace(os.Getenv("USER")); u != "" {
+		return u
+	}
+	return "unknown"
+}

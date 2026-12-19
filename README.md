@@ -20,8 +20,9 @@ diffwalk adds three things:
    scope of the change set is visible before you read a single line.
 2. **Review state.** A file is marked as soon as you open it, and `Space` marks
    or unmarks it directly. The tree dims what is done and shows `2/5` on
-   directories in progress. Marks persist under `.git/diffwalk/state.json`: if
-   you step away mid-review, the tree still shows where you stopped.
+   directories in progress. Marks persist in a global SQLite database
+   (`~/.diffwalk/diffwalk.db`): if you step away mid-review, the tree still
+   shows where you stopped.
 3. **Low-attention file filtering.** Lock files, generated code and `*_test.go`
    are hidden by default, can be shown with one key, and follow a configurable
    `.gitignore`-style rule file (built-in defaults; generate and edit).
@@ -321,14 +322,28 @@ omitted), and the tree header shows the range summary. The tree row
 numerator and all comments in its denominator; `!N` and the diff footer's
 outdated count both use the outdated total.
 
-Each comment has a repository-wide stable id (`c1`, `c2`, …) and stores the
-line anchors (new-side line, or old-side line for deletions), the complete
-code line text as it was when the comment was written, and the blob hash of
-the anchored-side file at that moment (the target side for new-side comments,
-the baseline side for old-side comments). They stay attached across terminal
-resizes, `f` toggles and unified/side-by-side switches (in side-by-side layout
-each side keeps its own line numbers). They are stored under
-`.git/diffwalk/state.json` in a `comments` section.
+Each comment is a thread with a globally unique id (`c` plus eight lowercase
+base32 characters, e.g. `c7k2m6qxa`) that is never reused, its line anchors
+(new-side line, or old-side line for deletions), the complete code line text
+as it was when the comment was written, the blob hash of the anchored-side
+file at that moment (the target side for new-side comments, the baseline side
+for old-side comments), and its messages: the root comment followed by any
+replies. Every message and the resolved state record who did it — the git
+user (`user.name`, falling back to `user.email` then `$USER`) with source
+`human` for TUI writes, or the `--as` identity from the comment CLI with
+source `claude`. They stay attached across terminal resizes, `f` toggles and
+unified/side-by-side switches (in side-by-side layout each side keeps its own
+line numbers). Comments and review marks live in the global SQLite database
+`~/.diffwalk/diffwalk.db` (`$DIFFWALK_HOME` overrides the directory), keyed by
+the repository's git common dir so all worktrees share them.
+
+Press `a` on a line with an active comment to reply to its thread: the reply
+editor is the same inline box as the comment editor (soft wrap, editing keys,
+mouse reporting off, discard confirmation) and appends a message without
+replacing the root. An empty reply does not add a message. Cards show the
+comment id, line label, root author (or the resolver after `✓ resolved`) and
+every reply with its author. Pressing `x` records the current git user as the
+resolver and reopens clear it.
 
 A branch-pair comparison (a branch source against the working tree on a
 checked-out feature branch, or against that branch's tip) is one review (MR):
@@ -412,14 +427,25 @@ line anchors, the quoted source line and the comment body:
 ```markdown
 # diffwalk review comments
 repo: scheduler | source: master | target: feature/renewal | compare: two-dot | comments: 1
+reply with: diffwalk comment reply <id> --as Claude --message <text> [--resolve]
+resolve with: diffwalk comment resolve <id> --as Claude
+leave open: no command needed; reply without --resolve keeps the thread open
 
 ## internal/logic/keyword.go
 
-### [c1] new:42 old:40
+### [c7k2m6qxa] new:42 old:40
 >         return strings.TrimSpace(v)
 
+**eilianxiao** (2026-12-20T01:00:00Z):
 This should preserve leading whitespace; trim only the trailing newline.
+
+**Claude** (2026-12-20T01:05:00Z):
+Fixed in the next commit.
 ```
+
+The export includes every message of each thread with its author, and the
+header hints tell an agent how to reply, resolve or leave a comment open
+through `diffwalk comment`.
 
 The same text is written to the system clipboard as an OSC 52 escape and saved
 to `.git/diffwalk/comments.md` (inside the git dir, never the work tree). The
@@ -497,6 +523,7 @@ the file to read when a terminal refuses OSC 52.
 | `f` | whole file vs changed hunks |
 | `i` | comment on the current line (or double-click an uncommented line; double-clicking a commented line toggles its fold) |
 | `m` | outdated mode: process outdated comments in this file (move/click pre-attach, Enter attach, } next { prev, x resolve (stays), d delete) |
+| `a` | reply to the comment thread on the current line |
 | `r` | reload the current file and recheck comment state |
 | `}` / `{` | next / previous comment in the file (unfolds a folded comment) |
 | `z` | fold all comments in the file / unfold all (double-click a commented line or card for one; folded comments leave no extra row and highlight the code line) |
@@ -512,7 +539,7 @@ the file to read when a terminal refuses OSC 52.
 
 | Key | Action |
 |---|---|
-| `Enter` | save (empty text deletes the comment) |
+| `Enter` | save (empty text deletes the comment; in a reply editor an empty reply is not added) |
 | `Shift+Enter` | new line (Ctrl+J also inserts one where the terminal cannot report Shift+Enter) |
 | `Ctrl+S` | save (same as Enter) |
 | `Backspace` / `Delete` | delete before / after the cursor (joins lines at boundaries) |
@@ -658,8 +685,37 @@ substring; matching repositories keep their group directories, Enter keeps the
 filter, Esc clears it). Selecting a repository with `Enter` enters the normal
 diffwalk view for it; `Esc` / `q` steps back one level: the diff returns to
 the tree first, then the tree returns to the picker (a kept filter is cleared
-before the picker itself quits). Review marks are stored per repository under each repository's
-own `.git/diffwalk/state.json`, so they are kept across visits.
+before the picker itself quits). Review marks and comments are stored per repository in the global
+`~/.diffwalk/diffwalk.db`, so they are kept across visits.
+
+## Comment CLI
+
+`diffwalk comment` lets an agent (or a script) read and update review comments
+through the same SQLite database the TUI uses, while the TUI is running:
+
+```bash
+diffwalk comment list [--json] [--scope KEY] [--base REF] [--target REF] [--compare MODE]
+diffwalk comment show <id> [--json]
+diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen]
+diffwalk comment resolve <id> --as Claude
+diffwalk comment reopen <id> --as Claude
+diffwalk comment delete <id> --as Claude
+```
+
+- Every write command requires `--as <name>`; the author is that name and the
+  recorded source is `claude`. TUI writes use the git user with source
+  `human`.
+- `reply` appends a message to the thread (`--message -` reads standard input
+  for multi-line replies) and may resolve or reopen in the same transaction;
+  without those flags the comment stays in its current state.
+- `list` without `--scope` derives the current MR or range from the work tree
+  exactly like the TUI; `--scope` selects another stored scope key. `list`
+  and `show` never modify the database.
+- Errors (unknown id, missing `--as`, empty message, comment in another
+  repository) exit non-zero with a readable message.
+- The TUI rereads the current scope from the database before every comment
+  write and on `r` reload, so CLI replies and resolves show up and are never
+  overwritten by the TUI's in-memory snapshot.
 
 ## Sending comments to a running Claude Code session
 
@@ -822,9 +878,11 @@ pointer's column, never by the keyboard focus column.
 - Binary files are marked `bin` and the diff page shows git's own message.
 - Requires `delta` for a readable diff; without it the raw unified diff is shown.
 
-Review marks and comments persist under `.git/diffwalk/state.json`, keyed by
-the review (MR) identity or comparison range and mode, with the recorded
-baseline commit per entry. Review marks are guarded by each file's fingerprint
+Review marks and comments persist in `~/.diffwalk/diffwalk.db` (SQLite,
+`$DIFFWALK_HOME` overrides the directory), keyed by the repository's git
+common dir and the review (MR) identity or comparison range and mode, with the
+recorded baseline commit per entry. The old `.git/diffwalk/state.json` file is
+no longer read or written, and no data is migrated from it. Review marks are guarded by each file's fingerprint
 on both ends, so editing a file invalidates its mark; comments are kept when a
 file changes and are not silently deleted. Renames are detected and shown as
 `R`.
@@ -838,10 +896,12 @@ go test -bench . -benchtime 300x                # render benchmarks
 go vet ./... && gofmt -l .                      # what CI checks
 ```
 
-The code is organised as `cmd/diffwalk` (process entry), `internal/git` (git
-command access), `internal/diff` (changed-file model, tree and ignore rules),
-`internal/claude` (running Claude Code session discovery and local socket
-delivery) and `internal/ui` (bubbletea model, pages and rendering).
+The code is organised as `cmd/diffwalk` (process entry and the `comment`
+CLI), `internal/git` (git command access), `internal/diff` (changed-file
+model, tree and ignore rules), `internal/comment` (comment-thread domain
+model), `internal/store` (global SQLite persistence), `internal/claude`
+(running Claude Code session discovery and local socket delivery) and
+`internal/ui` (bubbletea model, pages and rendering).
 
 `dev_preview.go` renders one screen offscreen, without a terminal. It sits
 behind the `preview` build tag, so it is not in the shipped binary.

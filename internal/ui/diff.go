@@ -43,6 +43,7 @@ type diffDisplay struct {
 // Marking reviewed is immediate so the tree reflects it on return.
 func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
 	m.resetTransient()
+	m.rereadComments()
 	m.cur = pageDiff
 	m.listClick.reset()
 	m.diffPath = n.Path
@@ -281,7 +282,7 @@ func (m *model) rebuildDiffDisplay() {
 		// below the last row of the group, never under every continuation.
 		groupEnd := i >= len(m.diffMeta) || m.diffMeta[i].groupEnd
 		if !editing && groupEnd && comment != nil && !folded {
-			rows := commentCardRows(comment.Text, false, cardW)
+			rows := m.commentCardRows(comment, false, cardW)
 			for r := 0; r < rows; r++ {
 				m.diffDisplay = append(m.diffDisplay, diffDisplay{
 					codeIdx:   i,
@@ -520,6 +521,10 @@ func (m model) diffComment(k string) (tea.Model, tea.Cmd) {
 	return m, m.openCommentEditor()
 }
 
+func (m model) diffReply(k string) (tea.Model, tea.Cmd) {
+	return m, m.openReplyEditor()
+}
+
 func (m model) diffOutdatedKey(k string) (tea.Model, tea.Cmd) {
 	if !m.startReattach() {
 		m.setNotice("no outdated comment in this file")
@@ -532,6 +537,7 @@ func (m model) diffOutdatedKey(k string) (tea.Model, tea.Cmd) {
 }
 
 func (m model) diffReload(k string) (tea.Model, tea.Cmd) {
+	m.rereadComments()
 	m.reattachID = ""
 	m.hasPreAttach = false
 	m.preAttachOld, m.preAttachNew = 0, 0

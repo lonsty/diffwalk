@@ -1,0 +1,96 @@
+# Spec Delta
+
+## Purpose
+
+定义评论与审阅状态的全局 SQLite 持久化存储：数据位置、仓库身份、表结构语义、全局唯一评论 ID、多进程并发读写与 TUI 写前重读。
+
+## ADDED Requirements
+
+### Requirement: 全局 SQLite 数据目录
+系统 SHALL 把所有评论、回复消息、解决记录与审阅标记持久化到用户全局目录下的单个 SQLite 数据库文件 `$DIFFWALK_HOME/diffwalk.db`，未设置 `DIFFWALK_HOME` 时使用 `~/.diffwalk/diffwalk.db`；目录不存在时 MUST 自动创建。系统 MUST NOT 再把评论或审阅标记写入 `.git/diffwalk/state.json`，也 MUST NOT 读取旧的 JSON 状态文件。数据库不可写或无法打开时 MUST NOT 崩溃或阻塞界面：评论与审阅在当前会话内保持可用，写操作失败需在状态栏或 CLI 错误输出中报告。
+
+#### Scenario: 首次运行创建数据库
+- **WHEN** 用户在全新环境启动 TUI 或运行 `diffwalk comment` 命令
+- **THEN** 系统在 `$DIFFWALK_HOME/diffwalk.db`（缺省 `~/.diffwalk/diffwalk.db`）创建或打开数据库，不创建 `.git/diffwalk/state.json`
+
+#### Scenario: DIFFWALK_HOME 覆盖位置
+- **WHEN** 用户设置 `DIFFWALK_HOME=/custom/dir` 后启动 TUI 或 CLI
+- **THEN** 所有读写发生在 `/custom/dir/diffwalk.db`，不触碰默认 `~/.diffwalk/diffwalk.db`
+
+#### Scenario: 数据库不可写仍可用
+- **WHEN** 数据库文件所在目录只读导致写入失败
+- **THEN** TUI 不崩溃，当前会话内评论与审阅照常工作，写失败在状态栏提示
+
+#### Scenario: 旧 JSON 状态不读取
+- **WHEN** 仓库中存在旧的 `.git/diffwalk/state.json`
+- **THEN** 系统忽略该文件，不从中恢复评论或审阅标记，也不删除它
+
+### Requirement: 仓库身份与全局隔离
+系统 SHALL 用仓库的 git common dir 绝对路径（`git rev-parse --path-format=absolute --git-common-dir`）作为仓库身份键，把不同仓库的评论与审阅标记隔离在同一数据库中；同一仓库的多个 git worktree MUST 共享同一仓库身份与同一组评论。数据库记录仓库的显示名称与工作树根路径用于 CLI 输出与诊断。
+
+#### Scenario: 不同仓库互不可见
+- **WHEN** 用户在同一数据库下分别为仓库 A 与仓库 B 添加评论
+- **THEN** 在 A 中运行的 TUI 与 CLI 只看到 A 的评论，B 的评论不出现
+
+#### Scenario: 多 worktree 共享评论
+- **WHEN** 用户在主工作树添加评论后，在通过 `git worktree add` 创建的另一工作树运行 `diffwalk comment list`
+- **THEN** 另一工作树看到同一组评论，因为两处解析出相同的 git common dir
+
+### Requirement: 评论数据模型与线程
+数据库 MUST 以评论（线程根）与消息两级存储：每条评论 MUST 有全局唯一 ID、所属仓库与范围键、锚点（文件路径、旧行号、新侧行号、引用原文、锚定侧 blob hash）、当前状态（resolved 布尔）、创建者（作者名与来源）以及创建/更新时间；每条消息 MUST 有评论 ID、序号、作者名、来源、正文与创建时间，序号为 1 的消息是根评论正文，后续消息为回复。线程状态 `resolved` MUST 记录当前解决人作者名、来源与解决时间；重新打开 MUST 清空解决人字段。作者来源 MUST 取值为 `human` 或 `claude`。
+
+#### Scenario: 根评论与回复存储为同一线程
+- **WHEN** 用户创建评论 `c7k2m6qxa` 后通过 CLI 以 `--as Claude` 回复一条消息
+- **THEN** 该评论线程包含 2 条按序号排列的消息：第 1 条为创建者（来源 `human`）的正文，第 2 条为作者 `Claude`（来源 `claude`）的回复
+
+#### Scenario: 解决记录解决人
+- **WHEN** 作者 `Claude` 以 `--as Claude` 解决评论 `c7k2m6qxa`
+- **THEN** 该评论 `resolved` 为真，并记录解决人 `Claude`、来源 `claude` 与解决时间；重新打开后解决人字段清空
+
+#### Scenario: 删除评论级联删除消息
+- **WHEN** 用户删除含 3 条消息的评论线程
+- **THEN** 该评论及其所有消息一并删除，后续查询不再返回
+
+### Requirement: 全局唯一评论 ID
+系统 SHALL 为每条新评论分配数据库中全局唯一且不复用的不透明 ID，格式为 `c` 前缀加 8 位小写 base32 随机串（如 `c7k2m6qxa`），在数据库主键唯一约束下生成；ID MUST NOT 依赖顺序计数，MUST NOT 因删除或重新挂载而变化。旧的 `c<N>` 数字 ID 校验与按数字排序规则 MUST 移除，界面与 CLI 展示评论时 MUST 按创建时间与 ID 稳定排序。
+
+#### Scenario: 新评论获得随机 ID
+- **WHEN** 用户创建一条新评论
+- **THEN** 评论获得形如 `c7k2m6qxa` 的唯一 ID，创建多条评论时 ID 互不相同且不按数字递增
+
+#### Scenario: 删除后 ID 不复用
+- **WHEN** 用户创建并删除评论 `c7k2m6qxa` 后再创建新评论
+- **THEN** 新评论获得不同的 ID，`c7k2m6qxa` 不再出现
+
+#### Scenario: 重新挂载 ID 不变
+- **WHEN** 用户把 outdated 评论重新挂载到另一代码行
+- **THEN** 该评论沿用原 ID，不获得新 ID
+
+### Requirement: 多进程并发读写
+数据库 MUST 允许 TUI 与多个 CLI 进程同时打开并读写：每次写操作 MUST 在独立事务内完成，并使用 SQLite 的忙等待与 WAL 模式避免锁冲突失败；一个进程的写入 MUST NOT 覆盖其他进程对同一范围或其他范围的并发写入。数据库写入 MUST NOT 依赖整文件重写。
+
+#### Scenario: TUI 与 CLI 交替写入不丢数据
+- **WHEN** TUI 正在运行并创建一条评论，同时 CLI 回复另一条评论并解决第三条
+- **THEN** 三项变更全部持久化，任何一方都没有覆盖对方的写入
+
+#### Scenario: 并发写冲突重试
+- **WHEN** 两个 CLI 进程同时在同一范围内创建评论
+- **THEN** 两次写入都成功，产生两条不同 ID 的评论，没有出现 database locked 失败
+
+### Requirement: TUI 写前重读当前范围
+TUI 在每次评论写操作（新建、编辑、回复、解决/重新打开、删除、重新挂载）之前 MUST 从数据库重新读取当前范围的评论与消息，合并外部（CLI）进程的写入后再应用本次修改并写回；TUI 的刷新键 `r`、重新加载变更列表与打开 diff 文件时 MUST 同样从数据库重读当前范围。重读 MUST NOT 丢失本地未保存的 UI 视图片段状态（如折叠偏好），外部新增的评论或回复 MUST 在下次渲染时可见。
+
+#### Scenario: CLI 回复在 TUI 中立即可见
+- **WHEN** TUI 打开某文件的 diff 页，同时 agent 通过 `diffwalk comment reply <id> --as Claude --message ...` 回复其中一条评论，用户在 TUI 按 `r` 或继续操作
+- **THEN** TUI 显示该回复消息与作者，原有本地评论不丢失
+
+#### Scenario: TUI 写入保留 CLI 并发修改
+- **WHEN** TUI 打开旧评论数据后，CLI 为同一条评论追加回复并解决它，随后用户在 TUI 编辑该评论并保存
+- **THEN** TUI 保存前重读到 CLI 的回复与解决状态，保存后线程包含原回复且保持已解决状态，不被 TUI 旧快照覆盖
+
+### Requirement: 审阅标记存储
+审阅标记 MUST 与评论存入同一 SQLite 数据库，按仓库、范围键、文件路径与内容指纹保存；保存/读取审阅标记 MUST 复用既有范围键与指纹语义，写操作与评论写入互不覆盖，并能与其他进程的审阅标记写入并发共存。
+
+#### Scenario: 审阅标记与评论共存
+- **WHEN** 用户标记文件已审阅并添加评论，另一进程同时更新审阅标记
+- **THEN** 审阅标记与评论都持久化在同一数据库，保存评论不丢失审阅标记，保存审阅标记不丢失评论
