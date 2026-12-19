@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -37,18 +36,16 @@ type repoRow struct {
 }
 
 type repoPickerState struct {
-	root     string
-	tree     []*repoNode
-	rows     []repoRow
-	cursor   int
-	offset   int
-	loading  bool
-	scanned  bool
-	gen      int
-	err      string
-	openErr  string // last failure entering a repository
-	clickRow int
-	lastClk  int64
+	root    string
+	tree    []*repoNode
+	rows    []repoRow
+	cursor  int
+	offset  int
+	loading bool
+	scanned bool
+	gen     int
+	err     string
+	openErr string // last failure entering a repository
 }
 
 type reposScannedMsg struct {
@@ -231,6 +228,7 @@ func (m model) openRepo(path string) (tea.Model, tea.Cmd) {
 
 func (m model) backToRepoPicker() (tea.Model, tea.Cmd) {
 	m.resetTransient()
+	m.listClick.reset()
 	m.closeDiff() // resets diff state and sets cur = pageTree
 	m.cur = pageRepo
 	m.showHelp = false
@@ -536,10 +534,8 @@ func (m model) handleRepoMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	n := p.rows[row].Node
-	if row == p.clickRow && p.lastClk > 0 &&
-		time.Since(time.UnixMilli(p.lastClk)) < doubleClickMs*time.Millisecond {
+	if m.listClick.hit(row, clickNow()) {
 		p.cursor = row
-		p.clickRow = -1
 		if n.IsDir {
 			n.Expanded = !n.Expanded
 			p.refreshRows()
@@ -550,8 +546,6 @@ func (m model) handleRepoMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	p.clickRow = row
-	p.lastClk = time.Now().UnixMilli()
 	p.cursor = row
 	return m, nil
 }

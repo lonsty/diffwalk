@@ -132,9 +132,11 @@ type frameState struct {
 // inputState is pointer/keyboard transient input state: list click and
 // double-click tracking, hover feedback and the quick-bar double-click guard.
 type inputState struct {
-	clickRow  int   // row index of last click, for double-click detection
-	clickCol  int   // column of last click; left and right rows must not collide
-	lastClick int64 // unix milliseconds of the last click
+	// listClick is the shared double-click tracker for list rows on every
+	// page (tree rows, diff display rows, picker cells as row*2+col, repo and
+	// claude session rows, outdated mode code rows) and is cleared together
+	// with the other transient state.
+	listClick clickTracker
 	// hoverRow is 1-based (0 = nothing hovered), hoverCol is the picker column
 	// under the pointer, hoverChip is 1 for the source chip and 2 for the
 	// target chip (0 = none).
@@ -142,10 +144,10 @@ type inputState struct {
 	hoverCol   int
 	hoverChip  int
 	hoverQuick int // 1-based quick-bar button under the pointer, 0 = none
-	// Double-click tracking for the quick bar, independent of list rows so a
-	// click on a quick button never collides with a row double-click.
-	quickClickKey int // quick action key of the last press, 0 = none
-	quickClickAt  int64
+	// quickClick is the double-click tracker for the header quick bar,
+	// independent of list rows so a click on a quick button never collides
+	// with a row double-click.
+	quickClick clickTracker
 }
 
 // commentState is the comment feature unit owned by the model: stored
@@ -194,7 +196,6 @@ type diffState struct {
 	diffOpened   bool // the pending diff load was triggered by opening a file
 	diffGen      int  // guards against stale async results
 	resizeGen    int  // coalesces terminal resize events into one deferred re-render
-	clickCode    int  // diffLines index of the last click (double-click target across rebuilds)
 }
 
 // searchState is the diff page search unit: query, matches and current match.

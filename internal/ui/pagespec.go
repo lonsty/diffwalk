@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -550,10 +549,8 @@ func (m model) handleTreeMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	n := m.rows[row].Node
-	if row == m.clickRow && m.lastClick > 0 &&
-		time.Since(time.UnixMilli(m.lastClick)) < doubleClickMs*time.Millisecond {
+	if m.listClick.hit(row, clickNow()) {
 		m.cursor = row
-		m.clickRow = -1
 		if n.IsDir {
 			n.Expanded = !n.Expanded
 			m.refreshRows()
@@ -561,8 +558,6 @@ func (m model) handleTreeMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.openDiff(n)
 	}
-	m.clickRow = row
-	m.lastClick = time.Now().UnixMilli()
 	m.cursor = row
 	return m, nil
 }
@@ -598,18 +593,14 @@ func (m model) handlePickerMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if onLeft {
 			p.col = 0
 			if idx := m.listIndexAt(msg.Y, vp, btop, len(p.visibleBranches())); idx >= 0 {
-				double := idx == m.clickRow && m.clickCol == 0 &&
-					m.lastClick > 0 &&
-					time.Since(time.UnixMilli(m.lastClick)) < doubleClickMs*time.Millisecond
+				double := m.listClick.hit(idx*2+0, clickNow())
 				p.bcursor = idx
 				p.wantCommit = ""
-				m.clickRow, m.clickCol, m.lastClick = idx, 0, time.Now().UnixMilli()
 				if double {
 					// Double-click on a branch picks that branch's default
 					// value directly: the working tree when editing the
 					// target and the branch is checked out, otherwise the
 					// branch tip (its latest commit).
-					m.clickRow, m.lastClick = -1, 0
 					chosen := p.branchDefault(idx)
 					if p.editing == targetSource {
 						m.source = chosen
@@ -623,12 +614,9 @@ func (m model) handlePickerMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		} else {
 			p.col = 1
 			if idx := m.listIndexAt(msg.Y, vp, ctop, len(p.commits)); idx >= 0 {
-				double := idx == m.clickRow && m.clickCol == 1 &&
-					time.Since(time.UnixMilli(m.lastClick)) < doubleClickMs*time.Millisecond
+				double := m.listClick.hit(idx*2+1, clickNow())
 				p.ccursor = idx
-				m.clickRow, m.clickCol, m.lastClick = idx, 1, time.Now().UnixMilli()
 				if double {
-					m.clickRow, m.lastClick = -1, 0
 					chosen := p.normalizePick(p.commits[idx].ref)
 					if p.editing == targetSource {
 						m.source = chosen
@@ -669,13 +657,9 @@ func (m model) handleDiffMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		// card, toggles that comment's folded state. Folded comments have
 		// no summary row, so the highlighted code line itself is the
 		// double-click target; `i` edits an existing comment.
-		double := idx == m.clickRow && m.lastClick > 0 &&
-			time.Since(time.UnixMilli(m.lastClick)) < doubleClickMs*time.Millisecond
-		m.clickRow, m.lastClick = idx, time.Now().UnixMilli()
-		if !double {
+		if !m.listClick.hit(idx, clickNow()) {
 			return m, nil
 		}
-		m.clickRow = -1
 		if d.comment != nil {
 			m.toggleCommentFoldAt(d.comment.Old, d.comment.New)
 			return m, nil

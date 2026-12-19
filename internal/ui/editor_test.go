@@ -662,8 +662,7 @@ func TestDoubleClickOnCommentedLineTogglesFold(t *testing.T) {
 		t.Fatal("double-clicking a folded commented line should unfold it")
 	}
 	// Double-click the same line again folds it back.
-	m.clickRow = -1
-	m.lastClick = 0
+	m.listClick.reset()
 	pos = m.diffCodePos[3]
 	y = 2 + pos
 	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 5, Y: y})

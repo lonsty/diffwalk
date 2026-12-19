@@ -376,8 +376,8 @@ func TestReattachEscResetsDoubleClickState(t *testing.T) {
 	m = nm.(model)
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	m = nm.(model)
-	if m.clickRow != -1 || m.lastClick != 0 || m.clickCode != -1 {
-		t.Fatalf("click state not reset: row=%d last=%d code=%d", m.clickRow, m.lastClick, m.clickCode)
+	if m.listClick.at != 0 || m.listClick.key != 0 {
+		t.Fatalf("click state not reset: key=%d at=%d", m.listClick.key, m.listClick.at)
 	}
 }
 
@@ -414,8 +414,8 @@ func TestReattachModeEntryResetsClickState(t *testing.T) {
 	m = nm.(model)
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
 	m = nm.(model)
-	if m.clickCode != -1 || m.clickRow != -1 || m.lastClick != 0 {
-		t.Fatalf("entry did not reset click state: code=%d row=%d last=%d", m.clickCode, m.clickRow, m.lastClick)
+	if m.listClick.at != 0 || m.listClick.key != 0 {
+		t.Fatalf("entry did not reset click state: key=%d at=%d", m.listClick.key, m.listClick.at)
 	}
 }
 

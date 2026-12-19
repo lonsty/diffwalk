@@ -3,7 +3,6 @@ package ui
 import (
 	"strconv"
 	"strings"
-	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -347,13 +346,12 @@ func (m *model) leaveHeaderMode() {
 // opening a modal call it so no mode can leak into the new context.
 func (m *model) resetTransient() {
 	m.leaveHeaderMode()
-	m.quickClickKey, m.quickClickAt = 0, 0
+	m.quickClick.reset()
 	m.pendingConfirm = confirmNone
 	m.editor.confirmDiscard = false
 	m.reattachID = ""
 	m.hasPreAttach = false
 	m.preAttachOld, m.preAttachNew = 0, 0
-	m.clickCode = -1
 }
 
 // headerEditing reports whether a header input is active.
@@ -657,8 +655,7 @@ func (m model) handleQuickMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd, bool) {
 	// A header quick action click while a text input is active blurs the
 	// input first so two inputs are never active at once.
 	m.blurTextInput()
-	if m.quickClickKey == btn && m.quickClickAt > 0 && time.Since(time.UnixMilli(m.quickClickAt)) < doubleClickMs*time.Millisecond {
-		m.quickClickKey, m.quickClickAt = 0, 0
+	if m.quickClick.hit(btn, clickNow()) {
 		m.leaveHeaderMode()
 		mm := &m
 		a, ok := mm.quickActionByKey(btn)
@@ -670,8 +667,6 @@ func (m model) handleQuickMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd, bool) {
 		}
 		return mm.runQuickAction(btn)
 	}
-	m.quickClickKey = btn
-	m.quickClickAt = time.Now().UnixMilli()
 	mm := &m
 	return mm.runQuickAction(btn)
 }

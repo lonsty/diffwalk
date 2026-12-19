@@ -292,6 +292,7 @@ func (p *pickerState) applyCommits(msg commitsLoadedMsg) {
 // load it needs.
 func (m model) openPicker(side pickTarget) (tea.Model, tea.Cmd) {
 	m.resetTransient()
+	m.listClick.reset()
 	m.picker = newPicker(m, side)
 	m.showHelp = false
 	m.cur = pagePicker
@@ -304,6 +305,7 @@ func (m model) openPicker(side pickTarget) (tea.Model, tea.Cmd) {
 // the same path as the refresh key and compare-mode toggle, so confirming a
 // ref never blocks the input loop.
 func (m model) finishPick() (tea.Model, tea.Cmd) {
+	m.listClick.reset()
 	m.cur = pageTree
 	m.cursor = 0
 	m.offset = 0

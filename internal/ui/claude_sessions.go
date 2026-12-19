@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -17,8 +16,6 @@ type claudeState struct {
 	offset   int
 	sending  bool
 	err      string
-	clickRow int
-	lastClk  int64
 	// discover overrides claude.DefaultSessions in tests; nil uses the real
 	// session registry.
 	discover func(currentCWD string) []claude.Session
@@ -62,9 +59,8 @@ func (m model) openClaudePicker() (tea.Model, tea.Cmd) {
 	m.claudePage.cursor = 0
 	m.claudePage.offset = 0
 	m.claudePage.err = ""
-	m.claudePage.clickRow = -1
-	m.claudePage.lastClk = 0
 	m.resetTransient()
+	m.listClick.reset()
 	m.cur = pageClaude
 	return m, nil
 }
@@ -72,6 +68,7 @@ func (m model) openClaudePicker() (tea.Model, tea.Cmd) {
 // closeClaudePicker closes the picker. A send already in flight still reports
 // its result, but no longer changes the page the user moved on to.
 func (m model) closeClaudePicker() (tea.Model, tea.Cmd) {
+	m.listClick.reset()
 	m.cur = m.prevPage
 	return m, nil
 }
@@ -257,10 +254,8 @@ func (m model) handleClaudeMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if row < 0 {
 		return m, nil
 	}
-	if row == s.clickRow && s.lastClk > 0 &&
-		time.Since(time.UnixMilli(s.lastClk)) < doubleClickMs*time.Millisecond {
+	if m.listClick.hit(row, clickNow()) {
 		s.cursor = row
-		s.clickRow = -1
 		if s.sending {
 			return m, nil
 		}
@@ -269,8 +264,6 @@ func (m model) handleClaudeMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	s.clickRow = row
-	s.lastClk = time.Now().UnixMilli()
 	s.cursor = row
 	return m, nil
 }

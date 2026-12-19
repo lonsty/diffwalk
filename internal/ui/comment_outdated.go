@@ -3,7 +3,6 @@ package ui
 import (
 	"sort"
 	"strings"
-	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -396,7 +395,7 @@ func (m *model) finishOutdatedAction(id, notice string) {
 	m.hasPreAttach = false
 	m.preAttachOld, m.preAttachNew = 0, 0
 	m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
-	m.clickRow, m.lastClick, m.clickCode = -1, 0, -1
+	m.listClick.reset()
 	targets := m.outdatedAllTargets(m.diffPath)
 	if len(targets) > 0 {
 		actedNum := comment.IDNum(id)
@@ -605,7 +604,7 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 		}
 		m.reattachID = ""
 		m.pendingConfirm = confirmNone
-		m.clickRow, m.lastClick, m.clickCode = -1, 0, -1
+		m.listClick.reset()
 	}
 	return m, nil
 }
@@ -680,12 +679,7 @@ func (m model) handleReattachMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if codeLine >= 0 && codeLine < len(m.diffMeta) {
 		mt = m.diffMeta[codeLine]
 	}
-	double := d.codeIdx == m.clickCode && m.lastClick > 0 &&
-		time.Since(time.UnixMilli(m.lastClick)) < doubleClickMs*time.Millisecond
-	m.clickCode, m.clickRow, m.lastClick = d.codeIdx, idx, time.Now().UnixMilli()
-	if double {
-		m.clickCode = -1
-		m.clickRow, m.lastClick = -1, 0
+	if m.listClick.hit(d.codeIdx, clickNow()) {
 		if !m.preAttachAllowed(mt) {
 			return m, nil
 		}

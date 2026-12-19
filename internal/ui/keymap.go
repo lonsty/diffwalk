@@ -226,7 +226,7 @@ var keymap = []keyEntry{
 	{ID: "claude-cancel", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "esc", Short: "cancel", Long: "back to the previous page without sending", Usage: true},
 
 	// ---- mouse ----
-	{ID: "mouse-click", HelpSec: secMouse, ReadmeSec: rmMouse, Keys: "click", ReadmeKeys: "Click", Long: "select a row; click it again to open the diff or fold the directory; in the ref picker, click a branch to load its commits", Usage: true},
+	{ID: "mouse-click", HelpSec: secMouse, ReadmeSec: rmMouse, Keys: "click", ReadmeKeys: "Click", Long: "select a row; double-click it to open the diff or fold the directory; in the ref picker, click a branch to load its commits", Usage: true},
 	{ID: "mouse-dblclick", HelpSec: secMouse, ReadmeSec: rmMouse, Keys: "double-click", ReadmeKeys: "Double-click", Long: "open an uncommented line's editor, toggle a commented line or card fold, send to a session, or pick a branch's default ref (its latest commit, or the working tree when editing the target on the checked-out branch) or a commit", Usage: true},
 	{ID: "mouse-hover", HelpSec: secMouse, ReadmeSec: rmMouse, Keys: "hover", ReadmeKeys: "Hover", Long: "highlight rows, picker columns and header chips (lighter than the selected row)", Usage: true},
 	{ID: "mouse-wheel", HelpSec: secMouse, ReadmeSec: rmMouse, Keys: "wheel", ReadmeKeys: "Wheel", Long: "scroll the viewport on any list page without moving the cursor; in the ref picker it scrolls the column under the pointer", Usage: true},

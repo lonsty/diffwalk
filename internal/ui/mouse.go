@@ -1,10 +1,39 @@
 package ui
 
 import (
+	"time"
+
 	tea "github.com/charmbracelet/bubbletea"
 )
 
 const doubleClickMs = 400
+
+// clickTracker is the shared double-click detector used by every list page,
+// the outdated mode and the header quick bar. hit reports whether key repeats
+// within the double-click window and resets the tracker in that case;
+// otherwise it records key at now and returns false. Key spaces are separated
+// by callers (list rows use the row index, the ref picker encodes row*2+col,
+// the header quick bar keeps its own tracker).
+type clickTracker struct {
+	key int
+	at  int64 // unix milliseconds; 0 = no click recorded
+}
+
+// hit records or matches a click on key at now (unix milliseconds).
+func (t *clickTracker) hit(key int, now int64) bool {
+	if t.at > 0 && t.key == key && now-t.at < doubleClickMs {
+		t.key, t.at = 0, 0
+		return true
+	}
+	t.key, t.at = key, now
+	return false
+}
+
+// reset clears any recorded click.
+func (t *clickTracker) reset() { t.key, t.at = 0, 0 }
+
+// clickNow returns the current time in unix milliseconds for clickTracker.
+func clickNow() int64 { return time.Now().UnixMilli() }
 
 // hoverChipAt returns 1 for the source chip and 2 for the target chip when
 // the pointer is on a title-bar chip, 0 otherwise. A page declares whether

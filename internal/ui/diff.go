@@ -44,7 +44,7 @@ type diffDisplay struct {
 func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
 	m.resetTransient()
 	m.cur = pageDiff
-	m.clickRow, m.lastClick = -1, 0
+	m.listClick.reset()
 	m.diffPath = n.Path
 	m.diffOldPath = ""
 	if n.File != nil {
@@ -64,7 +64,6 @@ func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
 	m.reattachID = ""
 	m.hasPreAttach = false
 	m.preAttachOld, m.preAttachNew = 0, 0
-	m.clickCode = -1
 	m.diffLoading = true
 	m.editor = commentEditor{}
 	m.searchMode = false
@@ -180,6 +179,7 @@ func (m model) diffWidth() int {
 
 func (m *model) closeDiff() {
 	m.resetTransient()
+	m.listClick.reset()
 	m.cur = pageTree
 	m.diffRaw, m.diffLoading, m.diffOpened = "", false, false
 	m.diffLines = nil
@@ -192,7 +192,6 @@ func (m *model) closeDiff() {
 	m.reattachID = ""
 	m.hasPreAttach = false
 	m.preAttachOld, m.preAttachNew = 0, 0
-	m.clickCode = -1
 	m.diffOff = 0
 	m.diffCur = 0
 	m.diffPath, m.diffOldPath, m.diffFile = "", "", nil
@@ -515,7 +514,7 @@ func (m model) diffOutdatedKey(k string) (tea.Model, tea.Cmd) {
 		m.setNotice("no outdated comment in this file")
 		return m, nil
 	}
-	m.clickRow, m.lastClick, m.clickCode = -1, 0, -1
+	m.listClick.reset()
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
 	return m, nil

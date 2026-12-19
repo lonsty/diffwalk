@@ -56,7 +56,7 @@ func TestModelDiffStateGrouped(t *testing.T) {
 	for _, name := range []string{
 		"diffPath", "diffOldPath", "diffFile", "diffRaw", "diffLines", "diffPlain",
 		"diffMeta", "diffLineText", "diffHunks", "diffOff", "diffCur", "diffDisplay",
-		"diffCodePos", "diffFull", "diffLoading", "diffOpened", "diffGen", "clickCode",
+		"diffCodePos", "diffFull", "diffLoading", "diffOpened", "diffGen",
 	} {
 		if direct[name] {
 			t.Fatalf("model must not declare %q directly; it belongs to diffState", name)
@@ -107,7 +107,7 @@ func TestModelIsThinShell(t *testing.T) {
 		{reflect.TypeOf(changeListState{}), []string{"source", "target", "compare", "fingerprints", "rangeScope", "head", "status", "statusOK", "quick", "lastN", "files", "maxChange", "tree", "rows", "cursor", "offset", "showAll", "ignore", "ignoreErr", "listErr", "reloadGen", "reloading", "fetching", "fetchErr", "fetchGen"}},
 		{reflect.TypeOf(headerState{}), []string{"hdr", "headerEditKey", "quickN", "quickNSelected"}},
 		{reflect.TypeOf(frameState{}), []string{"width", "height", "cur", "notice", "noticeGen", "dispatch", "pendingConfirm", "showHelp", "helpOff", "helpTotal"}},
-		{reflect.TypeOf(inputState{}), []string{"clickRow", "clickCol", "lastClick", "hoverRow", "hoverCol", "hoverChip", "hoverQuick", "quickClickKey", "quickClickAt"}},
+		{reflect.TypeOf(inputState{}), []string{"listClick", "hoverRow", "hoverCol", "hoverChip", "hoverQuick", "quickClick"}},
 	}
 	for _, u := range units {
 		for _, name := range u.names {

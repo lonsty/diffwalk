@@ -530,7 +530,7 @@ on); the branch column stays visible and one click or `Tab` away.
 
 **Mouse**
 
-- **Click** — select a row; click it again to open the diff or fold the directory; in the ref picker, click a branch to load its commits.
+- **Click** — select a row; double-click it to open the diff or fold the directory; in the ref picker, click a branch to load its commits.
 - **Double-click** — open an uncommented line's editor, toggle a commented line or card fold, send to a session, or pick a branch's default ref (its latest commit, or the working tree when editing the target on the checked-out branch) or a commit.
 - **Hover** — highlight rows, picker columns and header chips (lighter than the selected row).
 - **Wheel** — scroll the viewport on any list page without moving the cursor; in the ref picker it scrolls the column under the pointer.
