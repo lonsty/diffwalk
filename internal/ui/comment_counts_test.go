@@ -151,9 +151,8 @@ func TestOutdatedModeCountsMatchFooterTreeAndLoop(t *testing.T) {
 	if m.reattachID != "c2" {
 		t.Fatalf("entry = %q, want c2", m.reattachID)
 	}
-	hint := stripANSI(m.pageSpec().Hint(m))
-	if !strings.Contains(hint, "c2 2/2") {
-		t.Fatalf("mode label = %q, want c2 2/2", hint)
+	if badge := m.pageSpec().Badge(m); !strings.Contains(badge, "c2 2/2") {
+		t.Fatalf("mode badge = %q, want c2 2/2", badge)
 	}
 	if !strings.Contains(stripANSI(m.pageSpec().Tail(m)), "2 comments (2 outdated)") {
 		t.Fatalf("diff footer = %q", stripANSI(m.pageSpec().Tail(m)))

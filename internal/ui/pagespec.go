@@ -20,10 +20,14 @@ type pageSpec struct {
 	// Chips marks the right block as the clickable source/target ref chips.
 	// Pages without refs (the repository picker) leave it false; the
 	// framework skips chip hover and clicks for them.
-	Chips  bool
-	Quick  func(m model) []quickAction
-	Hint   func(m model) string
-	Tail   func(m model) string
+	Chips bool
+	Quick func(m model) []quickAction
+	Hint  func(m model) string
+	Tail  func(m model) string
+	// Badge returns the left mode badge text for the footer status bar ("" when
+	// the page has no active mode/input context). The framework renders it as
+	// the fixed left segment; the hint keeps only the keycap copy.
+	Badge  func(m model) string
 	Status func(m model) (text, color string)
 	View   func(m model) string
 	// QuickOff marks a page that shows the quick block read-only or not at
@@ -81,6 +85,7 @@ func helpPageSpec(m model) pageSpec {
 		Title:    func(m model) string { return m.pageTitle(pageTitleSeg{text: "help"}) },
 		Right:    base.Right,
 		Chips:    base.Chips,
+		Badge:    base.Badge,
 		View:     func(m model) string { return m.viewHelp() },
 		Quick:    func(m model) []quickAction { return nil },
 		QuickOff: true,
@@ -123,7 +128,13 @@ func treePageSpec() pageSpec {
 		},
 		Right: func(m model) string { return m.headerChips() },
 		Chips: true,
-		View:  func(m model) string { return m.viewTree() },
+		Badge: func(m model) string {
+			if m.headerEditing() {
+				return "input"
+			}
+			return ""
+		},
+		View: func(m model) string { return m.viewTree() },
 		Status: func(m model) (string, string) {
 			errColor := m.theme.Deleted
 			if m.listErr != "" {
@@ -209,7 +220,21 @@ func diffPageSpec() pageSpec {
 		},
 		Right: func(m model) string { return m.headerChips() },
 		Chips: true,
-		View:  func(m model) string { return m.viewDiff() },
+		Badge: func(m model) string {
+			switch {
+			case m.diffOutdatedActive():
+				if m.hasPreAttach {
+					return "pre-attach " + m.reattachSummary()
+				}
+				return "outdated " + m.reattachSummary()
+			case m.diffSearching():
+				return "search"
+			case m.diffEditorOpen():
+				return "edit"
+			}
+			return ""
+		},
+		View: func(m model) string { return m.viewDiff() },
 		Status: func(m model) (string, string) {
 			if m.diffLoading {
 				return "rendering…", m.theme.Dim
@@ -228,12 +253,10 @@ func diffPageSpec() pageSpec {
 				if m.pendingConfirm == confirmDeleteComment {
 					return hintGroup(m.hintFor("confirm-delete"), m.hintFor("confirm-cancel"))
 				}
-				label := fg(m.theme.Dim, "outdated "+m.reattachSummary())
 				if m.hasPreAttach {
-					label = fg(m.theme.Dim, "pre-attach "+m.reattachSummary())
-					return label + "  " + hintGroup(m.hintFor("outdated-attach"), m.hintFor("outdated-cancel"))
+					return hintGroup(m.hintFor("outdated-attach"), m.hintFor("outdated-cancel"))
 				}
-				return label + "  " + hintGroup(
+				return hintGroup(
 					m.hintFor("outdated-move"),
 					m.hintFor("outdated-attach"),
 					m.hintFor("outdated-skip"),

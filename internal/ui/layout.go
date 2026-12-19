@@ -3,6 +3,8 @@ package ui
 import (
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/lonsty/diffwalk/internal/git"
 )
 
@@ -57,15 +59,73 @@ func (m model) statusBarText() (text, color string) {
 	return "", ""
 }
 
-// bar lays out left and right text on one line.
-func (m model) bar(left, right string) string {
+// footerBadge renders the footer's left mode badge: bracketed, accent-coloured
+// and bold so a mode or input context is always visible at the start of the
+// status bar, independent of the hint/feedback in the middle segment.
+func (m model) footerBadge(label string) string {
+	return fg(m.theme.Accent, "[") + bold(fg(m.theme.Accent, label)) + fg(m.theme.Accent, "]")
+}
+
+// footerLine lays out the three-segment status bar: the left mode badge
+// (empty when idle), the middle main segment (confirmation prompt, error/
+// loading status, transient notice or the page's keycap hint) and the right
+// position/statistics tail. Badge and tail keep their own columns; only the
+// middle segment is clipped so the three never overlap and the line never
+// exceeds the terminal width.
+func (m model) footerLine(badgeLabel, main, tail string) string {
 	w := m.width
-	if right == "" {
-		return fill(clip(left, w), w)
+	if w < 1 {
+		return ""
 	}
-	rw := vw(right)
-	left = clip(left, max(0, w-rw-2))
-	return fill(left, max(0, w-rw-1)) + right + " "
+	// The right position/statistics tail keeps its rightmost columns first;
+	// when the width is too narrow for badge + tail, the badge is clipped from
+	// the right before the tail is touched. Only the middle segment is
+	// sacrificed to fit.
+	tailSeg := ""
+	if tail != "" {
+		tailSeg = fg(m.theme.Dim, strings.TrimSpace(tail))
+		if vw(tailSeg) > w {
+			tailSeg = ansi.TruncateLeft(tailSeg, vw(tailSeg)-w, "")
+		}
+	}
+	tailSpace := 0
+	if tailSeg != "" {
+		tailSpace = 1
+		if vw(tailSeg)+tailSpace > w {
+			tailSpace = 0
+			if vw(tailSeg) > w {
+				tailSeg = ansi.TruncateLeft(tailSeg, vw(tailSeg)-w, "")
+			}
+		}
+	}
+	badgeSeg := ""
+	if badgeLabel != "" {
+		badgeSeg = " " + m.footerBadge(badgeLabel) + " "
+		if maxW := w - vw(tailSeg) - tailSpace; vw(badgeSeg) > maxW {
+			if maxW <= 0 {
+				badgeSeg = ""
+			} else {
+				badgeSeg = clip(badgeSeg, maxW)
+			}
+		}
+	}
+	if main != "" && badgeSeg == "" {
+		main = " " + main
+	}
+	avail := w - vw(badgeSeg) - vw(tailSeg) - tailSpace
+	if avail < 0 {
+		avail = 0
+	}
+	main = clip(main, avail)
+	content := badgeSeg + main
+	if tailSeg == "" {
+		return fill(content, w)
+	}
+	pad := w - vw(content) - vw(tailSeg) - tailSpace
+	if pad < 0 {
+		pad = 0
+	}
+	return content + strings.Repeat(" ", pad+tailSpace) + tailSeg
 }
 
 func (m model) rule() string { return fg(m.theme.Rule, strings.Repeat("─", m.width)) }
@@ -171,19 +231,15 @@ func (m model) scaffold(body string) string {
 		lines[i] = trimWidth(ln, m.width)
 	}
 
-	var hintLine string
+	main := hint
 	if status, statusColor := m.statusBarText(); status != "" {
-		hintLine = fg(statusColor, " "+status)
-	} else {
-		// Pages return pre-styled hints (keycaps and dim descriptions); the
-		// framework only places them, it never re-styles the text.
-		hintLine = " " + hint
+		main = fg(statusColor, status)
 	}
-	if tail != "" {
-		hintLine = m.bar(hintLine, fg(m.theme.Dim, tail))
-	} else {
-		hintLine = fill(hintLine, m.width)
+	badgeLabel := ""
+	if spec.Badge != nil {
+		badgeLabel = spec.Badge(m)
 	}
+	hintLine := m.footerLine(badgeLabel, main, tail)
 	return m.renderHeaderWithTitle(title) + "\n" +
 		m.rule() + "\n" +
 		strings.Join(lines, "\n") + "\n" +

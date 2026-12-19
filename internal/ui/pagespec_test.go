@@ -483,8 +483,11 @@ func TestFooterPriorityUnified(t *testing.T) {
 	if got, _ := m.statusBarText(); got != "" {
 		t.Fatalf("mode status bar should be empty (hint drives it), got %q", got)
 	}
+	if badge := m.pageSpec().Badge(m); !strings.Contains(badge, "outdated c1 1/2") {
+		t.Fatalf("mode badge = %q, want outdated c1 1/2", badge)
+	}
 	hint := stripANSI(m.pageSpec().Hint(m))
-	for _, want := range []string{"outdated", "c1 1/2", "attach", "skip", "resolve", "delete", "cancel"} {
+	for _, want := range []string{"attach", "skip", "resolve", "delete", "cancel"} {
 		if !strings.Contains(hint, want) {
 			t.Fatalf("mode hint missing %q: %q", want, hint)
 		}

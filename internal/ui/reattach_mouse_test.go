@@ -90,9 +90,12 @@ func TestPreAttachClickAndPreviewCard(t *testing.T) {
 	if codeRow < 0 || cardRow < 0 || cardRow <= codeRow {
 		t.Fatalf("preview card not below target line: code=%d card=%d\n%s", codeRow, cardRow, body)
 	}
-	// Footer hint switches to pre-attach wording.
+	// Footer badge switches to pre-attach wording; the hint keeps the keycaps.
+	if badge := m.pageSpec().Badge(m); !strings.Contains(badge, "pre-attach c1") {
+		t.Fatalf("pre-attach badge = %q, want pre-attach c1", badge)
+	}
 	hint := stripANSI(m.pageSpec().Hint(m))
-	if !strings.Contains(hint, "pre-attach c1") || !strings.Contains(hint, "attach") || !strings.Contains(hint, "cancel") {
+	if !strings.Contains(hint, "attach") || !strings.Contains(hint, "cancel") {
 		t.Fatalf("pre-attach hint = %q", hint)
 	}
 }

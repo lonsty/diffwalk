@@ -215,8 +215,11 @@ func TestReattachModeFlow(t *testing.T) {
 	if m.reattachID != "c1" {
 		t.Fatalf("reattachID = %q, want c1", m.reattachID)
 	}
+	if badge := m.pageSpec().Badge(m); !strings.Contains(badge, "outdated c1 1/1") {
+		t.Fatalf("mode badge = %q, want outdated c1 1/1", badge)
+	}
 	hintText := stripANSI(m.pageSpec().Hint(m))
-	if !strings.Contains(hintText, "outdated c1 1/1") || !strings.Contains(hintText, "cancel") {
+	if !strings.Contains(hintText, "cancel") {
 		t.Fatalf("mode hint = %q", hintText)
 	}
 
