@@ -20,3 +20,50 @@ func (m model) diffSearching() bool { return m.cur == pageDiff && m.searchMode }
 
 // diffShowing reports whether a diff file is currently loaded or loading.
 func (m model) diffShowing() bool { return m.cur == pageDiff && m.diffPath != "" }
+
+// modalKind is the modal layer that owns keyboard input right now. The order
+// below is the precedence order: a higher-kind modal wins when several
+// conditions hold at once.
+type modalKind int
+
+const (
+	modalNone     modalKind = iota
+	modalHeader             // inline input for an editable header quick action
+	modalHelp               // help overlay
+	modalOutdated           // diff page outdated-comment processing mode
+	modalConfirm            // destructive action waiting for a second confirming key
+	modalEditor             // diff page inline comment editor (incl. discard confirm)
+)
+
+// activeModal resolves the single modal layer that owns keyboard input. Key
+// dispatch, raw-key dispatch and the confirmation/outdated helpers all ask
+// this instead of re-testing the same flags in each place.
+func (m model) activeModal() modalKind {
+	switch {
+	case m.diffEditorOpen():
+		return modalEditor
+	case m.pendingConfirm != confirmNone:
+		return modalConfirm
+	case m.diffOutdatedActive():
+		return modalOutdated
+	case m.showHelp:
+		return modalHelp
+	case m.hdr != headerIdle:
+		return modalHeader
+	}
+	return modalNone
+}
+
+// pointerModal resolves the modal layer that owns mouse events. Only the
+// diff-page editor and outdated mode block pointer events from reaching the
+// header and page; the help overlay and header input still use the normal
+// mouse path (wheel scrolling, header clicks).
+func (m model) pointerModal() modalKind {
+	switch {
+	case m.diffEditorOpen():
+		return modalEditor
+	case m.diffOutdatedActive():
+		return modalOutdated
+	}
+	return modalNone
+}

@@ -811,16 +811,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleClaudeSent(msg)
 
 	case tea.MouseMsg:
-		// The comment editor is modal on the diff page: while it is open a
-		// click, wheel or hover must not reach header chips, quick buttons
-		// or the page behind it, and must not clear the discard prompt.
-		if m.diffEditorOpen() {
+		// The resolved pointer modal owns the event: a diff-page editor or
+		// outdated mode consumes clicks, wheel and hover itself so they
+		// never reach header chips, quick buttons or the page behind.
+		switch m.pointerModal() {
+		case modalEditor:
 			return m, nil
-		}
-		// Reattach mode is modal too: mouse events are handled by the mode
-		// itself (wheel scroll, click pre-attach, double-click attach) and
-		// must not reach header chips, quick buttons or the page behind.
-		if m.diffOutdatedActive() {
+		case modalOutdated:
 			return m.handleReattachMouse(msg)
 		}
 		if nm, cmd, ok := m.handleQuickMouse(msg); ok {
@@ -902,70 +899,42 @@ func (m model) dispatchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
-	// While an action waits for confirmation the next key either confirms it
-	// or cancels it; the cancelling key is consumed so it cannot also trigger
-	// page navigation on top of the cancel.
-	if m.pendingConfirm != confirmNone {
-		armed := m.pendingConfirm
-		m.pendingConfirm = confirmNone
+	// The resolved modal layer owns the key; each handler keeps the existing
+	// behaviour for that layer. Confirmation comes before outdated, which
+	// comes before help, which comes before the header input, which comes
+	// before the page's own keys.
+	switch m.activeModal() {
+	case modalEditor:
+		// Only reachable from the batched multi-rune replay path: dispatchKey
+		// intercepts raw keys for the editor first. Replay only carries single
+		// runes, so rebuild the KeyMsg for the editor's own handler.
+		if k == "ctrl+c" {
+			return m, tea.Quit
+		}
 		m.setNotice("")
+		m.hoverRow, m.hoverCol, m.hoverChip = 0, 0, 0
+		if rs := []rune(k); len(rs) == 1 {
+			return m.updateCommentEditor(tea.KeyMsg{Type: tea.KeyRunes, Runes: rs})
+		}
+		return m, nil
+	case modalConfirm:
+		return m.handleConfirmKey(k)
+	case modalOutdated:
+		return m.handleOutdatedKey(k)
+	case modalHelp:
+		m.setNotice("") // a notice lasts until the next key
 		m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
 		if k == "ctrl+c" {
 			return m, tea.Quit
 		}
-		if k != armed.confirmKey() {
-			m.setNotice(armed.cancelNotice())
-			return m, nil
-		}
-		if m.hdr != headerIdle {
-			m.leaveHeaderMode()
-		}
-		switch armed {
-		case confirmDeleteComment:
-			if m.diffOutdatedActive() {
-				id := m.reattachID
-				if !m.deleteCommentByID(m.diffPath, id) {
-					m.setNotice("cannot delete outdated comment")
-					return m, nil
-				}
-				m.finishOutdatedAction(id, "")
-				return m, nil
-			}
-			if !m.deleteCommentAtCursor() {
-				m.setNotice("no comment on this line")
-				return m, nil
-			}
-			m.rebuildDiffDisplay()
-			m.ensureDiffCursorVisible(m.diffVisibleRows())
-		case confirmIgnoreConfig:
-			m.generateIgnoreConfig()
-		}
-		return m, nil
-	}
-	m.setNotice("") // a notice lasts until the next key
-	m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
-	if k == "ctrl+c" {
-		return m, tea.Quit
-	}
-	// Reattach mode is modal on the diff page: only cursor movement, Enter
-	// and Esc reach the page; all other keys are consumed without triggering
-	// page shortcuts, help or header actions.
-	if m.diffOutdatedActive() {
-		m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
-		// Esc always cancels reattach locally; only other keys may fall back
-		// to the repository picker.
-		if k != "esc" {
-			if nm, cmd, ok := m.backToRepoPickerKey(k); ok {
-				return nm, cmd
-			}
-		}
-		return m.updateReattachKey(k)
-	}
-	if m.showHelp {
 		m.resetTransient()
 		return m.updateHelp(k)
-	}
-	if m.hdr != headerIdle {
+	case modalHeader:
+		m.setNotice("") // a notice lasts until the next key
+		m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
+		if k == "ctrl+c" {
+			return m, tea.Quit
+		}
 		nm, cmd, handled := m.handleHeaderKey(k)
 		if handled {
 			return nm, cmd
@@ -975,6 +944,18 @@ func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 		if next, ok := nm.(model); ok {
 			m = next
 		}
+		return m.handlePageKey(k)
+	}
+	return m.handlePageKey(k)
+}
+
+// handlePageKey is the non-modal tail of key dispatch: the shared global keys
+// (notice/hover reset, ctrl+c, help toggle) followed by the page keymap.
+func (m model) handlePageKey(k string) (tea.Model, tea.Cmd) {
+	m.setNotice("") // a notice lasts until the next key
+	m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
+	if k == "ctrl+c" {
+		return m, tea.Quit
 	}
 	if k == "?" && !m.diffSearching() {
 		m.resetTransient()
@@ -983,6 +964,65 @@ func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	return m.dispatchPageKey(k)
+}
+
+// handleConfirmKey handles the next key while a destructive confirmation is
+// armed: it confirms on the matching key and cancels (consuming the key) on
+// any other key.
+func (m model) handleConfirmKey(k string) (tea.Model, tea.Cmd) {
+	armed := m.pendingConfirm
+	m.pendingConfirm = confirmNone
+	m.setNotice("")
+	m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
+	if k == "ctrl+c" {
+		return m, tea.Quit
+	}
+	if k != armed.confirmKey() {
+		m.setNotice(armed.cancelNotice())
+		return m, nil
+	}
+	if m.hdr != headerIdle {
+		m.leaveHeaderMode()
+	}
+	switch armed {
+	case confirmDeleteComment:
+		if m.diffOutdatedActive() {
+			id := m.reattachID
+			if !m.deleteCommentByID(m.diffPath, id) {
+				m.setNotice("cannot delete outdated comment")
+				return m, nil
+			}
+			m.finishOutdatedAction(id, "")
+			return m, nil
+		}
+		if !m.deleteCommentAtCursor() {
+			m.setNotice("no comment on this line")
+			return m, nil
+		}
+		m.rebuildDiffDisplay()
+		m.ensureDiffCursorVisible(m.diffVisibleRows())
+	case confirmIgnoreConfig:
+		m.generateIgnoreConfig()
+	}
+	return m, nil
+}
+
+// handleOutdatedKey handles the next key while the outdated processing mode is
+// active: it clears the notice/hover and routes to the mode's own keymap.
+func (m model) handleOutdatedKey(k string) (tea.Model, tea.Cmd) {
+	m.setNotice("") // a notice lasts until the next key
+	m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
+	if k == "ctrl+c" {
+		return m, tea.Quit
+	}
+	// Esc always cancels reattach locally; only other keys may fall back
+	// to the repository picker.
+	if k != "esc" {
+		if nm, cmd, ok := m.backToRepoPickerKey(k); ok {
+			return nm, cmd
+		}
+	}
+	return m.updateReattachKey(k)
 }
 
 // dispatchPageKey routes a non-shared key to the current page declaration. A
