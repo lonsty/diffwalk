@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/lonsty/diffwalk/internal/comment"
+	"github.com/lonsty/diffwalk/internal/store"
 )
 
 // outdatedModeResolvedModel builds n outdated comments with the first
@@ -210,5 +213,42 @@ func TestOutdatedModeMouseResolvedRefused(t *testing.T) {
 	m = nm.(model)
 	if m.hasPreAttach || !strings.Contains(m.notice, "resolved outdated comment cannot be attached") {
 		t.Fatalf("double-click on resolved comment: has=%v notice=%q", m.hasPreAttach, m.notice)
+	}
+}
+
+func TestOutdatedModeConfirmAdvancesAfterExternalDelete(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	m := repoCommentModel(t, repo)
+	m.actor = store.Actor{Name: "ann", Source: comment.SourceHuman}
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "root")
+	c, _ := m.commentFor(0, 2)
+	m.outdatedComments = map[string]map[string]bool{"a.txt": {c.ID: true}}
+	m.rebuildDiffDisplay()
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = nm.(model)
+	if m.reattachID != c.ID {
+		t.Fatalf("mode id = %q, want %q", m.reattachID, c.ID)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.DeleteComment(c.ID); err != nil {
+		t.Fatal(err)
+	}
+	// With the current comment deleted externally, Enter revalidates and exits
+	// the mode (no remaining outdated comments) instead of reporting
+	// "cannot reattach here" and staying on the missing id.
+	m.diffCur = 4 // a free commentable line
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	if m.reattachID != "" {
+		t.Fatalf("mode should exit after external delete, id=%q", m.reattachID)
+	}
+	if strings.Contains(m.notice, "cannot reattach here") {
+		t.Fatalf("misleading notice after external delete: %q", m.notice)
 	}
 }

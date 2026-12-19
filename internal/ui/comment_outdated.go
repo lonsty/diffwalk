@@ -526,6 +526,12 @@ func (m *model) reattachCurrent() (ok bool, targetLine string) {
 // advances the mode (next comment or exit) and clears pre-attach.
 func (m *model) confirmReattachTarget(old, new int) {
 	m.rereadComments()
+	if m.reattachID != "" {
+		if _, ok := m.commentByID(m.diffPath, m.reattachID); !ok {
+			m.revalidateOutdated()
+			return
+		}
+	}
 	if c, ok := m.commentByID(m.diffPath, m.reattachID); ok && c.Resolved {
 		m.setNotice("resolved outdated comment cannot be attached")
 		return
@@ -650,6 +656,10 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 		id := m.reattachID
 		resolved, found := m.toggleResolveCommentByID(m.diffPath, id)
 		if !found {
+			m.revalidateOutdated()
+			if m.reattachID == "" {
+				return m, nil
+			}
 			m.setNotice("cannot resolve outdated comment")
 			return m, nil
 		}
