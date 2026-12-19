@@ -1,0 +1,323 @@
+package ui
+
+import (
+	"strings"
+)
+
+// keyEntry is one row of the single keymap table. The same entry feeds the
+// footer hints (HintKey + Short), the help page (Keys + Long + Notes), the
+// --help output (Usage) and the README key tables (ReadmeKeys + Long), so a
+// key's name and wording cannot drift between those places. Adding or
+// renaming a key means editing this table (and the handler) only.
+type keyEntry struct {
+	// ID is the stable identifier used by page hints and tests.
+	ID string
+	// HelpSec is the help-page section the entry is listed under; "" means it
+	// is not listed on the help page.
+	HelpSec string
+	// ReadmeSec is the README section the entry is listed under; "" means it
+	// is not listed in README.
+	ReadmeSec string
+	// Keys is the key column shown in the help page and --help (e.g. "⏎ l →").
+	Keys string
+	// ReadmeKeys overrides the README key column (markdown, e.g. "`Enter` / `l`");
+	// empty means the key column is `Keys` wrapped in backticks.
+	ReadmeKeys string
+	// HintKey is the footer keycap form; empty falls back to Keys.
+	HintKey string
+	// Short is the footer description. Empty means the entry is not used in
+	// footer hints.
+	Short string
+	// Long is the description used by the help page, --help and README.
+	Long string
+	// Notes are continuation lines shown under the entry on the help page.
+	Notes []string
+	// Usage marks entries that appear in the --help key list.
+	Usage bool
+}
+
+// Help sections, in the order the help page shows them.
+const (
+	secTree     = "tree"
+	secRepo     = "repo picker"
+	secPicker   = "ref picker"
+	secDiff     = "diff"
+	secEditor   = "comment editor"
+	secClaude   = "claude sessions"
+	secMouse    = "mouse"
+	secRepoStat = "repo status"
+)
+
+// README sections, in the order the README Keys section shows them.
+const (
+	rmRepo   = "repo picker"
+	rmTree   = "tree"
+	rmDiff   = "diff"
+	rmEditor = "editor"
+	rmClaude = "claude"
+	rmPicker = "picker"
+	rmMouse  = "mouse"
+)
+
+// keymap is the single source of key-cap copy. Every footer hint, help-page
+// row, --help entry and README key row is derived from it.
+var keymap = []keyEntry{
+	// ---- tree ----
+	{ID: "tree-move", HelpSec: secTree, ReadmeSec: rmTree, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j`", HintKey: "↑↓", Short: "move", Long: "move between rows", Usage: true},
+	{ID: "tree-open", HelpSec: secTree, ReadmeSec: rmTree, Keys: "⏎ l →", ReadmeKeys: "`Enter` / `l` / `→`", HintKey: "⏎", Short: "open", Long: "open the diff, or expand a directory", Usage: true},
+	{ID: "tree-back", HelpSec: secTree, ReadmeSec: rmTree, Keys: "h ←", ReadmeKeys: "`h` / `←`", Long: "collapse the directory, or go to its parent", Usage: true},
+	{ID: "tree-reviewed", HelpSec: secTree, ReadmeSec: rmTree, Keys: "space", ReadmeKeys: "`Space`", HintKey: "Space", Short: "reviewed", Long: "toggle reviewed (on a directory: fold it)", Usage: true},
+	{ID: "tree-fold", HelpSec: secTree, ReadmeSec: rmTree, Keys: "tab", ReadmeKeys: "`Tab`", Long: "fold or unfold the current directory", Usage: true},
+	{ID: "tree-expand-all", HelpSec: secTree, ReadmeSec: rmTree, Keys: "shift+↓ shift+↑", ReadmeKeys: "`Shift+↓` / `Shift+↑`", Long: "expand all / collapse all", Usage: true},
+	{ID: "tree-goto", HelpSec: secTree, ReadmeSec: rmTree, Keys: "g G", ReadmeKeys: "`g` / `G`", Long: "first / last row", Usage: true},
+	{ID: "tree-low-attention", HelpSec: secTree, ReadmeSec: rmTree, Keys: "a", ReadmeKeys: "`a`", Long: "include low-attention files", Usage: true},
+	{ID: "tree-ignore", HelpSec: secTree, ReadmeSec: rmTree, Keys: "i", ReadmeKeys: "`i`", Long: "generate default ignore config (press twice to confirm; never overwrites an existing one)", Usage: true},
+	{ID: "tree-quick", HelpSec: secTree, ReadmeSec: rmTree, Keys: "¹ ²", ReadmeKeys: "`1`–`2`", Long: "tree header quick buttons: baseline to working tree, last n commits", Notes: []string{"  (²: type n and Enter, first digit overwrites, double-click applies current n)"}, Usage: true},
+	{ID: "tree-source-target", HelpSec: secTree, ReadmeSec: rmTree, Keys: "s t", ReadmeKeys: "`s` / `t`", Long: "choose source / target ref", Usage: true},
+	{ID: "tree-compare", HelpSec: secTree, ReadmeSec: rmTree, Keys: "c", ReadmeKeys: "`c`", HintKey: "c", Short: "compare", Long: "switch compare mode (2-dot direct / 3-dot from merge-base)", Usage: true},
+	{ID: "tree-export", HelpSec: secTree, ReadmeSec: rmTree, Keys: "y", ReadmeKeys: "`y`", Long: "export open comments to clipboard and .git/diffwalk/comments.md", Usage: true},
+	{ID: "tree-send", HelpSec: secTree, ReadmeSec: rmTree, Keys: "Y", ReadmeKeys: "`Y`", Long: "send open comments to a running Claude Code session", Usage: true},
+	{ID: "tree-reload", HelpSec: secTree, ReadmeSec: rmTree, Keys: "r", ReadmeKeys: "`r`", Long: "reload change list", Usage: true},
+	{ID: "tree-fetch", HelpSec: secTree, ReadmeSec: rmTree, Keys: "R", ReadmeKeys: "`R`", Long: "fetch from all remotes (non-interactive) and refresh refs", Usage: true},
+	{ID: "tree-esc", HelpSec: secTree, ReadmeSec: rmTree, Keys: "esc", ReadmeKeys: "`Esc`", Long: "back to repository list (when opened from it), otherwise quit", Usage: true},
+	{ID: "tree-help", Keys: "?", ReadmeKeys: "`?`", HintKey: "?", Short: "help", Long: "show the keymap", Usage: false},
+	{ID: "tree-quit", ReadmeSec: rmTree, Keys: "q", ReadmeKeys: "`q`", Long: "quit", Usage: false},
+	// Footer-only variants for the tree's low-attention toggle: same key and
+	// action, the description switches with the current visibility state.
+	{ID: "tree-show-hidden", HintKey: "a", Short: "show hidden"},
+	{ID: "tree-hide-hidden", HintKey: "a", Short: "hide hidden"},
+	// Footer-only context hints for the quick-bar n input.
+	{ID: "tree-input-n", HintKey: "type n", Short: "overwrites"},
+	{ID: "tree-input-apply", HintKey: "⏎", Short: "apply"},
+	{ID: "tree-input-cancel", HintKey: "esc", Short: "cancel"},
+
+	// ---- repository picker ----
+	{ID: "repo-move", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j`", HintKey: "↑↓", Short: "move", Long: "move between repositories", Usage: true},
+	{ID: "repo-open", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "⏎ l →", ReadmeKeys: "`Enter` / `l` / `→`", HintKey: "⏎", Short: "open", Long: "open the repository, or expand a group directory", Usage: true},
+	{ID: "repo-back", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "h ←", ReadmeKeys: "`h` / `←`", Long: "collapse the group directory, or go to its parent", Usage: true},
+	{ID: "repo-fold", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "tab space", ReadmeKeys: "`Tab` / `Space`", HintKey: "Tab", Short: "fold", Long: "fold or unfold a group directory", Usage: true},
+	{ID: "repo-goto", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "g G", ReadmeKeys: "`g` / `G`", Long: "first / last row", Usage: true},
+	{ID: "repo-rescan", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "r", ReadmeKeys: "`r`", HintKey: "r", Short: "rescan", Long: "rescan repositories", Usage: true},
+	{ID: "repo-help", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "?", ReadmeKeys: "`?`", HintKey: "?", Short: "help", Long: "show the keymap", Usage: false},
+	{ID: "repo-quit", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "esc q", ReadmeKeys: "`q` / `Esc`", HintKey: "q", Short: "quit", Long: "quit", Usage: true},
+
+	// ---- ref picker ----
+	{ID: "picker-move", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j`", HintKey: "↑↓", Short: "move", Long: "move within the focused column", Usage: true},
+	{ID: "picker-goto", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "g G", ReadmeKeys: "`g` / `G`", Long: "first / last row", Usage: true},
+	{ID: "picker-column", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "tab ← →", ReadmeKeys: "`Tab` / `←` / `→` / `h` / `l`", HintKey: "Tab", Short: "column", Long: "switch column (opens focused on commits)", Usage: true},
+	{ID: "picker-search", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "search", Long: "fuzzy search branches", Usage: true},
+	{ID: "picker-pick", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "⏎", ReadmeKeys: "`Enter`", HintKey: "⏎", Short: "pick", Long: "pick the branch or commit under the cursor", Usage: true},
+	{ID: "picker-side", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "s t", ReadmeKeys: "`s` / `t`", HintKey: "s/t", Short: "side", Long: "switch to the other ref", Usage: true},
+	{ID: "picker-quit", ReadmeSec: rmPicker, Keys: "q", ReadmeKeys: "`q`", Long: "same as Esc", Usage: false},
+	{ID: "picker-cancel", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "esc", ReadmeKeys: "`Esc`", HintKey: "esc", Short: "cancel", Long: "close (leaves search first)", Usage: true},
+	{ID: "picker-backspace", ReadmeSec: rmPicker, Keys: "backspace", ReadmeKeys: "`Backspace`", Long: "delete the last character of the query", Usage: false},
+
+	// ---- diff ----
+	{ID: "diff-move", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j`", HintKey: "↑↓", Short: "move", Long: "move the line cursor", Usage: true},
+	{ID: "diff-half-down", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "space ctrl+d", ReadmeKeys: "`Space` / `Ctrl+D` / `PgDn`", Long: "half page down", Usage: true},
+	{ID: "diff-half-up", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "ctrl+u pgup", ReadmeKeys: "`Ctrl+U` / `PgUp`", Long: "half page up", Usage: true},
+	{ID: "diff-goto", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "g G", ReadmeKeys: "`g` / `G`", Long: "top / bottom", Usage: true},
+	{ID: "diff-hunk", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "[ ]", ReadmeKeys: "`[` / `]`", Long: "previous / next hunk", Usage: true},
+	{ID: "diff-search", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "/", ReadmeKeys: "`/`", Long: "search in diff", Usage: true},
+	{ID: "diff-search-nav", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "n N", ReadmeKeys: "`n` / `N`", Long: "next / previous search match (no-op without an active search match)", Usage: true},
+	{ID: "diff-file-nav", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "J K", ReadmeKeys: "`J` / `K`", Long: "next / previous file", Usage: true},
+	{ID: "diff-full", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "f", ReadmeKeys: "`f`", Long: "whole file vs changed hunks", Usage: true},
+	{ID: "diff-comment", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "i", ReadmeKeys: "`i`", HintKey: "i", Short: "comment", Long: "comment on the current line (or double-click an uncommented line; double-clicking a commented line toggles its fold)", Usage: true},
+	{ID: "diff-outdated", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "m", ReadmeKeys: "`m`", HintKey: "m", Short: "outdated", Long: "outdated mode: process outdated comments in this file (move/click pre-attach, Enter attach, s/Tab skip, x resolve (stays), d delete)", Notes: []string{
+		"  (bottom info card shows id, original line quote and comment text; resolved stay with the ✓ resolved marker)",
+		"  (mouse: wheel scroll, click pre-attach dashed preview, double-click attach)",
+	}, Usage: true},
+	{ID: "diff-reload", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "r", ReadmeKeys: "`r`", Long: "reload the current file and recheck comment state", Usage: true},
+	{ID: "diff-comment-nav", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "} {", ReadmeKeys: "`}` / `{`", Long: "next / previous comment in the file (unfolds a folded comment)", Usage: true},
+	{ID: "diff-fold", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "z", ReadmeKeys: "`z`", Long: "fold all comments in the file / unfold all (double-click a commented line or card for one; folded comments leave no extra row and highlight the code line)", Usage: true},
+	{ID: "diff-resolve", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "x", ReadmeKeys: "`x`", Long: "mark the comment under the cursor resolved / reopened", Usage: true},
+	{ID: "diff-delete", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "d", ReadmeKeys: "`d`", Long: "delete the comment under the cursor (press twice to confirm)", Usage: true},
+	{ID: "diff-export", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "y", ReadmeKeys: "`y`", HintKey: "y", Short: "export", Long: "export open comments to clipboard and .git/diffwalk/comments.md", Usage: true},
+	{ID: "diff-send", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "Y", ReadmeKeys: "`Y`", HintKey: "Y", Short: "send", Long: "send open comments to a running Claude Code session", Usage: true},
+	{ID: "diff-counts-note", HelpSec: secDiff, Keys: "", Long: "  counts: open / resolved / outdated are exclusive; tree: !N = file outdated, footer: current file"},
+	{ID: "diff-compare", ReadmeSec: rmDiff, Keys: "c", ReadmeKeys: "`c`", Long: "switch compare mode and return to the tree", Usage: false},
+	{ID: "diff-esc", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "esc", ReadmeKeys: "`Esc`", Long: "back to tree (after leaving search), or to the repository list when opened from it", Usage: true},
+	{ID: "diff-back", ReadmeSec: rmDiff, Keys: "q h ←", ReadmeKeys: "`q` / `h` / `←`", Long: "back to the tree (leaves search first)", Usage: false},
+	{ID: "diff-help", Keys: "?", ReadmeKeys: "`?`", HintKey: "?", Short: "help", Long: "show the keymap", Usage: false},
+	// Footer-only context hints for the diff page's modal states.
+	{ID: "search-type", HintKey: "type", Short: "to search"},
+	{ID: "search-backspace", HintKey: "⌫", Short: "delete"},
+	{ID: "search-keep", HintKey: "⏎", Short: "keep"},
+	{ID: "search-clear", HintKey: "esc", Short: "clear"},
+	{ID: "outdated-move", HintKey: "↑↓", Short: "move"},
+	{ID: "outdated-attach", HintKey: "⏎", Short: "attach"},
+	{ID: "outdated-skip", HintKey: "s", Short: "skip"},
+	{ID: "outdated-resolve", HintKey: "x", Short: "resolve"},
+	{ID: "outdated-delete", HintKey: "d", Short: "delete"},
+	{ID: "outdated-cancel", HintKey: "esc", Short: "cancel"},
+	{ID: "confirm-delete", HintKey: "d", Short: "confirm"},
+	{ID: "confirm-cancel", HintKey: "other", Short: "cancel"},
+
+	// Footer-only context hints for the help overlay.
+	{ID: "help-scroll", HintKey: "↑↓", Short: "scroll"},
+	{ID: "help-close", HintKey: "esc", Short: "close"},
+
+	// ---- comment editor ----
+	{ID: "editor-note", HelpSec: secEditor, Keys: "", Long: "  inline below the edited line; replaces its comment card while open"},
+	{ID: "editor-save", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "enter", ReadmeKeys: "`Enter`", HintKey: "⏎", Short: "save", Long: "save (empty text deletes the comment)", Usage: true},
+	{ID: "editor-newline", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "shift+enter", ReadmeKeys: "`Shift+Enter`", HintKey: "shift+⏎", Short: "newline", Long: "new line (ctrl+j also works)", Usage: true},
+	{ID: "editor-save-fallback", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "ctrl+s", ReadmeKeys: "`Ctrl+S`", Long: "save (fallback for terminals that cannot report Shift+Enter)", Usage: true},
+	{ID: "editor-backspace", ReadmeSec: rmEditor, Keys: "backspace delete", ReadmeKeys: "`Backspace` / `Delete`", Long: "delete before / after the cursor (joins lines at boundaries)", Usage: false},
+	{ID: "editor-move", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "← → ↑ ↓", ReadmeKeys: "`←` `→` `↑` `↓` / `Home` `End`", Long: "move by character / wrapped line; Home/End go to line start/end (ctrl+a / ctrl+e also work)", Usage: true},
+	{ID: "editor-move-word", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "ctrl+← →", ReadmeKeys: "`Ctrl+←` `Ctrl+→` / `Alt+←` `Alt+→`", Long: "move by word", Usage: true},
+	{ID: "editor-delete-word", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "ctrl+w", ReadmeKeys: "`Ctrl+W` / `Alt+Backspace`", Long: "delete the previous word (alt+backspace / alt+delete also work)", Usage: true},
+	{ID: "editor-kill-line", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "ctrl+u k", ReadmeKeys: "`Ctrl+U` / `Ctrl+K`", Long: "delete to line start / end", Usage: true},
+	{ID: "editor-yank", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "ctrl+y", ReadmeKeys: "`Ctrl+Y`", Long: "paste the last deleted text", Usage: true},
+	{ID: "editor-cancel", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "esc", ReadmeKeys: "`Esc`", HintKey: "esc", Short: "cancel", Long: "cancel without saving (press twice when the text was modified)", Usage: true},
+	{ID: "editor-quit", ReadmeSec: rmEditor, Keys: "ctrl+c", ReadmeKeys: "`Ctrl+C`", Long: "quit diffwalk", Usage: false},
+
+	// ---- claude sessions ----
+	{ID: "claude-move", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j` / `g` `G`", HintKey: "↑↓", Short: "move", Long: "move between running sessions", Usage: true},
+	{ID: "claude-send", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "⏎ l →", ReadmeKeys: "`Enter` / `l` / `→`", HintKey: "⏎", Short: "send", Long: "send comments to the selected running session", Usage: true},
+	{ID: "claude-rescan", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "r", ReadmeKeys: "`r`", HintKey: "r", Short: "rescan", Long: "rescan running sessions", Usage: true},
+	{ID: "claude-cancel", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "esc q", ReadmeKeys: "`Esc` / `q` / `h` / `←`", HintKey: "esc", Short: "cancel", Long: "back to the previous page without sending", Usage: true},
+
+	// ---- mouse ----
+	{ID: "mouse-click", HelpSec: secMouse, ReadmeSec: rmMouse, Keys: "click", ReadmeKeys: "Click", Long: "select a row; click it again to open the diff or fold the directory; in the ref picker, click a branch to load its commits", Usage: true},
+	{ID: "mouse-dblclick", HelpSec: secMouse, ReadmeSec: rmMouse, Keys: "double-click", ReadmeKeys: "Double-click", Long: "open an uncommented line's editor, toggle a commented line or card fold, send to a session, or pick a branch's default ref (its latest commit, or the working tree when editing the target on the checked-out branch) or a commit", Usage: true},
+	{ID: "mouse-hover", HelpSec: secMouse, ReadmeSec: rmMouse, Keys: "hover", ReadmeKeys: "Hover", Long: "highlight rows, picker columns and header chips (lighter than the selected row)", Usage: true},
+	{ID: "mouse-wheel", HelpSec: secMouse, ReadmeSec: rmMouse, Keys: "wheel", ReadmeKeys: "Wheel", Long: "scroll the viewport on any list page without moving the cursor; in the ref picker it scrolls the column under the pointer", Usage: true},
+	{ID: "mouse-header", HelpSec: secMouse, ReadmeSec: rmMouse, Keys: "header", ReadmeKeys: "Header", Long: "click a ref chip to pick that ref; click a quick button to edit it, double-click to apply", Usage: true},
+	{ID: "mouse-drag", HelpSec: secMouse, ReadmeSec: rmMouse, Keys: "shift+drag", ReadmeKeys: "Shift+drag", Long: "select text with the terminal; while the comment editor is open mouse reporting is off, so just drag to select and copy", Usage: true},
+}
+
+// keymapByID indexes keymap for footer hint lookups.
+var keymapByID = func() map[string]*keyEntry {
+	m := make(map[string]*keyEntry, len(keymap))
+	for i := range keymap {
+		m[keymap[i].ID] = &keymap[i]
+	}
+	return m
+}()
+
+// hintKey returns the footer keycap text for id, panicking on an unknown ID so
+// a stale hint reference fails loudly in tests.
+func hintKey(id string) string {
+	e, ok := keymapByID[id]
+	if !ok {
+		panic("unknown keymap id: " + id)
+	}
+	if e.HintKey != "" {
+		return e.HintKey
+	}
+	return e.Keys
+}
+
+// hintDesc returns the footer description for id.
+func hintDesc(id string) string {
+	e, ok := keymapByID[id]
+	if !ok {
+		panic("unknown keymap id: " + id)
+	}
+	return e.Short
+}
+
+// hintFor renders the footer keycap hint for a keymap id.
+func (m model) hintFor(id string) string {
+	return m.keyHint(hintKey(id), hintDesc(id))
+}
+
+// hintDescFor renders a footer hint for id with a state-dependent description
+// (e.g. "show hidden" / "hide hidden") instead of the table's Short text.
+func (m model) hintDescFor(id, desc string) string {
+	return m.keyHint(hintKey(id), desc)
+}
+
+// helpKeymapLines renders the help-page keymap rows from the keymap table.
+func (m model) helpKeymapLines() []string {
+	row := func(k, d string) string {
+		return "   " + fg(m.theme.Accent, fill(k, 15)) + fg(m.theme.Body, d)
+	}
+	var out []string
+	for _, sec := range []string{secTree, secRepo, secPicker, secDiff, secEditor, secClaude, secMouse} {
+		out = append(out, " "+badge(m.theme, sec))
+		for _, e := range keymap {
+			if e.HelpSec != sec {
+				continue
+			}
+			out = append(out, row(e.Keys, e.Long))
+			for _, note := range e.Notes {
+				out = append(out, row("", note))
+			}
+		}
+	}
+	return out
+}
+
+// KeymapUsageText renders the keys block for diffwalk --help.
+func KeymapUsageText() string {
+	var b strings.Builder
+	b.WriteString("keys:\n")
+	sections := []string{secTree, secRepo, secPicker, secDiff, secEditor, secClaude, secMouse}
+	first := true
+	for _, sec := range sections {
+		entries := []keyEntry{}
+		for _, e := range keymap {
+			if e.HelpSec == sec && e.Usage && e.Keys != "" {
+				entries = append(entries, e)
+			}
+		}
+		if len(entries) == 0 {
+			continue
+		}
+		if !first {
+			b.WriteString("\n")
+		}
+		first = false
+		b.WriteString("  " + sec + ":\n")
+		for _, e := range entries {
+			b.WriteString("    " + fill(e.Keys, 14) + " " + e.Long + "\n")
+		}
+	}
+	return b.String()
+}
+
+// readmeKeymapMarkdown renders the README ## Keys section body from the same
+// table. Section headings and the picker note stay here so README structure
+// is fixed while the rows stay in sync with the table.
+func readmeKeymapMarkdown() string {
+	var b strings.Builder
+	heading := func(t string) {
+		b.WriteString(t + "\n\n")
+	}
+	table := func(sec string) {
+		b.WriteString("| Key | Action |\n|---|---|\n")
+		for _, e := range keymap {
+			if e.ReadmeSec != sec || e.Keys == "" {
+				continue
+			}
+			key := e.ReadmeKeys
+			if key == "" {
+				key = "`" + e.Keys + "`"
+			}
+			b.WriteString("| " + key + " | " + e.Long + " |\n")
+		}
+		b.WriteString("\n")
+	}
+	heading("**Repository picker (outside a git repository)**")
+	table(rmRepo)
+	heading("**Tree**")
+	table(rmTree)
+	heading("**Diff**")
+	table(rmDiff)
+	heading("**Comment editor** (open from the diff page with `i` or double-click)")
+	table(rmEditor)
+	heading("**Claude session picker** (open from the diff or tree page with `Y`)")
+	table(rmClaude)
+	heading("**Ref picker**")
+	b.WriteString("The picker opens with the **commit column** focused (the child list you act\non); the branch column stays visible and one click or `Tab` away.\n\n")
+	table(rmPicker)
+	heading("**Mouse**")
+	for _, e := range keymap {
+		if e.ReadmeSec != rmMouse {
+			continue
+		}
+		b.WriteString("- **" + e.ReadmeKeys + "** — " + e.Long + ".\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
+}

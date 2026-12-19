@@ -86,9 +86,9 @@ func helpPageSpec(m model) pageSpec {
 		QuickOff: true,
 		Hint: func(m model) string {
 			if m.helpTotalLines() > m.bodyHeight() {
-				return hintGroup(m.keyHint("↑↓", "scroll"), m.keyHint("esc", "close"))
+				return hintGroup(m.hintFor("help-scroll"), m.hintFor("help-close"))
 			}
-			return m.keyHint("esc", "close")
+			return m.hintFor("help-close")
 		},
 		Tail: func(m model) string {
 			lines, bodyH := m.helpTotalLines(), m.bodyHeight()
@@ -151,20 +151,20 @@ func treePageSpec() pageSpec {
 		},
 		Hint: func(m model) string {
 			if m.headerEditing() {
-				return hintGroup(m.keyHint("type n", "overwrites"), m.keyHint("⏎", "apply"), m.keyHint("esc", "cancel"))
+				return hintGroup(m.hintFor("tree-input-n"), m.hintFor("tree-input-apply"), m.hintFor("tree-input-cancel"))
 			}
 			show := "show hidden"
 			if m.showAll {
 				show = "hide hidden"
 			}
 			return hintGroup(
-				m.keyHint("↑↓", "move"),
-				m.keyHint("⏎", "open"),
-				m.keyHint("Space", "reviewed"),
-				m.keyHint("a", show),
-				m.keyHint("c", "compare"),
-				m.keyHint("s/t", "ref"),
-				m.keyHint("?", "help"),
+				m.hintFor("tree-move"),
+				m.hintFor("tree-open"),
+				m.hintFor("tree-reviewed"),
+				m.hintDescFor("tree-show-hidden", show),
+				m.hintFor("tree-compare"),
+				m.hintFor("tree-source-target"),
+				m.hintFor("tree-help"),
 			)
 		},
 		Tail: func(m model) string {
@@ -219,36 +219,36 @@ func diffPageSpec() pageSpec {
 		Quick: func(m model) []quickAction { return nil },
 		Hint: func(m model) string {
 			if m.diffEditorOpen() {
-				return hintGroup(m.keyHint("⏎", "save"), m.keyHint("shift+⏎", "newline"), m.keyHint("esc", "cancel"))
+				return hintGroup(m.hintFor("editor-save"), m.hintFor("editor-newline"), m.hintFor("editor-cancel"))
 			}
 			if m.diffSearching() {
-				return hintGroup(m.keyHint("type", "to search"), m.keyHint("⌫", "delete"), m.keyHint("⏎", "keep"), m.keyHint("esc", "clear"))
+				return hintGroup(m.hintFor("search-type"), m.hintFor("search-backspace"), m.hintFor("search-keep"), m.hintFor("search-clear"))
 			}
 			if m.diffOutdatedActive() {
 				if m.pendingConfirm == confirmDeleteComment {
-					return hintGroup(m.keyHint("d", "confirm"), m.keyHint("other", "cancel"))
+					return hintGroup(m.hintFor("confirm-delete"), m.hintFor("confirm-cancel"))
 				}
 				label := fg(m.theme.Dim, "outdated "+m.reattachSummary())
 				if m.hasPreAttach {
 					label = fg(m.theme.Dim, "pre-attach "+m.reattachSummary())
-					return label + "  " + hintGroup(m.keyHint("⏎", "attach"), m.keyHint("esc", "cancel"))
+					return label + "  " + hintGroup(m.hintFor("outdated-attach"), m.hintFor("outdated-cancel"))
 				}
 				return label + "  " + hintGroup(
-					m.keyHint("↑↓", "move"),
-					m.keyHint("⏎", "attach"),
-					m.keyHint("s", "skip"),
-					m.keyHint("x", "resolve"),
-					m.keyHint("d", "delete"),
-					m.keyHint("esc", "cancel"),
+					m.hintFor("outdated-move"),
+					m.hintFor("outdated-attach"),
+					m.hintFor("outdated-skip"),
+					m.hintFor("outdated-resolve"),
+					m.hintFor("outdated-delete"),
+					m.hintFor("outdated-cancel"),
 				)
 			}
 			return hintGroup(
-				m.keyHint("↑↓", "move"),
-				m.keyHint("i", "comment"),
-				m.keyHint("m", "outdated"),
-				m.keyHint("y", "export"),
-				m.keyHint("Y", "send"),
-				m.keyHint("?", "help"),
+				m.hintFor("diff-move"),
+				m.hintFor("diff-comment"),
+				m.hintFor("diff-outdated"),
+				m.hintFor("diff-export"),
+				m.hintFor("diff-send"),
+				m.hintFor("diff-help"),
 			)
 		},
 		Tail: func(m model) string {
@@ -331,12 +331,12 @@ func pickerPageSpec() pageSpec {
 		Quick: func(m model) []quickAction { return nil },
 		Hint: func(m model) string {
 			return hintGroup(
-				m.keyHint("↑↓", "move"),
-				m.keyHint("Tab", "column"),
-				m.keyHint("/", "search"),
-				m.keyHint("⏎", "pick"),
-				m.keyHint("s/t", "side"),
-				m.keyHint("esc", "cancel"),
+				m.hintFor("picker-move"),
+				m.hintFor("picker-column"),
+				m.hintFor("picker-search"),
+				m.hintFor("picker-pick"),
+				m.hintFor("picker-side"),
+				m.hintFor("picker-cancel"),
 			)
 		},
 		Tail: func(m model) string {
@@ -402,12 +402,12 @@ func repoPickerPageSpec() pageSpec {
 		Quick: func(m model) []quickAction { return nil },
 		Hint: func(m model) string {
 			return hintGroup(
-				m.keyHint("↑↓", "move"),
-				m.keyHint("⏎", "open"),
-				m.keyHint("Tab", "fold"),
-				m.keyHint("r", "rescan"),
-				m.keyHint("?", "help"),
-				m.keyHint("q", "quit"),
+				m.hintFor("repo-move"),
+				m.hintFor("repo-open"),
+				m.hintFor("repo-fold"),
+				m.hintFor("repo-rescan"),
+				m.hintFor("repo-help"),
+				m.hintFor("repo-quit"),
 			)
 		},
 		Tail: func(m model) string {
@@ -464,10 +464,10 @@ func claudePageSpec() pageSpec {
 		Quick: func(m model) []quickAction { return nil },
 		Hint: func(m model) string {
 			return hintGroup(
-				m.keyHint("↑↓", "move"),
-				m.keyHint("⏎", "send"),
-				m.keyHint("r", "rescan"),
-				m.keyHint("esc", "cancel"),
+				m.hintFor("claude-move"),
+				m.hintFor("claude-send"),
+				m.hintFor("claude-rescan"),
+				m.hintFor("claude-cancel"),
 			)
 		},
 		Tail: func(m model) string {

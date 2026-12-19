@@ -412,95 +412,93 @@ the file to read when a terminal refuses OSC 52.
 
 ## Keys
 
+<!-- keymap:start -->
 **Repository picker (outside a git repository)**
 
 | Key | Action |
 |---|---|
-| `↑` `↓` / `k` `j` | Move |
-| `Enter` / `l` / `→` | Open the repository, or expand a group directory |
-| `h` / `←` | Collapse the group directory, or go to its parent |
-| `Tab` / `Space` | Fold or unfold a group directory |
-| `g` / `G` | First / last row |
-| `r` | Rescan repositories |
-| `?` | Help |
-| `q` / `Esc` | Quit |
-
-See [Repository picker](#repository-picker) for the status markers.
+| `↑` `↓` / `k` `j` | move between repositories |
+| `Enter` / `l` / `→` | open the repository, or expand a group directory |
+| `h` / `←` | collapse the group directory, or go to its parent |
+| `Tab` / `Space` | fold or unfold a group directory |
+| `g` / `G` | first / last row |
+| `r` | rescan repositories |
+| `?` | show the keymap |
+| `q` / `Esc` | quit |
 
 **Tree**
 
 | Key | Action |
 |---|---|
-| `↑` `↓` / `k` `j` | Move |
-| `Enter` / `l` / `→` | Open the diff, or expand a directory |
-| `h` / `←` | Collapse the directory, or go to its parent |
-| `Space` | Toggle reviewed (on a directory: fold it) |
-| `Tab` | Fold or unfold the current directory |
-| `Shift+↓` / `Shift+↑` | Expand all / collapse all |
-| `g` / `G` | First / last row |
-| `1`–`2` | Tree header quick buttons: `1` baseline to working tree, `2` last `n` commits (type `n` + Enter; first digit overwrites, double-click applies current `n`) |
-| `a` | Include low-attention files |
-| `i` | Generate the default ignore config (press twice to confirm; never overwrites an existing one) |
-| `s` / `t` | Choose the source / target ref |
-| `c` | Switch compare mode (two-dot direct vs three-dot from merge-base) |
-| `y` | Export open comments to the clipboard and `.git/diffwalk/comments.md` |
-| `Y` | Send open comments to a running Claude Code session |
-| `r` | Reload the change list |
-| `R` | Fetch from all remotes (non-interactive) and refresh refs |
-| `Esc` | Back to the repository list when opened from it, otherwise quit |
-| `?` | Help |
-| `q` | Quit |
+| `↑` `↓` / `k` `j` | move between rows |
+| `Enter` / `l` / `→` | open the diff, or expand a directory |
+| `h` / `←` | collapse the directory, or go to its parent |
+| `Space` | toggle reviewed (on a directory: fold it) |
+| `Tab` | fold or unfold the current directory |
+| `Shift+↓` / `Shift+↑` | expand all / collapse all |
+| `g` / `G` | first / last row |
+| `a` | include low-attention files |
+| `i` | generate default ignore config (press twice to confirm; never overwrites an existing one) |
+| `1`–`2` | tree header quick buttons: baseline to working tree, last n commits |
+| `s` / `t` | choose source / target ref |
+| `c` | switch compare mode (2-dot direct / 3-dot from merge-base) |
+| `y` | export open comments to clipboard and .git/diffwalk/comments.md |
+| `Y` | send open comments to a running Claude Code session |
+| `r` | reload change list |
+| `R` | fetch from all remotes (non-interactive) and refresh refs |
+| `Esc` | back to repository list (when opened from it), otherwise quit |
+| `q` | quit |
 
 **Diff**
 
 | Key | Action |
 |---|---|
-| `↑` `↓` / `k` `j` | Move the line cursor |
-| `Space` / `Ctrl+D` / `PgDn` | Half a page down |
-| `Ctrl+U` / `PgUp` | Half a page up |
-| `g` / `G` | Top / bottom |
-| `[` / `]` | Previous / next hunk |
-| `/` | Search in the diff |
-| `n` / `N` | Next / previous search match (no-op without an active search match) |
-| `J` / `K` | Next / previous file |
-| `f` | Whole file vs changed hunks |
-| `i` | Comment on the current line (or double-click an uncommented line; double-clicking a commented line toggles its fold) |
-| `m` | Outdated mode: process outdated comments in this file (`Enter` reattach, `s`/`Tab` skip, `x` resolve/reopen in place, `d` twice delete, `Esc` cancel) |
-| `r` | Reload the current file and recheck comment state |
-| `}` / `{` | Next / previous comment in the file (unfolds a folded comment) |
-| `z` | Fold all comments in the file / unfold all (double-click a commented line or card for one; folded comments leave no extra row and highlight the code line) |
-| `x` | Mark the comment under the cursor resolved / reopened |
-| `d` | Delete the comment under the cursor (press twice to confirm) |
-| `y` | Export open comments to the clipboard and `.git/diffwalk/comments.md` |
-| `Y` | Send open comments to a running Claude Code session |
-| `c` | Switch compare mode and return to the tree |
-| `Esc` | Back to the tree (after leaving search), or to the repository list when opened from it |
-| `q` / `h` / `←` | Back to the tree (leaves search first) |
+| `↑` `↓` / `k` `j` | move the line cursor |
+| `Space` / `Ctrl+D` / `PgDn` | half page down |
+| `Ctrl+U` / `PgUp` | half page up |
+| `g` / `G` | top / bottom |
+| `[` / `]` | previous / next hunk |
+| `/` | search in diff |
+| `n` / `N` | next / previous search match (no-op without an active search match) |
+| `J` / `K` | next / previous file |
+| `f` | whole file vs changed hunks |
+| `i` | comment on the current line (or double-click an uncommented line; double-clicking a commented line toggles its fold) |
+| `m` | outdated mode: process outdated comments in this file (move/click pre-attach, Enter attach, s/Tab skip, x resolve (stays), d delete) |
+| `r` | reload the current file and recheck comment state |
+| `}` / `{` | next / previous comment in the file (unfolds a folded comment) |
+| `z` | fold all comments in the file / unfold all (double-click a commented line or card for one; folded comments leave no extra row and highlight the code line) |
+| `x` | mark the comment under the cursor resolved / reopened |
+| `d` | delete the comment under the cursor (press twice to confirm) |
+| `y` | export open comments to clipboard and .git/diffwalk/comments.md |
+| `Y` | send open comments to a running Claude Code session |
+| `c` | switch compare mode and return to the tree |
+| `Esc` | back to tree (after leaving search), or to the repository list when opened from it |
+| `q` / `h` / `←` | back to the tree (leaves search first) |
 
 **Comment editor** (open from the diff page with `i` or double-click)
 
 | Key | Action |
 |---|---|
-| `Enter` | Save (empty text deletes the comment) |
-| `Shift+Enter` | New line (`Ctrl+J` also inserts a newline) |
-| `Ctrl+S` | Save (fallback for terminals that cannot report Shift+Enter) |
-| `Backspace` / `Delete` | Delete before / after the cursor (joins lines at boundaries) |
-| `←` `→` `↑` `↓` / `Home` `End` | Move by character / wrapped line; `Home`/`End` go to line start/end (`Ctrl+A` / `Ctrl+E` also work) |
-| `Ctrl+←` `Ctrl+→` / `Alt+←` `Alt+→` | Move by word |
-| `Ctrl+W` / `Alt+Backspace` | Delete the previous word (`Alt+Delete` deletes the next) |
-| `Ctrl+U` / `Ctrl+K` | Delete to line start / line end |
-| `Ctrl+Y` | Paste the last deleted text |
-| `Esc` | Cancel without saving (press twice when the text was modified) |
-| `Ctrl+C` | Quit diffwalk |
+| `Enter` | save (empty text deletes the comment) |
+| `Shift+Enter` | new line (ctrl+j also works) |
+| `Ctrl+S` | save (fallback for terminals that cannot report Shift+Enter) |
+| `Backspace` / `Delete` | delete before / after the cursor (joins lines at boundaries) |
+| `←` `→` `↑` `↓` / `Home` `End` | move by character / wrapped line; Home/End go to line start/end (ctrl+a / ctrl+e also work) |
+| `Ctrl+←` `Ctrl+→` / `Alt+←` `Alt+→` | move by word |
+| `Ctrl+W` / `Alt+Backspace` | delete the previous word (alt+backspace / alt+delete also work) |
+| `Ctrl+U` / `Ctrl+K` | delete to line start / end |
+| `Ctrl+Y` | paste the last deleted text |
+| `Esc` | cancel without saving (press twice when the text was modified) |
+| `Ctrl+C` | quit diffwalk |
 
 **Claude session picker** (open from the diff or tree page with `Y`)
 
 | Key | Action |
 |---|---|
-| `↑` `↓` / `k` `j` / `g` `G` | Move between running sessions |
-| `Enter` / `l` / `→` | Send the comments to the selected session |
-| `r` | Rescan running sessions |
-| `Esc` / `q` / `h` / `←` | Back to the previous page without sending |
+| `↑` `↓` / `k` `j` / `g` `G` | move between running sessions |
+| `Enter` / `l` / `→` | send comments to the selected running session |
+| `r` | rescan running sessions |
+| `Esc` / `q` / `h` / `←` | back to the previous page without sending |
 
 **Ref picker**
 
@@ -509,40 +507,25 @@ on); the branch column stays visible and one click or `Tab` away.
 
 | Key | Action |
 |---|---|
-| `↑` `↓` / `k` `j` | Move within the focused column |
-| `g` / `G` | First / last row |
-| `Tab` / `←` / `→` / `h` / `l` | Switch column |
-| `/` | Fuzzy-search the branch column |
-| `Enter` | Choose the row under the cursor: the branch itself, or that commit |
-| `s` / `t` | Switch to editing the other ref |
-| `q` | Same as `Esc` |
-| `Esc` | Leave the search, then close the picker |
-| `Backspace` | Delete the last character of the query |
+| `↑` `↓` / `k` `j` | move within the focused column |
+| `g` / `G` | first / last row |
+| `Tab` / `←` / `→` / `h` / `l` | switch column (opens focused on commits) |
+| `/` | fuzzy search branches |
+| `Enter` | pick the branch or commit under the cursor |
+| `s` / `t` | switch to the other ref |
+| `q` | same as Esc |
+| `Esc` | close (leaves search first) |
+| `Backspace` | delete the last character of the query |
 
 **Mouse**
 
-- Hover a row, a picker column or a header chip for a light highlight; the
-  selected row uses a deeper background, so it is clear what the mouse can do
-  and what is currently selected.
-- Click a row to select it; click it again to open the diff or fold the
-  directory.
-- The wheel scrolls the viewport on every list page (tree, diff, ref picker,
-  repository picker, Claude session picker, help) without moving the cursor
-  or selection; keyboard navigation (or clicking a row) moves the cursor and
-  brings it back into view. In the ref picker the wheel scrolls the column
-  under the pointer — the branch column or the commit column — without
-  moving either cursor or the keyboard focus.
-- Click a diff line to move the line cursor there; click a session in the
-  Claude picker to select it, or double-click to send.
-- Click a ref chip in the header to pick that ref. The chips are on every
-  single-repository page, so this works from the tree, the diff, the picker
-  and the help screen.
-- In the picker, click a branch to load its commits; double-click a branch to
-  choose it directly (its latest commit, or the working tree when editing the
-  target on the checked-out branch); double-click a commit to choose it.
-- Hold your terminal's bypass modifier (usually `Shift`) to select text. While
-  the comment editor is open mouse reporting is turned off, so you can drag to
-  select and copy normally; closing the editor restores mouse reporting.
+- **Click** — select a row; click it again to open the diff or fold the directory; in the ref picker, click a branch to load its commits.
+- **Double-click** — open an uncommented line's editor, toggle a commented line or card fold, send to a session, or pick a branch's default ref (its latest commit, or the working tree when editing the target on the checked-out branch) or a commit.
+- **Hover** — highlight rows, picker columns and header chips (lighter than the selected row).
+- **Wheel** — scroll the viewport on any list page without moving the cursor; in the ref picker it scrolls the column under the pointer.
+- **Header** — click a ref chip to pick that ref; click a quick button to edit it, double-click to apply.
+- **Shift+drag** — select text with the terminal; while the comment editor is open mouse reporting is off, so just drag to select and copy.
+<!-- keymap:end -->
 
 The help screen (`?`) shows the same keymap, scrolls when the terminal is too
 short for it, and closes with `Esc`.

@@ -16,7 +16,7 @@ import (
 // version is set at build time with -ldflags "-X main.version=v1.2.3".
 var version = "dev"
 
-const usage = `diffwalk — review a change set file by file in the terminal
+const usageHead = `diffwalk — review a change set file by file in the terminal
 
 usage:
   diffwalk [options] [source-ref] [target-ref]
@@ -36,55 +36,9 @@ options:
   -h, --help       this text
   -v, --version    version
 
-keys:
-  ?    keymap          s / t  choose source / target ref
-  c    switch compare mode (two-dot / three-dot)
-  ⏎    open diff       space  mark reviewed
-  ¹²  tree header quick buttons: baseline to working tree, last n commits
-       (on ² type n then Enter; first digit overwrites the selected value;
-        double-click ² to apply the current n directly)
-  R   fetch from all remotes (non-interactive) and refresh refs
-  a    show low-attention files
-  i    generate the default ignore config when missing (press twice)
-  f    whole file vs changed hunks
-  y    export open comments to the clipboard and .git/diffwalk/comments.md
-  Y    send open comments to a running Claude Code session
-  esc  back to the repository list (when opened from it)
-  q    quit
+`
 
-diff page keys:
-  ↑↓ / j k     move the line cursor
-  wheel        scroll any list viewport without moving its cursor
-  i            comment on the current line (or double-click an uncommented line)
-  m            outdated mode: reattach, skip, resolve (stays) or delete outdated comments
-  r            reload the current file and recheck comment state
-  } / {        next / previous comment (unfolds a folded comment)
-  z            fold all comments in the file / unfold all (double-click a commented line or card for one)
-  x            mark the comment under the cursor resolved / reopened (outdated mode toggles current)
-  d            delete the comment under the cursor (press twice to confirm)
-  J / K        next / previous file
-  n / N        next / previous search match (no-op without an active search)
-  y            export open comments (OSC 52 clipboard + comments.md copy)
-  Y            pick a running Claude Code session and send open comments
-  ?            keymap
-
-ref picker mouse:
-  click branch   show its commits
-  dbl-click      pick the branch's latest commit (or the working tree for the current target branch)
-  dbl-click commit  pick that commit
-
-status feedback (loading, operation results and errors) is shown in the
-bottom status bar; temporary messages disappear after about 3 seconds.
-
-comment editor keys:
-  enter        save (empty text deletes the comment)
-  shift+enter  new line (ctrl+j also works; ctrl+s saves as a fallback)
-  esc          cancel (press twice when the text was modified)
-  ctrl+w       delete the previous word (alt+backspace / alt+left/right also work)
-  ctrl+u/k     delete to line start / end    ctrl+y  paste last deleted text
-  home/end     line start / end (ctrl+a / ctrl+e also work)
-
-low-attention files (lock files, generated code, tests) follow the rules in
+const usageTail = `low-attention files (lock files, generated code, tests) follow the rules in
 $XDG_CONFIG_HOME/diffwalk/ignore (~/.config/diffwalk/ignore), using
 gitignore-style syntax; without that file the built-in defaults apply.
 
@@ -105,7 +59,7 @@ func main() {
 	for _, a := range os.Args[1:] {
 		switch a {
 		case "-h", "--help":
-			fmt.Print(usage)
+			fmt.Print(usageHead, ui.KeymapUsageText(), "\n", usageTail)
 			return
 		case "-v", "--version":
 			fmt.Println("diffwalk " + version)
