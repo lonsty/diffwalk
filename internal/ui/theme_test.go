@@ -2,6 +2,7 @@ package ui
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -143,4 +144,60 @@ func TestCommentBackgroundsUseGitHubThemeColours(t *testing.T) {
 			t.Errorf("%s: hover comment background must differ from CommentBg", name)
 		}
 	}
+}
+
+func TestOptionsFromEnvNoColor(t *testing.T) {
+	orig := terminalIsDark
+	defer func() { terminalIsDark = orig }()
+	terminalIsDark = func() bool { return true }
+
+	t.Setenv("NO_COLOR", "1")
+	t.Setenv("DIFFWALK_THEME", "dark")
+	opts := OptionsFromEnv()
+	if !opts.NoColor {
+		t.Fatal("NO_COLOR should set Options.NoColor")
+	}
+	if opts.Theme.Name != "mono" {
+		t.Fatalf("NO_COLOR theme = %q, want mono", opts.Theme.Name)
+	}
+	if opts.Theme.Accent != "" || opts.Theme.Body != "" || opts.Theme.Added != "" {
+		t.Fatalf("mono theme should have empty colours: %+v", opts.Theme)
+	}
+	if fg(opts.Theme.Accent, "x") != "x" || bgc(opts.Theme.SelBg, "x") != "x" {
+		t.Fatal("mono theme fg/bgc should emit plain text")
+	}
+
+	// Any non-empty NO_COLOR value disables colour per the NO_COLOR convention
+	// (even whitespace, as long as the variable is non-empty).
+	t.Setenv("NO_COLOR", "  ")
+	opts = OptionsFromEnv()
+	if !opts.NoColor || opts.Theme.Name != "mono" {
+		t.Fatalf("non-empty NO_COLOR should stay in mono mode: nocolor=%v theme=%q", opts.NoColor, opts.Theme.Name)
+	}
+
+	// Unset: normal theme behaviour.
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("DIFFWALK_THEME", "light")
+	opts = OptionsFromEnv()
+	if opts.NoColor || opts.Theme.Name != "light" {
+		t.Fatalf("no NO_COLOR should use DIFFWALK_THEME: nocolor=%v theme=%q", opts.NoColor, opts.Theme.Name)
+	}
+}
+
+func TestRenderWithDeltaNoColorStripsANSI(t *testing.T) {
+	raw := "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n"
+	colored := renderWithDelta(raw, 80, "dark", false)
+	mono := renderWithDelta(raw, 80, "mono", true)
+	if strings.Contains(mono, "\x1b[") {
+		t.Fatalf("NO_COLOR render still contains ANSI: %q", mono)
+	}
+	// Stripped output stays compatible with the diff line metadata parser when
+	// delta is installed (line numbers preserved); without delta it's the raw
+	// diff, which parseDiffMeta also understands.
+	plain := plainTexts(strings.Split(mono, "\n"))
+	meta := parseDiffMeta(plain, 80)
+	if len(meta) == 0 {
+		t.Fatal("parseDiffMeta found no lines after NO_COLOR strip")
+	}
+	_ = colored
 }

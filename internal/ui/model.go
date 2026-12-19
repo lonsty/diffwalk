@@ -2,6 +2,7 @@ package ui
 
 import (
 	"io"
+	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -91,6 +92,8 @@ type changeListState struct {
 	cursor       int
 	offset       int
 	showAll      bool
+	filterMode   bool              // tree path filter input is active
+	filter       string            // tree path filter query (case-insensitive substring)
 	ignore       *diff.IgnoreRules // low-attention rules loaded from the global ignore config
 	ignoreErr    string            // last ignore config load error (shown on the tree page)
 	listErr      string            // the change list failed to load; shown on the tree
@@ -503,11 +506,16 @@ func maxChangeOf(files []diff.FileEntry) int {
 	return max
 }
 
-// rebuild filters by showAll, then rebuilds the tree and its annotations.
+// rebuild filters by showAll and the path filter, then rebuilds the tree and
+// its annotations.
 func (m *model) rebuild() {
 	visible := make([]diff.FileEntry, 0, len(m.files))
+	q := strings.ToLower(m.filter)
 	for _, f := range m.files {
 		if !m.showAll && f.LowAttention {
+			continue
+		}
+		if q != "" && !strings.Contains(strings.ToLower(f.Path), q) {
 			continue
 		}
 		visible = append(visible, f)
@@ -956,6 +964,13 @@ func (m model) handlePageKey(k string) (tea.Model, tea.Cmd) {
 	m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
 	if k == "ctrl+c" {
 		return m, tea.Quit
+	}
+	// The tree path filter input owns every key before the shared keys and
+	// quick actions, so typing digits or "?" edits the query instead of
+	// firing quick actions or opening help.
+	if m.cur == pageTree && m.filterMode {
+		nm, cmd, _ := m.treeFilterKey(k)
+		return nm, cmd
 	}
 	if k == "?" && !m.diffSearching() {
 		m.resetTransient()

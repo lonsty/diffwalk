@@ -142,8 +142,14 @@ func init() {
 		Right: func(m model) string { return m.headerChips() },
 		Chips: true,
 		Badge: func(m model) string {
-			if m.headerEditing() {
+			switch {
+			case m.headerEditing():
 				return "input"
+			case m.filterMode || m.filter != "":
+				if m.filter == "" {
+					return "filter"
+				}
+				return "filter " + m.filter
 			}
 			return ""
 		},
@@ -174,6 +180,9 @@ func init() {
 			return treeQuickActions(m)
 		},
 		Hint: func(m model) string {
+			if m.filterMode {
+				return hintGroup(m.hintFor("filter-type"), m.hintFor("filter-backspace"), m.hintFor("filter-keep"), m.hintFor("filter-clear"))
+			}
 			if m.headerEditing() {
 				return hintGroup(m.hintFor("tree-input-n"), m.hintFor("tree-input-apply"), m.hintFor("tree-input-cancel"))
 			}
@@ -202,11 +211,19 @@ func init() {
 		Keys: func(m model, k string) (tea.Model, tea.Cmd, bool) {
 			// Quick action keys are dispatched by the framework before page
 			// keys; "?" and esc/q are shared; everything else is the tree's.
+			// Filter input is handled in handlePageKey before these shared
+			// keys so typing digits/"?" never fires quick actions or help.
 			if nm, cmd, ok := m.backToRepoPickerKey(k); ok {
 				return nm, cmd, true
 			}
 			switch k {
 			case "esc", "q":
+				if k == "esc" && m.filter != "" {
+					m.filter = ""
+					m.rebuild()
+					m.cursor, m.offset = 0, 0
+					return m, nil, true
+				}
 				return m, tea.Quit, true
 			}
 			nm, cmd := m.updateTree(k)

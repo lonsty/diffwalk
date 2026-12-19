@@ -829,10 +829,3 @@ func (r *Repository) hashObjectPaths(paths []string) ([]string, error) {
 	}
 	return lines, nil
 }
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}

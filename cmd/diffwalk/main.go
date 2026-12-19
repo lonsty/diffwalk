@@ -47,6 +47,7 @@ environment:
   DIFFWALK_COMPARE  two-dot (default) or three-dot
   DIFFWALK_THEME    auto (default, detect terminal background), dark or light
   DIFFWALK_ICONS    0 turns off Nerd Font icons
+  NO_COLOR          non-empty disables colour output (takes precedence over DIFFWALK_THEME)
 
 diagnostics:
   --debug-diff [--compare MODE] [source] [target]

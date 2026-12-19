@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"strings"
+	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -110,9 +111,73 @@ func (m model) updateTree(k string) (tea.Model, tea.Cmd) {
 
 	case "Y":
 		return m.openClaudePicker()
+
+	case "u":
+		m.jumpNextUnreviewed()
+
+	case "/":
+		m.filterMode = true
+		m.cursor, m.offset = 0, 0
 	}
 
 	return m, nil
+}
+
+// jumpNextUnreviewed moves the cursor to the next unreviewed file row after
+// the current cursor, wrapping around. With no unreviewed files it leaves the
+// cursor in place and sets a notice.
+func (m *model) jumpNextUnreviewed() {
+	n := len(m.rows)
+	if n == 0 {
+		return
+	}
+	for step := 1; step <= n; step++ {
+		idx := (m.cursor + step) % n
+		r := m.rows[idx]
+		if r.Node != nil && !r.Node.IsDir && r.Node.File != nil && !r.Node.File.Reviewed {
+			m.cursor = idx
+			m.syncViewport()
+			return
+		}
+	}
+	m.setNotice("all files reviewed")
+}
+
+// treeFilterKey handles keys while the tree path filter input is active.
+// Printable runes extend the query (rebuilding the visible rows), Backspace
+// deletes the last rune, Enter keeps the filter and exits input, and Esc
+// clears the filter and exits input.
+func (m model) treeFilterKey(k string) (tea.Model, tea.Cmd, bool) {
+	switch k {
+	case "esc":
+		m.filterMode = false
+		m.filter = ""
+		m.rebuild()
+		m.cursor, m.offset = 0, 0
+		return m, nil, true
+	case "enter":
+		m.filterMode = false
+		return m, nil, true
+	case "backspace":
+		if m.filter != "" {
+			r := []rune(m.filter)
+			m.filter = string(r[:len(r)-1])
+			m.rebuild()
+			m.cursor, m.offset = 0, 0
+		}
+		return m, nil, true
+	case "ctrl+c":
+		return m, tea.Quit, true
+	}
+	if rs := []rune(k); len(rs) == 1 && unicode.IsPrint(rs[0]) {
+		m.filter += k
+		m.rebuild()
+		m.cursor, m.offset = 0, 0
+		return m, nil, true
+	}
+	// Non-printable keys in filter input are consumed so page shortcuts do
+	// not fire while typing.
+	return m, nil, true
 }
 
 func (m *model) parentRow(i int) int {
@@ -218,6 +283,13 @@ func (m model) treeStatusSegments(st git.RepoStatus) string {
 // emptyTreeLines explains why the tree has no rows. "Nothing changed" and
 // "everything changed is filtered out" look the same on screen otherwise.
 func (m model) emptyTreeLines() []string {
+	if m.filter != "" && len(m.rows) == 0 {
+		return []string{
+			fg(m.theme.Body, "no files match \""+m.filter+"\""),
+			fg(m.theme.Dim, "path filter is case-insensitive and matches any path substring"),
+			fg(m.theme.Faint, "esc clear filter · / edit filter"),
+		}
+	}
 	hidden := 0
 	for _, f := range m.files {
 		if f.LowAttention {

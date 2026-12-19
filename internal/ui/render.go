@@ -227,20 +227,6 @@ func clamp(v, lo, hi int) int {
 	return v
 }
 
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}
-
 // statOf returns (coloured stat, visible width).
 func statOf(f *diff.FileEntry, th Theme) (string, int) {
 	if f == nil {

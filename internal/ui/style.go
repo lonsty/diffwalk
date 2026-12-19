@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 
 	"github.com/lonsty/diffwalk/internal/diff"
 	"github.com/lonsty/diffwalk/internal/git"
@@ -141,7 +141,14 @@ type Options struct {
 	Theme   Theme
 	Icons   bool
 	Compare git.CompareMode
+	// NoColor disables colour output (NO_COLOR set): the theme carries no
+	// colours and the diff renderer's ANSI output is stripped.
+	NoColor bool
 }
+
+// monoTheme is the colourless theme used when NO_COLOR is set. Every colour
+// field is empty so fg/bgc emit plain text.
+var monoTheme = Theme{Name: "mono"}
 
 // DefaultOptions returns the dark theme with Nerd Font icons enabled and the
 // two-dot compare mode (the two ends compared directly).
@@ -149,12 +156,11 @@ func DefaultOptions() Options {
 	return Options{Theme: themes["dark"], Icons: true, Compare: git.CompareTwoDot}
 }
 
-// terminalIsDark probes the terminal's default background. lipgloss wraps
-// termenv, which queries OSC 11 once (bubbletea's package init already warms
-// this cache before the program owns the terminal), then falls back to
-// COLORFGBG and finally to a dark background. It is a variable so tests can
-// substitute the probe.
-var terminalIsDark = func() bool { return lipgloss.HasDarkBackground() }
+// terminalIsDark probes the terminal's default background. termenv queries
+// OSC 11 once (bubbletea's package init already warms this cache before the
+// program owns the terminal), then falls back to COLORFGBG and finally to a
+// dark background. It is a variable so tests can substitute the probe.
+var terminalIsDark = func() bool { return termenv.HasDarkBackground() }
 
 // themeForValue resolves a DIFFWALK_THEME value to a theme. Empty and "auto"
 // pick dark or light from the terminal background; "dark" and "light" are
@@ -174,10 +180,17 @@ func themeForValue(v string) Theme {
 	return themes["dark"]
 }
 
-// OptionsFromEnv reads DIFFWALK_THEME, DIFFWALK_ICONS and DIFFWALK_COMPARE.
+// OptionsFromEnv reads NO_COLOR, DIFFWALK_THEME, DIFFWALK_ICONS and
+// DIFFWALK_COMPARE. NO_COLOR takes precedence over DIFFWALK_THEME and selects
+// the colourless theme.
 func OptionsFromEnv() Options {
 	opts := DefaultOptions()
-	opts.Theme = themeForValue(os.Getenv("DIFFWALK_THEME"))
+	if os.Getenv("NO_COLOR") != "" {
+		opts.NoColor = true
+		opts.Theme = monoTheme
+	} else {
+		opts.Theme = themeForValue(os.Getenv("DIFFWALK_THEME"))
+	}
 	if os.Getenv("DIFFWALK_ICONS") == "0" {
 		opts.Icons = false
 	}

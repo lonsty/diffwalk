@@ -71,6 +71,8 @@ var keymap = []keyEntry{
 	{ID: "tree-expand-all", HelpSec: secTree, ReadmeSec: rmTree, Keys: "shift+↓ shift+↑", ReadmeKeys: "`Shift+↓` / `Shift+↑`", Long: "expand all / collapse all", Usage: true},
 	{ID: "tree-goto", HelpSec: secTree, ReadmeSec: rmTree, Keys: "g G", ReadmeKeys: "`g` / `G`", Long: "first / last row", Usage: true},
 	{ID: "tree-low-attention", HelpSec: secTree, ReadmeSec: rmTree, Keys: "a", ReadmeKeys: "`a`", Long: "include low-attention files", Usage: true},
+	{ID: "tree-filter", HelpSec: secTree, ReadmeSec: rmTree, Keys: "/", ReadmeKeys: "`/`", Long: "filter files by path (type to filter, Enter keeps, Esc clears)", Usage: true},
+	{ID: "tree-next-unreviewed", HelpSec: secTree, ReadmeSec: rmTree, Keys: "u", ReadmeKeys: "`u`", Long: "jump to the next unreviewed file (wraps)", Usage: true},
 	{ID: "tree-ignore", HelpSec: secTree, ReadmeSec: rmTree, Keys: "i", ReadmeKeys: "`i`", Long: "generate default ignore config (press twice to confirm; never overwrites an existing one)", Usage: true},
 	{ID: "tree-quick", HelpSec: secTree, ReadmeSec: rmTree, Keys: "¹ ²", ReadmeKeys: "`1`–`2`", Long: "tree header quick buttons: baseline to working tree, last n commits", Notes: []string{"  (²: type n and Enter, first digit overwrites, double-click applies current n)"}, Usage: true},
 	{ID: "tree-source-target", HelpSec: secTree, ReadmeSec: rmTree, Keys: "s t", ReadmeKeys: "`s` / `t`", Long: "choose source / target ref", Usage: true},
@@ -90,6 +92,11 @@ var keymap = []keyEntry{
 	{ID: "tree-input-n", HintKey: "type n", Short: "overwrites"},
 	{ID: "tree-input-apply", HintKey: "⏎", Short: "apply"},
 	{ID: "tree-input-cancel", HintKey: "esc", Short: "cancel"},
+	// Footer-only context hints for the tree path filter input.
+	{ID: "filter-type", HintKey: "type", Short: "to filter"},
+	{ID: "filter-backspace", HintKey: "⌫", Short: "delete"},
+	{ID: "filter-keep", HintKey: "⏎", Short: "keep"},
+	{ID: "filter-clear", HintKey: "esc", Short: "clear"},
 
 	// ---- repository picker ----
 	{ID: "repo-move", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j`", HintKey: "↑↓", Short: "move", Long: "move between repositories", Usage: true},

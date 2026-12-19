@@ -61,6 +61,7 @@ All configuration is by environment variable.
 | `DIFFWALK_COMPARE` | `two-dot`, `three-dot` | `two-dot` | comparison mode |
 | `DIFFWALK_THEME` | `auto`, `dark`, `light` | `auto` | colour theme; `auto` follows the terminal background |
 | `DIFFWALK_ICONS` | `0`, `1` | `1` | `0` turns off Nerd Font icons |
+| `NO_COLOR` | any non-empty value | unset | disables colour output in the UI and diff; takes precedence over `DIFFWALK_THEME` |
 
 Low-attention files are configured in a separate file, not an environment
 variable: `$XDG_CONFIG_HOME/diffwalk/ignore` (or `~/.config/diffwalk/ignore`).
@@ -438,6 +439,8 @@ the file to read when a terminal refuses OSC 52.
 | `Shift+↓` / `Shift+↑` | expand all / collapse all |
 | `g` / `G` | first / last row |
 | `a` | include low-attention files |
+| `/` | filter files by path (type to filter, Enter keeps, Esc clears) |
+| `u` | jump to the next unreviewed file (wraps) |
 | `i` | generate default ignore config (press twice to confirm; never overwrites an existing one) |
 | `1`–`2` | tree header quick buttons: baseline to working tree, last n commits |
 | `s` / `t` | choose source / target ref |

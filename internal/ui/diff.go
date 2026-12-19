@@ -106,6 +106,7 @@ func (m *model) loadCmdModeOpt(path string, opened, computeOutdated bool) tea.Cm
 	repo := m.repo
 	width := m.diffWidth()
 	themeName := m.theme.Name
+	noColor := m.opts.NoColor || m.theme.Name == "mono"
 	mode := m.compare
 	source, target := m.source, m.target
 	files := m.files
@@ -123,7 +124,7 @@ func (m *model) loadCmdModeOpt(path string, opened, computeOutdated bool) tea.Cm
 		fp := fingerprintsFor(repo, source, target, []string{path})[path]
 		return diffLoadedMsg{
 			path: path, full: full, gen: gen, raw: raw,
-			text:        strings.Split(renderWithDelta(raw, width, themeName), "\n"),
+			text:        strings.Split(renderWithDelta(raw, width, themeName, noColor), "\n"),
 			outdated:    outdated,
 			fingerprint: fp,
 			opened:      opened,
@@ -159,11 +160,12 @@ func (m *model) rerenderCmd() tea.Cmd {
 	full := m.diffFull
 	width := m.diffWidth()
 	themeName := m.theme.Name
+	noColor := m.opts.NoColor || m.theme.Name == "mono"
 	m.diffLoading = true
 	return func() tea.Msg {
 		return diffLoadedMsg{
 			path: path, full: full, gen: gen, raw: raw,
-			text: strings.Split(renderWithDelta(raw, width, themeName), "\n"),
+			text: strings.Split(renderWithDelta(raw, width, themeName, noColor), "\n"),
 		}
 	}
 }
@@ -768,7 +770,7 @@ func deltaArgs(width int, themeName string) []string {
 // renderWithDelta formats a raw diff with delta when available, keeping the
 // hunk header line so hunk jumps can find it. Without delta the raw unified
 // diff (which has its own @@ headers) is used.
-func renderWithDelta(rawDiff string, width int, themeName string) string {
+func renderWithDelta(rawDiff string, width int, themeName string, noColor bool) string {
 	if strings.TrimSpace(rawDiff) == "" {
 		return "(no changes)"
 	}
@@ -776,9 +778,19 @@ func renderWithDelta(rawDiff string, width int, themeName string) string {
 	cmd.Stdin = strings.NewReader(rawDiff)
 	out, err := cmd.Output()
 	if err != nil {
+		if noColor {
+			return stripANSI(rawDiff)
+		}
 		return rawDiff
 	}
-	return strings.TrimRight(string(out), "\n")
+	text := strings.TrimRight(string(out), "\n")
+	if noColor {
+		// NO_COLOR: delta still emits its colours; strip them so both the UI
+		// and the diff have no colour escapes while keeping line numbers and
+		// layout text intact for parseDiffMeta.
+		text = stripANSI(text)
+	}
+	return text
 }
 
 // findHunks returns the rendered line indices that start a hunk (a line whose
