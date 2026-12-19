@@ -1,0 +1,105 @@
+package comment
+
+import (
+	"github.com/lonsty/diffwalk/internal/diff"
+	"github.com/lonsty/diffwalk/internal/git"
+)
+
+// ComputeOutdated derives the outdated state of every comment from the
+// current source/target file contents. A comment is outdated when its file
+// is no longer in the change set, when its anchored line no longer exists, or
+// when that line's current full text differs from the saved quote. It never
+// re-locates comments: a changed line is outdated and the user reattaches it.
+// The result maps path -> comment id -> true and only contains outdated
+// entries.
+func ComputeOutdated(repo *git.Repository, source, target git.Ref, files []diff.FileEntry, comments map[string]map[string]Comment) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	if repo == nil || len(comments) == 0 {
+		return out
+	}
+	inRange := make(map[string]bool, len(files))
+	for i := range files {
+		inRange[files[i].Path] = true
+	}
+	// Cache file lines per side+path so each file is read once.
+	type sidePath struct {
+		rev  string
+		path string
+	}
+	cache := map[sidePath][]string{}
+	readLines := func(rev, path string) ([]string, bool) {
+		k := sidePath{rev, path}
+		if lines, ok := cache[k]; ok {
+			return lines, true
+		}
+		lines, ok := repo.FileLines(rev, path)
+		if !ok {
+			return nil, false
+		}
+		cache[k] = lines
+		return lines, true
+	}
+	// A renamed file's old-side (deletion) comments live under OldPath; other
+	// files use their own path on both sides.
+	oldPathOf := make(map[string]string, len(files))
+	for i := range files {
+		old := files[i].OldPath
+		if old == "" {
+			old = files[i].Path
+		}
+		oldPathOf[files[i].Path] = old
+	}
+	for path, byFile := range comments {
+		marked := map[string]bool{}
+		oldPath := oldPathOf[path]
+		if oldPath == "" {
+			oldPath = path
+		}
+		for id, c := range byFile {
+			if !inRange[path] {
+				marked[id] = true
+				continue
+			}
+			rev := target.Rev()
+			line, readAt := c.New, path
+			if c.New <= 0 {
+				rev = source.Rev()
+				line, readAt = c.Old, oldPath
+			}
+			if line <= 0 {
+				marked[id] = true
+				continue
+			}
+			lines, ok := readLines(rev, readAt)
+			if !ok || line > len(lines) {
+				marked[id] = true
+				continue
+			}
+			if NormalizeQuote(lines[line-1]) != NormalizeQuote(c.Quote) {
+				marked[id] = true
+			}
+		}
+		if len(marked) > 0 {
+			out[path] = marked
+		}
+	}
+	return out
+}
+
+// NewlyOutdated counts comments that moved from active to unresolved outdated
+// between two derived-state snapshots.
+func NewlyOutdated(prev, next map[string]map[string]bool, comments map[string]map[string]Comment) int {
+	n := 0
+	for path, byID := range next {
+		for id := range byID {
+			if prev[path][id] {
+				continue
+			}
+			if c, ok := comments[path][id]; ok && c.Resolved {
+				continue
+			}
+			n++
+		}
+	}
+	return n
+}

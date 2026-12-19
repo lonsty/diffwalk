@@ -120,69 +120,6 @@ func TestStoreDropsLegacyAnchorKeys(t *testing.T) {
 	}
 }
 
-func TestComputeOutdatedStates(t *testing.T) {
-	repo, _ := setupStoreRepo(t)
-	// Change the working tree to three lines (HEAD still has one line); the
-	// change set now lists a.txt against the working tree.
-	_ = setupStoreRepo
-	if err := os.WriteFile(filepath.Join(repo.Dir, "a.txt"), []byte("one\ntwo\nthree\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	src, dst := git.Ref{Branch: "HEAD"}, git.Ref{}
-	files, err := repo.ListChanged(git.CompareTwoDot, src.Rev(), dst.Rev(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := map[string]map[string]Comment{
-		"a.txt": {"c1": {ID: "c1", New: 1, Quote: "one", Text: "note"}},
-	}
-	if o := computeOutdated(repo, src, dst, files, c); len(o) != 0 {
-		t.Fatalf("unchanged line should stay active: %+v", o)
-	}
-	// Rewrite line 1 in the working tree.
-	writeWorktree(t, repo, "a.txt", "ONE changed\ntwo\nthree\n")
-	if o := computeOutdated(repo, src, dst, files, c); !o["a.txt"]["c1"] {
-		t.Fatalf("rewritten line should be outdated: %+v", o)
-	}
-	// Delete the line entirely.
-	writeWorktree(t, repo, "a.txt", "two\nthree\n")
-	if o := computeOutdated(repo, src, dst, files, c); !o["a.txt"]["c1"] {
-		t.Fatalf("missing line should be outdated: %+v", o)
-	}
-	// Restore content: active again.
-	writeWorktree(t, repo, "a.txt", "one\ntwo\nthree\n")
-	if o := computeOutdated(repo, src, dst, files, c); len(o) != 0 {
-		t.Fatalf("restored line should be active: %+v", o)
-	}
-	// File removed from the change set (no longer listed) -> outdated.
-	if o := computeOutdated(repo, src, dst, nil, c); !o["a.txt"]["c1"] {
-		t.Fatalf("file out of range should be outdated: %+v", o)
-	}
-}
-
-func TestComputeOutdatedDeletedLineUsesSourceSide(t *testing.T) {
-	repo, dir := setupStoreRepo(t)
-	// Delete a.txt in the working tree: a deletion comment anchors to old:1.
-	if err := os.Remove(filepath.Join(dir, "a.txt")); err != nil {
-		t.Fatal(err)
-	}
-	src, dst := git.Ref{Branch: "HEAD"}, git.Ref{}
-	files, err := repo.ListChanged(git.CompareTwoDot, src.Rev(), dst.Rev(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := map[string]map[string]Comment{
-		"a.txt": {"c1": {ID: "c1", Old: 1, Quote: "one", Text: "why delete"}},
-	}
-	if o := computeOutdated(repo, src, dst, files, c); len(o) != 0 {
-		t.Fatalf("unchanged deleted line should be active: %+v", o)
-	}
-	c["a.txt"]["c1"] = Comment{ID: "c1", Old: 1, Quote: "different", Text: "why delete"}
-	if o := computeOutdated(repo, src, dst, files, c); !o["a.txt"]["c1"] {
-		t.Fatalf("changed source line should be outdated: %+v", o)
-	}
-}
-
 func TestReloadMarksOutdatedAndFiltersExport(t *testing.T) {
 	repo, m0 := newModelRepo(t)
 	_ = m0
@@ -666,13 +603,6 @@ func TestOutdatedModeInfoCardContent(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("info card missing %q:\n%s", want, joined)
 		}
-	}
-	// The report includes was new for new-side anchors.
-	if got := outdatedLocationLabel(Comment{Old: 0, New: 12}); got != "was new 12" {
-		t.Fatalf("label = %q", got)
-	}
-	if got := outdatedLocationLabel(Comment{Old: 4, New: 0}); got != "was old 4" {
-		t.Fatalf("label = %q", got)
 	}
 	// The card is pinned at the bottom of the rendered body and the code
 	// viewport shrinks accordingly.

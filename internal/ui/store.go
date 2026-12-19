@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/lonsty/diffwalk/internal/comment"
 	"github.com/lonsty/diffwalk/internal/git"
 )
 
@@ -14,15 +15,15 @@ import (
 // and a read-only git directory must not stop the program.
 type ReviewStore struct {
 	path          string
-	data          map[string]map[string]string             // rangeKey -> path -> fingerprint
-	comments      map[string]map[string]map[string]Comment // rangeKey -> path -> comment id -> comment
-	nextCommentID int                                      // next repository-wide c<N> id
+	data          map[string]map[string]string                     // rangeKey -> path -> fingerprint
+	comments      map[string]map[string]map[string]comment.Comment // rangeKey -> path -> comment id -> comment
+	nextCommentID int                                              // next repository-wide c<N> id
 }
 
 type storeFile struct {
-	Ranges        map[string]map[string]string             `json:"ranges"`
-	Comments      map[string]map[string]map[string]Comment `json:"comments,omitempty"`
-	NextCommentID int                                      `json:"nextCommentId,omitempty"`
+	Ranges        map[string]map[string]string                     `json:"ranges"`
+	Comments      map[string]map[string]map[string]comment.Comment `json:"comments,omitempty"`
+	NextCommentID int                                              `json:"nextCommentId,omitempty"`
 }
 
 // NewReviewStore opens (or lazily creates) the store in the repo's git dir.
@@ -30,7 +31,7 @@ func NewReviewStore(repo *git.Repository) *ReviewStore {
 	s := &ReviewStore{
 		path:          filepath.Join(repo.GitDir(), "diffwalk", "state.json"),
 		data:          map[string]map[string]string{},
-		comments:      map[string]map[string]map[string]Comment{},
+		comments:      map[string]map[string]map[string]comment.Comment{},
 		nextCommentID: 1,
 	}
 	if raw, err := os.ReadFile(s.path); err == nil {
@@ -55,43 +56,16 @@ func NewReviewStore(repo *git.Repository) *ReviewStore {
 	return s
 }
 
-// validCommentID reports whether id has the c<N> form with N >= 1.
-func validCommentID(id string) bool {
-	if len(id) < 2 || id[0] != 'c' {
-		return false
-	}
-	n := 0
-	for _, r := range id[1:] {
-		if r < '0' || r > '9' {
-			return false
-		}
-		n = n*10 + int(r-'0')
-	}
-	return n > 0
-}
-
-// commentIDNum extracts N from a valid c<N> id (0 when invalid).
-func commentIDNum(id string) int {
-	if !validCommentID(id) {
-		return 0
-	}
-	n := 0
-	for _, r := range id[1:] {
-		n = n*10 + int(r-'0')
-	}
-	return n
-}
-
 // cleanStoreComments keeps only c<N>-keyed comments whose id key matches the
 // stored comment id. Legacy anchor-keyed entries are discarded.
-func cleanStoreComments(in map[string]map[string]map[string]Comment) map[string]map[string]map[string]Comment {
-	out := map[string]map[string]map[string]Comment{}
+func cleanStoreComments(in map[string]map[string]map[string]comment.Comment) map[string]map[string]map[string]comment.Comment {
+	out := map[string]map[string]map[string]comment.Comment{}
 	for rangeK, byFile := range in {
-		cleanFiles := map[string]map[string]Comment{}
+		cleanFiles := map[string]map[string]comment.Comment{}
 		for path, byID := range byFile {
-			cleanIDs := map[string]Comment{}
+			cleanIDs := map[string]comment.Comment{}
 			for id, c := range byID {
-				if !validCommentID(id) || c.ID != id {
+				if !comment.ValidID(id) || c.ID != id {
 					continue
 				}
 				cleanIDs[id] = c
@@ -107,12 +81,12 @@ func cleanStoreComments(in map[string]map[string]map[string]Comment) map[string]
 	return out
 }
 
-func maxStoredCommentID(comments map[string]map[string]map[string]Comment) int {
+func maxStoredCommentID(comments map[string]map[string]map[string]comment.Comment) int {
 	maxID := 0
 	for _, byFile := range comments {
 		for _, byID := range byFile {
 			for id := range byID {
-				if n := commentIDNum(id); n > maxID {
+				if n := comment.IDNum(id); n > maxID {
 					maxID = n
 				}
 			}
@@ -185,16 +159,16 @@ func (s *ReviewStore) Save(mode git.CompareMode, source, target git.Ref, reviewe
 
 // LoadComments returns every comment stored for the given range and mode,
 // keyed by file path and comment id.
-func (s *ReviewStore) LoadComments(repo *git.Repository, mode git.CompareMode, source, target git.Ref) map[string]map[string]Comment {
+func (s *ReviewStore) LoadComments(repo *git.Repository, mode git.CompareMode, source, target git.Ref) map[string]map[string]comment.Comment {
 	if s == nil {
-		return map[string]map[string]Comment{}
+		return map[string]map[string]comment.Comment{}
 	}
 	src := s.comments[rangeKey(mode, source, target)]
-	out := make(map[string]map[string]Comment, len(src))
+	out := make(map[string]map[string]comment.Comment, len(src))
 	for path, byID := range src {
-		cp := make(map[string]Comment, len(byID))
+		cp := make(map[string]comment.Comment, len(byID))
 		for id, v := range byID {
-			if !validCommentID(id) || v.ID != id {
+			if !comment.ValidID(id) || v.ID != id {
 				continue
 			}
 			cp[id] = v
@@ -210,23 +184,23 @@ func (s *ReviewStore) LoadComments(repo *git.Repository, mode git.CompareMode, s
 // writes the state file. A range with no comments drops its key. Comments
 // without a valid id are skipped; the repository-wide id counter is persisted
 // with the file.
-func (s *ReviewStore) SaveComments(repo *git.Repository, mode git.CompareMode, source, target git.Ref, comments map[string]map[string]Comment) {
+func (s *ReviewStore) SaveComments(repo *git.Repository, mode git.CompareMode, source, target git.Ref, comments map[string]map[string]comment.Comment) {
 	if s == nil {
 		return
 	}
 	key := rangeKey(mode, source, target)
-	clean := map[string]map[string]Comment{}
+	clean := map[string]map[string]comment.Comment{}
 	for path, byID := range comments {
 		if len(byID) == 0 {
 			continue
 		}
-		cp := map[string]Comment{}
+		cp := map[string]comment.Comment{}
 		for id, v := range byID {
-			if !validCommentID(id) || v.ID != id {
+			if !comment.ValidID(id) || v.ID != id {
 				continue
 			}
 			cp[id] = v
-			if n := commentIDNum(id); n >= s.nextCommentID {
+			if n := comment.IDNum(id); n >= s.nextCommentID {
 				s.nextCommentID = n + 1
 			}
 		}

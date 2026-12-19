@@ -7,6 +7,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/lonsty/diffwalk/internal/comment"
 	"github.com/lonsty/diffwalk/internal/diff"
 )
 
@@ -168,7 +169,7 @@ func (m *model) loadCmdMode(path string, opened bool) tea.Cmd {
 		return diffLoadedMsg{
 			path: path, full: full, gen: gen, raw: raw,
 			text:        strings.Split(renderWithDelta(raw, width, themeName), "\n"),
-			outdated:    computeOutdated(repo, source, target, files, comments),
+			outdated:    comment.ComputeOutdated(repo, source, target, files, comments),
 			fingerprint: fp,
 			opened:      opened,
 			scope:       scope,
@@ -265,10 +266,10 @@ func (m *model) applyDiffLoaded(text []string, raw string) {
 func (m model) lineQuote(mt diffLineMeta) string {
 	if m.diffLineText != nil {
 		if q, ok := m.diffLineText[anchorKey(mt.old, mt.new)]; ok {
-			return normalizeQuote(q)
+			return comment.NormalizeQuote(q)
 		}
 	}
-	return normalizeQuote(mt.quote)
+	return comment.NormalizeQuote(mt.quote)
 }
 
 // rebuildDiffDisplay builds the code rows plus inline comment cards and
@@ -1140,7 +1141,7 @@ func (m model) renderCommentCardRow(d diffDisplay, width int, hovered bool) stri
 	switch d.cardRow {
 	case 0:
 		// Top border: ╭─ 󰆉 new 2 ──────╮ (resolved: ✓ resolved · new 2)
-		loc := commentLocationShort(c)
+		loc := comment.LocationShort(c)
 		var marker string
 		if c.Resolved {
 			marker = fg(m.theme.Added, "✓ resolved") + fg(m.theme.Dim, " · "+loc)
@@ -1164,18 +1165,6 @@ func (m model) renderCommentCardRow(d diffDisplay, width int, hovered bool) stri
 		body := fitWidth(fg(textColor, text), inner)
 		return m.commentBoxRow(body, inner, width, bg)
 	}
-}
-
-// commentLocationShort returns the compact line label for card/editor
-// headers: "new 42" when available, otherwise "old 40".
-func commentLocationShort(c *Comment) string {
-	if c.New > 0 {
-		return "new " + itoa(c.New)
-	}
-	if c.Old > 0 {
-		return "old " + itoa(c.Old)
-	}
-	return ""
 }
 
 // clipPlain clips a plain (no ANSI) string to width columns.
@@ -1207,7 +1196,7 @@ func (m model) renderEditorRow(d diffDisplay, width int) string {
 	}
 	switch d.cardRow {
 	case 0:
-		loc := commentLocationShort(&Comment{Old: e.old, New: e.new})
+		loc := comment.LocationShort(&Comment{Old: e.old, New: e.new})
 		head := fg(m.theme.CommentMeta, commentIcon(m.opts.Icons)+" "+loc)
 		return m.commentBoxTop(head, "", width)
 	case d.cardRows - 1:

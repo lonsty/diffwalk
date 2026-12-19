@@ -6,6 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/lonsty/diffwalk/internal/comment"
 	"github.com/lonsty/diffwalk/internal/diff"
 	"github.com/lonsty/diffwalk/internal/git"
 )
@@ -372,7 +373,7 @@ func (m *model) reload() error {
 		files[i].Reviewed = reviewed[files[i].Path]
 	}
 	m.files = files
-	m.outdatedComments = computeOutdated(m.repo, m.source, m.target, files, m.comments)
+	m.outdatedComments = comment.ComputeOutdated(m.repo, m.source, m.target, files, m.comments)
 	m.maxChange = maxChangeOf(files)
 	m.listErr = ""
 	m.rebuild()
@@ -464,7 +465,7 @@ func (m *model) reloadCmd() tea.Cmd {
 		for i := range files {
 			files[i].Reviewed = reviewed[files[i].Path]
 		}
-		outdated := computeOutdated(repo, source, target, files, comments)
+		outdated := comment.ComputeOutdated(repo, source, target, files, comments)
 		return reloadMsg{gen: gen, files: files, source: source, target: target, scope: scope, comments: comments, outdated: outdated, fingerprints: fps, status: st, statusOK: !st.Err}
 	}
 }

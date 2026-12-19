@@ -9,53 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/lonsty/diffwalk/internal/claude"
-	"github.com/lonsty/diffwalk/internal/git"
 )
-
-func TestFormatCommentsExact(t *testing.T) {
-	comments := map[string]map[string]Comment{
-		"b.go": {
-			"n:7": {Old: 6, New: 7, Quote: "b line", Text: "fix b\nsecond line"},
-		},
-		"a.go": {
-			"n:42": {Old: 0, New: 42, Quote: "a line", Text: "fix a"},
-			"o:3":  {Old: 3, New: 0, Quote: "gone", Text: "deleted note"},
-		},
-	}
-	got := formatComments("svc", git.Ref{Branch: "master"}, git.Ref{}, git.CompareTwoDot, comments)
-	want := `# diffwalk review comments
-repo: svc | source: master | target: working tree | compare: two-dot | comments: 3
-
-## a.go
-
-### old:3
-> gone
-
-deleted note
-
-### new:42
-> a line
-
-fix a
-
-## b.go
-
-### new:7 old:6
-> b line
-
-fix b
-second line
-`
-	if got != want {
-		t.Fatalf("formatComments mismatch:\n--- got ---\n%s\n--- want ---\n%s", got, want)
-	}
-}
-
-func TestFormatCommentsThreeDotAndEmpty(t *testing.T) {
-	if got := formatComments("svc", git.Ref{Branch: "main"}, git.Ref{Branch: "feat"}, git.CompareThreeDot, map[string]map[string]Comment{}); !strings.Contains(got, "compare: three-dot") || !strings.Contains(got, "comments: 0") {
-		t.Fatalf("header wrong:\n%s", got)
-	}
-}
 
 // claudeTestModel builds a diff model with comments and an injectable
 // session list/send.

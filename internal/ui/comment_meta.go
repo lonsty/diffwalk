@@ -3,6 +3,8 @@ package ui
 import (
 	"strconv"
 	"strings"
+
+	"github.com/lonsty/diffwalk/internal/comment"
 )
 
 // diffLineMeta describes one rendered diff line: its source line numbers and
@@ -403,12 +405,7 @@ func (m model) logicalLineByDelta(row, dir int) int {
 
 // anchorKey identifies a comment's line: the new-side line number when it has
 // one (context and added lines), otherwise the old-side number (deleted lines).
-func anchorKey(old, new int) string {
-	if new > 0 {
-		return "n:" + strconv.Itoa(new)
-	}
-	return "o:" + strconv.Itoa(old)
-}
+func anchorKey(old, new int) string { return comment.AnchorKey(old, new) }
 
 func digitsOrEmpty(s string) bool {
 	if s == "" {
