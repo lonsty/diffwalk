@@ -1202,17 +1202,40 @@ func (m model) outdatedTargets(path string) []string {
 	return ids
 }
 
-// startReattach enters reattach mode for the earliest unresolved outdated
-// comment in the current file.
+// outdatedAllTargets returns every outdated comment id for a path (resolved
+// and unresolved) in sorted id order. The outdated processing mode cycles
+// through this list so resolved outdated comments stay visible and can be
+// reopened or deleted.
+func (m model) outdatedAllTargets(path string) []string {
+	var ids []string
+	for id := range m.comments[path] {
+		if m.isOutdated(path, id) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return commentIDNum(ids[i]) < commentIDNum(ids[j]) })
+	return ids
+}
+
+// startReattach enters the outdated processing mode: unresolved outdated
+// comments first (the earliest unresolved one), otherwise the earliest
+// resolved outdated comment so it can be reopened or deleted.
 func (m *model) startReattach() bool {
 	if m.diffPath == "" {
 		return false
 	}
-	ids := m.outdatedTargets(m.diffPath)
+	ids := m.outdatedAllTargets(m.diffPath)
 	if len(ids) == 0 {
 		return false
 	}
-	m.reattachID = ids[0]
+	pick := ids[0]
+	for _, id := range ids {
+		if c, ok := m.commentByID(m.diffPath, id); ok && !c.Resolved {
+			pick = id
+			break
+		}
+	}
+	m.reattachID = pick
 	return true
 }
 
@@ -1242,30 +1265,31 @@ func (m *model) deleteCommentByID(path, id string) bool {
 	return true
 }
 
-// resolveCommentByID marks the comment with the given id in path resolved and
-// persists the store. The outdated mark is intentionally kept: a resolved
-// outdated comment stays hidden rather than re-attaching to its stale line.
-func (m *model) resolveCommentByID(path, id string) bool {
+// toggleResolveCommentByID flips the resolved mark of the comment with the
+// given id in path and persists the store. It reports the new resolved state
+// and whether the comment existed. This matches the active-comment `x`
+// semantics: resolved outdated comments can be reopened.
+func (m *model) toggleResolveCommentByID(path, id string) (resolved, found bool) {
 	byFile := m.comments[path]
 	if byFile == nil {
-		return false
+		return false, false
 	}
 	c, ok := byFile[id]
 	if !ok {
-		return false
+		return false, false
 	}
-	c.Resolved = true
+	c.Resolved = !c.Resolved
 	byFile[id] = c
 	delete(m.foldedComments, foldKey(path, id))
 	m.persistComments()
-	return true
+	return c.Resolved, true
 }
 
 // currentOutdatedIndex returns the 0-based position of id in the current
-// file's unresolved outdated list and the total count. idx is -1 when id is
-// not in the list (e.g. a reload just changed its state).
+// file's outdated processing list (resolved and unresolved) and the total
+// count. idx is -1 when id is not in the list.
 func (m model) currentOutdatedIndex(id string) (idx, total int) {
-	ids := m.outdatedTargets(m.diffPath)
+	ids := m.outdatedAllTargets(m.diffPath)
 	for i, tid := range ids {
 		if tid == id {
 			return i, len(ids)
@@ -1342,6 +1366,10 @@ func (m *model) clearPreAttach() {
 // preAttachAllowed reports whether mt can be pre-attached or attached, setting
 // the refusal notice when it cannot. It leaves state untouched on refusal.
 func (m *model) preAttachAllowed(mt diffLineMeta) bool {
+	if c, ok := m.commentByID(m.diffPath, m.reattachID); ok && c.Resolved {
+		m.setNotice("resolved outdated comment cannot be attached")
+		return false
+	}
 	if !mt.commentable {
 		m.setNotice("this line cannot be commented")
 		return false
@@ -1367,26 +1395,33 @@ func (m *model) setPreAttach(mt diffLineMeta) bool {
 	return true
 }
 
-// preAttachFollow updates the pre-attach target after the cursor moved: a
-// commentable line with no conflicting comment moves the preview there;
-// landing on a non-commentable or occupied line clears the preview and returns
-// to the bottom info card.
-func (m *model) preAttachFollow() {
-	if !m.hasPreAttach {
-		return
-	}
+// followCursorPreAttach keeps the pre-attach preview in sync with the cursor
+// after any cursor movement. A commentable line with no conflicting comment
+// and an unresolved current comment enters/updates the pre-attach preview;
+// landing on a non-commentable or occupied line (or a resolved comment) clears
+// the preview and returns to the bottom info card.
+func (m *model) followCursorPreAttach() {
 	if m.diffCur < 0 || m.diffCur >= len(m.diffMeta) {
-		m.clearPreAttach()
-		m.rebuildDiffDisplay()
+		if m.hasPreAttach {
+			m.clearPreAttach()
+			m.rebuildDiffDisplay()
+		}
 		return
 	}
 	mt := m.diffMeta[m.diffCur]
-	if !mt.commentable || m.anyOtherCommentAtAnchor(m.diffPath, mt.old, mt.new, m.reattachID) {
-		m.clearPreAttach()
-		m.rebuildDiffDisplay()
+	c, ok := m.commentByID(m.diffPath, m.reattachID)
+	if !ok || c.Resolved || !mt.commentable || m.anyOtherCommentAtAnchor(m.diffPath, mt.old, mt.new, m.reattachID) {
+		if m.hasPreAttach {
+			m.clearPreAttach()
+			m.rebuildDiffDisplay()
+		}
 		m.ensureDiffCursorVisible(m.diffVisibleRows())
 		return
 	}
+	if m.hasPreAttach && m.preAttachOld == mt.old && m.preAttachNew == mt.new {
+		return
+	}
+	m.hasPreAttach = true
 	m.preAttachOld, m.preAttachNew = mt.old, mt.new
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
@@ -1425,16 +1460,7 @@ func (m model) preAttachCardLines(width int) []string {
 	if maxH == 1 {
 		return []string{top}
 	}
-	var content []string
-	if c.Quote != "" {
-		quote := strings.ReplaceAll(c.Quote, "\t", "    ")
-		for _, ln := range wrapCommentLines("orig: "+quote, inner) {
-			content = append(content, fitWidth(fg(m.theme.Dim, ln), inner))
-		}
-	}
-	for _, ln := range wrapCommentLines(c.Text, inner) {
-		content = append(content, fitWidth(fg(m.theme.CommentFg, ln), inner))
-	}
+	content := m.outdatedCardContent(c, inner)
 	avail := maxH - 2
 	if avail < 0 {
 		avail = 0
@@ -1451,10 +1477,45 @@ func (m model) preAttachCardLines(width int) []string {
 	return lines
 }
 
+// quoteBlockLines renders an original code quote as a Markdown blockquote:
+// each line starts with "> " and wrapped continuation lines keep the prefix,
+// fitting within inner columns. Tabs expand to 4 spaces.
+func quoteBlockLines(quote string, inner int) []string {
+	if quote == "" {
+		return nil
+	}
+	q := strings.ReplaceAll(quote, "\t", "    ")
+	width := inner - 2
+	if width < 2 {
+		width = 2
+	}
+	var out []string
+	for _, ln := range wrapCommentLines(q, width) {
+		out = append(out, "> "+ln)
+	}
+	return out
+}
+
+// outdatedCardContent builds the wrapped interior lines shared by the bottom
+// info card and the pre-attach preview card: the Markdown blockquote of the
+// original code line followed by the comment body.
+func (m model) outdatedCardContent(c Comment, inner int) []string {
+	var content []string
+	for _, ln := range quoteBlockLines(c.Quote, inner) {
+		content = append(content, fitWidth(fg(m.theme.Dim, ln), inner))
+	}
+	for _, ln := range wrapCommentLines(c.Text, inner) {
+		content = append(content, fitWidth(fg(m.theme.CommentFg, ln), inner))
+	}
+	return content
+}
+
 // reattachInfoCardLines renders the fixed bottom info card for the current
 // outdated comment: id + position + original line label in the header, the
-// original code quote, and the wrapped comment body. Its height is capped so
-// the code viewport keeps at least 3 rows when the body allows it.
+// original code quote as a Markdown blockquote, and the wrapped comment body.
+// Resolved comments reuse the existing resolved style (green ✓ resolved marker
+// with a dim location label, same card colours). Its height is capped so the
+// code viewport keeps at least 3 rows when the body allows it.
 func (m model) reattachInfoCardLines(width int) []string {
 	if m.reattachID == "" || m.diffPath == "" {
 		return nil
@@ -1477,24 +1538,25 @@ func (m model) reattachInfoCardLines(width int) []string {
 	if total > 0 && idx >= 0 {
 		pos = " (" + itoa(idx+1) + "/" + itoa(total) + ")"
 	}
-	title := fg(m.theme.CommentMeta, commentIcon(m.opts.Icons)+" "+c.ID+pos)
-	if lbl := outdatedLocationLabel(c); lbl != "" {
-		title += fg(m.theme.Dim, " · "+lbl)
+	var title string
+	loc := commentLocationShort(&c)
+	if c.Resolved {
+		title = fg(m.theme.Added, "✓ resolved") + fg(m.theme.Dim, " · "+c.ID+pos)
+		if lbl := outdatedLocationLabel(c); lbl != "" {
+			title += fg(m.theme.Dim, " · "+lbl)
+		}
+	} else {
+		title = fg(m.theme.CommentMeta, commentIcon(m.opts.Icons)+" "+c.ID+pos)
+		if lbl := outdatedLocationLabel(c); lbl != "" {
+			title += fg(m.theme.Dim, " · "+lbl)
+		}
 	}
+	_ = loc
 	top := m.commentBoxTop(title, "", width)
 	if maxH == 1 {
 		return []string{top}
 	}
-	var content []string
-	if c.Quote != "" {
-		quote := strings.ReplaceAll(c.Quote, "\t", "    ")
-		for _, ln := range wrapCommentLines("orig: "+quote, inner) {
-			content = append(content, fitWidth(fg(m.theme.Dim, ln), inner))
-		}
-	}
-	for _, ln := range wrapCommentLines(c.Text, inner) {
-		content = append(content, fitWidth(fg(m.theme.CommentFg, ln), inner))
-	}
+	content := m.outdatedCardContent(c, inner)
 	avail := maxH - 2
 	if avail < 0 {
 		avail = 0
@@ -1513,15 +1575,16 @@ func (m model) reattachInfoCardLines(width int) []string {
 
 // finishOutdatedAction advances the outdated processing mode after the current
 // comment was reattached, resolved or deleted. It selects the next remaining
-// unresolved outdated comment after the acted one in id order (wrapping to the
-// smallest id), keeping the mode open, or exits the mode when none remain.
+// outdated comment (resolved or unresolved) after the acted one in id order
+// (wrapping to the smallest id), keeping the mode open, or exits the mode when
+// none remain.
 func (m *model) finishOutdatedAction(id, notice string) {
 	m.pendingConfirm = confirmNone
 	m.hasPreAttach = false
 	m.preAttachOld, m.preAttachNew = 0, 0
 	m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
 	m.clickRow, m.lastClick, m.clickCode = -1, 0, -1
-	targets := m.outdatedTargets(m.diffPath)
+	targets := m.outdatedAllTargets(m.diffPath)
 	if len(targets) > 0 {
 		actedNum := commentIDNum(id)
 		next := targets[0]
@@ -1578,6 +1641,10 @@ func (m *model) reattachCurrent() (ok bool, targetLine string) {
 // refused with a notice and keep the mode and pre-attach state. On success it
 // advances the mode (next comment or exit) and clears pre-attach.
 func (m *model) confirmReattachTarget(old, new int) {
+	if c, ok := m.commentByID(m.diffPath, m.reattachID); ok && c.Resolved {
+		m.setNotice("resolved outdated comment cannot be attached")
+		return
+	}
 	if old == 0 && new == 0 {
 		m.setNotice("this line cannot be commented")
 		return
@@ -1629,24 +1696,24 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case "down", "j":
 		m.moveDiffCursor(1)
-		m.preAttachFollow()
+		m.followCursorPreAttach()
 	case "up", "k":
 		m.moveDiffCursor(-1)
-		m.preAttachFollow()
+		m.followCursorPreAttach()
 	case "ctrl+d", "pgdown", " ":
 		m.moveDiffCursor(max(1, bodyH/2))
-		m.preAttachFollow()
+		m.followCursorPreAttach()
 	case "ctrl+u", "pgup":
 		m.moveDiffCursor(-max(1, bodyH/2))
-		m.preAttachFollow()
+		m.followCursorPreAttach()
 	case "g", "home":
 		m.diffCur = 0
 		m.ensureDiffCursorVisible(rows)
-		m.preAttachFollow()
+		m.followCursorPreAttach()
 	case "G", "end":
 		m.diffCur = m.logicalLine(max(0, len(m.diffLines)-1))
 		m.ensureDiffCursorVisible(rows)
-		m.preAttachFollow()
+		m.followCursorPreAttach()
 	case "enter":
 		if m.hasPreAttach {
 			m.confirmReattachTarget(m.preAttachOld, m.preAttachNew)
@@ -1660,7 +1727,7 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 		m.confirmReattachTarget(mt.old, mt.new)
 	case "s", "tab":
 		m.clearPreAttach()
-		targets := m.outdatedTargets(m.diffPath)
+		targets := m.outdatedAllTargets(m.diffPath)
 		if len(targets) == 0 {
 			m.finishOutdatedAction(m.reattachID, "no outdated comment")
 			return m, nil
@@ -1677,7 +1744,7 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 		m.setNotice("skipped " + oldID)
 	case "S", "shift+tab":
 		m.clearPreAttach()
-		targets := m.outdatedTargets(m.diffPath)
+		targets := m.outdatedAllTargets(m.diffPath)
 		if len(targets) == 0 {
 			m.finishOutdatedAction(m.reattachID, "no outdated comment")
 			return m, nil
@@ -1698,11 +1765,16 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 			m.rebuildDiffDisplay()
 		}
 		id := m.reattachID
-		if !m.resolveCommentByID(m.diffPath, id) {
+		resolved, found := m.toggleResolveCommentByID(m.diffPath, id)
+		if !found {
 			m.setNotice("cannot resolve outdated comment")
 			return m, nil
 		}
-		m.finishOutdatedAction(id, "resolved "+id)
+		notice := "resolved " + id
+		if !resolved {
+			notice = "reopened " + id
+		}
+		m.finishOutdatedAction(id, notice)
 	case "d":
 		if m.hasPreAttach {
 			m.clearPreAttach()

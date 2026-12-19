@@ -324,24 +324,33 @@ a fixed bottom info card shows the current comment's id, position (`i/n`),
 original line label (`was new N` / `was old N`), original code quote and comment
 body, while the code area above keeps at least 3 rows. Process the comment with:
 
-- `Enter` — reattach it to the cursor line (same validation as before);
-- `s` / `Tab` — skip to the next unresolved outdated comment (`S` / `Shift+Tab`
-  goes back, wrapping at the ends);
-- `x` — mark it resolved (stays hidden as outdated, leaves `!N` / `K outdated`);
+- `↑`/`↓` or `j`/`k` — move the cursor; on a commentable line the mode enters
+  **pre-attach**: a dashed preview card appears below that line (same id,
+  original line label, Markdown blockquote `> ` of the original line and
+  comment body) while the bottom info card hides. Moving onto a non-commentable
+  or already-commented line clears the preview and restores the bottom card;
+- `Enter` — confirm the attach to the pre-attached line (same validation as
+  before; also works on the cursor line when no preview is shown);
+- `s` / `Tab` — skip to the next outdated comment (`S` / `Shift+Tab` goes
+  back, wrapping at the ends);
+- `x` — toggle the comment's resolved state: unresolved becomes resolved
+  (leaves `!N` / `K outdated`, stays in the mode loop with the green
+  `✓ resolved` style, cannot be attached), and a resolved outdated comment is
+  reopened as unresolved;
 - `d` twice — delete it (the status bar asks for confirmation first);
-- `Esc` — leave the mode without changing anything.
+- `Esc` — cancel pre-attach first (back to the bottom info card), or leave the
+  mode when not pre-attaching without changing anything.
 
-After a reattach, resolve or delete, the next unresolved outdated comment in the
-file is loaded immediately and the mode stays open; when none remain the mode
-exits with a result notice. Skipping never changes comment state. In the mode
-you can also use the mouse: the wheel scrolls the diff without moving the
-cursor; clicking a commentable line moves the cursor and enters **pre-attach**
-(showing a dashed preview card below that line with the same id, original line
-label, original quote and comment body, while the bottom info card hides);
-`Enter` confirms the pre-attached line and `Esc` cancels pre-attach back to the
-bottom info card (a second `Esc` leaves the mode); double-clicking a commentable
-line attaches directly without the pre-attach stage. Clicking a non-commentable
-line or a line that already carries another comment is refused with a notice.
+Resolved outdated comments stay in the mode loop (shown with the same green
+`✓ resolved` marker as active resolved comments) so they remain visible,
+reopenable and deletable; they cannot be attached. After a reattach, resolve or
+delete, the next outdated comment in the file is loaded immediately and the
+mode stays open; when none remain the mode exits with a result notice. Skipping
+never changes comment state. In the mode you can also use the mouse: the wheel
+scrolls the diff without moving the cursor; clicking a commentable line moves
+the cursor and enters pre-attach; double-clicking a commentable line attaches
+directly (equivalent to moving there and confirming). Clicking a non-commentable line or a line that already
+carries another comment is refused with a notice.
 Press `r` on the diff page to reload the current file and recheck comment state.
 Outdated comments are never auto-relocated or auto-resolved; you decide whether
 to reattach, resolve or delete each one.

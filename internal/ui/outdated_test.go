@@ -311,11 +311,11 @@ func TestReattachModeFlow(t *testing.T) {
 	if _, ok := m.commentByID("a.txt", "c1"); !ok {
 		t.Fatal("cancelled delete must keep the comment")
 	}
-	// x resolves the outdated comment and exits the mode (last one).
+	// x resolves the outdated comment; it stays in the mode loop as resolved.
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
 	m = nm.(model)
-	if m.reattachID != "" || !strings.Contains(m.notice, "resolved c1") {
-		t.Fatalf("x should resolve and exit mode: reattach=%q notice=%q", m.reattachID, m.notice)
+	if m.reattachID != "c1" || !strings.Contains(m.notice, "resolved c1") {
+		t.Fatalf("x should mark resolved and keep the resolved comment in the loop: reattach=%q notice=%q", m.reattachID, m.notice)
 	}
 	if c, _ := m.commentByID("a.txt", "c1"); !c.Resolved || !m.isOutdated("a.txt", "c1") {
 		t.Fatalf("resolved outdated comment = %+v outdated=%v", c, m.isOutdated("a.txt", "c1"))
@@ -663,7 +663,7 @@ func TestOutdatedModeInfoCardContent(t *testing.T) {
 	}
 	card := m.reattachInfoCardLines(m.commentCardWidth())
 	joined := stripANSI(strings.Join(card, "\n"))
-	for _, want := range []string{"c1", "1/2", "was old 1", "orig: old line 1", "fix note 1"} {
+	for _, want := range []string{"c1", "1/2", "was old 1", "> old line 1", "fix note 1"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("info card missing %q:\n%s", want, joined)
 		}
@@ -678,7 +678,7 @@ func TestOutdatedModeInfoCardContent(t *testing.T) {
 	// The card is pinned at the bottom of the rendered body and the code
 	// viewport shrinks accordingly.
 	body := stripANSI(m.viewDiff())
-	if !strings.Contains(body, "fix note 1") || !strings.Contains(body, "orig: old line 1") {
+	if !strings.Contains(body, "fix note 1") || !strings.Contains(body, "> old line 1") {
 		t.Fatalf("view missing info card:\n%s", body)
 	}
 	if m.diffVisibleRows() >= m.bodyHeight() {
@@ -688,9 +688,9 @@ func TestOutdatedModeInfoCardContent(t *testing.T) {
 	if len(rows) != m.height {
 		t.Fatalf("view height = %d, want %d", len(rows), m.height)
 	}
-	// Scrolling keeps the card at the same bottom position.
+	// Wheel scrolling keeps the card at the same bottom position.
 	before := rows[len(rows)-6]
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlD})
+	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, X: 5, Y: 5})
 	m = nm.(model)
 	after := strings.Split(stripANSI(m.viewDiff()), "\n")
 	if len(after) != len(rows) || after[len(after)-6] != before {
@@ -768,11 +768,16 @@ func TestOutdatedModeResolveAdvances(t *testing.T) {
 	if m.fileOutdatedCount("a.txt") != 1 {
 		t.Fatalf("fileOutdatedCount = %d", m.fileOutdatedCount("a.txt"))
 	}
-	// Resolve the last one: mode exits.
+	// Resolving the remaining one keeps it in the loop too; Esc exits.
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
 	m = nm.(model)
-	if m.reattachID != "" || !strings.Contains(m.notice, "resolved c2") {
-		t.Fatalf("after last resolve: id=%q notice=%q", m.reattachID, m.notice)
+	if m.reattachID != "c1" || !strings.Contains(m.notice, "resolved c2") {
+		t.Fatalf("after resolving c2, the next loop item should be c1: id=%q notice=%q", m.reattachID, m.notice)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	if m.reattachID != "" {
+		t.Fatalf("esc should exit mode, id=%q", m.reattachID)
 	}
 }
 

@@ -49,7 +49,7 @@ func TestPreAttachClickAndPreviewCard(t *testing.T) {
 	}
 	// The preview card renders below the target line with dashed borders.
 	card := stripANSI(strings.Join(m.preAttachCardLines(m.commentCardWidth()), "\n"))
-	for _, want := range []string{"pre-attach c1", "was old 1", "orig: old line 1", "fix note 1", "╭┄", "┆", "╰"} {
+	for _, want := range []string{"pre-attach c1", "was old 1", "> old line 1", "fix note 1", "╭┄", "┆", "╰"} {
 		if !strings.Contains(card, want) {
 			t.Fatalf("preview card missing %q:\n%s", want, card)
 		}
@@ -70,7 +70,7 @@ func TestPreAttachClickAndPreviewCard(t *testing.T) {
 	if !strings.Contains(body, "pre-attach c1") || !strings.Contains(body, "╭┄") || !strings.Contains(body, "┆") {
 		t.Fatalf("view missing dashed preview card:\n%s", body)
 	}
-	if strings.Count(body, "orig: old line 1") != 1 {
+	if strings.Count(body, "> old line 1") != 1 {
 		t.Fatalf("preview card should appear exactly once (bottom info card hidden):\n%s", body)
 	}
 	if len(strings.Split(body, "\n")) != m.height {
