@@ -309,6 +309,9 @@ func init() {
 			if m.diffLoading {
 				return "rendering…", m.theme.Dim
 			}
+			if m.diffErr != "" {
+				return "diff failed: " + m.diffErr, m.theme.Deleted
+			}
 			return "", ""
 		},
 		Quick: func(m model) []quickAction { return nil },

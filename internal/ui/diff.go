@@ -54,6 +54,7 @@ func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
 	m.diffFile = n.File
 	m.diffOff = 0
 	m.diffCur = 0
+	m.diffErr = ""
 	m.diffRaw = ""
 	m.diffLines = nil
 	m.diffPlain = nil
@@ -214,7 +215,7 @@ func (m *model) closeDiff() {
 	m.resetTransient()
 	m.listClick.reset()
 	m.cur = pageTree
-	m.diffRaw, m.diffLoading, m.diffOpened = "", false, false
+	m.diffRaw, m.diffLoading, m.diffOpened, m.diffErr = "", false, false, ""
 	m.diffLines = nil
 	m.diffPlain = nil
 	m.diffMeta = nil
@@ -238,6 +239,7 @@ func (m *model) closeDiff() {
 // applyDiffLoaded installs freshly rendered diff lines and rebuilds derived
 // state: metadata, display rows, cursor and viewport.
 func (m *model) applyDiffLoaded(text []string, raw string) {
+	m.diffErr = ""
 	m.diffRaw = raw
 	m.diffLines = text
 	m.diffPlain = plainTexts(text)
@@ -559,6 +561,7 @@ func (m model) diffOutdatedKey(k string) (tea.Model, tea.Cmd) {
 
 func (m model) diffReload(k string) (tea.Model, tea.Cmd) {
 	m.rereadComments()
+	m.diffErr = ""
 	m.reattachID = ""
 	m.hasPreAttach = false
 	m.preAttachOld, m.preAttachNew = 0, 0
@@ -872,6 +875,20 @@ func (m model) viewDiff() string {
 	m.clampDiffOff()
 	end := min(len(m.diffDisplay), m.diffOff+diffRows)
 	view := make([]string, 0, bodyH)
+	// A failed load shows the reason and a retry hint instead of a blank
+	// page (diffDisplay is empty on an error, so the normal loop draws
+	// nothing).
+	if m.diffErr != "" && !m.diffLoading {
+		view = append(view, centerBlock([]string{
+			fg(m.theme.Deleted, "diff failed: "+m.diffErr),
+			fg(m.theme.Dim, m.diffDetail()+" · "+m.diffMode()),
+			fg(m.theme.Faint, "r retry · Esc back"),
+		}, w, diffRows)...)
+		for len(view) < bodyH {
+			view = append(view, "")
+		}
+		return m.scaffold(strings.Join(view, "\n"))
+	}
 	// A new empty file renders as a header-only diff, which delta prints as
 	// nothing at all; treat "no visible line" as empty rather than showing a
 	// blank pane.

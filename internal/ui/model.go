@@ -213,9 +213,10 @@ type diffState struct {
 	diffCodePos  []int // code line index -> display row index
 	diffFull     bool  // whole file vs changed hunks only
 	diffLoading  bool
-	diffOpened   bool // the pending diff load was triggered by opening a file
-	diffGen      int  // guards against stale async results
-	resizeGen    int  // coalesces terminal resize events into one deferred re-render
+	diffErr      string // last diff load failure, shown in the diff body and status bar
+	diffOpened   bool   // the pending diff load was triggered by opening a file
+	diffGen      int    // guards against stale async results
+	resizeGen    int    // coalesces terminal resize events into one deferred re-render
 }
 
 // searchState is the diff page search unit: query, matches and current match.
@@ -951,6 +952,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.diffFile = m.fileAt(m.diffPath)
+			m.diffErr = ""
 			m.diffLoading = true
 			return m, m.loadCmdModeOpt(m.diffPath, m.diffOpened, false)
 		}
@@ -966,18 +968,21 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.scope != "" && msg.scope != m.rangeKey() {
 			// Started for a different range: drop it and stop showing loading.
 			m.diffLoading = false
+			m.diffErr = ""
 			return m, nil
 		}
 		m.diffLoading = false
 		if msg.err != nil {
-			m.diffLines = []string{"diff failed: " + msg.err.Error()}
-			m.diffPlain = plainTexts(m.diffLines)
+			m.diffErr = msg.err.Error()
+			m.diffLines = nil
+			m.diffPlain = nil
 			m.diffMeta = nil
 			m.diffDisplay = nil
 			m.diffCodePos = nil
 			m.diffHunks = nil
 			return m, nil
 		}
+		m.diffErr = ""
 		m.applyDiffLoaded(msg.text, msg.raw)
 		if msg.outdated != nil {
 			m.applyOutdated(msg.outdated)
