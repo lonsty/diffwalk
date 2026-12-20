@@ -229,10 +229,16 @@ func init() {
 			if m.showAll {
 				show = "hide hidden"
 			}
+			// Space toggles reviewed on a file and folds a directory; the
+			// footer follows the row under the cursor.
+			space := "reviewed"
+			if cur := m.currentNode(); cur != nil && cur.IsDir {
+				space = "fold"
+			}
 			return hintGroup(
 				m.hintFor("tree-move"),
 				m.hintFor("tree-open"),
-				m.hintFor("tree-reviewed"),
+				m.hintDescFor("tree-reviewed", space),
 				m.hintDescFor("tree-show-hidden", show),
 				m.hintFor("tree-compare"),
 				m.hintFor("tree-source-target"),
