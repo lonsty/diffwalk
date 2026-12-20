@@ -568,7 +568,7 @@ outdated 评论处理模式下底部状态栏 MUST 以左侧模式徽章显示�
 - **THEN** 模式徽章序号/总数为 `i/2`，页脚显示 `2 outdated`，`!N` 只按文件存在 outdated 时显示上述计数；三者口径一致
 
 ### Requirement: 预挂载预览卡与模式提示
-outdated 评论处理模式进入预挂载后 MUST 隐藏底部信息卡，并在预挂载目标代码行下方显示虚线边框预览卡；预览卡 MUST 显示当前评论 ID、原行标签（`was new N`/`was old N`）、原代码引用行与评论正文，样式沿用评论卡片配色但边框为虚线；原代码引用 MUST 使用 Markdown 引用块格式（`> <quote>`）。预挂载按逻辑行锚点记录，并排布局续行与首行等价。预挂载状态下状态栏 MUST 提示 `Enter` 确认挂载与 `Esc` 取消预挂载，diff 页页脚键位提示 MUST 切换为 `⏎ attach`、`esc cancel`；普通模式状态栏须提示单击预挂载与双击一步挂载；已解决评论 MUST NOT 显示预览卡。
+outdated 评论处理模式进入预挂载后 MUST 隐藏底部信息卡，并在预挂载目标代码行下方显示虚线边框预览卡；预览卡 MUST 显示当前评论 ID、原行标签（`was new N`/`was old N`）、原代码引用行与评论正文，样式沿用评论卡片配色但边框为虚线；原代码引用 MUST 使用 Markdown 引用块格式（`> <quote>`）。预挂载按逻辑行锚点记录，并排布局续行与首行等价。预挂载状态下状态栏 MUST 提示 `Enter` 确认挂载与 `Esc` 取消预挂载，diff 页页脚键位提示 MUST 切换为 `⏎ attach`、`esc cancel`；普通模式（非预挂载）状态栏页脚 MUST 在键帽提示之后以暗色文本提示单击预挂载（`click pre-attach`）与双击一步挂载（`double-click attach`）；已解决评论 MUST NOT 显示预览卡。
 
 #### Scenario: 预览卡出现在目标行下方
 - **WHEN** 用户单击一个可评论行进入预挂载
@@ -588,7 +588,7 @@ outdated 评论处理模式进入预挂载后 MUST 隐藏底部信息卡，并�
 
 #### Scenario: 模式中鼠标提示
 - **WHEN** 用户进入模式但尚未预挂载
-- **THEN** 状态栏提示中有单击预挂载与双击一步挂载说明
+- **THEN** 状态栏页脚在键帽提示之后以暗色文本显示 `click pre-attach · double-click attach`
 
 ### Requirement: 界面按 feature 聚合状态、行为与视图
 界面模型中的评论相关状态 MUST 归属于对应的 feature 状态单元（评论存储状态、outdated 处理模式状态、评论编辑器），MUST NOT 继续作为散落字段平铺在顶层模型上；评论存取、编辑器、outdated 处理模式、导出与卡片渲染的行为与视图函数 MUST 分别组织在各自 feature 文件中；该组织约束 MUST 不改变任何键位、文案、布局、持久化格式或用户可见行为。

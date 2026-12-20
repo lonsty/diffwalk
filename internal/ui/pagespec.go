@@ -329,6 +329,8 @@ func init() {
 				if m.hasPreAttach {
 					return hintGroup(m.hintFor("outdated-attach"), m.hintFor("outdated-cancel"))
 				}
+				// The mouse actions have no keycap; name them in dim text
+				// after the keymap hints so entering the mode explains them.
 				return hintGroup(
 					m.hintFor("outdated-move"),
 					m.hintFor("outdated-attach"),
@@ -337,6 +339,7 @@ func init() {
 					m.hintFor("outdated-resolve"),
 					m.hintFor("outdated-delete"),
 					m.hintFor("outdated-cancel"),
+					fg(m.theme.Dim, "click pre-attach · double-click attach"),
 				)
 			}
 			return hintGroup(
