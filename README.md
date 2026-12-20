@@ -223,6 +223,11 @@ same three-type vocabulary as the diff footer (for example
 comments). The diff footer shows the comment counts of the **current file**
 only.
 
+`Space` toggles the reviewed mark on a file row and folds or unfolds a
+directory row; the footer's `Space` hint follows the row under the cursor
+(`Space reviewed` / `Space fold`). Directory fold state is remembered by path
+across tree rebuilds (typing or clearing a path filter, toggling low-attention
+files, reloading the change list); expanding a directory clears the memory.
 Opening a file marks it reviewed. The diff page is a full screen; `J` / `K`
 move to the next and previous file without going back to the tree, and `n` /
 `N` jump between search matches when a search is active. In the sample above
@@ -256,6 +261,12 @@ switching comparison range or mode does not carry marks across.
 ────────────────────────────────────────────────────────────────────────
  ↑↓ move  i comment  y export  Y send  ? help                         +8 -2   1/15
 ```
+
+If loading the file's diff fails, the page shows `diff failed: <reason>`
+with the file, mode and a `r retry · Esc back` hint (and the same error in the
+status bar) instead of a blank pane; a reload whose file left the change set
+closes the diff and returns to the tree with
+`<path> is no longer in the change set`.
 
 `f` switches between **changed hunks only** (three lines of context) and the
 **whole file**, which shows how an edit sits in its surroundings. From 151
@@ -386,7 +397,9 @@ page to enter the outdated processing mode (the diff footer idle hint labels
 `m` as `outdated`):
 a fixed bottom info card shows the current comment's id, position (`i/n`),
 original line label (`was new N` / `was old N`), original code quote and comment
-body, while the code area above keeps at least 3 rows. Process the comment with:
+body, while the code area above keeps at least 3 rows. The mode footer lists
+the keycap actions and a dim `click pre-attach · double-click attach` note.
+Process the comment with:
 
 - `↑`/`↓` or `j`/`k` — move the cursor; on a commentable line the mode enters
   **pre-attach**: a dashed preview card appears below that line (same id,
@@ -686,7 +699,10 @@ branch name — the absence of markers is the clean signal.
 
 Press `/` to filter the list by repository name or path (case-insensitive
 substring; matching repositories keep their group directories, Enter keeps the
-filter, Esc clears it). Selecting a repository with `Enter` enters the normal
+filter, Esc clears it). While a filter is kept the footer shows the filtered
+actions (`edit filter`, `esc clear`) instead of the folded-tree hint, because
+the filtered view lays every group open. The initial scan shows
+`scanning repositories…` in the status bar until the first result arrives. Selecting a repository with `Enter` enters the normal
 diffwalk view for it; `Esc` / `q` steps back one level: the diff returns to
 the tree first, then the tree returns to the picker (a kept filter is cleared
 before the picker itself quits). Review marks and comments are stored per repository in the global
