@@ -979,6 +979,12 @@ func (m model) highlightLine(line string, lineIdx int) string {
 	if isCurrent {
 		color = m.theme.SearchCurrent
 	}
+	// The monochrome theme has no search colour: emit no SGR at all rather
+	// than a malformed background sequence.
+	bgOpen := sgrBgOpenSeq(color)
+	if bgOpen == "" {
+		return line
+	}
 
 	var b strings.Builder
 	vis := 0
@@ -986,7 +992,7 @@ func (m model) highlightLine(line string, lineIdx int) string {
 	open := false
 	cur := inMatch[0]
 	if cur {
-		b.WriteString("\033[48;5;" + color + "m")
+		b.WriteString(bgOpen)
 		open = true
 	}
 	for _, r := range line {
@@ -1009,7 +1015,7 @@ func (m model) highlightLine(line string, lineIdx int) string {
 			}
 			cur = inMatch[vis]
 			if cur {
-				b.WriteString("\033[48;5;" + color + "m")
+				b.WriteString(bgOpen)
 				open = true
 			}
 		}

@@ -210,3 +210,30 @@ func TestRenderWithDeltaNoColorStripsANSI(t *testing.T) {
 	}
 	_ = colored
 }
+
+// TestHighlightLineNoColorEmitsNoSGR guards that NO_COLOR search highlighting
+// emits no background SGR (previously a malformed "\033[48;5;m") while search
+// navigation still finds the match.
+func TestHighlightLineNoColorEmitsNoSGR(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.opts.NoColor = true
+	m.opts.Theme = monoTheme
+	m.theme = monoTheme
+	m.searchQuery = "three"
+	m.refreshSearch(true)
+	if len(m.searchHits) == 0 {
+		t.Fatal("setup: search should find a match")
+	}
+	for _, idx := range m.searchHits {
+		out := m.highlightLine(m.diffLines[idx], idx)
+		if strings.Contains(out, "\x1b[") {
+			t.Fatalf("mono highlight emitted ANSI: %q", out)
+		}
+	}
+	// A colored theme still paints the match.
+	m.theme = themes["dark"]
+	out := m.highlightLine(m.diffLines[m.searchHits[0]], m.searchHits[0])
+	if !strings.Contains(out, "\x1b[48;5;"+m.theme.SearchCurrent+"m") {
+		t.Fatalf("dark theme highlight missing background: %q", out)
+	}
+}
