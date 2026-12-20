@@ -16,7 +16,7 @@ import (
 )
 
 const commentUsage = `usage:
-  diffwalk comment list [--json] [--scope KEY] [--base REF] [--target REF] [--compare MODE]
+  diffwalk comment list [--json] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--target REF] [--compare MODE]
   diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--target REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen]
   diffwalk comment resolve <id> --as NAME
@@ -26,7 +26,8 @@ const commentUsage = `usage:
 All write commands require --as NAME (agents pass e.g. --as Claude).
 --message - reads the reply body from standard input.
 Without --scope, list derives the current scope from the work tree the same
-way the TUI does.
+way the TUI does. --status filters list to open, resolved or outdated comments
+(repeatable or comma-separated).
 `
 
 // commentCLI holds the injectable environment for testing.
@@ -270,20 +271,42 @@ func (c *commentCLI) run(args []string) int {
 // parsedFlags is a tiny flag scanner shared by the comment subcommands.
 type parsedFlags struct {
 	values map[string]string
+	multi  map[string][]string
 	bools  map[string]bool
 	pos    []string
 }
 
 func parseFlags(args []string, valueFlags, boolFlags []string) (parsedFlags, error) {
+	return parseFlagsMulti(args, valueFlags, boolFlags, nil)
+}
+
+// parseFlagsMulti is parseFlags with a set of repeatable value flags: each
+// occurrence (including comma-separated values) is collected into multi.
+func parseFlagsMulti(args []string, valueFlags, boolFlags, multiFlags []string) (parsedFlags, error) {
 	isValue := map[string]bool{}
 	for _, f := range valueFlags {
 		isValue[f] = true
+	}
+	isMulti := map[string]bool{}
+	for _, f := range multiFlags {
+		isMulti[f] = true
 	}
 	isBool := map[string]bool{}
 	for _, f := range boolFlags {
 		isBool[f] = true
 	}
-	p := parsedFlags{values: map[string]string{}, bools: map[string]bool{}}
+	p := parsedFlags{values: map[string]string{}, multi: map[string][]string{}, bools: map[string]bool{}}
+	addMulti := func(key, val string) {
+		for _, v := range strings.Split(val, ",") {
+			if v = strings.TrimSpace(v); v != "" {
+				p.multi[key] = append(p.multi[key], v)
+			}
+		}
+		// Record that the flag was supplied even when every segment was
+		// empty, so callers can reject "--status=" instead of treating it
+		// as if the flag were absent.
+		p.bools["__seen_"+key] = true
+	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
@@ -297,6 +320,10 @@ func parseFlags(args []string, valueFlags, boolFlags []string) (parsedFlags, err
 		name := strings.TrimPrefix(a, "--")
 		if eq := strings.IndexByte(name, '='); eq >= 0 {
 			key, val := name[:eq], name[eq+1:]
+			if isMulti[key] {
+				addMulti(key, val)
+				continue
+			}
 			if !isValue[key] {
 				return p, fmt.Errorf("unknown flag --%s", key)
 			}
@@ -306,6 +333,12 @@ func parseFlags(args []string, valueFlags, boolFlags []string) (parsedFlags, err
 		switch {
 		case isBool[name]:
 			p.bools[name] = true
+		case isMulti[name]:
+			if i+1 >= len(args) {
+				return p, fmt.Errorf("flag --%s needs a value", name)
+			}
+			addMulti(name, args[i+1])
+			i++
 		case isValue[name]:
 			if i+1 >= len(args) {
 				return p, fmt.Errorf("flag --%s needs a value", name)
@@ -352,8 +385,55 @@ func discoverIn(dir string) (*git.Repository, error) {
 	return git.Discover()
 }
 
+// cliStatusTypes validates and normalizes --status values: open, resolved and
+// outdated, the mutually exclusive three-type vocabulary. Unknown values are
+// returned as an error naming the first offender.
+func cliStatusTypes(raw []string) ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	for _, v := range raw {
+		v = strings.ToLower(strings.TrimSpace(v))
+		switch v {
+		case "open", "resolved", "outdated":
+			if !seen[v] {
+				seen[v] = true
+				out = append(out, v)
+			}
+		default:
+			return nil, fmt.Errorf("unknown --status %q (use open, resolved or outdated)", v)
+		}
+	}
+	return out, nil
+}
+
+// commentStatusType returns the three-type classification of one comment:
+// outdated (resolved or not), otherwise resolved, otherwise open.
+func commentStatusType(resolved, outdated bool) string {
+	switch {
+	case outdated:
+		return "outdated"
+	case resolved:
+		return "resolved"
+	default:
+		return "open"
+	}
+}
+
 func (c *commentCLI) cmdList(args []string) int {
-	pf, err := parseFlags(args, []string{"scope", "base", "target", "compare"}, []string{"json"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "target", "compare"}, []string{"json"}, []string{"status"})
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
+		return 2
+	}
+	if pf.bools["__seen_status"] && len(pf.multi["status"]) == 0 {
+		fmt.Fprintln(c.stderr, `diffwalk comment list: --status needs a value (use open, resolved or outdated)`)
+		return 2
+	}
+	statusFilter, err := cliStatusTypes(pf.multi["status"])
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
+		return 2
+	}
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
 		return 2
@@ -387,6 +467,14 @@ func (c *commentCLI) cmdList(args []string) int {
 	}
 	comments := db.LoadComments(spec.key)
 	outdated, known := outdatedMap(spec, comments)
+	if len(statusFilter) > 0 && !known {
+		fmt.Fprintln(c.stderr, "diffwalk comment list: --status needs the comment scope to be derived from the current work tree (pass --base/--target so outdated state is known)")
+		return 1
+	}
+	filterSet := map[string]bool{}
+	for _, st := range statusFilter {
+		filterSet[st] = true
+	}
 
 	// Flatten and order by path, line, creation time, id.
 	type entry struct {
@@ -396,6 +484,12 @@ func (c *commentCLI) cmdList(args []string) int {
 	var items []entry
 	for path, byID := range comments {
 		for _, cm := range byID {
+			if len(filterSet) > 0 {
+				st := commentStatusType(cm.Resolved, known && outdated[path][cm.ID])
+				if !filterSet[st] {
+					continue
+				}
+			}
 			items = append(items, entry{path: path, c: cm})
 		}
 	}

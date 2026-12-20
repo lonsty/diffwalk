@@ -336,3 +336,110 @@ func TestCommentCLIShowReportsScopeAndOutdated(t *testing.T) {
 		t.Fatalf("show other scope = %+v", one)
 	}
 }
+
+func TestCommentCLIListStatusFilter(t *testing.T) {
+	r := newCLIRepo(t)
+	openID := r.seedComment(t, "open note")
+	resolvedID := r.seedComment(t, "resolved note")
+	outdatedID := r.seedComment(t, "outdated note")
+	if code, _, errs := r.run(t, "", "resolve", resolvedID, "--as", "Claude"); code != 0 {
+		t.Fatalf("resolve failed: %s", errs)
+	}
+	// Resolve the outdated note too, so it stays in the outdated type even
+	// though it is resolved.
+	if code, _, errs := r.run(t, "", "resolve", outdatedID, "--as", "Claude"); code != 0 {
+		t.Fatalf("resolve outdated failed: %s", errs)
+	}
+	// Move only the outdated note's quote: re-seed is keyed on the same
+	// target line, so change the file line text to mark all three outdated?
+	// Instead create the outdated comment by editing after seeding a fresh
+	// commit-free comment on a different line is not possible here; modify
+	// the working tree first and verify all three become outdated, then
+	// revert to test open/resolved.
+	os.WriteFile(filepath.Join(r.dir, "a.txt"), []byte("one\nTWO edited\n"), 0o644)
+
+	ids := func(out string) []string {
+		var items []cliComment
+		if err := json.Unmarshal([]byte(out), &items); err != nil {
+			t.Fatalf("json: %v (%q)", err, out)
+		}
+		var got []string
+		for _, it := range items {
+			got = append(got, it.ID)
+		}
+		return got
+	}
+	// All three are outdated now.
+	code, out, errs := r.run(t, "", "list", "--status", "outdated", "--json")
+	if code != 0 {
+		t.Fatalf("outdated filter failed: %s", errs)
+	}
+	if got := ids(out); len(got) != 3 {
+		t.Fatalf("outdated filter = %v, want 3", got)
+	}
+	if code, out, _ := r.run(t, "", "list", "--status", "open", "--json"); code != 0 || len(ids(out)) != 0 {
+		t.Fatalf("open filter should be empty when all outdated: code=%d out=%q", code, out)
+	}
+	// Restore the line: open/resolved are distinguishable again.
+	os.WriteFile(filepath.Join(r.dir, "a.txt"), []byte("one\nTWO\n"), 0o644)
+	code, out, _ = r.run(t, "", "list", "--status", "open", "--json")
+	if got := ids(out); code != 0 || len(got) != 1 || got[0] != openID {
+		t.Fatalf("open filter = %v, want [%s]", got, openID)
+	}
+	code, out, _ = r.run(t, "", "list", "--status", "resolved", "--json")
+	// The restored outdatedID was resolved while outdated, so it is active
+	// resolved again now: both resolved comments match.
+	resolvedGot := ids(out)
+	if code != 0 || len(resolvedGot) != 2 || !containsID(resolvedGot, resolvedID) || !containsID(resolvedGot, outdatedID) {
+		t.Fatalf("resolved filter = %v, want %s and %s", resolvedGot, resolvedID, outdatedID)
+	}
+	// Comma-separated and repeated forms union the types.
+	code, out, _ = r.run(t, "", "list", "--status", "open,resolved", "--json")
+	if got := ids(out); code != 0 || len(got) != 3 {
+		t.Fatalf("multi status = %v, want 3", got)
+	}
+	code, out, _ = r.run(t, "", "list", "--status", "open", "--status", "resolved", "--json")
+	if got := ids(out); code != 0 || len(got) != 3 {
+		t.Fatalf("repeated --status = %v, want 3", got)
+	}
+	// Human-readable output also filters.
+	code, out, _ = r.run(t, "", "list", "--status", "open")
+	if code != 0 || !strings.Contains(out, openID) || strings.Contains(out, resolvedID) {
+		t.Fatalf("text open filter = code %d out %q", code, out)
+	}
+	// Empty result keeps the scope line and says no comments.
+	code, out, _ = r.run(t, "", "list", "--status", "outdated")
+	if code != 0 || !strings.Contains(out, "scope:") || !strings.Contains(out, "no comments") {
+		t.Fatalf("empty status text = code %d out %q", code, out)
+	}
+	// Unknown status value is rejected with exit 2.
+	code, _, errs = r.run(t, "", "list", "--status", "bogus")
+	if code != 2 || !strings.Contains(errs, "unknown --status") {
+		t.Fatalf("unknown status: code=%d errs=%q", code, errs)
+	}
+	// Explicit scope without a derived range cannot classify status.
+	code, _, errs = r.run(t, "", "list", "--scope", "master...feature/x", "--status", "open")
+	if code != 1 || !strings.Contains(errs, "--status") {
+		t.Fatalf("unknown-state status filter: code=%d errs=%q", code, errs)
+	}
+}
+
+func containsID(ids []string, want string) bool {
+	for _, id := range ids {
+		if id == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestCommentCLIListStatusEmptyValueRejected(t *testing.T) {
+	r := newCLIRepo(t)
+	r.seedComment(t, "note")
+	if code, _, errs := r.run(t, "", "list", "--status="); code != 2 || !strings.Contains(errs, "--status needs a value") {
+		t.Fatalf("empty --status=: code=%d errs=%q", code, errs)
+	}
+	if code, _, errs := r.run(t, "", "list", "--status", " "); code != 2 {
+		t.Fatalf("blank --status: code=%d errs=%q", code, errs)
+	}
+}

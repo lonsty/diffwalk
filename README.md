@@ -698,7 +698,7 @@ before the picker itself quits). Review marks and comments are stored per reposi
 through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
-diffwalk comment list [--json] [--scope KEY] [--base REF] [--target REF] [--compare MODE]
+diffwalk comment list [--json] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--target REF] [--compare MODE]
 diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--target REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen]
 diffwalk comment resolve <id> --as Claude
@@ -712,6 +712,10 @@ diffwalk comment delete <id> --as Claude
 - `reply` appends a message to the thread (`--message -` reads standard input
   for multi-line replies) and may resolve or reopen in the same transaction;
   without those flags the comment stays in its current state.
+- `list` accepts `--status open|resolved|outdated` (repeatable or
+  comma-separated) to filter by the same three mutually exclusive types the
+  counts use; an unknown value exits with code 2, and filtering requires a
+  derivable scope so outdated state is known.
 - `list` and `show` without `--scope` derive the current MR or range from the
   work tree exactly like the TUI; `--scope` selects another stored scope key.
   `show` reports the comment's scope and its derived outdated state when the
