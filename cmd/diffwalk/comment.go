@@ -167,6 +167,22 @@ func deriveScope(repo *git.Repository, baseFlag, targetFlag, compareFlag string)
 	return scopeSpec{repo: repo, key: key, mode: mode, kind: kind, base: baseCommit, source: source.Rev(), target: target, derived: true}, nil
 }
 
+// scopeFromFlag builds a scopeSpec for an explicitly passed --scope key,
+// backfilling mode, base commit and kind from the stored scope row when the
+// key matches one. Outdated state stays unknown for such explicitly supplied
+// scopes because their comparison refs are not known here.
+func scopeFromFlag(repo *git.Repository, db *store.DB, sc string) scopeSpec {
+	spec := scopeSpec{repo: repo, key: sc, derived: false}
+	for _, si := range db.ListScopes() {
+		if si.Key == sc {
+			spec.mode, _ = git.ParseCompareMode(si.Mode)
+			spec.base = si.BaseCommit
+			spec.kind = si.Kind
+		}
+	}
+	return spec
+}
+
 // resolveRefArg turns a CLI ref argument into a git.Ref matching what the
 // TUI picker produces: a branch name (or a branch-like ref) becomes a branch
 // ref, while a commit hash or other revision becomes a pinned commit ref. The
@@ -434,10 +450,6 @@ func (c *commentCLI) cmdList(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
 		return 2
 	}
-	if err != nil {
-		fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
-		return 2
-	}
 	if len(pf.pos) > 0 {
 		fmt.Fprintf(c.stderr, "diffwalk comment list: unexpected argument %q\n", pf.pos[0])
 		return 2
@@ -449,15 +461,7 @@ func (c *commentCLI) cmdList(args []string) int {
 	defer db.Close()
 	var spec scopeSpec
 	if sc := pf.values["scope"]; sc != "" {
-		spec = scopeSpec{repo: repo, key: sc, derived: false}
-		// Best-effort mode/base when the scope matches a stored row.
-		for _, si := range db.ListScopes() {
-			if si.Key == sc {
-				spec.mode, _ = git.ParseCompareMode(si.Mode)
-				spec.base = si.BaseCommit
-				spec.kind = si.Kind
-			}
-		}
+		spec = scopeFromFlag(repo, db, sc)
 	} else {
 		spec, err = deriveScope(repo, pf.values["base"], pf.values["target"], pf.values["compare"])
 		if err != nil {
@@ -590,14 +594,7 @@ func (c *commentCLI) cmdShow(args []string) int {
 	}
 	var spec scopeSpec
 	if sc := pf.values["scope"]; sc != "" {
-		spec = scopeSpec{repo: repo, key: sc, derived: false}
-		for _, si := range db.ListScopes() {
-			if si.Key == sc {
-				spec.mode, _ = git.ParseCompareMode(si.Mode)
-				spec.base = si.BaseCommit
-				spec.kind = si.Kind
-			}
-		}
+		spec = scopeFromFlag(repo, db, sc)
 	} else {
 		spec, err = deriveScope(repo, pf.values["base"], pf.values["target"], pf.values["compare"])
 		if err != nil {
