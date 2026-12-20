@@ -240,7 +240,7 @@ func NewRepoPicker(root string, opts Options) model {
 		opts.Theme = DefaultOptions().Theme
 	}
 	m := model{opts: opts, theme: opts.Theme, cur: pageRepo, startDir: root, dispatch: &statusDispatch{}}
-	m.rps = repoPickerState{root: root}
+	m.rps = repoPickerState{root: root, loading: true}
 	m.loadIgnore()
 	return m
 }

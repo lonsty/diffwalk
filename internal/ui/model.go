@@ -740,7 +740,10 @@ func (m *model) refreshRows() {
 }
 
 func (m model) Init() tea.Cmd {
-	if m.cur == pageRepo && !m.rps.scanned && !m.rps.loading {
+	if m.cur == pageRepo && !m.rps.scanned && m.rps.loading {
+		// NewRepoPicker starts in the loading state so the initial scan
+		// shows the same scanning status and empty-state suppression as a
+		// manual rescan (r).
 		return scanRepos(m.startDir, m.rps.gen)
 	}
 	return nil

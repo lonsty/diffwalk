@@ -185,6 +185,7 @@ func repoFilterTestModel(t *testing.T) model {
 	m.rps.tree = buildRepoTree(entries)
 	annotateRepos(m.rps.tree)
 	m.rps.scanned = true
+	m.rps.loading = false
 	m.rps.refreshRows()
 	return m
 }

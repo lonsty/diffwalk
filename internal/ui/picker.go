@@ -506,7 +506,9 @@ func (m model) effectiveCommit() string {
 	return ""
 }
 
-// pickerColumns splits the screen: branches narrow, commits wide.
+// pickerColumns splits the screen: branches narrow, commits wide. On a very
+// narrow terminal the left column shrinks so the right column never goes
+// negative (strings.Repeat on a negative width would panic).
 func (m model) pickerColumns() (leftW, rightW int) {
 	total := m.width
 	leftW = total * 2 / 5
@@ -516,7 +518,11 @@ func (m model) pickerColumns() (leftW, rightW int) {
 	if leftW > 44 {
 		leftW = 44
 	}
-	return leftW, total - leftW - 3 // 3 = " │ "
+	if leftW > total-3 {
+		leftW = max(0, total-3)
+	}
+	rightW = max(0, total-leftW-3) // 3 = " │ "
+	return leftW, rightW
 }
 
 func (m model) viewPicker() string {
