@@ -115,6 +115,10 @@ type changeListState struct {
 	filterAnchorPath string
 	filterAnchorRow  int
 	filterAnchorOK   bool
+	// collapsedDirs remembers folded tree directories by path so rebuilding
+	// the tree (filter typing/clearing, low-attention toggle, reload) keeps
+	// them folded; a directory hidden by a filter stays remembered.
+	collapsedDirs map[string]bool
 }
 
 // headerState is the transient header interaction state: the inline edit
@@ -619,8 +623,29 @@ func maxChangeOf(files []diff.FileEntry) int {
 }
 
 // rebuild filters by showAll and the path filter, then rebuilds the tree and
-// its annotations.
+// its annotations. Directory fold state is remembered by path across rebuilds
+// (BuildTree constructs every directory expanded), and directories hidden by
+// the current filter keep their remembered state for when they reappear.
 func (m *model) rebuild() {
+	if m.collapsedDirs == nil {
+		m.collapsedDirs = map[string]bool{}
+	}
+	var walk func([]*diff.TreeNode)
+	walk = func(ns []*diff.TreeNode) {
+		for _, n := range ns {
+			if !n.IsDir {
+				continue
+			}
+			if n.Expanded {
+				delete(m.collapsedDirs, n.Path)
+			} else {
+				m.collapsedDirs[n.Path] = true
+			}
+			walk(n.Children)
+		}
+	}
+	walk(m.tree)
+
 	visible := make([]diff.FileEntry, 0, len(m.files))
 	q := strings.ToLower(m.filter)
 	for _, f := range m.files {
@@ -633,6 +658,18 @@ func (m *model) rebuild() {
 		visible = append(visible, f)
 	}
 	m.tree = diff.BuildTree(visible)
+	walk = func(ns []*diff.TreeNode) {
+		for _, n := range ns {
+			if !n.IsDir {
+				continue
+			}
+			if m.collapsedDirs[n.Path] {
+				n.Expanded = false
+			}
+			walk(n.Children)
+		}
+	}
+	walk(m.tree)
 	diff.Annotate(m.tree)
 	m.refreshRows()
 }
