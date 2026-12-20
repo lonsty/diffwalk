@@ -189,7 +189,28 @@ func (m model) diffWidth() int {
 	return w
 }
 
+// syncTreeCursorToDiff points the tree cursor at the row of the file
+// currently shown in the diff view and keeps it visible when the diff is
+// left. When the file has no visible row (filtered or folded away) the cursor
+// stays where it was.
+func (m *model) syncTreeCursorToDiff() {
+	if m.diffPath == "" {
+		return
+	}
+	for i, r := range m.rows {
+		if r.Node == nil || r.Node.IsDir || r.Node.File == nil {
+			continue
+		}
+		if r.Node.Path == m.diffPath {
+			m.cursor = i
+			m.syncViewport()
+			return
+		}
+	}
+}
+
 func (m *model) closeDiff() {
+	m.syncTreeCursorToDiff()
 	m.resetTransient()
 	m.listClick.reset()
 	m.cur = pageTree

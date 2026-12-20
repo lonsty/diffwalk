@@ -1037,3 +1037,50 @@ func TestDiffSearchNoMatchTailStates(t *testing.T) {
 		t.Fatalf("matched tail = %q, want /one 1/1", tail)
 	}
 }
+
+// TestTreeCursorFollowsDiffFile guards that J/K navigation in the diff page
+// and returning to the tree leave the tree cursor on the file being viewed.
+func TestTreeCursorFollowsDiffFile(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 30
+	first := firstFileRow(m)
+	m.cursor = first
+	m = pressKey(m, "enter")
+	if m.cur != pageDiff {
+		t.Fatalf("Enter should open diff, cur=%v", m.cur)
+	}
+	opened := m.diffPath
+	cmd := m.gotoAdjacentFile(1)
+	if cmd == nil {
+		t.Fatal("J should move to the next file")
+	}
+	m = runCmd(m, cmd)
+	next := m.diffPath
+	if next == "" || next == opened {
+		t.Fatalf("adjacent navigation did not change file: %q -> %q", opened, next)
+	}
+	if m.cursor < 0 || m.cursor >= len(m.rows) || m.rows[m.cursor].Node == nil || m.rows[m.cursor].Node.Path != next {
+		t.Fatalf("after J tree cursor = %d (%+v), want row for %q", m.cursor, m.rows[m.cursor].Node, next)
+	}
+	// Returning to the tree leaves the cursor on the file shown in the diff.
+	m = pressKey(m, "esc")
+	if m.cur != pageTree {
+		t.Fatalf("Esc should close the diff, cur=%v", m.cur)
+	}
+	if m.cursor < 0 || m.cursor >= len(m.rows) || m.rows[m.cursor].Node == nil || m.rows[m.cursor].Node.Path != next {
+		t.Fatalf("tree cursor = %d (%+v), want row for %q", m.cursor, m.rows[m.cursor].Node, next)
+	}
+	// When the file's row is hidden from the tree, the cursor stays put.
+	_, m2 := newModelRepo(t)
+	m2.width, m2.height = 100, 30
+	first2 := firstFileRow(m2)
+	m2.cursor = first2
+	m2 = pressKey(m2, "enter")
+	target := m2.diffPath
+	m2.rows = nil // simulate a filtered tree with no visible rows
+	m2.cursor = 0
+	m2 = pressKey(m2, "esc")
+	if m2.cursor != 0 || target == "" {
+		t.Fatalf("hidden file row should keep the tree cursor, got %d", m2.cursor)
+	}
+}
