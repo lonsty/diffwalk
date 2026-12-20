@@ -635,15 +635,9 @@ func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {
 // and a double-click on the same line attaches directly without the pre-attach
 // confirmation stage. Non-code rows and header areas are ignored.
 func (m model) handleReattachMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
-	m.rereadComments()
-	if m.reattachID != "" {
-		if _, ok := m.commentByID(m.diffPath, m.reattachID); !ok {
-			m.revalidateOutdated()
-			if m.reattachID == "" {
-				return m, nil
-			}
-		}
-	}
+	// Hover motion only moves the highlight; reading the comment store and
+	// revalidating the current comment on every pixel/row move is unnecessary
+	// and touches SQLite at pointer-motion frequency.
 	if msg.Action == tea.MouseActionMotion {
 		if m.pendingConfirm != confirmNone {
 			return m, nil
@@ -660,6 +654,15 @@ func (m model) handleReattachMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			m.hoverRow = 0
 		}
 		return m, nil
+	}
+	m.rereadComments()
+	if m.reattachID != "" {
+		if _, ok := m.commentByID(m.diffPath, m.reattachID); !ok {
+			m.revalidateOutdated()
+			if m.reattachID == "" {
+				return m, nil
+			}
+		}
 	}
 	if msg.Action == tea.MouseActionPress && (msg.Button == tea.MouseButtonWheelDown || msg.Button == tea.MouseButtonWheelUp) {
 		if m.pendingConfirm != confirmNone {

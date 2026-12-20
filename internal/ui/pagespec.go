@@ -517,6 +517,18 @@ func init() {
 			if m.rps.filterMode {
 				return hintGroup(m.hintFor("filter-type"), m.hintFor("filter-backspace"), m.hintFor("filter-keep"), m.hintFor("filter-clear"))
 			}
+			if m.rps.filtering() {
+				// While a filter is kept the filtered view lays every group
+				// open and fold/back are no-ops, so the folded-tree hint would
+				// advertise keys that do nothing.
+				return hintGroup(
+					m.hintFor("repo-move"),
+					m.hintFor("repo-open"),
+					m.hintDescFor("repo-filter", "edit filter"),
+					m.hintFor("filter-clear"),
+					m.hintFor("repo-quit"),
+				)
+			}
 			return hintGroup(
 				m.hintFor("repo-move"),
 				m.hintFor("repo-open"),
