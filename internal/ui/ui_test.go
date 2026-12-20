@@ -360,8 +360,8 @@ func TestSearchNoMatch(t *testing.T) {
 		t.Fatalf("no match: hits=%v off=%d", m.searchHits, m.diffOff)
 	}
 	out := m.viewDiff()
-	if !strings.Contains(stripANSI(out), "/zzz  0/0") {
-		t.Fatalf("footer should show 0/0 matches")
+	if !strings.Contains(stripANSI(out), "/zzz  no match") {
+		t.Fatalf("footer should show a no-match notice: %q", stripANSI(out))
 	}
 }
 

@@ -349,7 +349,13 @@ func init() {
 				tail += formatCommentCounts(counts) + "  "
 			}
 			if m.searchMode || m.searchQuery != "" {
-				tail += fmt.Sprintf(" /%s  %d/%d  ", m.searchQuery, matchDisplay(m.searchHits, m.searchIdx), len(m.searchHits))
+				if m.searchQuery != "" && len(m.searchHits) == 0 {
+					// No hit: a bare 0/0 reads like a broken counter; name
+					// the state in place without covering the footer hints.
+					tail += fmt.Sprintf(" /%s  no match  ", m.searchQuery)
+				} else {
+					tail += fmt.Sprintf(" /%s  %d/%d  ", m.searchQuery, matchDisplay(m.searchHits, m.searchIdx), len(m.searchHits))
+				}
 			}
 			tail += fmt.Sprintf("%d/%d ", min(m.diffOff+1, len(m.diffDisplay)), len(m.diffDisplay))
 			return tail

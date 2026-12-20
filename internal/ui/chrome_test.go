@@ -1001,3 +1001,39 @@ func TestNarrowTitleEmojiWidthStaysInWidth(t *testing.T) {
 		}
 	}
 }
+
+// TestDiffSearchNoMatchTailStates guards the diff footer's search reading:
+// a query with no match shows an explicit "no match" notice both while
+// typing and after Enter keeps the query, and clearing restores the plain
+// footer.
+func TestDiffSearchNoMatchTailStates(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.width, m.height = 100, 24
+	m = pressKey(m, "/")
+	for _, ch := range []string{"z", "z", "z"} {
+		m = pressKey(m, ch)
+	}
+	if tail := stripANSI(m.pageSpec().Tail(m)); !strings.Contains(tail, "/zzz") || !strings.Contains(tail, "no match") {
+		t.Fatalf("input-state tail = %q, want /zzz no match", tail)
+	}
+	if foot := footerOf(m); strings.Contains(foot, "0/0") {
+		t.Fatalf("no-match footer should not show 0/0: %q", foot)
+	}
+	m = pressKey(m, "enter")
+	if tail := stripANSI(m.pageSpec().Tail(m)); !strings.Contains(tail, "/zzz") || !strings.Contains(tail, "no match") {
+		t.Fatalf("kept-query tail = %q, want /zzz no match", tail)
+	}
+	// Esc clears the kept query and removes the notice.
+	m = pressKey(m, "esc")
+	if tail := stripANSI(m.pageSpec().Tail(m)); strings.Contains(tail, "no match") || strings.Contains(tail, "/zzz") {
+		t.Fatalf("cleared tail should drop the search reading: %q", tail)
+	}
+	// A query with matches keeps the i/n reading.
+	m = pressKey(m, "/")
+	for _, ch := range []string{"o", "n", "e"} {
+		m = pressKey(m, ch)
+	}
+	if tail := stripANSI(m.pageSpec().Tail(m)); !strings.Contains(tail, "/one") || !strings.Contains(tail, "1/1") {
+		t.Fatalf("matched tail = %q, want /one 1/1", tail)
+	}
+}
