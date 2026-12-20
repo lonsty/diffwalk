@@ -152,8 +152,26 @@ func TestKeymapCopyConsistent(t *testing.T) {
 		if e.Usage && e.Keys != "" && !strings.Contains(help, e.Keys) {
 			t.Fatalf("help missing usage key %q (%s)", e.Keys, e.ID)
 		}
-		if e.HelpSec != "" && e.Long != "" && !strings.Contains(help, e.Long) {
-			t.Fatalf("help missing long copy for %q: %q", e.ID, e.Long)
+	}
+	// The interactive help wraps long descriptions to the terminal width, so
+	// compare each entry's own wrapped rows (whitespace collapsed) against its
+	// keymap copy at both a wide and a narrow width.
+	for _, width := range []int{120, 80, 40} {
+		m.width = width
+		for _, e := range keymap {
+			if e.HelpSec == "" || e.Long == "" {
+				continue
+			}
+			rows := m.helpEntryRows(e.Keys, e.Long, e.Notes)
+			for i := range rows {
+				rows[i] = stripANSI(rows[i])
+			}
+			// Compare with all whitespace removed: hard-wrapped long words
+			// split without inserting spaces, so only the non-space characters
+			// must survive in order.
+			if got := strings.Join(strings.Fields(strings.Join(rows, "\n")), ""); !strings.Contains(got, strings.Join(strings.Fields(e.Long), "")) {
+				t.Fatalf("width %d entry %q wrapped copy = %q, want to contain %q", width, e.ID, got, e.Long)
+			}
 		}
 	}
 }

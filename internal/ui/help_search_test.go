@@ -408,3 +408,161 @@ func TestHelpWidestKeyKeepsSpaceBeforeDescription(t *testing.T) {
 		}
 	}
 }
+
+// TestHelpWrapsLongDescriptionsAtNarrowWidth guards that long help copy is
+// word-wrapped inside the description column instead of being clipped at the
+// terminal edge, continuation rows align with the description column, help
+// line counting reflects wrapped rows, and --help keeps single-line copy.
+func TestHelpWrapsLongDescriptionsAtNarrowWidth(t *testing.T) {
+	m := testModel(0)
+	m.width, m.height = 80, 30
+	lines := m.helpKeymapLines()
+	descCol := 3 + helpKeyWidth()
+
+	// Every logical entry's full copy survives wrapping: collapsing the
+	// wrapped rows back to single spaces reproduces the original text.
+	for _, e := range keymap {
+		if e.HelpSec == "" || e.Long == "" {
+			continue
+		}
+		rows := m.helpEntryRows(e.Keys, e.Long, e.Notes)
+		var body []string
+		for _, r := range rows {
+			plain := stripANSI(r)
+			if vw(plain) > m.width {
+				t.Fatalf("entry %s row overflows width %d: %q", e.ID, m.width, plain)
+			}
+			body = append(body, dropCols(plain, descCol))
+		}
+		got := strings.Join(strings.Fields(strings.Join(body, " ")), " ")
+		want := strings.Join(strings.Fields(e.Long+" "+strings.Join(e.Notes, " ")), " ")
+		if got != want {
+			t.Fatalf("entry %s wrapped text = %q, want %q", e.ID, got, want)
+		}
+	}
+	// Continuation rows begin at the description column (or the two-space
+	// note indent past it) and never overhang.
+	noteRows := 0
+	for i, raw := range lines {
+		plain := stripANSI(raw)
+		if vw(plain) > m.width {
+			t.Fatalf("help line %d overflows width %d: %q", i, m.width, plain)
+		}
+		if !strings.HasPrefix(plain, "   ") || strings.TrimSpace(plain[:min(descCol, len(plain))]) != "" {
+			continue
+		}
+		rest := dropCols(plain, descCol)
+		if strings.TrimSpace(rest) == "" {
+			continue
+		}
+		first := len(rest) - len(strings.TrimLeft(rest, " "))
+		if first != 0 && first != 2 {
+			t.Fatalf("continuation row misaligned at line %d (indent %d): %q", i, first, plain)
+		}
+		if first == 2 {
+			noteRows++
+		}
+	}
+	if noteRows == 0 {
+		t.Fatal("expected indented note continuation rows at 80 columns")
+	}
+	// The repo status legend rows wrap the same way.
+	legend := m.repoStatusLegend()
+	legendPlain := stripANSI(strings.Join(legend, "\n"))
+	if !strings.Contains(legendPlain, "renamed") {
+		t.Fatalf("wrapped legend should keep the full rename description:\n%s", legendPlain)
+	}
+	for i, raw := range legend {
+		if vw(stripANSI(raw)) > m.width {
+			t.Fatalf("legend line %d overflows width %d: %q", i, m.width, stripANSI(raw))
+		}
+	}
+	// Wrapping increases the rendered line count relative to the unwrapped
+	// logical rows (sections + entries + notes + legend).
+	logical := len(m.repoStatusLegend())
+	for _, e := range keymap {
+		if e.HelpSec == "" {
+			continue
+		}
+		logical += 1 + len(e.Notes)
+	}
+	if len(lines) <= logical {
+		t.Fatalf("80-col help lines = %d, want more than %d logical rows", len(lines), logical)
+	}
+	if m.helpTotalLines() != len(m.helpLines()) {
+		t.Fatalf("helpTotalLines = %d, want %d", m.helpTotalLines(), len(m.helpLines()))
+	}
+	// Tiny terminal: the description column can be narrower than the usual
+	// 4-column floor; rows still never exceed the terminal width.
+	m.width = 22
+	tiny := m.helpKeymapLines()
+	for i, raw := range tiny {
+		if plain := stripANSI(raw); vw(plain) > m.width {
+			t.Fatalf("tiny help line %d overflows width %d: %q", i, m.width, plain)
+		}
+	}
+	// --help keeps the full single-line description.
+	usage := KeymapUsageText()
+	if !strings.Contains(usage, "generate default ignore config (press twice to confirm; never overwrites an existing one)") {
+		t.Fatalf("--help should keep single-line copy")
+	}
+}
+
+// TestHelpScrollClampsAfterResize guards that resizing while help is open
+// keeps the scroll offset inside the wrapped help length.
+func TestHelpScrollClampsAfterResize(t *testing.T) {
+	m := testModel(0)
+	m.width, m.height = 80, 20
+	m = pressKey(m, "?")
+	m = pressKey(m, "G")
+	if m.helpOff == 0 {
+		t.Fatal("G should scroll help to the end")
+	}
+	nm, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
+	m = nm.(model)
+	maxOff := max(0, m.helpTotalLines()-m.bodyHeight())
+	if m.helpOff > maxOff {
+		t.Fatalf("resize left helpOff %d above max %d", m.helpOff, maxOff)
+	}
+	// Narrowing again and pressing k never leaves the offset above maxOff.
+	nm, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
+	m = nm.(model)
+	m = pressKey(m, "G")
+	m = pressKey(m, "k")
+	if m.helpOff > max(0, m.helpTotalLines()-m.bodyHeight()) {
+		t.Fatalf("k left helpOff %d above max", m.helpOff)
+	}
+}
+
+// TestHelpNoMatchWrapsToWidth guards the no-match explanation wraps instead
+// of clipping at narrow widths.
+func TestHelpNoMatchWrapsToWidth(t *testing.T) {
+	m := testModel(0)
+	m.width, m.height = 40, 12
+	m = pressKey(m, "?")
+	m = pressKey(m, "/")
+	for _, ch := range []string{"?", "q", "1"} {
+		m = pressKey(m, ch)
+	}
+	for i, ln := range m.helpLines() {
+		if plain := stripANSI(ln); vw(plain) > m.width {
+			t.Fatalf("no-match help line %d overflows width %d: %q", i, m.width, plain)
+		}
+	}
+}
+
+// dropCols returns s without its first n visible columns.
+func dropCols(s string, n int) string {
+	col := 0
+	for i, r := range s {
+		if col >= n {
+			return s[i:]
+		}
+		if isWide(r) {
+			col += 2
+		} else {
+			col++
+		}
+	}
+	return ""
+}

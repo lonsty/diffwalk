@@ -18,11 +18,21 @@ func (m model) helpLines() []string {
 	lines := m.helpKeymapLinesFor(q)
 	legend := m.repoStatusLegendFor(q)
 	if len(lines) == 0 && len(legend) == 0 {
-		return []string{
-			fg(m.theme.Body, "no keys match \""+q+"\""),
-			fg(m.theme.Dim, "help search is case-insensitive and matches keys and descriptions"),
-			fg(m.theme.Faint, "esc clear search · / edit search"),
+		msgs := []struct {
+			color string
+			text  string
+		}{
+			{m.theme.Body, "no keys match \"" + q + "\""},
+			{m.theme.Dim, "help search is case-insensitive and matches keys and descriptions"},
+			{m.theme.Faint, "esc clear search · / edit search"},
 		}
+		out := make([]string, 0, 4)
+		for _, msg := range msgs {
+			for _, wl := range wrapTextLines(msg.text, max(1, m.width-1)) {
+				out = append(out, " "+fg(msg.color, wl))
+			}
+		}
+		return out
 	}
 	return append(lines, legend...)
 }
@@ -49,7 +59,7 @@ func (m model) repoStatusLegendFor(query string) []string {
 		if q != "" && !helpMatch(q, r[0], r[1]) {
 			continue
 		}
-		out = append(out, m.helpRow(r[0], r[1]))
+		out = append(out, m.helpEntryRows(r[0], r[1], nil)...)
 	}
 	if len(out) == 0 {
 		return nil
@@ -88,7 +98,7 @@ func (m model) updateHelp(k string) (tea.Model, tea.Cmd) {
 		m.helpSearching = false
 		m.helpQuery = ""
 	case "up", "k":
-		m.helpOff = max(0, m.helpOff-1)
+		m.helpOff = clamp(m.helpOff-1, 0, maxOff)
 	case "down", "j":
 		m.helpOff = min(m.helpOff+1, maxOff)
 	case "pgdown", " ", "ctrl+d":

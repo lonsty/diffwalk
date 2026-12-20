@@ -37,6 +37,18 @@ func wrapCommentLines(text string, width int) []string {
 	if width < 4 {
 		width = 4
 	}
+	return wrapTextLines(text, width)
+}
+
+// wrapTextLines is the width-exact word-wrapper behind wrapCommentLines: it
+// breaks at the last space that fits, hard-wraps words longer than width, and
+// keeps explicit newlines. width below 1 is treated as 1. Callers that render
+// into a narrower column (such as the help page on a tiny terminal) use it
+// directly so no line exceeds the requested width.
+func wrapTextLines(text string, width int) []string {
+	if width < 1 {
+		width = 1
+	}
 	src := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	var out []string
 	for _, ln := range src {

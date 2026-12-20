@@ -597,8 +597,10 @@ on); the branch column stays visible and one click or `Tab` away.
 <!-- keymap:end -->
 
 The help screen (`?`) shows the same keymap (plus a `repo status` legend whose
-columns line up with the key columns), scrolls when the terminal is too short
-for it, filters to matching keys and descriptions with `/` (Enter keeps the
+columns line up with the key columns), wraps long descriptions to the terminal
+width with continuation lines aligned under the description column (while
+`--help` keeps single-line copy), scrolls when the terminal is too short for
+it, filters to matching keys and descriptions with `/` (Enter keeps the
 filter, Esc clears it without closing help), and closes with `Esc`.
 
 The bottom line of every page is the status bar. Action results that are

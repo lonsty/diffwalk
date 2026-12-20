@@ -350,6 +350,51 @@ func (m model) helpRow(k, d string) string {
 	return "   " + fg(m.theme.Accent, fill(k, helpKeyWidth())) + fg(m.theme.Body, d)
 }
 
+// helpDescWidth is the number of columns available to a help description on
+// the help page at the current terminal width: the terminal width minus the
+// left indent and the fixed key column. It is at least 1 so narrow terminals
+// still render one column of text instead of dropping it.
+func (m model) helpDescWidth() int {
+	w := m.width - (3 + helpKeyWidth())
+	if w < 1 {
+		return 1
+	}
+	return w
+}
+
+// helpEntryRows renders one keymap entry for the help page, wrapping the
+// description and each note to the description column when the terminal is
+// too narrow for a single line. Continuation rows use the same description
+// column so wrapped text stays aligned with the key column.
+func (m model) helpEntryRows(k, d string, notes []string) []string {
+	w := m.helpDescWidth()
+	var rows []string
+	rows = append(rows, m.helpWrappedRows(k, d, w)...)
+	for _, note := range notes {
+		rows = append(rows, m.helpWrappedRows("", note, w)...)
+	}
+	return rows
+}
+
+// helpWrappedRows wraps one help text to w columns. Text with its own leading
+// indent (the indented note entries such as diff-counts-note and the tree
+// quick-bar note) keeps that indent on every continuation row; wrapping is
+// done against the remaining width so the prefixed row never exceeds w.
+func (m model) helpWrappedRows(k, text string, w int) []string {
+	lead := len(text) - len(strings.TrimLeft(text, " "))
+	prefix := strings.Repeat(" ", lead)
+	lines := wrapTextLines(strings.TrimLeft(text, " "), max(1, w-lead))
+	rows := make([]string, 0, len(lines))
+	for i, ln := range lines {
+		key := ""
+		if i == 0 {
+			key = k
+		}
+		rows = append(rows, m.helpRow(key, prefix+ln))
+	}
+	return rows
+}
+
 // helpMatch reports whether query occurs in any field, case-insensitively.
 func helpMatch(query string, fields ...string) bool {
 	q := strings.ToLower(query)
@@ -385,10 +430,7 @@ func (m model) helpKeymapLinesFor(query string) []string {
 			if q != "" && !helpEntryMatches(e, q) {
 				continue
 			}
-			rows = append(rows, m.helpRow(e.Keys, e.Long))
-			for _, note := range e.Notes {
-				rows = append(rows, m.helpRow("", note))
-			}
+			rows = append(rows, m.helpEntryRows(e.Keys, e.Long, e.Notes)...)
 		}
 		if len(rows) == 0 {
 			continue

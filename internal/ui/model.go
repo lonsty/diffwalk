@@ -825,6 +825,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		if m.showHelp {
+			// Wrapped help rows depend on the width: keep the scroll offset
+			// inside the new help length.
+			m.helpOff = clamp(m.helpOff, 0, max(0, m.helpTotalLines()-m.bodyHeight()))
+		}
 		if m.diffShowing() && (m.diffRaw != "" || m.diffLoading) {
 			// Debounce: coalesce a burst of size changes into one render for
 			// the final size. resizeGen is separate from diffGen so an
