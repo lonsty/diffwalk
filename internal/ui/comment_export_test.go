@@ -89,7 +89,7 @@ func TestClaudePickerListsAndSends(t *testing.T) {
 	if !strings.Contains(sentText, "fix this") || !strings.Contains(sentText, "a.txt") {
 		t.Fatalf("sent text missing comment:\n%s", sentText)
 	}
-	if !strings.Contains(m.notice, "sent 1 comments to other") {
+	if !strings.Contains(m.notice, "sent 1 comment to other") {
 		t.Fatalf("notice = %q", m.notice)
 	}
 }
@@ -187,7 +187,7 @@ func TestTreeYExportsAndYSends(t *testing.T) {
 	}
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
 	m = nm.(model)
-	if !strings.Contains(m.notice, "exported 1 comments") {
+	if !strings.Contains(m.notice, "exported 1 comment") {
 		t.Fatalf("tree y notice = %q", m.notice)
 	}
 	// Y from tree opens picker with prevPage=tree.
@@ -338,7 +338,7 @@ func TestClaudePickerNavigationAndRescan(t *testing.T) {
 		t.Fatal("l should send to the selected session")
 	}
 	m = runCmd(nm.(model), cmd)
-	if m.cur != pageDiff || !strings.Contains(m.notice, "sent 1 comments") {
+	if m.cur != pageDiff || !strings.Contains(m.notice, "sent 1 comment") {
 		t.Fatalf("cur=%v notice=%q", m.cur, m.notice)
 	}
 }

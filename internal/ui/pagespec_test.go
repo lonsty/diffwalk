@@ -6,6 +6,9 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/lonsty/diffwalk/internal/claude"
+	"github.com/lonsty/diffwalk/internal/git"
 )
 
 func TestPageSpecChromeMatchesExpected(t *testing.T) {
@@ -527,5 +530,47 @@ func TestDiffIdleHintUsesOutdatedName(t *testing.T) {
 	}
 	if strings.Contains(hint, "reattach") {
 		t.Fatalf("diff idle hint should not say reattach: %q", hint)
+	}
+}
+
+// TestCountNounSingularAndPlural guards that titles and notices use the
+// singular noun when the count is 1 and the plural otherwise.
+func TestCountNounSingularAndPlural(t *testing.T) {
+	if got := countNoun(1, "file"); got != "1 file" {
+		t.Fatalf("countNoun(1, file) = %q", got)
+	}
+	if got := countNoun(0, "file"); got != "0 files" {
+		t.Fatalf("countNoun(0, file) = %q", got)
+	}
+	if got := countNoun(3, "repo"); got != "3 repos" {
+		t.Fatalf("countNoun(3, repo) = %q", got)
+	}
+	// Single-file tree title uses "1 file".
+	m := testModel(1)
+	m.width, m.height = 120, 30
+	title := stripANSI(m.pageSpec().Title(m))
+	if !strings.Contains(title, "1 file ·") || strings.Contains(title, "1 files") {
+		t.Fatalf("single-file tree title = %q", title)
+	}
+	// Single repo and single session titles.
+	rm := repoFilterTestModel(t)
+	rm.width, rm.height = 120, 30
+	rm.rps.filter = "diffwalk"
+	rm.rps.refreshRows()
+	if title := stripANSI(rm.pageSpec().Title(rm)); !strings.Contains(title, "1/3 repos") {
+		t.Fatalf("filtered repo title (total 3) = %q", title)
+	}
+	rm.rps.tree = buildRepoTree([]repoEntry{{Info: git.RepoInfo{Path: "/root/only", Rel: "only", Name: "only"}}})
+	annotateRepos(rm.rps.tree)
+	rm.rps.filter = ""
+	rm.rps.refreshRows()
+	if title := stripANSI(rm.pageSpec().Title(rm)); !strings.Contains(title, "1 repo") || strings.Contains(title, "1 repos") {
+		t.Fatalf("single-repo title = %q", title)
+	}
+	cm := claudeTestModel(t)
+	cm.cur = pageClaude
+	cm.claudePage.sessions = []claude.Session{{PID: 1, Name: "s"}}
+	if title := stripANSI(cm.pageSpec().Title(cm)); !strings.Contains(title, "1 session") || strings.Contains(title, "1 sessions") {
+		t.Fatalf("single-session title = %q", title)
 	}
 }

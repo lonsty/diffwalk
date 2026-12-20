@@ -430,7 +430,7 @@ func TestExportIncludesCommentIDAndSkipsOutdated(t *testing.T) {
 		t.Fatalf("export header count wrong:\n%s", text)
 	}
 	m.exportComments()
-	if !strings.Contains(m.notice, "exported 1 comments") || !strings.Contains(m.notice, "1 outdated skipped") {
+	if !strings.Contains(m.notice, "exported 1 comment") || !strings.Contains(m.notice, "1 outdated skipped") {
 		t.Fatalf("notice = %q", m.notice)
 	}
 	// Now make the remaining comment outdated too: export refuses.

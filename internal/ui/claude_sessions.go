@@ -280,7 +280,7 @@ func (m model) handleClaudeSent(msg claudeSentMsg) (tea.Model, tea.Cmd) {
 	}
 	// The copy path is part of the send contract; report it in the notice.
 	resolved, outdated := m.skippedCommentCounts()
-	note := fmt.Sprintf("sent %d comments to %s", m.rangeCommentCounts().Open, msg.name) + skipSummary(resolved, outdated)
+	note := fmt.Sprintf("sent %s to %s", countNoun(m.rangeCommentCounts().Open, "comment"), msg.name) + skipSummary(resolved, outdated)
 	if p := m.commentsCopyPath(); p != "" {
 		note += " · copy: " + shortHome(p)
 	}

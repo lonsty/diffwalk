@@ -139,9 +139,9 @@ func (m *model) exportComments() {
 	path, err := m.writeCommentsCopy(text)
 	m.exported = text
 	if err != nil {
-		m.setNotice(fmt.Sprintf("exported %d comments to clipboard; copy failed: %v", n, err))
+		m.setNotice(fmt.Sprintf("exported %s to clipboard; copy failed: %v", countNoun(n, "comment"), err))
 		return
 	}
-	note := fmt.Sprintf("exported %d comments", n) + skipSummary(resolved, outdated)
+	note := "exported " + countNoun(n, "comment") + skipSummary(resolved, outdated)
 	m.setNotice(note + " → " + shortHome(path))
 }

@@ -47,6 +47,15 @@ func plainTexts(lines []string) []string {
 
 func itoa(n int) string { return fmt.Sprint(n) }
 
+// countNoun renders a count with its English noun in the right number:
+// "1 file", "2 files", "0 files". Used for title and notice copy.
+func countNoun(n int, singular string) string {
+	if n == 1 {
+		return "1 " + singular
+	}
+	return strconv.Itoa(n) + " " + singular + "s"
+}
+
 // withHover applies the two-level selection feedback to a rendered row:
 // the selected row gets the deeper SelBg, a hovered-but-unselected row the
 // lighter HoverBg. Both wrap the full-width row, so the row width never

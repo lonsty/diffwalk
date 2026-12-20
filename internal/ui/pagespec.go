@@ -167,7 +167,7 @@ func init() {
 		Title: segsTitle,
 		TitleSegs: func(m model) []pageTitleSeg {
 			files, reviewed, lowAttention := m.counts()
-			stats := fmt.Sprintf("%d files · %d reviewed", files, reviewed)
+			stats := countNoun(files, "file") + fmt.Sprintf(" · %d reviewed", reviewed)
 			if comments := formatCommentCounts(m.rangeCommentCounts()); comments != "" {
 				stats += " · " + comments
 			}
@@ -468,9 +468,12 @@ func init() {
 		Title: segsTitle,
 		TitleSegs: func(m model) []pageTitleSeg {
 			total := repoCount(m.rps.tree)
-			stats := fmt.Sprintf("%d repos", total)
+			stats := countNoun(total, "repo")
 			if m.rps.filtering() {
-				stats = fmt.Sprintf("%d/%d repos", m.rps.visibleRepoCount(), total)
+				stats = fmt.Sprintf("%d/%d repo", m.rps.visibleRepoCount(), total)
+				if total != 1 {
+					stats += "s"
+				}
 			}
 			return []pageTitleSeg{{text: "repos"}, {text: stats}}
 		},
@@ -548,7 +551,7 @@ func init() {
 	claudePage = pageSpec{
 		Title: segsTitle,
 		TitleSegs: func(m model) []pageTitleSeg {
-			return []pageTitleSeg{{text: "claude"}, {text: fmt.Sprintf("%d sessions", len(m.claudePage.sessions))}}
+			return []pageTitleSeg{{text: "claude"}, {text: countNoun(len(m.claudePage.sessions), "session")}}
 		},
 		Right: func(m model) string {
 			if m.repo == nil || m.repo.Dir == "" {
