@@ -272,3 +272,67 @@ func TestTreeFilterClearedBeforeReturningToPicker(t *testing.T) {
 		t.Fatalf("q with filter: cur=%v filter=%q rows=%d, want tree cleared", m.cur, m.filter, len(treeRowPaths(m)))
 	}
 }
+
+// TestTreeFilterRestoresCursorAfterClear guards that clearing the tree path
+// filter returns the cursor to the row it was on when filtering started, and
+// that typing/backspacing keeps the cursor in range.
+func TestTreeFilterRestoresCursorAfterClear(t *testing.T) {
+	m := testModel(6)
+	for i := range m.files {
+		if i%2 == 0 {
+			m.files[i].Path = "alpha/file_" + itoa(i) + ".go"
+		} else {
+			m.files[i].Path = "beta/file_" + itoa(i) + ".go"
+		}
+	}
+	m.rebuild()
+	// Put the cursor on the last beta file.
+	anchor := -1
+	for i, r := range m.rows {
+		if r.Node != nil && !r.Node.IsDir && strings.Contains(r.Node.Path, "beta/file_5.go") {
+			anchor = i
+			break
+		}
+	}
+	if anchor < 0 {
+		t.Fatal("setup: anchor row not found")
+	}
+	m.cursor = anchor
+	m.syncViewport()
+	// Filter to alpha only, then clear: cursor returns to the beta anchor.
+	m = pressKey(m, "/")
+	for _, r := range "alpha" {
+		m = pressKey(m, string(r))
+	}
+	if len(m.rows) == 0 || m.cursor >= len(m.rows) {
+		t.Fatalf("cursor out of range while filtering: cursor=%d rows=%d", m.cursor, len(m.rows))
+	}
+	m = pressKey(m, "esc")
+	if m.filter != "" || len(treeRowPaths(m)) != 6 {
+		t.Fatalf("filter not cleared: %q rows=%d", m.filter, len(treeRowPaths(m)))
+	}
+	if m.cursor != anchor || m.rows[m.cursor].Node == nil || m.rows[m.cursor].Node.Path != "beta/file_5.go" {
+		t.Fatalf("cursor after clear = %d (%v), want anchor %d", m.cursor, m.rows[m.cursor].Node, anchor)
+	}
+	// Kept filter cleared with Esc on the tree (not in input) also restores.
+	m = pressKey(m, "/")
+	for _, r := range "alpha" {
+		m = pressKey(m, string(r))
+	}
+	m = pressKey(m, "enter")
+	m = pressKey(m, "esc")
+	if m.cursor != anchor {
+		t.Fatalf("cursor after kept-filter clear = %d, want anchor %d", m.cursor, anchor)
+	}
+	// If the anchor file disappears while filtering, the cursor clamps.
+	m = pressKey(m, "/")
+	for _, r := range "alpha" {
+		m = pressKey(m, string(r))
+	}
+	m.files = m.files[:3]
+	m.rebuild()
+	m = pressKey(m, "esc")
+	if m.cursor < 0 || m.cursor >= len(m.rows) {
+		t.Fatalf("cursor not clamped after anchor removal: cursor=%d rows=%d", m.cursor, len(m.rows))
+	}
+}

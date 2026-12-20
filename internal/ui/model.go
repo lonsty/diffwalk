@@ -110,6 +110,11 @@ type changeListState struct {
 	fetching     bool   // an explicit R-key fetch is running
 	fetchErr     string // last fetch failure, shown in the status bar
 	fetchGen     int    // guards against stale fetch results
+	// filterAnchor is the tree row the cursor was on when the path filter
+	// started; clearing the filter restores the cursor there.
+	filterAnchorPath string
+	filterAnchorRow  int
+	filterAnchorOK   bool
 }
 
 // headerState is the transient header interaction state: the inline edit

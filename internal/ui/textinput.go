@@ -117,10 +117,7 @@ func (m model) applyTextInput(k string) (tea.Model, tea.Cmd) {
 func (m model) applyTreeFilterKey(k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case "esc":
-		m.filterMode = false
-		m.filter = ""
-		m.rebuild()
-		m.cursor, m.offset = 0, 0
+		m.clearTreeFilter()
 		return m, nil
 	case "enter":
 		m.filterMode = false
@@ -129,14 +126,12 @@ func (m model) applyTreeFilterKey(k string) (tea.Model, tea.Cmd) {
 		if m.filter != "" {
 			m.filter = dropLastRune(m.filter)
 			m.rebuild()
-			m.cursor, m.offset = 0, 0
 		}
 		return m, nil
 	}
 	if r, ok := printableInputRune(k); ok {
 		m.filter += string(r)
 		m.rebuild()
-		m.cursor, m.offset = 0, 0
 	}
 	return m, nil
 }

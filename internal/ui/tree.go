@@ -109,8 +109,53 @@ func (m model) treeLowAttention(k string) (tea.Model, tea.Cmd) {
 
 func (m model) treeStartFilter(k string) (tea.Model, tea.Cmd) {
 	m.filterMode = true
+	m.rememberFilterAnchor()
 	m.cursor, m.offset = 0, 0
 	return m, nil
+}
+
+// rememberFilterAnchor records the tree node under the cursor when the path
+// filter input opens, so clearing the filter can restore that position.
+func (m *model) rememberFilterAnchor() {
+	m.filterAnchorOK = false
+	m.filterAnchorPath = ""
+	m.filterAnchorRow = m.cursor
+	if n := m.currentNode(); n != nil {
+		m.filterAnchorPath = n.Path
+		m.filterAnchorOK = true
+	}
+}
+
+// restoreFilterAnchor moves the tree cursor back to the row recorded when the
+// path filter opened, matched by path so it survives the tree rebuild. When
+// the node is gone it falls back to the recorded row index, clamped to the
+// current rows.
+func (m *model) restoreFilterAnchor() {
+	if !m.filterAnchorOK {
+		m.cursor = clamp(m.cursor, 0, max(0, len(m.rows)-1))
+		m.syncViewport()
+		return
+	}
+	for i, r := range m.rows {
+		if r.Node != nil && r.Node.Path == m.filterAnchorPath {
+			m.cursor = i
+			m.syncViewport()
+			m.filterAnchorOK = false
+			return
+		}
+	}
+	m.cursor = clamp(m.filterAnchorRow, 0, max(0, len(m.rows)-1))
+	m.syncViewport()
+	m.filterAnchorOK = false
+}
+
+// clearTreeFilter clears the active path filter and restores the cursor
+// position remembered when the filter opened.
+func (m *model) clearTreeFilter() {
+	m.filterMode = false
+	m.filter = ""
+	m.rebuild()
+	m.restoreFilterAnchor()
 }
 
 func (m model) treeNextUnreviewed(k string) (tea.Model, tea.Cmd) {

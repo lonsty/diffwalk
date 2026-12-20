@@ -57,10 +57,7 @@ func (m model) backStep(k string) (tea.Model, tea.Cmd, bool) {
 		return nm, cmd, true
 	case pageTree:
 		if m.filterMode || m.filter != "" {
-			m.filterMode = false
-			m.filter = ""
-			m.rebuild()
-			m.cursor, m.offset = 0, 0
+			m.clearTreeFilter()
 			return m, nil, true
 		}
 		if m.fromPicker {
