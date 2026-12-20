@@ -43,11 +43,17 @@ type repoPickerState struct {
 	offset     int
 	filterMode bool   // repo filter input is active
 	filter     string // repo filter query (case-insensitive substring of Rel)
-	loading    bool
-	scanned    bool
-	gen        int
-	err        string
-	openErr    string // last failure entering a repository
+	// filterAnchor records the row the cursor was on when the filter input
+	// opened, so clearing the filter restores it.
+	filterAnchorRel string
+	filterAnchorDir bool
+	filterAnchorRow int
+	filterAnchorOK  bool
+	loading         bool
+	scanned         bool
+	gen             int
+	err             string
+	openErr         string // last failure entering a repository
 }
 
 type reposScannedMsg struct {
@@ -294,6 +300,7 @@ func (m model) openRepo(path string) (tea.Model, tea.Cmd) {
 	// picker shows the full repository tree again.
 	m.rps.filterMode = false
 	m.rps.filter = ""
+	m.rps.filterAnchorOK = false
 	m.rps.refreshRows()
 	m.rps.cursor, m.rps.offset = 0, 0
 	nm.rps = m.rps
@@ -439,8 +446,54 @@ func (m model) repoRescan(k string) (tea.Model, tea.Cmd) {
 
 func (m model) repoStartFilter(k string) (tea.Model, tea.Cmd) {
 	m.rps.filterMode = true
+	m.rps.rememberRepoFilterAnchor()
 	m.rps.cursor, m.rps.offset = 0, 0
 	return m, nil
+}
+
+// rememberRepoFilterAnchor records the node under the cursor when the repo
+// filter opens, so clearing the filter can restore that row.
+func (p *repoPickerState) rememberRepoFilterAnchor() {
+	p.filterAnchorOK = false
+	p.filterAnchorRel = ""
+	p.filterAnchorDir = false
+	p.filterAnchorRow = p.cursor
+	if n := p.currentNode(); n != nil {
+		p.filterAnchorRel = n.Rel
+		p.filterAnchorDir = n.IsDir
+		p.filterAnchorOK = true
+	}
+}
+
+// restoreRepoFilterAnchor moves the repo cursor back to the row recorded when
+// the filter opened, matching by Rel/IsDir so it survives row rebuilds. When
+// the node is gone it falls back to the recorded row index, clamped.
+func (m *model) restoreRepoFilterAnchor() {
+	p := &m.rps
+	if p.filterAnchorOK {
+		for i, r := range p.rows {
+			if r.Node != nil && r.Node.Rel == p.filterAnchorRel && r.Node.IsDir == p.filterAnchorDir {
+				p.cursor = i
+				m.syncRepoViewport()
+				p.filterAnchorOK = false
+				return
+			}
+		}
+		p.cursor = clamp(p.filterAnchorRow, 0, max(0, len(p.rows)-1))
+		m.syncRepoViewport()
+		p.filterAnchorOK = false
+		return
+	}
+	p.cursor = clamp(p.cursor, 0, max(0, len(p.rows)-1))
+	m.syncRepoViewport()
+}
+
+// clearRepoFilter clears the repo filter and restores the remembered cursor.
+func (m *model) clearRepoFilter() {
+	m.rps.filterMode = false
+	m.rps.filter = ""
+	m.rps.refreshRows()
+	m.restoreRepoFilterAnchor()
 }
 
 // ---------- repo picker view ----------

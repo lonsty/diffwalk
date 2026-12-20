@@ -67,10 +67,7 @@ func (m model) backStep(k string) (tea.Model, tea.Cmd, bool) {
 		return m, tea.Quit, true
 	case pageRepo:
 		if m.rps.filterMode || m.rps.filter != "" {
-			m.rps.filterMode = false
-			m.rps.filter = ""
-			m.rps.refreshRows()
-			m.rps.cursor, m.rps.offset = 0, 0
+			m.clearRepoFilter()
 			return m, nil, true
 		}
 		return m, tea.Quit, true

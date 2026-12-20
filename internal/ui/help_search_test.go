@@ -566,3 +566,58 @@ func dropCols(s string, n int) string {
 	}
 	return ""
 }
+
+// TestRepoFilterRestoresCursorAfterClear guards that clearing the repo picker
+// filter returns the cursor to the row it was on when filtering started and
+// keeps it in range while typing.
+func TestRepoFilterRestoresCursorAfterClear(t *testing.T) {
+	m := repoFilterTestModel(t)
+	// Move the cursor to the diffwalk repository leaf.
+	anchor := -1
+	for i, r := range m.rps.rows {
+		if r.Node != nil && !r.Node.IsDir && r.Node.Name == "diffwalk" {
+			anchor = i
+			break
+		}
+	}
+	if anchor < 0 {
+		t.Fatal("setup: diffwalk row not found")
+	}
+	m.rps.cursor = anchor
+	m.syncRepoViewport()
+	m = pressKey(m, "/")
+	for _, r := range "proj2" {
+		m = pressKey(m, string(r))
+		if m.rps.cursor < 0 || m.rps.cursor >= len(m.rps.rows) {
+			t.Fatalf("cursor out of range while filtering: %d/%d", m.rps.cursor, len(m.rps.rows))
+		}
+	}
+	m = pressKey(m, "esc")
+	if m.rps.filter != "" || len(m.rps.rows) != 6 {
+		t.Fatalf("filter not cleared: %q rows=%d", m.rps.filter, len(m.rps.rows))
+	}
+	if m.rps.cursor != anchor || m.rps.rows[m.rps.cursor].Node == nil || m.rps.rows[m.rps.cursor].Node.Name != "diffwalk" {
+		t.Fatalf("cursor after clear = %d (%v), want anchor %d", m.rps.cursor, m.rps.rows[m.rps.cursor].Node, anchor)
+	}
+	// Kept filter cleared with Esc on the list restores too.
+	m = pressKey(m, "/")
+	for _, r := range "proj1" {
+		m = pressKey(m, string(r))
+	}
+	m = pressKey(m, "enter")
+	m = pressKey(m, "esc")
+	if m.rps.cursor != anchor {
+		t.Fatalf("cursor after kept-filter clear = %d, want anchor %d", m.rps.cursor, anchor)
+	}
+	// If the anchor node disappears, the cursor clamps into range.
+	m = pressKey(m, "/")
+	for _, r := range "proj2" {
+		m = pressKey(m, string(r))
+	}
+	m.rps.tree = m.rps.tree[:1]
+	m.rps.refreshRows()
+	m = pressKey(m, "esc")
+	if m.rps.cursor < 0 || m.rps.cursor >= len(m.rps.rows) {
+		t.Fatalf("cursor not clamped after anchor removal: %d/%d", m.rps.cursor, len(m.rps.rows))
+	}
+}

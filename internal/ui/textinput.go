@@ -197,10 +197,7 @@ func (m model) applyRepoFilterKey(k string) (tea.Model, tea.Cmd) {
 	p := &m.rps
 	switch k {
 	case "esc":
-		p.filterMode = false
-		p.filter = ""
-		p.refreshRows()
-		p.cursor, p.offset = 0, 0
+		m.clearRepoFilter()
 		return m, nil
 	case "enter":
 		p.filterMode = false
@@ -209,14 +206,12 @@ func (m model) applyRepoFilterKey(k string) (tea.Model, tea.Cmd) {
 		if p.filter != "" {
 			p.filter = dropLastRune(p.filter)
 			p.refreshRows()
-			p.cursor, p.offset = 0, 0
 		}
 		return m, nil
 	}
 	if r, ok := printableInputRune(k); ok {
 		p.filter += string(r)
 		p.refreshRows()
-		p.cursor, p.offset = 0, 0
 	}
 	return m, nil
 }
