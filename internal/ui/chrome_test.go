@@ -941,3 +941,63 @@ func TestFetchMsgAppliesOnlyCurrentGen(t *testing.T) {
 		t.Fatalf("current fetch result should apply: err=%q fetching=%v", m.fetchErr, m.fetching)
 	}
 }
+
+// TestNarrowTitleKeepsCompareBadge guards the header clipping priority: when
+// the terminal is too narrow for the full title and ref chips, statistics and
+// diff detail are shed first while the page context and the [N-dot] badge
+// survive.
+func TestNarrowTitleKeepsCompareBadge(t *testing.T) {
+	m := newQuickModel(t, 6)
+	m.source = git.Ref{Branch: "work"}
+	m.target = git.Ref{}
+	// Tree title with long comment stats.
+	m.tree = m.tree[:0]
+	m.rows = nil
+	m.comments = map[string]map[string]Comment{
+		"pkg/sub/file_0.go": {"a": {ID: "a", New: 1, Messages: []Message{{Seq: 1, Body: "x"}}}},
+	}
+	for w := 60; w >= 48; w-- {
+		m.width = w
+		hdr := stripANSI(strings.Split(m.View(), "\n")[0])
+		if !strings.Contains(hdr, "tree") || !strings.Contains(hdr, "[2-dot]") {
+			t.Fatalf("w=%d tree header lost context or badge: %q", w, hdr)
+		}
+		if vw(hdr) > w {
+			t.Fatalf("w=%d tree header overflows: %d > %d", w, vw(hdr), w)
+		}
+	}
+	// Diff title: the detail path truncates, the badge stays.
+	dm := diffModelWithLines(t, unifiedLines())
+	dm.width, dm.height = 70, 20
+	dm.diffPath = "internal/logic/pipeline.go"
+	dm.cur = pageDiff
+	hdr := stripANSI(strings.Split(dm.View(), "\n")[0])
+	if !strings.Contains(hdr, "diff") || !strings.Contains(hdr, "[2-dot]") {
+		t.Fatalf("narrow diff header lost context or badge: %q", hdr)
+	}
+	if vw(hdr) > dm.width {
+		t.Fatalf("narrow diff header overflows: %d > %d", vw(hdr), dm.width)
+	}
+	// At a comfortable width the full detail path remains.
+	dm.width = 160
+	hdr = stripANSI(strings.Split(dm.View(), "\n")[0])
+	if !strings.Contains(hdr, "internal/logic/pipeline.go") || !strings.Contains(hdr, "[2-dot]") {
+		t.Fatalf("wide diff header missing detail or badge: %q", hdr)
+	}
+}
+
+// TestNarrowTitleEmojiWidthStaysInWidth guards that truncating a detail
+// segment with wide emoji graphemes keeps the header within the terminal
+// width so the badge cannot collide with the right chips.
+func TestNarrowTitleEmojiWidthStaysInWidth(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.cur = pageDiff
+	m.diffPath = "🚀🚀🚀🚀/x.go"
+	for w := 80; w >= 28; w-- {
+		m.width, m.height = w, 20
+		line := strings.Split(m.View(), "\n")[0]
+		if got := vw(line); got > w {
+			t.Fatalf("w=%d emoji title header overflows: %d > %d: %q", w, got, w, stripANSI(line))
+		}
+	}
+}

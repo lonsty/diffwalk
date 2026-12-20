@@ -15,7 +15,12 @@ import (
 // header/footer/status/view/shortcuts by editing its own declaration.
 type pageSpec struct {
 	Title func(m model) string
-	Right func(m model) string
+	// TitleSegs is the structured form of Title used to clip the title by
+	// segment priority when the terminal is narrow (context and badge survive,
+	// stats and detail shed first). Pages that build their title from
+	// pageTitle segments set it alongside Title.
+	TitleSegs func(m model) []pageTitleSeg
+	Right     func(m model) string
 	// Chips marks the right block as the clickable source/target ref chips.
 	// Pages without refs (the repository picker) leave it false; the
 	// framework skips chip hover and clicks for them.
@@ -41,6 +46,15 @@ type pageSpec struct {
 	// Mouse is the page's non-header mouse handler; it runs after shared
 	// header click handling.
 	Mouse func(m model, msg tea.MouseMsg) (tea.Model, tea.Cmd, bool)
+}
+
+// segsTitle builds a page's title string from its TitleSegs declaration, so
+// the structured segments and the full title always come from one source.
+func segsTitle(m model) string {
+	if spec := m.pageSpec(); spec.TitleSegs != nil {
+		return m.pageTitle(spec.TitleSegs(m)...)
+	}
+	return ""
 }
 
 // pageSpec returns the declaration for the current page (help overlay wins).
@@ -83,10 +97,11 @@ var helpPage pageSpec
 
 func init() {
 	helpPage = pageSpec{
-		Title:    func(m model) string { return m.pageTitle(pageTitleSeg{text: "help"}) },
-		View:     func(m model) string { return m.viewHelp() },
-		Quick:    func(m model) []quickAction { return nil },
-		QuickOff: true,
+		Title:     segsTitle,
+		TitleSegs: func(m model) []pageTitleSeg { return []pageTitleSeg{{text: "help"}} },
+		View:      func(m model) string { return m.viewHelp() },
+		Quick:     func(m model) []quickAction { return nil },
+		QuickOff:  true,
 		Badge: func(m model) string {
 			if m.helpSearching {
 				return "search"
@@ -149,7 +164,8 @@ var treePage pageSpec
 
 func init() {
 	treePage = pageSpec{
-		Title: func(m model) string {
+		Title: segsTitle,
+		TitleSegs: func(m model) []pageTitleSeg {
 			files, reviewed, lowAttention := m.counts()
 			stats := fmt.Sprintf("%d files · %d reviewed", files, reviewed)
 			if comments := formatCommentCounts(m.rangeCommentCounts()); comments != "" {
@@ -160,7 +176,7 @@ func init() {
 			} else if !m.showAll && lowAttention > 0 {
 				stats += fmt.Sprintf(" · %d hidden", lowAttention)
 			}
-			return m.pageTitle(pageTitleSeg{text: "tree"}, pageTitleSeg{text: stats}, pageTitleSeg{text: m.modeBadge(m.compareLabel()), raw: true})
+			return []pageTitleSeg{{text: "tree"}, {text: stats}, {text: m.modeBadge(m.compareLabel()), raw: true, badge: true}}
 		},
 		Right: func(m model) string { return m.headerChips() },
 		Chips: true,
@@ -257,8 +273,14 @@ var diffPage pageSpec
 
 func init() {
 	diffPage = pageSpec{
-		Title: func(m model) string {
-			return m.pageTitle(pageTitleSeg{text: "diff"}, pageTitleSeg{text: m.diffDetail(), body: true}, pageTitleSeg{text: m.diffMode(), body: true}, pageTitleSeg{text: m.modeBadge(m.compareLabel()), raw: true})
+		Title: segsTitle,
+		TitleSegs: func(m model) []pageTitleSeg {
+			return []pageTitleSeg{
+				{text: "diff"},
+				{text: m.diffDetail(), body: true},
+				{text: m.diffMode(), body: true, fixed: true},
+				{text: m.modeBadge(m.compareLabel()), raw: true, badge: true},
+			}
 		},
 		Right: func(m model) string { return m.headerChips() },
 		Chips: true,
@@ -358,12 +380,13 @@ var pickerPage pageSpec
 
 func init() {
 	pickerPage = pageSpec{
-		Title: func(m model) string {
+		Title: segsTitle,
+		TitleSegs: func(m model) []pageTitleSeg {
 			which := "source"
 			if m.picker.editing == targetHead {
 				which = "target"
 			}
-			return m.pageTitle(pageTitleSeg{text: "refs"}, pageTitleSeg{text: which + " ref"})
+			return []pageTitleSeg{{text: "refs"}, {text: which + " ref"}}
 		},
 		Right: func(m model) string { return m.headerChips() },
 		Chips: true,
@@ -436,13 +459,14 @@ var repoPickerPage pageSpec
 
 func init() {
 	repoPickerPage = pageSpec{
-		Title: func(m model) string {
+		Title: segsTitle,
+		TitleSegs: func(m model) []pageTitleSeg {
 			total := repoCount(m.rps.tree)
 			stats := fmt.Sprintf("%d repos", total)
 			if m.rps.filtering() {
 				stats = fmt.Sprintf("%d/%d repos", m.rps.visibleRepoCount(), total)
 			}
-			return m.pageTitle(pageTitleSeg{text: "repos"}, pageTitleSeg{text: stats})
+			return []pageTitleSeg{{text: "repos"}, {text: stats}}
 		},
 		Right: summaryRight,
 		Chips: false,
@@ -516,8 +540,9 @@ var claudePage pageSpec
 
 func init() {
 	claudePage = pageSpec{
-		Title: func(m model) string {
-			return m.pageTitle(pageTitleSeg{text: "claude"}, pageTitleSeg{text: fmt.Sprintf("%d sessions", len(m.claudePage.sessions))})
+		Title: segsTitle,
+		TitleSegs: func(m model) []pageTitleSeg {
+			return []pageTitleSeg{{text: "claude"}, {text: fmt.Sprintf("%d sessions", len(m.claudePage.sessions))}}
 		},
 		Right: func(m model) string {
 			if m.repo == nil || m.repo.Dir == "" {

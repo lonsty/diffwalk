@@ -157,6 +157,13 @@ type pageTitleSeg struct {
 	text string
 	body bool
 	raw  bool
+	// fixed marks a short state label (the diff mode) that is dropped whole
+	// rather than truncated mid-word when the title is clipped.
+	fixed bool
+	// badge marks a fixed state badge (the compare mode); when a title is
+	// clipped to fit the terminal it survives after the page context while
+	// statistics and detail segments are dropped first.
+	badge bool
 }
 
 // pageTitle is the left half of every page's title bar. The first segment is
@@ -176,19 +183,108 @@ func (m model) pageTitle(segs ...pageTitleSeg) string {
 			continue
 		}
 		title += fg(m.theme.Faint, " › ")
-		switch {
-		case seg.raw:
-			title += seg.text
-		case seg.body:
-			title += fg(m.theme.Body, seg.text)
-		default:
-			title += fg(m.theme.Dim, seg.text)
-		}
+		title += m.renderTitleSeg(seg)
 	}
 	if title == "" {
 		title = " "
 	}
 	return title
+}
+
+// renderTitleSeg styles one non-first title segment.
+func (m model) renderTitleSeg(seg pageTitleSeg) string {
+	switch {
+	case seg.raw:
+		return seg.text
+	case seg.body:
+		return fg(m.theme.Body, seg.text)
+	default:
+		return fg(m.theme.Dim, seg.text)
+	}
+}
+
+// fitPageTitle renders segs within budget columns. When the full title does
+// not fit, it keeps the page context and any badge segments and sheds the
+// middle segments from the right: a detail (body) segment is truncated with
+// an ellipsis when only it overflows, and trailing statistics segments are
+// dropped whole. The badge survives unless even the context plus badge cannot
+// fit, in which case the result is clipped as a last resort.
+func (m model) fitPageTitle(budget int, segs []pageTitleSeg) string {
+	full := m.pageTitle(segs...)
+	if budget <= 0 {
+		return ""
+	}
+	if vw(full) <= budget {
+		return full
+	}
+	var first *pageTitleSeg
+	var mids, badges []pageTitleSeg
+	for _, seg := range segs {
+		if seg.text == "" {
+			continue
+		}
+		if first == nil {
+			s := seg
+			first = &s
+			continue
+		}
+		if seg.badge {
+			badges = append(badges, seg)
+		} else {
+			mids = append(mids, seg)
+		}
+	}
+	if first == nil {
+		return clip(full, budget)
+	}
+	sep := fg(m.theme.Faint, " › ")
+	sepW := vw(sep)
+	firstRendered := " " + bold(fg(m.theme.Body, first.text))
+	build := func(kept []string, badgeParts []string) string {
+		t := firstRendered
+		for _, k := range kept {
+			t += sep + k
+		}
+		for _, b := range badgeParts {
+			t += sep + b
+		}
+		return t
+	}
+	badgeParts := make([]string, 0, len(badges))
+	for _, b := range badges {
+		badgeParts = append(badgeParts, m.renderTitleSeg(b))
+	}
+	base := build(nil, badgeParts)
+	if vw(base) > budget {
+		// Even context plus badge cannot fit (a very narrow terminal): drop
+		// the badge and clip the context as a last resort.
+		return clip(build(nil, nil), budget)
+	}
+	rem := budget - vw(base)
+	var kept []string
+	for _, seg := range mids {
+		cost := sepW + vw(seg.text)
+		if cost <= rem {
+			kept = append(kept, m.renderTitleSeg(seg))
+			rem -= cost
+			continue
+		}
+		if seg.body && !seg.fixed && rem-sepW >= 6 {
+			// A detail segment shrinks with an ellipsis instead of vanishing;
+			// measure and truncate through ansi so emoji and combining
+			// graphemes count the same way vw does. Too little room only
+			// shows "…" and is omitted.
+			avail := rem - sepW
+			if vw(seg.text) > avail {
+				truncated := ansi.Truncate(seg.text, avail, "…")
+				if vw(truncated) <= avail && vw(stripANSI(truncated)) >= 4 {
+					kept = append(kept, fg(m.theme.Body, truncated))
+				}
+			}
+		}
+		break
+	}
+	return build(kept, badgeParts)
 }
 
 // scaffold assembles a page. Every page uses it, so the chrome — title bar,

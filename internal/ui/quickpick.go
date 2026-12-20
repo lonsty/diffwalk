@@ -601,7 +601,15 @@ func (m model) renderHeaderWithTitle(title string) string {
 		// the fixed frame height.
 		return trimWidth(hl.rightBlock, w-1) + " "
 	}
-	left := clip(hl.title, max(0, w-rbw-2))
+	budget := max(0, w-rbw-2)
+	left := ""
+	if vw(title) <= budget {
+		left = title
+	} else if spec := m.pageSpec(); spec.TitleSegs != nil {
+		left = m.fitPageTitle(budget, spec.TitleSegs(m))
+	} else {
+		left = clip(title, budget)
+	}
 	return fill(left, max(0, w-rbw-1)) + hl.rightBlock + " "
 }
 
