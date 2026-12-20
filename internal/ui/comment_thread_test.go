@@ -565,3 +565,33 @@ func TestOutdatedModeAdvancesOnDeleteAndKeepsKey(t *testing.T) {
 		t.Fatal("j should still move the cursor after revalidation")
 	}
 }
+
+func TestWrapCommentLinesWordBoundary(t *testing.T) {
+	// "signature line" must not split "since" across rows.
+	rows := wrapCommentLines("the signature line changed since this comment was written", 30)
+	for _, r := range rows {
+		if vw(r) > 30 {
+			t.Fatalf("row too wide (%d > 30): %q", vw(r), r)
+		}
+	}
+	joined := strings.Join(rows, " ")
+	if !strings.Contains(joined, "since") {
+		t.Fatalf("word cut across rows: %q", rows)
+	}
+	// A word longer than the width still hard-wraps.
+	long := strings.Repeat("x", 25)
+	rows = wrapCommentLines(long, 10)
+	if len(rows) != 3 || rows[0] != strings.Repeat("x", 10) {
+		t.Fatalf("long word wrap = %q", rows)
+	}
+	// Wide characters and explicit newlines are preserved.
+	rows = wrapCommentLines("第一行\nsecond line with several words", 12)
+	if rows[0] != "第一行" {
+		t.Fatalf("explicit line break lost: %q", rows)
+	}
+	for _, r := range rows {
+		if vw(r) > 12 {
+			t.Fatalf("wide row overflow: %q", r)
+		}
+	}
+}

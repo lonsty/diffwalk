@@ -44,23 +44,46 @@ func wrapCommentLines(text string, width int) []string {
 			out = append(out, ln)
 			continue
 		}
-		// Hard-wrap on rune boundaries; a comment is prose, not code, and
-		// breaking exactly at the column keeps the card width predictable.
-		cur := ""
+		// Word-wrap on rune boundaries: break after the last space when one
+		// fits, and hard-wrap only when a word itself exceeds the width.
+		rs := []rune(ln)
+		start := 0
 		curW := 0
-		for _, r := range ln {
+		lastSpace := -1
+		for i := 0; i < len(rs); i++ {
 			rw := 1
-			if isWide(r) {
+			if isWide(rs[i]) {
 				rw = 2
 			}
-			if curW+rw > width && cur != "" {
-				out = append(out, cur)
-				cur, curW = "", 0
+			if curW+rw > width && i > start {
+				breakAt := i
+				if lastSpace >= start {
+					breakAt = lastSpace + 1
+				}
+				out = append(out, string(rs[start:breakAt]))
+				start = breakAt
+				curW = 0
+				lastSpace = -1
+				for j := breakAt; j < i; j++ {
+					if isWide(rs[j]) {
+						curW += 2
+					} else {
+						curW++
+					}
+					if rs[j] == ' ' {
+						lastSpace = j
+					}
+				}
+				// The breaking rune is reconsidered on the new row.
+				i--
+				continue
 			}
-			cur += string(r)
+			if rs[i] == ' ' {
+				lastSpace = i
+			}
 			curW += rw
 		}
-		out = append(out, cur)
+		out = append(out, string(rs[start:]))
 	}
 	if len(out) == 0 {
 		out = []string{""}

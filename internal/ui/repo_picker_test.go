@@ -304,3 +304,29 @@ func TestRepoRowWidthStableSelected(t *testing.T) {
 		}
 	}
 }
+
+func TestRepoPickerFilteredTitleAndGroupCount(t *testing.T) {
+	m, _ := repoPickerModel(t)
+	m.width, m.height = 100, 30
+	// Unfiltered title shows the total.
+	title := stripANSI(m.pageSpec().Title(m))
+	if !strings.Contains(title, "repos") {
+		t.Fatalf("unfiltered title = %q", title)
+	}
+	// Filter to one repository: title shows matched/total and group counts
+	// reflect only the matching leaves.
+	m.rps.filter = "proj1"
+	m.rps.refreshRows()
+	title = stripANSI(m.pageSpec().Title(m))
+	if !strings.Contains(title, "1/") || !strings.Contains(title, " repos") {
+		t.Fatalf("filtered title = %q, want matched/total repos", title)
+	}
+	for _, r := range m.rps.rows {
+		if r.Node.IsDir && r.Node.RepoCnt > 1 {
+			t.Fatalf("group %q RepoCnt = %d under filter, want <= 1", r.Node.Name, r.Node.RepoCnt)
+		}
+	}
+	if got := m.rps.visibleRepoCount(); got != 1 {
+		t.Fatalf("visibleRepoCount = %d, want 1", got)
+	}
+}

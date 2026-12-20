@@ -20,7 +20,7 @@ func TestRepoStatusLegendAligned(t *testing.T) {
 	if len(legend) < 9 || len(keymapLines) < 2 {
 		t.Fatalf("legend=%d keymap=%d", len(legend), len(keymapLines))
 	}
-	wantCol := 3 + helpKeyCol
+	wantCol := 3 + helpKeyWidth()
 	for _, row := range []struct {
 		line string
 		desc string
@@ -376,5 +376,35 @@ func TestRepoFilterEnterMovesIntoVisibleChildren(t *testing.T) {
 	m = pressKey(m, "tab")
 	if m.rps.tree[0].Expanded != before || len(m.rps.rows) != 3 {
 		t.Fatalf("fold while filtering should be a no-op: expanded=%v rows=%d", m.rps.tree[0].Expanded, len(m.rps.rows))
+	}
+}
+
+func TestHelpWidestKeyKeepsSpaceBeforeDescription(t *testing.T) {
+	m := testModel(0)
+	m.width, m.height = 120, 40
+	lines := m.helpKeymapLines()
+	found := false
+	for _, ln := range lines {
+		plain := stripANSI(ln)
+		if !strings.Contains(plain, "expand all / collapse all") {
+			continue
+		}
+		found = true
+		idx := strings.Index(plain, "expand all / collapse all")
+		if idx <= 0 || plain[idx-1] != ' ' {
+			t.Fatalf("description glued to widest key: %q", plain)
+		}
+		if col := vw(plain[:idx]); col != 3+helpKeyWidth() {
+			t.Fatalf("widest key description starts at %d, want %d: %q", col, 3+helpKeyWidth(), plain)
+		}
+	}
+	if !found {
+		t.Fatal("help missing expand-all row")
+	}
+	// --help usage uses the same width: no line glues key and description.
+	for _, ln := range strings.Split(KeymapUsageText(), "\n") {
+		if strings.Contains(ln, "shift+↓ shift+↑") && !strings.Contains(ln, "shift+↓ shift+↑ ") {
+			t.Fatalf("--help widest key glued to description: %q", ln)
+		}
 	}
 }

@@ -320,17 +320,34 @@ func (m model) hintDescFor(id, desc string) string {
 	return m.keyHint(hintKey(id), desc)
 }
 
-// helpKeyCol is the fixed key-column width of the help page: both the keymap
-// sections and the repo status legend pad keys to this width so every
-// description starts at the same column.
+// helpKeyCol is the minimum key-column width of the help page: both the keymap
+// sections and the repo status legend pad keys to the widest key in the table
+// (at least this width) so every description starts at the same column.
 const helpKeyCol = 15
+
+// helpKeyWidth returns the help key-column width: the widest key string in the
+// keymap table plus one separator space, never below helpKeyCol, so no key
+// row overflows into its description and every description starts at the same
+// column.
+func helpKeyWidth() int {
+	w := helpKeyCol
+	for _, e := range keymap {
+		if e.HelpSec == "" || e.Keys == "" {
+			continue
+		}
+		if kw := vw(e.Keys) + 1; kw > w {
+			w = kw
+		}
+	}
+	return w
+}
 
 // helpSections is the order the help page lists the keymap sections in.
 var helpSections = []string{secNav, secTree, secRepo, secPicker, secDiff, secEditor, secClaude, secHelp, secMouse}
 
 // helpRow renders one help-page row with the key in a fixed-width column.
 func (m model) helpRow(k, d string) string {
-	return "   " + fg(m.theme.Accent, fill(k, helpKeyCol)) + fg(m.theme.Body, d)
+	return "   " + fg(m.theme.Accent, fill(k, helpKeyWidth())) + fg(m.theme.Body, d)
 }
 
 // helpMatch reports whether query occurs in any field, case-insensitively.
@@ -407,7 +424,7 @@ func KeymapUsageText() string {
 		first = false
 		b.WriteString("  " + sec + ":\n")
 		for _, e := range entries {
-			b.WriteString("    " + fill(e.Keys, 14) + " " + e.Long + "\n")
+			b.WriteString("    " + fill(e.Keys, helpKeyWidth()-1) + " " + e.Long + "\n")
 		}
 	}
 	return b.String()

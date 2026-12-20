@@ -141,6 +141,7 @@ func filteredRepoNodes(nodes []*repoNode, q string) []*repoNode {
 			}
 			cp := *n
 			cp.Children = kids
+			cp.RepoCnt = annotateRepos(kids)
 			out = append(out, &cp)
 			continue
 		}
@@ -164,6 +165,18 @@ func filteredRepoRows(nodes []*repoNode, depth int, more []bool, out *[]repoRow)
 			filteredRepoRows(n.Children, depth+1, next, out)
 		}
 	}
+}
+
+// visibleRepoCount returns the number of repository leaves currently shown in
+// p.rows (the full count when no filter is applied).
+func (p *repoPickerState) visibleRepoCount() int {
+	n := 0
+	for _, r := range p.rows {
+		if r.Node != nil && !r.Node.IsDir && r.Node.Entry != nil {
+			n++
+		}
+	}
+	return n
 }
 
 func (p *repoPickerState) refreshRows() {
