@@ -379,13 +379,6 @@ func (m model) anchorBlobFor(path, oldPath string, old, new int) string {
 	return ""
 }
 
-// commentResolved reports whether the comment on the current file at old/new
-// is resolved.
-func (m model) commentResolved(old, new int) bool {
-	c, ok := m.commentFor(old, new)
-	return ok && c.Resolved
-}
-
 // toggleCommentResolved flips the resolved mark on the active comment attached
 // to the current diff line and persists it. It reports the new state and
 // whether a comment was found.
@@ -526,27 +519,6 @@ func (m model) commentAtCursor() (diffLineMeta, bool) {
 	return mt, true
 }
 
-// ansiTruncatePlain clips a plain (no ANSI) string to at most width columns.
-func ansiTruncatePlain(s string, width int) string {
-	if width <= 0 {
-		return ""
-	}
-	var b strings.Builder
-	c := 0
-	for _, r := range s {
-		w := 1
-		if isWide(r) {
-			w = 2
-		}
-		if c+w > width {
-			break
-		}
-		b.WriteRune(r)
-		c += w
-	}
-	return b.String()
-}
-
 // copyComments shallow-copies the nested comment map for background
 // goroutines that derive outdated state without racing the UI model.
 func copyComments(src map[string]map[string]Comment) map[string]map[string]Comment {
@@ -591,18 +563,6 @@ func (m *model) toggleCommentFoldAt(old, new int) bool {
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
 	return true
-}
-
-// toggleCommentFold folds or unfolds the comment under the cursor.
-func (m *model) toggleCommentFold() bool {
-	if m.diffCur < 0 || m.diffCur >= len(m.diffLines) {
-		return false
-	}
-	c, ok := m.commentOnLine(m.diffCur)
-	if !ok {
-		return false
-	}
-	return m.toggleCommentFoldAt(c.Old, c.New)
 }
 
 // toggleAllCommentFold folds every comment on the current file when any is

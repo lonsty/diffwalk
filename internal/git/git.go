@@ -383,14 +383,6 @@ func (r *Repository) HeadBranchName() string {
 	return n
 }
 
-// HeadShort is the abbreviated hash of HEAD, or "" when unavailable.
-func (r *Repository) HeadShort() string {
-	if s, err := r.Out("rev-parse", "--short", "HEAD"); err == nil {
-		return s
-	}
-	return ""
-}
-
 // HeadInfo is a one-shot snapshot of HEAD: the checked-out branch ("" when
 // detached), the full and abbreviated hashes of HEAD, and the number of
 // commits reachable from it. It lets the quick-pick bar be rebuilt without

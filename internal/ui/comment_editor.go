@@ -14,15 +14,6 @@ import (
 // text-editing unit (commentEditor), its key handling, inline box geometry and
 // the routing from the model's raw key messages.
 
-// commentSummary collapses a multi-line comment into one visible line.
-func commentSummary(text string) string {
-	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
-	for i := range lines {
-		lines[i] = strings.TrimRight(lines[i], "\r")
-	}
-	return strings.Join(lines, " ↵ ")
-}
-
 // ---------- multi-line editor ----------
 
 // commentEditor is the multi-line comment editor shown at the bottom of the

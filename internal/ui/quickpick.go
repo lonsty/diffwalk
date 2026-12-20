@@ -257,16 +257,6 @@ func (m *model) runQuickActionFor(spec pageSpec, key int) (tea.Model, tea.Cmd, b
 	return *m, nil, false
 }
 
-// applyQuickPick runs the current page's action for key (used by tests and
-// the tree ref buttons).
-func (m *model) applyQuickPick(key int) tea.Cmd {
-	nm, cmd, _ := m.runQuickAction(key)
-	if mm, ok := nm.(model); ok {
-		*m = mm
-	}
-	return cmd
-}
-
 // applyQuickRef applies a resolved pair of refs and reloads asynchronously.
 func (m *model) applyQuickRef(source, target git.Ref, _ string) tea.Cmd {
 	m.source, m.target = source, target
@@ -467,16 +457,6 @@ type headerLayout struct {
 	shown      int // how many leading quick buttons fit
 	start      int // 0-based column where the right block begins
 	quickStart int // 0-based column of the first quick button, -1 if none
-}
-
-// headerRight is the rightmost block of the current page's header, from its
-// declaration.
-func (m model) headerRight() string {
-	spec := m.pageSpec()
-	if spec.Right == nil {
-		return ""
-	}
-	return spec.Right(m)
 }
 
 // computeHeader lays out the header for the current width and state using the

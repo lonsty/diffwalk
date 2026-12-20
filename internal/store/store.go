@@ -47,9 +47,6 @@ func HomeDir() string {
 	return filepath.Join(home, ".diffwalk")
 }
 
-// DBPath returns the path of the global database file.
-func DBPath() string { return filepath.Join(HomeDir(), "diffwalk.db") }
-
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS repos (
   repo_key   TEXT PRIMARY KEY,

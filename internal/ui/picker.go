@@ -115,13 +115,6 @@ func (p *pickerState) cursor() *int {
 	return &p.ccursor
 }
 
-func (p *pickerState) offset() *int {
-	if p.col == 0 {
-		return &p.boffset
-	}
-	return &p.coffset
-}
-
 func (p *pickerState) list() []refItem {
 	if p.col == 0 {
 		return p.visibleBranches()

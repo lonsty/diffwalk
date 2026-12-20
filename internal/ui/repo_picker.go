@@ -208,11 +208,6 @@ func (m model) repoViewport() viewport {
 	return viewport{height: m.bodyHeight(), prefix: m.repoPrefixLines()}
 }
 
-// repoViewportCap is how many repository rows fit in the body.
-func (m *model) repoViewportCap() int {
-	return m.repoViewport().listRows()
-}
-
 func (m *model) syncRepoViewport() {
 	vp := m.repoViewport()
 	m.rps.offset = vp.top(m.rps.offset, m.rps.cursor, len(m.rps.rows))

@@ -318,14 +318,3 @@ func (m model) renderCommentCardRow(d diffDisplay, width int, hovered bool) stri
 		return m.commentBoxRow(body, inner, width, bg)
 	}
 }
-
-// clipPlain clips a plain (no ANSI) string to width columns.
-func clipPlain(s string, width int) string {
-	if width <= 0 {
-		return ""
-	}
-	if vw(s) <= width {
-		return s
-	}
-	return ansiTruncatePlain(s, width-1)
-}

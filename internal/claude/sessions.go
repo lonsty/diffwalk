@@ -79,9 +79,6 @@ func ConfigDir(dir string) string {
 	return filepath.Join(home, ".claude")
 }
 
-// DefaultConfigDir is ConfigDir("").
-func DefaultConfigDir() string { return ConfigDir("") }
-
 // Sessions returns the running Claude Code sessions registered under
 // configDir/sessions (configDir empty means the default config directory).
 // Records that are not running, are spare-pool sessions, or have no

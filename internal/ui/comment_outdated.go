@@ -13,19 +13,6 @@ import (
 // of outdated comments in the current file, pre-attach preview, the bottom
 // info card, key/mouse handling and attach/delete progression.
 
-// outdatedTargets returns the unresolved outdated comment ids in sorted id
-// order for a path (creation order, since ids increase monotonically).
-func (m model) outdatedTargets(path string) []string {
-	var ids []string
-	for id, c := range m.comments[path] {
-		if !c.Resolved && m.isOutdated(path, id) {
-			ids = append(ids, id)
-		}
-	}
-	sort.Slice(ids, func(i, j int) bool { return m.commentCreatedBefore(path, ids[i], ids[j]) })
-	return ids
-}
-
 // outdatedAllTargets returns every outdated comment id for a path (resolved
 // and unresolved) in sorted id order. The outdated processing mode cycles
 // through this list so resolved outdated comments stay visible and can be
@@ -159,32 +146,6 @@ func (m model) reattachInfoCardHeight() int {
 		return 0
 	}
 	return len(m.reattachInfoCardLines(m.commentCardWidth()))
-}
-
-// preAttachAnchor returns the logical anchor of the pre-attach target.
-func (m model) preAttachAnchor() (old, new int, ok bool) {
-	if !m.hasPreAttach {
-		return 0, 0, false
-	}
-	return m.preAttachOld, m.preAttachNew, true
-}
-
-// preAttachLineIndex returns the first rendered diff line index whose anchor
-// matches the pre-attach target, or -1 when the anchor no longer exists in
-// the current diff.
-func (m model) preAttachLineIndex() int {
-	if !m.hasPreAttach {
-		return -1
-	}
-	for i, mt := range m.diffMeta {
-		if !mt.commentable || mt.continuation {
-			continue
-		}
-		if mt.old == m.preAttachOld && mt.new == m.preAttachNew {
-			return i
-		}
-	}
-	return -1
 }
 
 // clearPreAttach clears the pre-attach preview state.
@@ -491,32 +452,6 @@ func (m *model) ensureDiffDisplayCurrent() {
 		m.rebuildDiffDisplay()
 		m.ensureDiffCursorVisible(m.diffVisibleRows())
 	}
-}
-
-// reattachCurrent moves the comment identified by m.reattachID onto the line
-// under the diff cursor. It fails when the cursor is not on a commentable
-// line or the target line already carries a different comment (active or
-// outdated). On success the comment keeps its id and resolved state, gets its
-// outdated state cleared, and is persisted.
-func (m *model) reattachCurrent() (ok bool, targetLine string) {
-	mt, valid := m.commentAtCursor()
-	if !valid {
-		return false, ""
-	}
-	m.rereadComments()
-	id := m.reattachID
-	c, exists := m.commentByID(m.diffPath, id)
-	if !exists {
-		return false, ""
-	}
-	if m.anyOtherCommentAtAnchor(m.diffPath, mt.old, mt.new, id) {
-		return false, ""
-	}
-	c.Old, c.New = mt.old, mt.new
-	c.Quote = m.lineQuote(mt)
-	c.Blob = m.anchorBlobFor(m.diffPath, m.diffOldPath, mt.old, mt.new)
-	m.applyAnchorUpdate(id, c)
-	return true, comment.LocationShort(&c)
 }
 
 // confirmReattachTarget attempts to reattach the current outdated comment to
