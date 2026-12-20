@@ -900,8 +900,16 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		})
 		m.applyReloadOutdated(msg.outdated, msg.baseBefore, msg.baseCommit, commentTotal(msg.comments))
 		// If the diff page is showing a file, reload it for the new state so
-		// a dropped in-flight load cannot leave the page stuck loading.
+		// a dropped in-flight load cannot leave the page stuck loading. When
+		// the file left the change set, close the diff instead of showing an
+		// empty "no changes" page for a path that is no longer listed.
 		if m.diffShowing() {
+			if m.fileAt(m.diffPath) == nil {
+				gone := m.diffPath
+				m.closeDiff()
+				m.setNotice(gone + " is no longer in the change set")
+				return m, nil
+			}
 			m.diffFile = m.fileAt(m.diffPath)
 			m.diffLoading = true
 			return m, m.loadCmdModeOpt(m.diffPath, m.diffOpened, false)

@@ -208,11 +208,13 @@ func TestReloadDiffRefreshSkipsOutdatedRecompute(t *testing.T) {
 	_ = repo
 	m.width, m.height = 100, 30
 	m.cur = pageDiff
-	m.diffPath = "x.txt"
+	// The shown file must still be in the change set so the reload refreshes
+	// it instead of closing a stale diff.
+	m.diffPath = m.files[0].Path
 	m.diffOpened = false
 	// A synthetic reload message landing while diff is showing schedules a
 	// load command with computeOutdated=false.
-	nm, cmd := m.Update(reloadMsg{gen: m.reloadGen, files: m.files, source: m.source, target: m.target, scope: m.rangeKey()})
+	nm, cmd := m.Update(reloadMsg{gen: m.reloadGen, files: m.files, source: m.source, target: m.target, scope: m.rangeKey(), fingerprints: m.fingerprints})
 	m = nm.(model)
 	if cmd == nil {
 		t.Fatal("reload while diff showing should start a diff reload")
