@@ -341,7 +341,7 @@ func TestPickerConfirmTipNormalizesToBranch(t *testing.T) {
 }
 
 // TestRefChipTipAndDirtyHead verifies tip chips show only the branch name,
-// historical commits show branch@short ~N, and a head at the tip shows
+// historical commits show branch@short ⇣N, and a head at the tip shows
 // branch@short only while the working tree is dirty.
 func TestRefChipTipAndDirtyHead(t *testing.T) {
 	m := testModel(0)
@@ -358,7 +358,7 @@ func TestRefChipTipAndDirtyHead(t *testing.T) {
 		{"pinned tip base shows branch", git.Ref{Branch: "main", Commit: "1c13fce123", Short: "1c13fce", AtTip: true}, git.Ref{}, "b ‹main› .. h ‹working tree›"},
 		{"branch head dirty shows hash", git.Ref{Branch: "main", AtTip: true, Short: "1c13fce"}, git.Ref{Branch: "main"}, "b ‹main› .. h ‹main@1c13fce›"},
 		{"pinned tip head dirty shows hash", git.Ref{Branch: "main", Short: "1c13fce"}, git.Ref{Branch: "main", Commit: "1c13fce123", Short: "1c13fce", AtTip: true}, "b ‹main› .. h ‹main@1c13fce›"},
-		{"historical head stays pinned", git.Ref{Branch: "main"}, git.Ref{Branch: "main", Commit: "d02eb61", Short: "d02eb61", Behind: 2}, "b ‹main› .. h ‹main@d02eb61 ~2›"},
+		{"historical head stays pinned", git.Ref{Branch: "main"}, git.Ref{Branch: "main", Commit: "d02eb61", Short: "d02eb61", Behind: 2}, "b ‹main› .. h ‹main@d02eb61 ⇣2›"},
 		{"other branch head not dirty rule", git.Ref{Branch: "main"}, git.Ref{Branch: "feat", AtTip: true, Short: "9ed9dc8"}, "b ‹main› .. h ‹feat›"},
 	}
 	for _, c := range cases {

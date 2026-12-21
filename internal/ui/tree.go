@@ -397,6 +397,22 @@ func (m *model) generateIgnoreConfig() {
 }
 
 // otherCompare returns the other comparison mode.
+// toggleCompareFromHeader switches the compare mode through a click on the
+// .. / ... separator in the header chips, matching the c key on the tree and
+// diff pages. On the ref picker the mode flips without leaving the picker; the
+// reload that follows picking a ref uses the new mode.
+func (m model) toggleCompareFromHeader() (tea.Model, tea.Cmd) {
+	m.compare = otherCompare(m.compare)
+	if m.cur == pagePicker {
+		return m, nil
+	}
+	if m.cur == pageDiff {
+		m.closeDiff()
+	}
+	m.cursor, m.offset = 0, 0
+	return m, m.reloadCmd()
+}
+
 func otherCompare(mode git.CompareMode) git.CompareMode {
 	if mode == git.CompareTwoDot {
 		return git.CompareThreeDot

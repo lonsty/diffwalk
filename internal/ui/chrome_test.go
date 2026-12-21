@@ -1123,3 +1123,51 @@ func TestTreeCursorFollowsDiffFile(t *testing.T) {
 		t.Fatalf("hidden file row should keep the tree cursor, got %d", m2.cursor)
 	}
 }
+
+// TestChipSeparatorHoverAndClickTogglesCompare guards the range separator in
+// the header chips: hovering highlights it and clicking toggles two-dot /
+// three-dot like c, without changing the selected refs.
+func TestChipSeparatorHoverAndClickTogglesCompare(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 30
+	sepLo, sepHi := m.refChipSepZone()
+	x := (sepLo + sepHi) / 2
+	nm, _ := m.Update(tea.MouseMsg{Action: tea.MouseActionMotion, Button: tea.MouseButtonNone, X: x, Y: 0})
+	m = nm.(model)
+	if m.hoverChip != 3 {
+		t.Fatalf("hoverChip = %d, want 3 (separator)", m.hoverChip)
+	}
+	if !strings.Contains(m.View(), "\x1b[48;5;"+m.theme.HoverBg+"m") {
+		t.Fatalf("hovered separator should use HoverBg")
+	}
+	// Click toggles the compare mode and reloads.
+	before := m.compare
+	nm, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: x, Y: 0})
+	m = runCmd(nm.(model), cmd)
+	if m.compare == before {
+		t.Fatalf("separator click did not toggle compare mode")
+	}
+	if m.cur != pageTree {
+		t.Fatalf("separator click changed page to %v", m.cur)
+	}
+	// Clicking again returns to the original mode; the separator text follows.
+	nm, cmd = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: x, Y: 0})
+	m = runCmd(nm.(model), cmd)
+	if m.compare != before {
+		t.Fatalf("second separator click: compare=%v, want %v", m.compare, before)
+	}
+	// On the ref picker, clicking the separator flips the mode and keeps the
+	// picker open.
+	nm, cmd = m.openPicker(editBase)
+	m = runCmd(nm.(model), cmd)
+	if m.cur != pagePicker {
+		t.Fatalf("picker did not open")
+	}
+	want := otherCompare(m.compare)
+	sepLo, sepHi = m.refChipSepZone()
+	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: (sepLo + sepHi) / 2, Y: 0})
+	m = nm.(model)
+	if m.cur != pagePicker || m.compare != want {
+		t.Fatalf("picker separator click: cur=%v compare=%v, want pagePicker/%v", m.cur, m.compare, want)
+	}
+}

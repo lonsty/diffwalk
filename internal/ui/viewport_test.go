@@ -88,6 +88,11 @@ func TestChipZonesMatchRenderedColumns(t *testing.T) {
 		if dlo != opens[1]-2 || dhi != closes[1]+1 {
 			t.Errorf("compare %v: head zone [%d,%d), rendered keycap+chip [%d,%d]", compare, dlo, dhi, opens[1]-2, closes[1]+1)
 		}
+		slo, shi := m.refChipSepZone()
+		sepStart := closes[0] + 1
+		if slo != sepStart || shi != opens[1]-2 || string(runes[slo:shi]) != sep {
+			t.Errorf("compare %v: sep zone [%d,%d) rendered %q, want [%d,%d) %q", compare, slo, shi, string(runes[slo:shi]), sepStart, opens[1]-2, sep)
+		}
 	}
 }
 

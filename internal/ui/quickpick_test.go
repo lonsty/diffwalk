@@ -93,7 +93,7 @@ func TestQuickPicksSetAndOrder(t *testing.T) {
 func TestQuickPicksHideWhenHistoryShort(t *testing.T) {
 	repo, _ := quickRepo(t, 2, "work")
 	qs := computeQuickPicks(repo, repo.HeadSnapshot(), 1)
-	// 2 commits: HEAD~1 exists, HEAD~2 does not.
+	// 2 commits: HEAD~1 exists, HEAD⇣2 does not.
 	labels := strings.Join(quickLabels(qs), "|")
 	if !strings.Contains(labels, "last 1") {
 		t.Fatalf("2 commits should offer last 1: %v", quickLabels(qs))
@@ -125,7 +125,7 @@ func TestQuickPicksHideWithoutBaseline(t *testing.T) {
 		}
 	}
 	if len(qs) == 0 {
-		t.Fatal("HEAD~N picks should still appear without a baseline")
+		t.Fatal("HEAD⇣N picks should still appear without a baseline")
 	}
 }
 
@@ -232,11 +232,11 @@ func TestApplyQuickPickSetsRefsAndReloads(t *testing.T) {
 		t.Fatalf("active entries = %d, want 1", actives)
 	}
 	chips := stripANSI(m.headerChips())
-	if !strings.Contains(chips, "work@") || !strings.Contains(chips, " ~3") {
-		t.Fatalf("base chip = %q, want work@hash ~3", chips)
+	if !strings.Contains(chips, "work@") || !strings.Contains(chips, " ⇣3") {
+		t.Fatalf("base chip = %q, want work@hash ⇣3", chips)
 	}
-	if strings.Contains(chips, "~0") {
-		t.Fatalf("head chip must not show ~0: %q", chips)
+	if strings.Contains(chips, "⇣0") {
+		t.Fatalf("head chip must not show ⇣0: %q", chips)
 	}
 	// The head is the clean branch tip, so the chip shows just the branch.
 	if !strings.Contains(chips, ".. h ‹work›") {

@@ -120,7 +120,7 @@ func computeQuickPicks(repo *git.Repository, head git.HeadInfo, lastN int) []qui
 	}
 
 	// HEAD~N pinned to the current branch (empty when detached) so the chip
-	// shows branch@hash ~N.
+	// shows branch@hash ⇣N.
 	pinned := func(n int) (git.Ref, bool) {
 		if n < 1 || count <= n {
 			return git.Ref{}, false

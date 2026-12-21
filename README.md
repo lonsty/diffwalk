@@ -112,14 +112,16 @@ The base and head are shown as two chips in the top right of every
 single-repository screen: `‹origin/master› .. ‹working tree›`. A branch chip
 names the branch's latest commit. When a side is pinned to a historical commit,
 the chip shows that commit and how far it sits behind the branch's latest
-commit: `‹main@d02eb61 ~2›` for the commit two places behind it. A branch chip
+commit: `‹main@d02eb61 ⇣2›` for the commit two places behind it. A branch chip
 at the branch's latest commit shows just the branch name (`‹main›`), except
 the head side when the working tree is dirty: then it reads
 `‹main@1c13fce›` to distinguish the tip from the uncommitted working tree.
 The separator between the chips is git's range notation: `..` in two-dot mode
-and `...` in three-dot mode. Both chips are clickable, and `b` / `h` open the
-same pickers on the tree page; on the diff page `b` / `h` open the pickers and
-return to the tree after choosing.
+and `...` in three-dot mode; clicking it toggles the compare mode like `c`.
+Both chips are clickable (hover highlights the whole keycap-and-chip span, and
+the separator highlights on hover too), and `b` / `h` open the same pickers on
+the tree page; on the diff page `b` / `h` open the pickers and return to the
+tree after choosing.
 
 The tree page's repository root row repeats the repository-picker status
 summary next to the repository name: the current branch and the `+N` staged,
@@ -149,7 +151,7 @@ whose refs do not exist are omitted, duplicate ranges are dropped, and the
 button matching the current range is shown bold white. As the terminal narrows
 the quick buttons drop from right to left, then the whole block disappears, and
 only then is the title clipped; the chips stay visible. The chips read
-`branch@hash ~N` for a historical commit, `branch` at a branch's latest commit,
+`branch@hash ⇣N` for a historical commit, `branch` at a branch's latest commit,
 and `branch@hash` for the head at the tip when the working tree is dirty. The
 repository picker has no quick buttons; its header shows the scan summary
 instead.
@@ -682,7 +684,7 @@ branches on the left, the commits of the selected branch on the right.
   same text-input rules.
 
 Branch-only chips read `name` (that branch's latest commit); pinned commits
-read `name@hash`, plus ` ~N` when the commit is N behind the branch tip, so
+read `name@hash`, plus ` ⇣N` when the commit is N behind the branch tip, so
 the two ends and their distance from latest are visible at a glance.
 
 ## Repository picker

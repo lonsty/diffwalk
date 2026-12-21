@@ -352,17 +352,41 @@ func (m model) scaffold(body string) string {
 // their left. When the chips are wider than the header the right block is
 // clipped from the right, so the zones are clamped to the same rendered extent.
 func (m model) refChipZones() (srcLo, srcHi, dstLo, dstHi int) {
+	z := m.refChipLayout()
+	return z.srcLo, z.srcHi, z.dstLo, z.dstHi
+}
+
+// refChipLayout holds the rendered 0-based column range of each header chip
+// piece: base chip span, range separator, and head chip span.
+type refChipLayout struct {
+	srcLo, srcHi int
+	sepLo, sepHi int
+	dstLo, dstHi int
+}
+
+func (m model) refChipLayout() refChipLayout {
 	src := m.chipSpan(m.base, "base")
-	sep := fg(m.theme.Dim, m.chipSeparator())
+	sep := m.chipSeparator()
 	dst := m.chipSpan(m.head, "head")
-	rw := vw(src) + vw(sep) + vw(dst)
+	srcW, sepW, dstW := vw(src), vw(sep), vw(dst)
+	rw := srcW + sepW + dstW
 	avail := max(0, m.width-1)
 	offset := max(0, avail-rw)
-	srcLo = min(offset, avail)
-	srcHi = min(offset+vw(src), avail)
-	dstLo = min(offset+vw(src)+vw(sep), avail)
-	dstHi = min(offset+vw(src)+vw(sep)+vw(dst), avail)
-	return srcLo, srcHi, dstLo, dstHi
+	return refChipLayout{
+		srcLo: min(offset, avail),
+		srcHi: min(offset+srcW, avail),
+		sepLo: min(offset+srcW, avail),
+		sepHi: min(offset+srcW+sepW, avail),
+		dstLo: min(offset+srcW+sepW, avail),
+		dstHi: min(offset+srcW+sepW+dstW, avail),
+	}
+}
+
+// refChipSepZone returns the clickable range of the .. / ... separator between
+// the two chips.
+func (m model) refChipSepZone() (lo, hi int) {
+	z := m.refChipLayout()
+	return z.sepLo, z.sepHi
 }
 
 // chipSeparator renders the range notation between the base and head chips:
@@ -378,8 +402,12 @@ func (m model) chipSeparator() string {
 // is open, the side being edited is boxed so the click has visible feedback.
 func (m model) headerChips() string {
 	src := m.chipSpanStyled(m.base, "base")
+	sep := fg(m.theme.Dim, m.chipSeparator())
+	if m.hoverChip == 3 {
+		sep = bgc(m.theme.HoverBg, sep)
+	}
 	dst := m.chipSpanStyled(m.head, "head")
-	return src + fg(m.theme.Dim, m.chipSeparator()) + dst
+	return src + sep + dst
 }
 
 func (m model) chipSpanStyled(ref git.Ref, which string) string {
@@ -401,7 +429,7 @@ func (m model) chipSpanStyled(ref git.Ref, which string) string {
 }
 
 // refChipParts splits one end of the comparison into what the chip shows:
-// name, hash (empty at the branch tip) and the "~N" suffix when a pinned
+// name, hash (empty at the branch tip) and the "⇣N" suffix when a pinned
 // commit is N behind the branch tip. A commit at the branch's latest commit
 // shows just the branch name (a pinned tip follows the branch), except the
 // head side when it is the checked-out branch and the working tree is dirty:
@@ -460,7 +488,7 @@ func (m model) refChip(ref git.Ref, which string) string {
 		out += fg(m.theme.Dim, "@") + fg(m.theme.Hash, hash)
 	}
 	if behind > 0 {
-		out += fg(m.theme.Dim, " ~"+itoa(behind))
+		out += fg(m.theme.Dim, " ⇣"+itoa(behind))
 	}
 	return fg(m.theme.Faint, "‹") + underline(out) + fg(m.theme.Faint, "›")
 }
