@@ -46,7 +46,7 @@ type Comment struct {
 	New   int    `json:"new,omitempty"`
 	Quote string `json:"quote,omitempty"`
 	// Blob is the blob hash of the file on the comment's anchored side when
-	// the comment was created or last reattached: the target side for
+	// the comment was created or last reattached: the head side for
 	// new-side comments, the baseline side for old-side comments. A comment
 	// without a blob is outdated.
 	Blob string `json:"blob,omitempty"`
@@ -166,8 +166,8 @@ func LocationShort(c *Comment) string {
 }
 
 // OutdatedLocationLabel renders the original anchor of a comment for the
-// outdated processing card: "was new N" for target-side anchors, "was old N"
-// for source-side (deleted-line) anchors.
+// outdated processing card: "was new N" for head-side anchors, "was old N"
+// for base-side (deleted-line) anchors.
 func OutdatedLocationLabel(c Comment) string {
 	if c.New > 0 {
 		return "was new " + strconv.Itoa(c.New)

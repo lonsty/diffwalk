@@ -318,8 +318,8 @@ func TestUnavailableStoreIsReportedAndKeepsCommentsInMemory(t *testing.T) {
 	m.cur = pageDiff
 	m.diffPath = "a.txt"
 	m.diffFile = &m.files[0]
-	m.source = m.source.Resolved(m.repo)
-	m.target = m.target.Resolved(m.repo)
+	m.base = m.base.Resolved(m.repo)
+	m.head = m.head.Resolved(m.repo)
 	m.applyDiffLoaded(unifiedLines(), "")
 	if !strings.Contains(m.notice, "comment store unavailable") {
 		t.Fatalf("startup notice = %q, want store unavailable", m.notice)

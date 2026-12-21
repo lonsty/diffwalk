@@ -106,7 +106,7 @@
 - **THEN** 不进入确认态，状态栏提示该行没有评论
 
 ### Requirement: 评论随比较范围持久化
-系统 SHALL 把评论、回复消息与解决记录保存到全局 SQLite 数据库（见 `comment-storage`），按仓库与审阅（MR）身份或非分支对比较的稳定 range key 隔离；以相同 MR 或范围重启后 MUST 恢复评论线程及其稳定 ID；切换源/目标 ref、切换检出分支或切换 two-dot/three-dot 时 MUST NOT 把其他 MR 或范围的评论显示或导出到当前范围。文件内容之后发生变化时评论 MUST 保留（不自动删除），并在重新加载或打开文件时按内容判定为 active 或 outdated。TUI 的每次评论写操作前 MUST 从数据库重读当前范围，使 CLI/agent 进程写入的回复与解决状态不丢失并在界面可见；外部删除的评论 MUST 在重读后从界面移除，外部新增的评论 MUST 在重读或重载后按当前文件内容判定 active 或 outdated。持久化失败 MUST NOT 崩溃或阻塞界面，评论在当前会话内保持可用。
+系统 SHALL 把评论、回复消息与解决记录保存到全局 SQLite 数据库（见 `comment-storage`），按仓库与审阅（MR）身份或非分支对比较的稳定 range key 隔离；以相同 MR 或范围重启后 MUST 恢复评论线程及其稳定 ID；切换base/head ref、切换检出分支或切换 two-dot/three-dot 时 MUST NOT 把其他 MR 或范围的评论显示或导出到当前范围。文件内容之后发生变化时评论 MUST 保留（不自动删除），并在重新加载或打开文件时按内容判定为 active 或 outdated。TUI 的每次评论写操作前 MUST 从数据库重读当前范围，使 CLI/agent 进程写入的回复与解决状态不丢失并在界面可见；外部删除的评论 MUST 在重读后从界面移除，外部新增的评论 MUST 在重读或重载后按当前文件内容判定 active 或 outdated。持久化失败 MUST NOT 崩溃或阻塞界面，评论在当前会话内保持可用。
 
 #### Scenario: 重启恢复评论
 - **WHEN** 用户添加评论与回复后退出，并以相同分支对与比较模式重启
@@ -144,7 +144,7 @@
 - **THEN** 系统提示没有可发送的评论，不打开选择器也不连接会话
 
 ### Requirement: 一键导出评论
-系统 SHALL 在 diff 页与文件树页提供导出快捷键，把当前比较范围的 open 评论按文件路径及行号排序生成 Markdown 文本（resolved 与 outdated 评论 MUST NOT 出现在导出内容中）：头部 MUST 简洁包含仓库/服务名、源端标签、目标端标签、比较模式与导出评论数；评论 MUST 按文件分组，同一文件只出现一次路径标题，每条评论 MUST 包含稳定评论 ID、行号锚点（有新行号给 `new:<n>`，有旧行号给 `old:<n>`；缺失的一侧省略）、评论所针对的代码行原文与评论正文，不重复说明文件路径与多余措辞。导出 MUST 通过 OSC 52 写入系统剪贴板（在 tmux 中 MUST 使用 tmux 可识别的包装序列），并同时把同一文本保存到 `.git/diffwalk/comments.md`；界面 MUST 给出导出评论数与副本路径的可见提示，并在存在跳过评论时以不重叠的三类型口径报告（`(M resolved, K outdated skipped)`，`resolved` 只计非 outdated 的已解决，`outdated` 计全部 outdated）。当前范围没有 open 评论时 MUST NOT 改写剪贴板或副本，并提示没有可导出的 open 评论及跳过的数量。
+系统 SHALL 在 diff 页与文件树页提供导出快捷键，把当前比较范围的 open 评论按文件路径及行号排序生成 Markdown 文本（resolved 与 outdated 评论 MUST NOT 出现在导出内容中）：头部 MUST 简洁包含仓库/服务名、base 标签、head 标签、比较模式与导出评论数；评论 MUST 按文件分组，同一文件只出现一次路径标题，每条评论 MUST 包含稳定评论 ID、行号锚点（有新行号给 `new:<n>`，有旧行号给 `old:<n>`；缺失的一侧省略）、评论所针对的代码行原文与评论正文，不重复说明文件路径与多余措辞。导出 MUST 通过 OSC 52 写入系统剪贴板（在 tmux 中 MUST 使用 tmux 可识别的包装序列），并同时把同一文本保存到 `.git/diffwalk/comments.md`；界面 MUST 给出导出评论数与副本路径的可见提示，并在存在跳过评论时以不重叠的三类型口径报告（`(M resolved, K outdated skipped)`，`resolved` 只计非 outdated 的已解决，`outdated` 计全部 outdated）。当前范围没有 open 评论时 MUST NOT 改写剪贴板或副本，并提示没有可导出的 open 评论及跳过的数量。
 
 #### Scenario: 导出未解决评论
 - **WHEN** 当前范围有两个文件的 open 评论，用户在 diff 页或文件树页按导出键
@@ -231,14 +231,14 @@
 - **THEN** 该评论沿用原 ID，不再获得新 ID
 
 ### Requirement: 评论 active 与 outdated 状态
-系统 SHALL 在加载或刷新评论所在文件时，按当前 MR 的基线侧与目标侧内容核对每条评论：评论锚定的文件与行仍可定位、该行当前完整原文与评论保存的原文一致、且评论锚定侧的 blob hash 与创建时记录一致时 MUST 为 active；锚定侧 blob hash 变化、锚定行原文被改写、锚定行被删除、文件不再参与当前比较或目标文件缺失时 MUST 为 outdated。系统 MUST NOT 自动把 outdated 评论重定位到其他行，MUST NOT 通过模糊匹配推断新的位置。outdated 是加载时按当前内容判定的状态，不是已解决；内容恢复一致且锚定侧 blob 与记录一致后重新加载 MUST 恢复 active。outdated 评论 MUST NOT 作为评论卡片渲染在代码行下方。创建与重新挂载评论时 MUST 记录当时锚定侧文件的 blob hash（新侧评论记目标侧，旧侧评论记基线/源端侧），重新挂载到新行时 MUST 更新为该行所在锚定侧当前的 blob hash。
+系统 SHALL 在加载或刷新评论所在文件时，按当前 MR 的基线侧与head 侧内容核对每条评论：评论锚定的文件与行仍可定位、该行当前完整原文与评论保存的原文一致、且评论锚定侧的 blob hash 与创建时记录一致时 MUST 为 active；锚定侧 blob hash 变化、锚定行原文被改写、锚定行被删除、文件不再参与当前比较或head 文件缺失时 MUST 为 outdated。系统 MUST NOT 自动把 outdated 评论重定位到其他行，MUST NOT 通过模糊匹配推断新的位置。outdated 是加载时按当前内容判定的状态，不是已解决；内容恢复一致且锚定侧 blob 与记录一致后重新加载 MUST 恢复 active。outdated 评论 MUST NOT 作为评论卡片渲染在代码行下方。创建与重新挂载评论时 MUST 记录当时锚定侧文件的 blob hash（新侧评论记head 侧，旧侧评论记基线/base侧），重新挂载到新行时 MUST 更新为该行所在锚定侧当前的 blob hash。
 
 #### Scenario: 内容未变化保持 active
 - **WHEN** 评论保存后重新加载该文件，锚定行原文一致且锚定侧 blob hash 未变
 - **THEN** 评论保持 active 并显示在对应代码行下方
 
 #### Scenario: 锚定行被改写或删除变为 outdated
-- **WHEN** 评论保存后目标文件中该行被改写或删除，然后重新加载
+- **WHEN** 评论保存后head 文件中该行被改写或删除，然后重新加载
 - **THEN** 评论变为 outdated，不再显示在代码行下方
 
 #### Scenario: 行偏移后不再静默锚错行
@@ -251,7 +251,7 @@
 
 #### Scenario: 重新挂载后记录新 blob
 - **WHEN** 用户把一条 outdated 评论重新挂载到当前文件的另一行
-- **THEN** 该评论记录目标行锚定侧当前的 blob hash，随后 reload 保持 active
+- **THEN** 该评论记录head 行锚定侧当前的 blob hash，随后 reload 保持 active
 
 #### Scenario: 内容恢复后恢复 active
 - **WHEN** 已变为 outdated 的评论对应行内容再次与保存的原文一致，且锚定侧 blob hash 恢复为创建时记录的值并重新加载
@@ -273,14 +273,14 @@
 - **THEN** 状态栏显示包含新变为 outdated 评论数量的提示
 
 ### Requirement: 人工重新挂载 outdated 评论
-系统 SHALL 在 diff 页提供 `m` 键进入 outdated 评论处理模式，逐条展示当前文件 outdated 评论（按创建顺序，含已解决评论）：底部信息卡 MUST 显示当前评论的 ID、序号 `i/n`、原行标签、原代码引用与完整线程正文；任何定位到可评论行的操作（键盘移动或鼠标单击）MUST 进入预挂载并在目标行下方显示预览卡，`Enter` MUST 把当前评论重挂到预挂载目标行并恢复 active、持久化，目标行已有其他评论时 MUST 拒绝并保持模式；`}` MUST 跳过并切下一条、`{` 切上一条，`x` MUST 在当前条上切换 resolved 状态并**留在当前条**（不跳转、不退出模式），`d` MUST 经二次确认后删除当前评论；只有 `Enter` 挂载与 `d` 删除使当前评论离开 outdated 列表，成功后 MUST 自动加载下一条剩余 outdated 评论，没有剩余时退出模式；`Esc`/`q` MUST 取消预挂载或退出模式；模式期间 `Enter` MUST NOT 打开评论编辑器，其他页面快捷键 MUST NOT 触发普通操作；当前文件没有 outdated 评论时按 `m` MUST 提示且不进入模式。重新挂载 MUST 更新锚点与 blob hash 但保留线程的全部消息与 ID；在模式中解决/重新打开 MUST 记录当前操作者。外部重读使当前评论已不存在或不再属于 outdated 列表时，模式 MUST 自动切到下一条剩余 outdated 评论（优先未解决），没有剩余时退出模式。
+系统 SHALL 在 diff 页提供 `m` 键进入 outdated 评论处理模式，逐条展示当前文件 outdated 评论（按创建顺序，含已解决评论）：底部信息卡 MUST 显示当前评论的 ID、序号 `i/n`、原行标签、原代码引用与完整线程正文；任何定位到可评论行的操作（键盘移动或鼠标单击）MUST 进入预挂载并在head 行下方显示预览卡，`Enter` MUST 把当前评论重挂到预挂载head 行并恢复 active、持久化，head 行已有其他评论时 MUST 拒绝并保持模式；`}` MUST 跳过并切下一条、`{` 切上一条，`x` MUST 在当前条上切换 resolved 状态并**留在当前条**（不跳转、不退出模式），`d` MUST 经二次确认后删除当前评论；只有 `Enter` 挂载与 `d` 删除使当前评论离开 outdated 列表，成功后 MUST 自动加载下一条剩余 outdated 评论，没有剩余时退出模式；`Esc`/`q` MUST 取消预挂载或退出模式；模式期间 `Enter` MUST NOT 打开评论编辑器，其他页面快捷键 MUST NOT 触发普通操作；当前文件没有 outdated 评论时按 `m` MUST 提示且不进入模式。重新挂载 MUST 更新锚点与 blob hash 但保留线程的全部消息与 ID；在模式中解决/重新打开 MUST 记录当前操作者。外部重读使当前评论已不存在或不再属于 outdated 列表时，模式 MUST 自动切到下一条剩余 outdated 评论（优先未解决），没有剩余时退出模式。
 
 #### Scenario: 重新挂载到新的代码行
 - **WHEN** 当前文件有一条未解决 outdated 评论，用户按 `m` 后把光标移到新的可评论行并按 `Enter`
-- **THEN** 该评论锚定到目标行并恢复 active，操作提示显示重新挂载后的行，评论卡片显示在目标行下方且保留原有消息
+- **THEN** 该评论锚定到head 行并恢复 active，操作提示显示重新挂载后的行，评论卡片显示在head 行下方且保留原有消息
 
 #### Scenario: 目标行已有评论
-- **WHEN** 重新挂载时目标行已存在另一条评论并按 `Enter`
+- **WHEN** 重新挂载时head 行已存在另一条评论并按 `Enter`
 - **THEN** 系统拒绝重新挂载并提示，原 outdated 评论保持不变，模式保持
 
 #### Scenario: 取消重新挂载
@@ -343,7 +343,7 @@
 - **THEN** 系统不写剪贴板、副本也不连接会话，提示没有可导出/发送的 open 评论并给出 outdated 数量
 
 ### Requirement: outdated 评论处理模式鼠标与预挂载
-outdated 评论处理模式（`m`，见前置 change）中系统 SHALL 启用鼠标：滚轮 MUST 只滚动 diff 视图且不移动光标、不改变预挂载；单击可评论行 MUST 移动光标并进入预挂载，预挂载状态下移动光标或单击其他可评论行 MUST 让预挂载跟随；单击不可评论或已有其他评论的行 MUST 提示拒绝且不改变预挂载；双击可评论行 MUST 直接完成当前评论的重新挂载，不保留预挂载确认阶段。存在预挂载时按 `Enter` MUST 挂载预挂载目标行、按 `Esc` MUST 只取消预挂载并回到信息卡状态；没有预挂载时 `Esc` MUST 退出模式。模式内鼠标 MUST NOT 触发 ref chip 切换、quick 按钮、编辑器或折叠。
+outdated 评论处理模式（`m`，见前置 change）中系统 SHALL 启用鼠标：滚轮 MUST 只滚动 diff 视图且不移动光标、不改变预挂载；单击可评论行 MUST 移动光标并进入预挂载，预挂载状态下移动光标或单击其他可评论行 MUST 让预挂载跟随；单击不可评论或已有其他评论的行 MUST 提示拒绝且不改变预挂载；双击可评论行 MUST 直接完成当前评论的重新挂载，不保留预挂载确认阶段。存在预挂载时按 `Enter` MUST 挂载预挂载head 行、按 `Esc` MUST 只取消预挂载并回到信息卡状态；没有预挂载时 `Esc` MUST 退出模式。模式内鼠标 MUST NOT 触发 ref chip 切换、quick 按钮、编辑器或折叠。
 
 #### Scenario: 单击进入预挂载
 - **WHEN** 模式中用户单击一个可评论行
@@ -438,10 +438,10 @@ outdated 评论处理模式的循环列表 MUST 包含当前文件所有 outdate
 - **THEN** 列出回复键与编辑器键位，回复编辑器空内容不追加消息的说明与实际行为一致
 
 ### Requirement: 审阅（MR）身份
-系统 SHALL 为分支对比较建立审阅（MR）身份：当源端是分支引用且目标端是 working tree（检出分支）或分支引用时，评论与审阅标记按 `(比较模式, 源端分支名, 目标分支名)` 归为同一个 MR；同一分支对无论通过 working tree 还是该分支 tip 选择，MUST 落到同一个 MR 并共享评论与审阅标记。目标端为 detached HEAD 的 working tree、源端为固定历史提交、以及比较两个固定提交时 MUST 使用按解析后 commit 计算的稳定 range key，MUST NOT 与任何 MR 共享评论。two-dot 与 three-dot 模式 MUST 各自拥有独立的 MR 评论集。切换检出的 feature 分支或改变分支对 MUST NOT 显示或导出其他 MR 的评论。
+系统 SHALL 为分支对比较建立审阅（MR）身份：当base是分支引用且head 是 working tree（检出分支）或分支引用时，评论与审阅标记按 `(比较模式, base 分支名, head 分支名)` 归为同一个 MR；同一分支对无论通过 working tree 还是该分支 tip 选择，MUST 落到同一个 MR 并共享评论与审阅标记。head 为 detached HEAD 的 working tree、base 为固定历史提交、以及比较两个固定提交时 MUST 使用按解析后 commit 计算的稳定 range key，MUST NOT 与任何 MR 共享评论。two-dot 与 three-dot 模式 MUST 各自拥有独立的 MR 评论集。切换检出的 feature 分支或改变分支对 MUST NOT 显示或导出其他 MR 的评论。
 
 #### Scenario: 同一分支对的多入口归为同一 MR
-- **WHEN** 用户先以源端 `origin/master`、目标端 working tree（检出 `feature/x`）添加评论，随后改为选择 `origin/master` 与 `feature/x` 分支 tip，再重启重新打开 working tree 目标
+- **WHEN** 用户先以base `origin/master`、head working tree（检出 `feature/x`）添加评论，随后改为选择 `origin/master` 与 `feature/x` 分支 tip，再重启重新打开 working tree 目标
 - **THEN** 三个入口加载到同一个 MR 的同一组评论与审阅标记
 
 #### Scenario: 切换 feature 分支隔离评论
@@ -453,15 +453,15 @@ outdated 评论处理模式的循环列表 MUST 包含当前文件所有 outdate
 - **THEN** 当前 MR 不显示也不导出 three-dot 的评论，切回 three-dot 时原评论恢复
 
 #### Scenario: 非分支对比较不共享评论
-- **WHEN** 用户把源端固定到历史 commit，或目标端是 detached HEAD 的 working tree
+- **WHEN** 用户把base固定到历史 commit，或head 是 detached HEAD 的 working tree
 - **THEN** 评论按解析后的 commit 对存储，不与同名的分支 MR 混用
 
 ### Requirement: MR 基线追踪与前进提示
-系统 SHALL 为每个 MR 记录上次加载时生效的比较基线 commit：two-dot 为源端解析的 commit，three-dot 为源端与目标端的 merge-base。重新加载时若基线 commit 发生变化（例如 fetch 或源端分支前进），MUST 在状态栏给出可见提示，包含旧、新基线短 hash 与被重新校验的评论数量，且 MUST NOT 静默更新记录而不提示。基线未变时 MUST NOT 给出该提示。基线变化时仅锚定侧 blob 发生变化的评论 MUST 被标记为 outdated，锚定侧 blob 未变且引用文本一致的评论 MUST 保持 active。
+系统 SHALL 为每个 MR 记录上次加载时生效的比较基线 commit：two-dot 为base 解析的 commit，three-dot 为base 与 head的 merge-base。重新加载时若基线 commit 发生变化（例如 fetch 或base 分支前进），MUST 在状态栏给出可见提示，包含旧、新基线短 hash 与被重新校验的评论数量，且 MUST NOT 静默更新记录而不提示。基线未变时 MUST NOT 给出该提示。基线变化时仅锚定侧 blob 发生变化的评论 MUST 被标记为 outdated，锚定侧 blob 未变且引用文本一致的评论 MUST 保持 active。
 
 #### Scenario: 基线前进给出提示
-- **WHEN** MR 已记录基线 commit `a1b2c3`，fetch 后源端分支前进到 `d4e5f6`，用户重新加载
-- **THEN** 状态栏提示基线已前进（含旧、新短 hash 与重新校验的评论数量），MR 记录更新为新基线，未被源端变化影响的评论保持 active
+- **WHEN** MR 已记录基线 commit `a1b2c3`，fetch 后base 分支前进到 `d4e5f6`，用户重新加载
+- **THEN** 状态栏提示基线已前进（含旧、新短 hash 与重新校验的评论数量），MR 记录更新为新基线，未被base变化影响的评论保持 active
 
 #### Scenario: 基线未变不提示
 - **WHEN** 用户按重新加载且基线 commit 未变化

@@ -158,9 +158,9 @@ func TestKeymapDispatchResolvesEveryContextKeyViaRealInput(t *testing.T) {
 		return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
 	}
 	for ctx, keys := range map[keyContext][]string{
-		ctxTree:   {"up", "k", "down", "j", "enter", "l", "right", "h", "left", " ", "tab", "shift+tab", "shift+up", "shift+down", "g", "G", "a", "/", "n", "N", "I", "s", "t", "c", "y", "Y", "r", "R"},
-		ctxDiff:   {"down", "j", "up", "k", "ctrl+d", "pgdown", " ", "ctrl+u", "pgup", "g", "G", "n", "N", "J", "K", "/", "]", "[", "f", "c", "s", "t", "i", "m", "r", "}", "{", "z", "x", "d", "y", "Y"},
-		ctxPicker: {"s", "t", "tab", "left", "right", "h", "l", "up", "k", "down", "j", "g", "G", "/", "enter"},
+		ctxTree:   {"up", "k", "down", "j", "enter", "l", "right", "h", "left", " ", "tab", "shift+tab", "shift+up", "shift+down", "g", "G", "a", "/", "n", "N", "I", "b", "h", "c", "y", "Y", "r", "R"},
+		ctxDiff:   {"down", "j", "up", "k", "ctrl+d", "pgdown", " ", "ctrl+u", "pgup", "g", "G", "n", "N", "J", "K", "/", "]", "[", "f", "c", "b", "h", "i", "m", "r", "}", "{", "z", "x", "d", "y", "Y"},
+		ctxPicker: {"b", "h", "tab", "left", "right", "h", "l", "up", "k", "down", "j", "g", "G", "/", "enter"},
 		ctxRepo:   {"up", "k", "down", "j", "enter", "l", "right", "h", "left", "tab", " ", "shift+down", "shift+up", "r", "g", "G"},
 		ctxClaude: {"up", "k", "down", "j", "g", "G", "enter", "l", "right", "r"},
 	} {

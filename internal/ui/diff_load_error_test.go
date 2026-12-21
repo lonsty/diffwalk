@@ -99,7 +99,7 @@ func TestDiffErrClearedWhenSwitchingFilesOrRange(t *testing.T) {
 
 	// A reload while the diff is showing clears the error and reloads.
 	m.diffErr = "old"
-	nm, _ = m.Update(reloadMsg{gen: m.reloadGen, files: m.files, source: m.source, target: m.target, scope: m.rangeKey(), fingerprints: m.fingerprints})
+	nm, _ = m.Update(reloadMsg{gen: m.reloadGen, files: m.files, base: m.base, head: m.head, scope: m.rangeKey(), fingerprints: m.fingerprints})
 	m = nm.(model)
 	if m.diffErr != "" {
 		t.Fatalf("reload refresh should clear diffErr, got %q", m.diffErr)

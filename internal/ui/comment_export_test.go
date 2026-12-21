@@ -97,7 +97,7 @@ func TestClaudePickerListsAndSends(t *testing.T) {
 func TestClaudePickerCancelDoesNotSend(t *testing.T) {
 	m := claudeTestModel(t)
 	m.claudePage.discover = func(string) []claude.Session {
-		return []claude.Session{{PID: 1, SessionID: "a", Name: "s", Socket: "/tmp/a.sock", Token: "t"}}
+		return []claude.Session{{PID: 1, SessionID: "a", Name: "b", Socket: "/tmp/a.sock", Token: "h"}}
 	}
 	called := false
 	m.claudePage.send = func(claude.Session, string) error { called = true; return nil }
@@ -130,7 +130,7 @@ func TestClaudePickerEmptyState(t *testing.T) {
 func TestClaudePickerSendFailureNoticeAndCopyKept(t *testing.T) {
 	m := claudeTestModel(t)
 	m.claudePage.discover = func(string) []claude.Session {
-		return []claude.Session{{PID: 1, SessionID: "a", Name: "s", Socket: "/tmp/a.sock", Token: "t"}}
+		return []claude.Session{{PID: 1, SessionID: "a", Name: "b", Socket: "/tmp/a.sock", Token: "h"}}
 	}
 	m.claudePage.send = func(claude.Session, string) error { return errString("connection refused") }
 	m.claudePage.alive = func(claude.Session) bool { return true }
@@ -153,7 +153,7 @@ func TestClaudePickerSendFailureNoticeAndCopyKept(t *testing.T) {
 func TestClaudePickerUnsendableSession(t *testing.T) {
 	m := claudeTestModel(t)
 	m.claudePage.discover = func(string) []claude.Session {
-		return []claude.Session{{PID: 1, SessionID: "a", Name: "s", Socket: "/tmp/a.sock"}} // no token
+		return []claude.Session{{PID: 1, SessionID: "a", Name: "b", Socket: "/tmp/a.sock"}} // no token
 	}
 	sent := false
 	m.claudePage.send = func(claude.Session, string) error { sent = true; return nil }
@@ -192,7 +192,7 @@ func TestTreeYExportsAndYSends(t *testing.T) {
 	}
 	// Y from tree opens picker with prevPage=tree.
 	m.claudePage.discover = func(string) []claude.Session {
-		return []claude.Session{{PID: 1, SessionID: "a", Name: "s", Socket: "/tmp/a.sock", Token: "t"}}
+		return []claude.Session{{PID: 1, SessionID: "a", Name: "b", Socket: "/tmp/a.sock", Token: "h"}}
 	}
 	m.claudePage.send = func(claude.Session, string) error { return nil }
 	m.claudePage.alive = func(claude.Session) bool { return true }
@@ -213,7 +213,7 @@ func TestClaudePickerMouseAndHover(t *testing.T) {
 	m.claudePage.discover = func(string) []claude.Session {
 		sessions := make([]claude.Session, 0, 4)
 		for i := 0; i < 4; i++ {
-			sessions = append(sessions, claude.Session{PID: i + 1, SessionID: string(rune('a' + i)), Name: "s" + string(rune('0'+i)), Socket: "/tmp/x.sock", Token: "t"})
+			sessions = append(sessions, claude.Session{PID: i + 1, SessionID: string(rune('a' + i)), Name: "b" + string(rune('0'+i)), Socket: "/tmp/x.sock", Token: "h"})
 		}
 		return sessions
 	}
@@ -309,7 +309,7 @@ func TestClaudePickerNavigationAndRescan(t *testing.T) {
 	m.claudePage.discover = func(string) []claude.Session {
 		sessions := make([]claude.Session, 0, count)
 		for i := 0; i < count; i++ {
-			sessions = append(sessions, claude.Session{PID: i + 1, SessionID: "s", Name: "s" + string(rune('a'+i)), Socket: "/tmp/x.sock", Token: "t"})
+			sessions = append(sessions, claude.Session{PID: i + 1, SessionID: "b", Name: "b" + string(rune('a'+i)), Socket: "/tmp/x.sock", Token: "h"})
 		}
 		return sessions
 	}

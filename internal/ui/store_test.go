@@ -40,7 +40,7 @@ func setupStoreRepo(t *testing.T) (*git.Repository, string) {
 }
 
 // keyFor resolves the storage key for a comparison, using the repository's
-// checked-out branch for working-tree targets.
+// checked-out branch for working-tree heads.
 func keyFor(repo *git.Repository, mode git.CompareMode, src, dst git.Ref) string {
 	head := ""
 	if repo != nil {
@@ -76,7 +76,7 @@ func TestReviewStoreFingerprintInvalidates(t *testing.T) {
 	s := NewReviewStore(repo)
 	s.SaveMarks(keyFor(repo, git.CompareTwoDot, src, dst), "", git.CompareTwoDot, "", map[string]bool{"a.txt": true}, nil, paths, fingerprintsFor(repo, src, dst, paths))
 
-	// Modify the working-tree file; the target fingerprint changes.
+	// Modify the working-tree file; the head fingerprint changes.
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("changed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestReviewStoreCommentsCoexistAndIsolate(t *testing.T) {
 }
 
 // TestReviewStoreRenamedFileFingerprint verifies a renamed file is keyed by
-// its new path and the source side is "missing" there, matching the
+// its new path and the base side is "missing" there, matching the
 // per-file fingerprint semantics the batch path replaced.
 func TestReviewStoreRenamedFileFingerprint(t *testing.T) {
 	repo, dir := setupStoreRepo(t)
@@ -189,8 +189,8 @@ func TestReviewIdentityMRKeys(t *testing.T) {
 	repo, _ := setupStoreRepo(t)
 	head := repo.HeadBranchName()
 	src := git.Ref{Branch: "origin/master"}
-	// Working-tree target on the checked-out feature branch and a branch-ref
-	// target for the same feature share one MR key.
+	// Working-tree head on the checked-out feature branch and a branch-ref
+	// head for the same feature share one MR key.
 	wtKey, mrWT := reviewIdentity(repo, git.CompareTwoDot, src, git.Ref{}, "feature/x")
 	branchKey, mrBranch := reviewIdentity(repo, git.CompareTwoDot, src, git.Ref{Branch: "feature/x"}, head)
 	if !mrWT || !mrBranch {
@@ -210,7 +210,7 @@ func TestReviewIdentityMRKeys(t *testing.T) {
 	pinned := git.Ref{Branch: "origin/master", Commit: "0123456789abcdef0123456789abcdef01234567"}
 	key, mr := reviewIdentity(repo, git.CompareTwoDot, pinned, git.Ref{}, "feature/x")
 	if mr {
-		t.Fatalf("pinned source should use a range key, got MR key %q", key)
+		t.Fatalf("pinned base should use a range key, got MR key %q", key)
 	}
 	if strings.Contains(key, "...") || !strings.HasPrefix(key, pinned.Commit+"..") {
 		t.Fatalf("pinned range key = %q", key)
@@ -295,11 +295,11 @@ func TestReviewStoreUnavailableKeepsSessionUsable(t *testing.T) {
 	if bad.Err() == nil {
 		t.Fatal("expected store open error")
 	}
-	bad.SaveMarks("s", "b", git.CompareTwoDot, "", map[string]bool{"a.txt": true}, nil, []string{"a.txt"}, map[string]string{"a.txt": "fp"})
-	if got := bad.Load("s", []string{"a.txt"}, map[string]string{"a.txt": "fp"}); len(got) != 0 {
+	bad.SaveMarks("b", "b", git.CompareTwoDot, "", map[string]bool{"a.txt": true}, nil, []string{"a.txt"}, map[string]string{"a.txt": "fp"})
+	if got := bad.Load("b", []string{"a.txt"}, map[string]string{"a.txt": "fp"}); len(got) != 0 {
 		t.Fatalf("load on unavailable store = %v", got)
 	}
-	if _, err := bad.CreateComment(store.NewComment{Scope: "s", Path: "a.txt", New: 1, Body: "x"}, humanActor()); err == nil {
+	if _, err := bad.CreateComment(store.NewComment{Scope: "b", Path: "a.txt", New: 1, Body: "x"}, humanActor()); err == nil {
 		t.Fatal("expected create on unavailable store to fail")
 	}
 }

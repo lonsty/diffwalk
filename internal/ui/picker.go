@@ -162,9 +162,9 @@ func newPicker(m model, side pickTarget) pickerState {
 	// Open on the branch this side remembers. A commit reached from several
 	// branches reopens on the one it was chosen on, which is why Ref carries
 	// the branch and not just the hash.
-	want := m.source
-	if side == targetHead {
-		want = m.target
+	want := m.base
+	if side == editHead {
+		want = m.head
 	}
 	matched := false
 	for i, it := range p.branches {
@@ -291,10 +291,10 @@ func (p *pickerState) loadCommits(m model) tea.Cmd {
 	}
 	p.branch = branch
 	p.commitsFor = branch
-	// The target's default is the working tree, which is not a branch, so it
+	// The head's default is the working tree, which is not a branch, so it
 	// cannot live in the branch column. It sits at the top of the commit
 	// column as the "no commit pinned" option.
-	if p.editing == targetHead && branch == p.curBranch {
+	if p.editing == editHead && branch == p.curBranch {
 		p.commits = append(p.commits, refItem{kind: refWorktree, ref: git.Ref{}})
 	}
 	if p.repo == nil {
@@ -324,7 +324,7 @@ func (p *pickerState) moreCommits(m model) tea.Cmd {
 		return nil
 	}
 	loaded := len(p.commits)
-	if p.editing == targetHead && p.branch == p.curBranch && loaded > 0 && p.commits[0].kind == refWorktree {
+	if p.editing == editHead && p.branch == p.curBranch && loaded > 0 && p.commits[0].kind == refWorktree {
 		loaded--
 	}
 	p.loadingMore = true
@@ -406,10 +406,10 @@ func (m *model) applyCommits(msg commitsLoadedMsg) tea.Cmd {
 	} else {
 		p.loadingMore = false
 	}
-	// Rebuild the visible rows from the cache (plus the target's working
+	// Rebuild the visible rows from the cache (plus the head's working
 	// tree row) so out-of-order or duplicate pages cannot corrupt the list.
 	p.commits = nil
-	if p.editing == targetHead && msg.branch == p.curBranch {
+	if p.editing == editHead && msg.branch == p.curBranch {
 		p.commits = append(p.commits, refItem{kind: refWorktree, ref: git.Ref{}})
 	}
 	p.commits = append(p.commits, entry.items...)
@@ -460,7 +460,7 @@ func (m model) finishPick() (tea.Model, tea.Cmd) {
 }
 
 // branchDefault returns the value a double-click on branch row idx picks: the
-// working tree when editing the target on the checked-out branch, otherwise
+// working tree when editing the head on the checked-out branch, otherwise
 // the branch itself (its latest commit, same as pressing Enter on that row).
 // normalizePick turns a commit that is the latest commit of its branch into
 // a branch reference, so the comparison follows the branch tip instead of
@@ -495,7 +495,7 @@ func (p *pickerState) branchDefault(idx int) git.Ref {
 		return git.Ref{}
 	}
 	it := vis[idx]
-	if p.editing == targetHead && it.ref.Branch == p.curBranch {
+	if p.editing == editHead && it.ref.Branch == p.curBranch {
 		return git.Ref{}
 	}
 	return it.ref
@@ -600,25 +600,25 @@ func (m model) pickerPick(k string) (tea.Model, tea.Cmd) {
 	} else {
 		chosen = p.normalizePick(p.commits[*cur].ref)
 	}
-	if p.editing == targetSource {
-		m.source = chosen
+	if p.editing == editBase {
+		m.base = chosen
 	} else {
 		// an empty Ref means "uncommitted changes on HEAD", the default
-		m.target = chosen
+		m.head = chosen
 	}
 	return m.finishPick()
 }
 
-func (m model) pickerSide(k string) (tea.Model, tea.Cmd) {
+func (m model) pickerEnd(k string) (tea.Model, tea.Cmd) {
 	p := &m.picker
-	if k == "s" {
-		if p.editing != targetSource {
-			return m.openPicker(targetSource)
+	if k == "b" {
+		if p.editing != editBase {
+			return m.openPicker(editBase)
 		}
 		return m, nil
 	}
-	if p.editing != targetHead {
-		return m.openPicker(targetHead)
+	if p.editing != editHead {
+		return m.openPicker(editHead)
 	}
 	return m, nil
 }
@@ -670,10 +670,10 @@ func (m model) branchLabel(name string, current bool) string {
 
 // currentSideRef is the ref this picker is editing, for highlighting.
 func (m model) currentSideRef() git.Ref {
-	if m.picker.editing == targetSource {
-		return m.source
+	if m.picker.editing == editBase {
+		return m.base
 	}
-	return m.target
+	return m.head
 }
 
 func (m model) currentSideBranch() string { return m.currentSideRef().Branch }

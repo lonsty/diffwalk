@@ -76,22 +76,22 @@ func TestRefChipHoverLightHighlight(t *testing.T) {
 	nm, _ := m.Update(tea.MouseMsg{Action: tea.MouseActionMotion, Button: tea.MouseButtonNone, X: lo, Y: 0})
 	m = nm.(model)
 	if m.hoverChip != 1 {
-		t.Fatalf("hoverChip = %d, want 1 (source chip)", m.hoverChip)
+		t.Fatalf("hoverChip = %d, want 1 (base chip)", m.hoverChip)
 	}
 	if !strings.Contains(m.View(), "\x1b[48;5;"+m.theme.HoverBg+"m") {
 		t.Fatalf("hovered chip should use HoverBg")
 	}
-	// Hovering the target chip switches the hover target.
+	// Hovering the head chip switches the hover target.
 	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionMotion, Button: tea.MouseButtonNone, X: dlo, Y: 0})
 	m = nm.(model)
 	if m.hoverChip != 2 {
-		t.Fatalf("hoverChip = %d, want 2 (target chip)", m.hoverChip)
+		t.Fatalf("hoverChip = %d, want 2 (head chip)", m.hoverChip)
 	}
 	// A click still opens the picker for the chip under the pointer.
 	nm, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: dlo, Y: 0})
 	m = runCmd(nm.(model), cmd)
-	if m.cur != pagePicker || m.picker.editing != targetHead {
-		t.Fatalf("click target chip: cur=%v editing=%v", m.cur, m.picker.editing)
+	if m.cur != pagePicker || m.picker.editing != editHead {
+		t.Fatalf("click head chip: cur=%v editing=%v", m.cur, m.picker.editing)
 	}
 }
 

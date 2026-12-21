@@ -352,9 +352,9 @@ func (m model) scaffold(body string) string {
 // their left. When the chips are wider than the header the right block is
 // clipped from the right, so the zones are clamped to the same rendered extent.
 func (m model) refChipZones() (srcLo, srcHi, dstLo, dstHi int) {
-	src := m.chipSpan(m.source, "source")
+	src := m.chipSpan(m.base, "base")
 	arrow := fg(m.theme.Dim, " → ")
-	dst := m.chipSpan(m.target, "target")
+	dst := m.chipSpan(m.head, "head")
 	rw := vw(src) + vw(arrow) + vw(dst)
 	avail := max(0, m.width-1)
 	offset := max(0, avail-rw)
@@ -368,23 +368,23 @@ func (m model) refChipZones() (srcLo, srcHi, dstLo, dstHi int) {
 // headerChips renders both ends with their shortcut keycaps. When the picker
 // is open, the side being edited is boxed so the click has visible feedback.
 func (m model) headerChips() string {
-	src := m.chipSpanStyled(m.source, "source")
-	dst := m.chipSpanStyled(m.target, "target")
+	src := m.chipSpanStyled(m.base, "base")
+	dst := m.chipSpanStyled(m.head, "head")
 	return src + fg(m.theme.Dim, " → ") + dst
 }
 
 func (m model) chipSpanStyled(ref git.Ref, which string) string {
 	span := m.chipSpan(ref, which)
-	hovered := (which == "source" && m.hoverChip == 1) ||
-		(which == "target" && m.hoverChip == 2)
+	hovered := (which == "base" && m.hoverChip == 1) ||
+		(which == "head" && m.hoverChip == 2)
 	if hovered {
 		return bgc(m.theme.HoverBg, span)
 	}
 	if m.cur != pagePicker {
 		return span
 	}
-	active := (which == "source" && m.picker.editing == targetSource) ||
-		(which == "target" && m.picker.editing == targetHead)
+	active := (which == "base" && m.picker.editing == editBase) ||
+		(which == "head" && m.picker.editing == editHead)
 	if !active {
 		return span
 	}
@@ -395,32 +395,32 @@ func (m model) chipSpanStyled(ref git.Ref, which string) string {
 // name, hash (empty at the branch tip) and the "~N" suffix when a pinned
 // commit is N behind the branch tip. A commit at the branch's latest commit
 // shows just the branch name (a pinned tip follows the branch), except the
-// target side when it is the checked-out branch and the working tree is dirty:
+// head side when it is the checked-out branch and the working tree is dirty:
 // then the hash distinguishes the tip from the uncommitted changes.
 func (m model) refChipParts(ref git.Ref, which string) (name, hash string, behind int) {
 	switch {
 	case ref.Branch == "" && ref.Commit == "":
-		if which == "source" {
+		if which == "base" {
 			return "unset", "", 0
 		}
-		// the target defaults to the working tree
+		// the head defaults to the working tree
 		return "working tree", "", 0
 	case ref.Branch == "":
 		return refShort(ref), "", 0
 	case ref.Commit == "":
-		if which == "target" && m.head.Branch != "" && ref.Branch == m.head.Branch &&
+		if which == "head" && m.headInfo.Branch != "" && ref.Branch == m.headInfo.Branch &&
 			m.statusOK && !m.status.Clean() {
-			return ref.Branch, m.head.Short, 0
+			return ref.Branch, m.headInfo.Short, 0
 		}
 		return ref.Branch, "", 0
 	}
-	atTip := ref.AtTip || (m.head.Hash != "" && ref.Commit == m.head.Hash && ref.Branch == m.head.Branch)
+	atTip := ref.AtTip || (m.headInfo.Hash != "" && ref.Commit == m.headInfo.Hash && ref.Branch == m.headInfo.Branch)
 	if atTip {
-		if which == "target" && m.head.Branch != "" && ref.Branch == m.head.Branch &&
+		if which == "head" && m.headInfo.Branch != "" && ref.Branch == m.headInfo.Branch &&
 			m.statusOK && !m.status.Clean() {
 			short := refShort(ref)
 			if short == "" {
-				short = m.head.Short
+				short = m.headInfo.Short
 			}
 			return ref.Branch, short, 0
 		}
@@ -457,11 +457,11 @@ func (m model) refChip(ref git.Ref, which string) string {
 }
 
 // chipKeycap renders the shortcut keycap shown before a ref chip (s for the
-// source, t for the target). Clicking the keycap acts like clicking the chip.
+// base, h for the head). Clicking the keycap acts like clicking the chip.
 func (m model) chipKeycap(which string) string {
-	k := "s"
-	if which == "target" {
-		k = "t"
+	k := "b"
+	if which == "head" {
+		k = "h"
 	}
 	return bold(fg(m.theme.Body, k))
 }

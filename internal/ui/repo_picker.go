@@ -358,7 +358,7 @@ func (m model) backToRepoPicker() (tea.Model, tea.Cmd) {
 	m.repo = nil
 	// Drop the per-repository state so a late async result cannot be applied
 	// and the help header cannot show the previous repository's refs.
-	m.source, m.target = git.Ref{}, git.Ref{}
+	m.base, m.head = git.Ref{}, git.Ref{}
 	m.files, m.tree, m.rows = nil, nil, nil
 	m.maxChange = 0
 	m.store = nil

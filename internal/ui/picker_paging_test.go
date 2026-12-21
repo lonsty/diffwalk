@@ -236,7 +236,7 @@ func openPickerForRepo(t *testing.T, dir string, w, h int) model {
 		t.Fatal(err)
 	}
 	m.width, m.height = w, h
-	nm, cmd := m.openPicker(targetSource)
+	nm, cmd := m.openPicker(editBase)
 	m = runCmd(nm.(model), cmd)
 	return m
 }

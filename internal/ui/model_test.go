@@ -168,17 +168,17 @@ func TestPickerFuzzySearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.width, m.height = 100, 30
-	m.picker = newPicker(m, targetSource)
+	m.picker = newPicker(m, editBase)
 	m.cur = pagePicker
 	if len(m.picker.branches) < 3 {
 		t.Fatalf("branches = %d, want >=3", len(m.picker.branches))
 	}
-	// "/" enters search; typing chars filters and does not trigger s/t.
+	// "/" enters search; typing chars filters and does not trigger b/h.
 	for _, k := range []string{"/", "r", "t", "w"} {
 		nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
 		m = nm.(model)
 	}
-	if m.picker.editing != targetSource {
+	if m.picker.editing != editBase {
 		t.Fatalf("typing t in search changed editing side")
 	}
 	vis := m.picker.visibleBranches()
@@ -203,7 +203,7 @@ func TestPickerSelectBranchAndReload(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("branch side: %v\n%s", err, out)
 	}
-	m.picker = newPicker(m, targetHead)
+	m.picker = newPicker(m, editHead)
 	m.cur = pagePicker
 	// put cursor on "side" in the branch column
 	for i, it := range m.picker.branches {
@@ -218,8 +218,8 @@ func TestPickerSelectBranchAndReload(t *testing.T) {
 	if m.cur != pageTree {
 		t.Fatalf("enter on a branch should finish picking")
 	}
-	if m.target.Branch != "side" {
-		t.Fatalf("target = %q, want side", m.target.Branch)
+	if m.head.Branch != "side" {
+		t.Fatalf("head = %q, want side", m.head.Branch)
 	}
 }
 
@@ -352,7 +352,7 @@ func TestWheelScrollsEveryPageWithoutMovingCursor(t *testing.T) {
 	cm.claudePage.discover = func(string) []claude.Session {
 		var out []claude.Session
 		for i := 0; i < 20; i++ {
-			out = append(out, claude.Session{PID: i + 1, SessionID: "s" + itoa(i), Name: "s" + itoa(i), Socket: "/tmp/x.sock", Token: "t"})
+			out = append(out, claude.Session{PID: i + 1, SessionID: "b" + itoa(i), Name: "b" + itoa(i), Socket: "/tmp/x.sock", Token: "h"})
 		}
 		return out
 	}

@@ -254,10 +254,10 @@ func (r *Repository) FetchAll(timeout time.Duration) error {
 
 // CompareMode selects how the two refs are compared.
 //
-// CompareTwoDot compares the two ends directly (`git diff source target`),
+// CompareTwoDot compares the two ends directly (`git diff base head`),
 // matching what an IDE shows when diffing two branches.
 // CompareThreeDot first resolves the fork point (`git merge-base`) and
-// compares that against the target, so only the target's own changes since
+// compares that against the head, so only the head's own changes since
 // the fork are listed.
 type CompareMode int
 
@@ -292,8 +292,8 @@ func ParseCompareMode(s string) (CompareMode, error) {
 //
 // A single revision makes git compare it with the *working tree*, which is only
 // what we want when head is empty. When head names a ref, both must be passed
-// or the target branch is silently ignored and the tree shows the difference
-// between the source and the checked-out files instead.
+// or the head branch is silently ignored and the tree shows the difference
+// between the base and the checked-out files instead.
 func (r *Repository) DiffRange(mode CompareMode, base, head string) ([]string, error) {
 	if base == "" {
 		return []string{"HEAD"}, nil // no base: working tree vs HEAD
@@ -309,7 +309,7 @@ func (r *Repository) DiffRange(mode CompareMode, base, head string) ([]string, e
 		return nil, err
 	}
 	if head == "" {
-		return []string{mb}, nil // target is the working tree
+		return []string{mb}, nil // head is the working tree
 	}
 	return []string{mb, head}, nil
 }
@@ -441,7 +441,7 @@ func (r *Repository) ListChanged(mode CompareMode, base, head string, exclude fu
 
 	parseNumstatZ(numOut, entries)
 
-	// Untracked files only belong to the comparison when the target is the
+	// Untracked files only belong to the comparison when the head is the
 	// working tree. Diffing two commits has nothing untracked to contribute.
 	if head == "" {
 		if untracked, err := r.RawOut("ls-files", "--others", "--exclude-standard", "-z"); err == nil {
@@ -631,7 +631,7 @@ func (r *Repository) ListCommits(ref string, n int) []CommitEntry {
 
 // FileDiff returns the unified diff of one file between two refs under the
 // compare mode. full=true expands the context to the whole file (IDE-style
-// "show file"). oldPath is the source-side path for a renamed file; pass ""
+// "show file"). oldPath is the base-side path for a renamed file; pass ""
 // otherwise.
 func (r *Repository) FileDiff(mode CompareMode, from, to, path, oldPath string, full bool) (string, error) {
 	ctx := []string{"--unified=3"}

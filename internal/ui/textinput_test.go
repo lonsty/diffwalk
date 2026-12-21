@@ -75,7 +75,7 @@ func TestTextInputRulesUnified(t *testing.T) {
 	// does not select), Esc clears and stays in the picker, second Esc backs.
 	_, pm := newModelRepo(t)
 	pm.width, pm.height = 100, 30
-	pm.picker = newPicker(pm, targetSource)
+	pm.picker = newPicker(pm, editBase)
 	pm.cur = pagePicker
 	pm = pressKey(pm, "/")
 	nm, _ = pm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("zz")})
@@ -133,7 +133,7 @@ func TestTextInputBlocksHelpQuickAndBack(t *testing.T) {
 	// Picker search.
 	_, pm := newModelRepo(t)
 	pm.width, pm.height = 100, 30
-	pm.picker = newPicker(pm, targetSource)
+	pm.picker = newPicker(pm, editBase)
 	pm.cur = pagePicker
 	pm = pressKey(pm, "/")
 	for _, ch := range []string{"?", "1", "2", "q"} {
@@ -149,7 +149,7 @@ func TestTextInputBlocksHelpQuickAndBack(t *testing.T) {
 func TestTextInputPickerBadgeAndHint(t *testing.T) {
 	_, m := newModelRepo(t)
 	m.width, m.height = 100, 30
-	m.picker = newPicker(m, targetSource)
+	m.picker = newPicker(m, editBase)
 	m.cur = pagePicker
 	m.picker.searching = true
 	if b := m.pageSpec().Badge(m); b != "search" {

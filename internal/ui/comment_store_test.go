@@ -89,8 +89,8 @@ func TestCommentReloadRestoresAndIsolatesRanges(t *testing.T) {
 	m2.width, m2.height = 100, 30
 	m2.cur = pageDiff
 	m2.diffPath = "a.txt"
-	m2.source = m2.source.Resolved(m2.repo)
-	m2.target = m2.target.Resolved(m2.repo)
+	m2.base = m2.base.Resolved(m2.repo)
+	m2.head = m2.head.Resolved(m2.repo)
 	m2.setComment(1, 2, "TWO", "check this")
 
 	m3, err := New(repo, "HEAD", OptionsFromEnv())
@@ -110,17 +110,17 @@ func TestCommentReloadRestoresAndIsolatesRanges(t *testing.T) {
 		t.Fatalf("two-dot comment leaked into three-dot range: %+v", m3.comments)
 	}
 
-	// Different target ref is isolated.
+	// Different head ref is isolated.
 	m4, err := New(repo, "HEAD", OptionsFromEnv())
 	if err != nil {
 		t.Fatal(err)
 	}
-	m4.SetTarget("HEAD")
+	m4.SetHead("HEAD")
 	if err := m4.Reload(); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := onlyComment(m4, "a.txt"); ok {
-		t.Fatalf("comment leaked across target refs: %+v", m4.comments)
+		t.Fatalf("comment leaked across head refs: %+v", m4.comments)
 	}
 }
 
@@ -131,8 +131,8 @@ func TestCommentPreservedAfterContentChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m2.source = m2.source.Resolved(m2.repo)
-	m2.target = m2.target.Resolved(m2.repo)
+	m2.base = m2.base.Resolved(m2.repo)
+	m2.head = m2.head.Resolved(m2.repo)
 	m2.cur = pageDiff
 	m2.diffPath = "a.txt"
 	m2.setComment(1, 2, "TWO", "keep me")

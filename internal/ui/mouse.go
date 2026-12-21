@@ -35,7 +35,7 @@ func (t *clickTracker) reset() { t.key, t.at = 0, 0 }
 // clickNow returns the current time in unix milliseconds for clickTracker.
 func clickNow() int64 { return time.Now().UnixMilli() }
 
-// hoverChipAt returns 1 for the source chip and 2 for the target chip when
+// hoverChipAt returns 1 for the base chip and 2 for the head chip when
 // the pointer is on a title-bar chip, 0 otherwise. A page declares whether
 // its right block is ref chips (spec.Chips).
 func (m model) hoverChipAt(msg tea.MouseMsg) int {
@@ -151,10 +151,10 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	// a click on them is handled before any page-specific logic.
 	if chips && isPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
 		if msg.X >= srcLo && msg.X < srcHi {
-			return m.openPicker(targetSource)
+			return m.openPicker(editBase)
 		}
 		if msg.X >= dstLo && msg.X < dstHi {
-			return m.openPicker(targetHead)
+			return m.openPicker(editHead)
 		}
 		return m, nil
 	}

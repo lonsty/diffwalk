@@ -13,7 +13,7 @@ import (
 )
 
 // divergedRepo builds master with base.txt, then two branches that both
-// change different things: source changes shared.txt, target changes base.txt.
+// change different things: basebr changes shared.txt, headbr changes base.txt.
 func divergedRepo(t *testing.T) model {
 	t.Helper()
 	dir := t.TempDir()
@@ -38,21 +38,21 @@ func divergedRepo(t *testing.T) model {
 	write("base.txt", "base\n")
 	run("add", "-A")
 	run("commit", "-qm", "base")
-	run("checkout", "-qb", "source")
-	write("shared.txt", "source-change\n")
-	run("commit", "-qam", "source change")
+	run("checkout", "-qb", "basebr")
+	write("shared.txt", "base-change\n")
+	run("commit", "-qam", "base change")
 	run("checkout", "-q", "master")
-	run("checkout", "-qb", "target")
-	write("base.txt", "target-change\n")
-	run("commit", "-qam", "target change")
+	run("checkout", "-qb", "headbr")
+	write("base.txt", "head-change\n")
+	run("commit", "-qam", "head change")
 	run("checkout", "-q", "master")
 
 	repo := git.Open(dir)
-	m, err := New(repo, "source", DefaultOptions())
+	m, err := New(repo, "basebr", DefaultOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.SetTarget("target")
+	m.SetHead("headbr")
 	if err := m.Reload(); err != nil {
 		t.Fatal(err)
 	}

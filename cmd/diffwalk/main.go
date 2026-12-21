@@ -19,21 +19,21 @@ var version = "dev"
 const usageHead = `diffwalk — review a change set file by file in the terminal
 
 usage:
-  diffwalk [options] [source-ref] [target-ref]
+  diffwalk [options] [base-ref] [head-ref]
   diffwalk comment <list|show|reply|resolve|reopen|delete> [options]
 
-  With no argument the source ref is detected:
+  With no argument the base ref is detected:
   origin/main, origin/master, origin/HEAD, the upstream branch,
-  then a local main or master. The target is the working tree.
+  then a local main or master. The head is the working tree.
 
   Outside a git work tree diffwalk opens a repository picker that scans
   the current directory up to two group levels deep (group/subgroup/repo).
 
 options:
-  --compare MODE   two-dot (default): compare source and target directly,
+  --compare MODE   two-dot (default): compare base and head directly,
                    like an IDE's branch compare
-                   three-dot: compare from the merge-base to target, so
-                   only target's own changes since the fork are listed
+                   three-dot: compare from the merge-base to head, so
+                   only head's own changes since the fork are listed
   -h, --help       this text
   -v, --version    version
 
@@ -49,14 +49,14 @@ gitignore-style syntax; without that file the built-in defaults apply.
 
 environment:
   DIFFWALK_HOME     data directory for diffwalk.db (default ~/.diffwalk)
-  DIFFWALK_BASE     initial source ref
+  DIFFWALK_BASE     initial base ref
   DIFFWALK_COMPARE  two-dot (default) or three-dot
   DIFFWALK_THEME    auto (default, detect terminal background), dark or light
   DIFFWALK_ICONS    0 turns off Nerd Font icons
   NO_COLOR          non-empty disables colour output (takes precedence over DIFFWALK_THEME)
 
 diagnostics:
-  --debug-diff [--compare MODE] [source] [target]
+  --debug-diff [--compare MODE] [base] [head]
                                    print the resolved refs and files, no TUI
                                    (outside a repo: list the repositories found)
 `
@@ -129,17 +129,17 @@ func main() {
 		if len(positionals) > 0 {
 			base = positionals[0]
 		}
-		var target string
+		var head string
 		if len(positionals) > 1 {
-			target = positionals[1]
+			head = positionals[1]
 		}
 		sm, err := ui.New(repo, base, opts)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "diffwalk:", err)
 			os.Exit(1)
 		}
-		if target != "" {
-			sm.SetTarget(target)
+		if head != "" {
+			sm.SetHead(head)
 			if err := sm.Reload(); err != nil {
 				fmt.Fprintln(os.Stderr, "diffwalk:", err)
 				os.Exit(1)
@@ -201,7 +201,7 @@ func parseCompareFlag(args []string) (positionals []string, compare string, err 
 
 // debugDiff is the diagnostic behind --debug-diff. Usage:
 //
-//	diffwalk --debug-diff [source] [target]
+//	diffwalk --debug-diff [base] [head]
 //
 // It prints the resolved refs, the git arguments they turn into, and every
 // file git reports. The goal is to answer "is the list empty, or is it failing
@@ -242,34 +242,34 @@ func debugDiff(args []string) {
 		fmt.Println("diffwalk:", merr)
 		os.Exit(1)
 	}
-	source, target := "", ""
+	base, head := "", ""
 	if len(args) > 0 {
-		source = args[0]
+		base = args[0]
 	} else {
-		source = os.Getenv("DIFFWALK_BASE")
-		if source == "" {
-			source = repo.AutoBase()
+		base = os.Getenv("DIFFWALK_BASE")
+		if base == "" {
+			base = repo.AutoBase()
 		}
 	}
 	if len(args) > 1 {
-		target = args[1]
+		head = args[1]
 	}
 
-	srcRef := git.Ref{Branch: source}.Resolved(repo)
-	dstRef := git.Ref{Branch: target}.Resolved(repo)
+	baseRef := git.Ref{Branch: base}.Resolved(repo)
+	headRef := git.Ref{Branch: head}.Resolved(repo)
 
 	fmt.Printf("repo root : %s\n", repo.Dir)
 	fmt.Printf("compare   : %s\n", mode)
-	if source != "" {
-		if mb, err := repo.MergeBase(source, target); err == nil {
+	if base != "" {
+		if mb, err := repo.MergeBase(base, head); err == nil {
 			fmt.Printf("merge-base: %s\n", mb)
 		} else {
 			fmt.Printf("merge-base: error: %v\n", err)
 		}
 	}
-	fmt.Printf("source    : %s  (rev %q)\n", srcRef.Label(), srcRef.Rev())
-	fmt.Printf("target    : %s  (rev %q)\n", dstRef.Label(), dstRef.Rev())
-	if rng, err := repo.DiffRange(mode, source, target); err == nil {
+	fmt.Printf("base      : %s  (rev %q)\n", baseRef.Label(), baseRef.Rev())
+	fmt.Printf("head      : %s  (rev %q)\n", headRef.Label(), headRef.Rev())
+	if rng, err := repo.DiffRange(mode, base, head); err == nil {
 		fmt.Printf("git diff  : %v\n", rng)
 	} else {
 		fmt.Printf("git diff  : error: %v\n", err)
@@ -282,7 +282,7 @@ func debugDiff(args []string) {
 	} else {
 		fmt.Printf("ignore    : %s\n", ignorePath)
 	}
-	files, err := repo.ListChanged(mode, source, target, rules.Match)
+	files, err := repo.ListChanged(mode, base, head, rules.Match)
 	if err != nil {
 		fmt.Printf("listChanged: error: %v\n", err)
 		os.Exit(1)

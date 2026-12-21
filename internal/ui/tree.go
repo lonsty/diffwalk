@@ -174,11 +174,11 @@ func (m model) treeIgnore(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m model) treeSourceTarget(k string) (tea.Model, tea.Cmd) {
-	if k == "s" {
-		return m.openPicker(targetSource)
+func (m model) treePickRef(k string) (tea.Model, tea.Cmd) {
+	if k == "b" {
+		return m.openPicker(editBase)
 	}
-	return m.openPicker(targetHead)
+	return m.openPicker(editHead)
 }
 
 func (m model) treeCompare(k string) (tea.Model, tea.Cmd) {
@@ -347,8 +347,8 @@ func (m model) emptyTreeLines() []string {
 	if len(m.files) == 0 {
 		return []string{
 			fg(m.theme.Body, "no changes"),
-			fg(m.theme.Dim, m.source.Label()+" → "+m.target.Label()),
-			fg(m.theme.Faint, "s choose another source · t choose another target · r reload"),
+			fg(m.theme.Dim, m.base.Label()+" → "+m.head.Label()),
+			fg(m.theme.Faint, "b choose another base · h choose another head · r reload"),
 		}
 	}
 	head := fmt.Sprintf("only low-attention files changed (%d hidden)", hidden)

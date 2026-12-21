@@ -102,14 +102,14 @@ func (m *model) loadCmdModeOpt(path string, opened, computeOutdated bool) tea.Cm
 	full := m.diffFull
 	m.diffGen++
 	gen := m.diffGen
-	base, head := m.source.Rev(), m.target.Rev()
+	base, head := m.base.Rev(), m.head.Rev()
 	oldPath := m.diffOldPath
 	repo := m.repo
 	width := m.diffWidth()
 	themeName := m.theme.Name
 	noColor := m.opts.NoColor || m.theme.Name == "mono"
 	mode := m.compare
-	target := m.target
+	headRef := m.head
 	baseCommit := m.baseCommit
 	files := m.files
 	comments := copyComments(m.comments)
@@ -129,11 +129,11 @@ func (m *model) loadCmdModeOpt(path string, opened, computeOutdated bool) tea.Cm
 						commented = append(commented, files[i])
 					}
 				}
-				blobs = anchorBlobsFor(repo, baseCommit, target, commented)
+				blobs = anchorBlobsFor(repo, baseCommit, headRef, commented)
 			}
-			outdated = comment.ComputeOutdated(repo, baseCommit, target, files, blobs, comments)
+			outdated = comment.ComputeOutdated(repo, baseCommit, headRef, files, blobs, comments)
 		}
-		fp := pathFingerprints(repo, baseCommit, target, []string{path})[path]
+		fp := pathFingerprints(repo, baseCommit, headRef, []string{path})[path]
 		return diffLoadedMsg{
 			path: path, full: full, gen: gen, raw: raw,
 			text:        strings.Split(renderWithDelta(raw, width, themeName, noColor), "\n"),
@@ -533,11 +533,11 @@ func (m model) diffCompare(k string) (tea.Model, tea.Cmd) {
 	return m, m.reloadCmd()
 }
 
-func (m model) diffSourceTarget(k string) (tea.Model, tea.Cmd) {
-	if k == "s" {
-		return m.openPicker(targetSource)
+func (m model) diffPickRef(k string) (tea.Model, tea.Cmd) {
+	if k == "b" {
+		return m.openPicker(editBase)
 	}
-	return m.openPicker(targetHead)
+	return m.openPicker(editHead)
 }
 
 func (m model) diffComment(k string) (tea.Model, tea.Cmd) {

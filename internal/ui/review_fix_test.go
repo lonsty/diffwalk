@@ -42,7 +42,7 @@ func TestBatchedKeyRepeatSyncsPickerViewport(t *testing.T) {
 	m, _ := repoPickerModel(t)
 	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = runCmd(nm.(model), cmd)
-	nm, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	nm, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'b'}})
 	m = runCmd(nm.(model), cmd)
 	m.width, m.height = 100, 10
 	// Add many branches so the left column scrolls.
@@ -128,7 +128,7 @@ func TestPickerWantCommitNotReplayedAfterBranchMove(t *testing.T) {
 	}
 	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = runCmd(nm.(model), cmd)
-	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'b'}})
 	m = runCmd(nm.(model), cmd)
 	if m.cur != pagePicker {
 		t.Fatalf("cur=%v, want pagePicker", m.cur)

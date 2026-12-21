@@ -53,8 +53,8 @@ func TestViewportTreeClickMatchesDrawnRow(t *testing.T) {
 func TestChipZonesMatchRenderedColumns(t *testing.T) {
 	m := testModel(0)
 	m.width = 100
-	m.source = git.Ref{Branch: "origin/master", Short: "8729f0f"}
-	m.target = git.Ref{Branch: "add-repo-picker", Short: "294a197"}
+	m.base = git.Ref{Branch: "origin/master", Short: "8729f0f"}
+	m.head = git.Ref{Branch: "add-repo-picker", Short: "294a197"}
 	runes := []rune(strings.Split(stripANSI(m.View()), "\n")[0])
 	var opens, closes []int
 	for i, r := range runes {
@@ -73,10 +73,10 @@ func TestChipZonesMatchRenderedColumns(t *testing.T) {
 	lo, hi, dlo, dhi := m.refChipZones()
 	// Each zone covers the shortcut keycap ("s " / "t ") plus the chip.
 	if lo != opens[0]-2 || hi != closes[0]+1 {
-		t.Errorf("source zone [%d,%d), rendered keycap+chip [%d,%d]", lo, hi, opens[0]-2, closes[0]+1)
+		t.Errorf("base zone [%d,%d), rendered keycap+chip [%d,%d]", lo, hi, opens[0]-2, closes[0]+1)
 	}
 	if dlo != opens[1]-2 || dhi != closes[1]+1 {
-		t.Errorf("target zone [%d,%d), rendered keycap+chip [%d,%d]", dlo, dhi, opens[1]-2, closes[1]+1)
+		t.Errorf("head zone [%d,%d), rendered keycap+chip [%d,%d]", dlo, dhi, opens[1]-2, closes[1]+1)
 	}
 }
 
@@ -137,7 +137,7 @@ func TestViewportRepoPickerClickMatchesDrawnRow(t *testing.T) {
 func TestViewportPickerClickMatchesDrawnRow(t *testing.T) {
 	repo, m := newModelRepo(t)
 	_ = repo
-	nm, cmd := m.openPicker(targetSource)
+	nm, cmd := m.openPicker(editBase)
 	m = nm.(model)
 	m = runCmd(m, cmd)
 	m.width, m.height = 100, 12

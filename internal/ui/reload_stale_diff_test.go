@@ -35,7 +35,7 @@ func TestReloadClosesDiffWhenFileLeftChangeSet(t *testing.T) {
 	}
 	nm, cmd = m.Update(reloadMsg{
 		gen: m.reloadGen, files: remaining,
-		source: m.source, target: m.target, scope: m.rangeKey(),
+		base: m.base, head: m.head, scope: m.rangeKey(),
 		baseCommit: m.baseCommit, fingerprints: m.fingerprints,
 		storedMarks: m.savedMarks,
 	})
@@ -76,7 +76,7 @@ func TestReloadKeepsDiffWhenFileStillPresent(t *testing.T) {
 	shown := m.diffPath
 	nm, cmd = m.Update(reloadMsg{
 		gen: m.reloadGen, files: m.files,
-		source: m.source, target: m.target, scope: m.rangeKey(),
+		base: m.base, head: m.head, scope: m.rangeKey(),
 		baseCommit: m.baseCommit, fingerprints: m.fingerprints,
 		storedMarks: m.savedMarks,
 	})

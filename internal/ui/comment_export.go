@@ -118,7 +118,7 @@ func (m model) exportText() (string, bool) {
 		return "", false
 	}
 	repoName := m.projectName()
-	return comment.Format(repoName, m.source, m.target, m.compare, m.exportableComments()), true
+	return comment.Format(repoName, m.base, m.head, m.compare, m.exportableComments()), true
 }
 
 // exportComments copies all comments to the clipboard (OSC 52), writes the

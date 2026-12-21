@@ -189,48 +189,48 @@ func ResolvedCommit(repo *git.Repository, ref git.Ref) string {
 	return ref.Branch
 }
 
-// ResolvedTargetKey returns the commit key for the target end: the resolved
-// commit for a ref target, or "wt@<HEAD>" when the target is the working tree.
-func ResolvedTargetKey(repo *git.Repository, target git.Ref) string {
-	if target.Rev() != "" {
-		return ResolvedCommit(repo, target)
+// ResolvedHeadKey returns the commit key for the head end: the resolved
+// commit for a ref head, or "wt@<HEAD>" when the head is the working tree.
+func ResolvedHeadKey(repo *git.Repository, head git.Ref) string {
+	if head.Rev() != "" {
+		return ResolvedCommit(repo, head)
 	}
-	head := ResolvedCommit(repo, git.Ref{Branch: "HEAD"})
-	return "wt@" + head
+	headCommit := ResolvedCommit(repo, git.Ref{Branch: "HEAD"})
+	return "wt@" + headCommit
 }
 
 // ReviewIdentity decides whether a comparison is an MR (a branch pair) and
 // returns its storage key and whether it is an MR.
-func ReviewIdentity(repo *git.Repository, mode git.CompareMode, source, target git.Ref, headBranch string) (key string, mr bool) {
+func ReviewIdentity(repo *git.Repository, mode git.CompareMode, base, head git.Ref, headBranch string) (key string, mr bool) {
 	prefix := ModePrefix(mode)
-	srcBranch := source.Branch != "" && source.Commit == ""
-	if srcBranch {
+	baseBranch := base.Branch != "" && base.Commit == ""
+	if baseBranch {
 		feature := ""
 		switch {
-		case target.Branch == "" && target.Commit == "":
+		case head.Branch == "" && head.Commit == "":
 			feature = headBranch
-		case target.Branch != "" && target.Commit == "":
-			feature = target.Branch
+		case head.Branch != "" && head.Commit == "":
+			feature = head.Branch
 		}
 		if feature != "" {
-			return prefix + source.Branch + "..." + feature, true
+			return prefix + base.Branch + "..." + feature, true
 		}
 	}
-	srcCommit := ResolvedCommit(repo, source)
-	targetKey := ResolvedTargetKey(repo, target)
-	return prefix + srcCommit + ".." + targetKey, false
+	baseCommit := ResolvedCommit(repo, base)
+	headKey := ResolvedHeadKey(repo, head)
+	return prefix + baseCommit + ".." + headKey, false
 }
 
 // BaselineCommit returns the commit the comparison's baseline is at: the
-// resolved source commit for two-dot, or the merge-base of source and target
+// resolved base commit for two-dot, or the merge-base of base and head
 // for three-dot. Empty when it cannot be resolved.
-func BaselineCommit(repo *git.Repository, mode git.CompareMode, source, target git.Ref) string {
+func BaselineCommit(repo *git.Repository, mode git.CompareMode, base, head git.Ref) string {
 	if repo == nil {
 		return ""
 	}
-	from := source.Rev()
+	from := base.Rev()
 	if mode == git.CompareThreeDot {
-		if mb, err := repo.MergeBase(from, target.Rev()); err == nil {
+		if mb, err := repo.MergeBase(from, head.Rev()); err == nil {
 			return mb
 		}
 	}

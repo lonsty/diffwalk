@@ -59,7 +59,7 @@ All configuration is by environment variable.
 | Variable | Values | Default | Meaning |
 |---|---|---|---|
 | `DIFFWALK_HOME` | any directory path | `~/.diffwalk` | data directory for `diffwalk.db` (review marks and comments) |
-| `DIFFWALK_BASE` | any ref | auto-detected | initial source ref |
+| `DIFFWALK_BASE` | any ref | auto-detected | initial base ref |
 | `DIFFWALK_COMPARE` | `two-dot`, `three-dot` | `two-dot` | comparison mode |
 | `DIFFWALK_THEME` | `auto`, `dark`, `light` | `auto` | colour theme; `auto` follows the terminal background |
 | `DIFFWALK_ICONS` | `0`, `1` | `1` | `0` turns off Nerd Font icons |
@@ -71,10 +71,10 @@ variable: `$XDG_CONFIG_HOME/diffwalk/ignore` (or `~/.config/diffwalk/ignore`).
 ## Usage
 
 ```bash
-diffwalk                  # auto-pick the source ref, target is the working tree
-diffwalk origin/master    # explicit source ref
+diffwalk                  # auto-pick the base ref, head is the working tree
+diffwalk origin/master    # explicit base ref
 diffwalk HEAD~5           # a commit works too
-diffwalk --compare three-dot main feature/x   # compare from the merge-base to target
+diffwalk --compare three-dot main feature/x   # compare from the merge-base to head
 diffwalk --help           # usage and the environment variables
 diffwalk --version
 ```
@@ -108,16 +108,16 @@ Discovery rules:
 
 ### Choosing what to compare
 
-The source and target are shown as two chips in the top right of every
+The base and head are shown as two chips in the top right of every
 single-repository screen: `‹origin/master› → ‹working tree›`. A branch chip
 names the branch's latest commit. When a side is pinned to a historical commit,
 the chip shows that commit and how far it sits behind the branch's latest
 commit: `‹main@d02eb61 ~2›` for the commit two places behind it. A branch chip
 at the branch's latest commit shows just the branch name (`‹main›`), except
-the target side when the working tree is dirty: then it reads
+the head side when the working tree is dirty: then it reads
 `‹main@1c13fce›` to distinguish the tip from the uncommitted working tree.
-Both chips are clickable, and `s` / `t` open the same pickers on the tree
-page; on the diff page `s` / `t` open the pickers and return to the tree after
+Both chips are clickable, and `b` / `h` open the same pickers on the tree
+page; on the diff page `b` / `h` open the pickers and return to the tree after
 choosing.
 
 The tree page's repository root row repeats the repository-picker status
@@ -127,10 +127,10 @@ repository shows just the branch; a detached HEAD shows `@short`. Press `R` to
 run a non-interactive `git fetch --all` and refresh the refs (fetch never runs
 automatically).
 
-The source defaults to, in order: `origin/main`, `origin/master`, `origin/HEAD`,
+The base defaults to, in order: `origin/main`, `origin/master`, `origin/HEAD`,
 the current branch's upstream, then a local `main` or `master`. Repositories
 with no remote fall through to the local branches, so a plain `git init` works.
-The target defaults to the **working tree**, meaning uncommitted changes on
+The head defaults to the **working tree**, meaning uncommitted changes on
 HEAD.
 
 On the tree page the one-line header has three blocks: the page title on the
@@ -149,19 +149,19 @@ button matching the current range is shown bold white. As the terminal narrows
 the quick buttons drop from right to left, then the whole block disappears, and
 only then is the title clipped; the chips stay visible. The chips read
 `branch@hash ~N` for a historical commit, `branch` at a branch's latest commit,
-and `branch@hash` for the target at the tip when the working tree is dirty. The
+and `branch@hash` for the head at the tip when the working tree is dirty. The
 repository picker has no quick buttons; its header shows the scan summary
 instead.
 
 Two comparison modes are available, and `c` switches between them in the TUI
 (the current mode is shown in the page title as `2-dot` or `3-dot`):
 
-- **two-dot (default)** — compares the two ends directly, `git diff source
-  target`. This matches what an IDE shows when comparing two branches: files
-  with the same content on both sides cancel out, and `source`'s own changes
+- **two-dot (default)** — compares the two ends directly, `git diff base
+  head`. This matches what an IDE shows when comparing two branches: files
+  with the same content on both sides cancel out, and `base`'s own changes
   appear on the `-` side.
-- **three-dot** — computes the fork point with `git merge-base source target`
-  and compares `merge-base..target`, so only the target branch's own changes
+- **three-dot** — computes the fork point with `git merge-base base head`
+  and compares `merge-base..head`, so only the head branch's own changes
   since the fork are listed.
 
 Pick the mode at startup with `--compare two-dot|three-dot` or the
@@ -172,7 +172,7 @@ Pick the mode at startup with `--compare two-dot|three-dot` or the
 The loop is: open a file, read it, go to the next one.
 
 ```
- tree › 7 files · 1 reviewed › [2-dot]                             ¹ master   ² last 1 │ s ‹master› → t ‹feature/renewal›
+ tree › 7 files · 1 reviewed › [2-dot]                             ¹ master   ² last 1 │ b ‹master› → h ‹feature/renewal›
 ────────────────────────────────────────────────────────────────────────────────────────
  scheduler/
  ├─ cmd/                                                                         1
@@ -189,7 +189,7 @@ The loop is: open a file, read it, go to the next one.
  │     │  └─ M keyword.go                                           +5 -1  +++-
  │     └─ A db_renewal.go                                              +5  +++
 ────────────────────────────────────────────────────────────────────────────────────────
- ↑↓ move  ⏎ open  Space reviewed  a show hidden  c compare  s/t ref  ? help     7/13 · rows 1-13
+ ↑↓ move  ⏎ open  Space reviewed  a show hidden  c compare  b/h ref  ? help     7/13 · rows 1-13
 ```
 
 - **Status letters**: `A` added (green), `M` modified (yellow), `D` deleted (red), `?` untracked (its own colour, distinct from `A` and the accent colour).
@@ -233,7 +233,7 @@ move to the next and previous file without going back to the tree, and `n` /
 `N` jump between search matches when a search is active. In the sample above
 one file has been read, which is why `internal/` shows `1/6`.
 
-A reviewed mark is tied to the file's source/target content fingerprint:
+A reviewed mark is tied to the file's base/head content fingerprint:
 reloading the change list (`r`, `R` fetch, or switching refs/mode) and
 refreshing/opening a file in the diff page recheck the fingerprint. If the
 file's content changed since it was marked reviewed (for example an agent
@@ -242,7 +242,7 @@ edited it), the file turns unreviewed again — the diff page reports
 switching comparison range or mode does not carry marks across.
 
 ```
- diff › M internal/logic/batch_field_mapper.go › changed hunks › [2-dot]               s ‹master› → t ‹feature/renewal›
+ diff › M internal/logic/batch_field_mapper.go › changed hunks › [2-dot]               b ‹master› → h ‹feature/renewal›
 ────────────────────────────────────────────────────────────────────────
    1 ⋮  1 │package logic
    2 ⋮  2 │
@@ -338,7 +338,7 @@ Each comment is a thread with a globally unique id (eight lowercase base32
 characters, e.g. `7k2m6qxa`) that is never reused, its line anchors
 (new-side line, or old-side line for deletions), the complete code line text
 as it was when the comment was written, the blob hash of the anchored-side
-file at that moment (the target side for new-side comments, the baseline side
+file at that moment (the head side for new-side comments, the baseline side
 for old-side comments), and its messages: the root comment followed by any
 replies. Every message and the resolved state record who did it — the git
 user (`user.name`, falling back to `user.email` then `$USER`) with source
@@ -358,17 +358,17 @@ every reply, separated by a dim divider rule that carries the reply author
 and local time (`author · YYYY-MM-DD HH:MM`). Pressing `x` records the current git user as the
 resolver and reopens clear it.
 
-A branch-pair comparison (a branch source against the working tree on a
+A branch-pair comparison (a branch base against the working tree on a
 checked-out feature branch, or against that branch's tip) is one review (MR):
 its comments and review marks are keyed by `(mode, base branch, feature branch)`,
 so switching between the working tree and the branch tip keeps the same
 comments, and checking out another feature branch isolates them. Comparisons
-that are not a branch pair (pinned source commits, a detached HEAD working
+that are not a branch pair (pinned base commits, a detached HEAD working
 tree) use a range key over the resolved commits. `two-dot` and `three-dot` keep
 separate comment sets.
 
 Each entry records the resolved comparison baseline at its last load — the
-source commit for `two-dot`, the merge-base for `three-dot`. When the baseline
+base commit for `two-dot`, the merge-base for `three-dot`. When the baseline
 advances (for example after `R` fetch updates the base branch), the status bar
 reports `base moved <old>..<new> · N comment(s) rechecked` and comments are
 rechecked against the new baseline.
@@ -441,7 +441,7 @@ line anchors, the quoted source line and the comment body:
 
 ```markdown
 # diffwalk review comments
-repo: scheduler | source: master | target: feature/renewal | compare: two-dot | comments: 1
+repo: scheduler | base: master | head: feature/renewal | compare: two-dot | comments: 1
 reply with: diffwalk comment reply <id> --as Claude --message <text> [--resolve]
 resolve with: diffwalk comment resolve <id> --as Claude
 leave open: no command needed; reply without --resolve keeps the thread open
@@ -505,7 +505,7 @@ the file to read when a terminal refuses OSC 52.
 |---|---|
 | `↑` `↓` / `k` `j` | move between rows |
 | `Enter` / `l` / `→` | open the diff, or expand a directory |
-| `h` / `←` | collapse the directory, or go to its parent |
+| `←` | collapse the directory, or go to its parent |
 | `Space` | toggle reviewed (on a directory: fold it) |
 | `Tab` | fold or unfold the current directory |
 | `Shift+↓` / `Shift+↑` | expand all / collapse all |
@@ -515,7 +515,7 @@ the file to read when a terminal refuses OSC 52.
 | `n` / `N` | jump to the next / previous unreviewed file (wraps) |
 | `I` | generate default ignore config (press twice to confirm; never overwrites an existing one) |
 | `1`–`2` | tree header quick buttons: baseline to working tree, last n commits |
-| `s` / `t` | choose source / target ref |
+| `b` / `h` | choose base / head ref |
 | `c` | switch compare mode (2-dot direct / 3-dot from merge-base) |
 | `y` | export open comments to clipboard and .git/diffwalk/comments.md |
 | `Y` | send open comments to a running Claude Code session |
@@ -547,7 +547,7 @@ the file to read when a terminal refuses OSC 52.
 | `y` | export open comments to clipboard and .git/diffwalk/comments.md |
 | `Y` | send open comments to a running Claude Code session |
 | `c` | switch compare mode and return to the tree |
-| `s` / `t` | choose source / target ref and return to the tree |
+| `b` / `h` | choose base / head ref and return to the tree |
 | `Esc` / `q` | back one level: clear the search query, then return to the tree |
 
 **Comment editor** (open from the diff page with `i` or double-click; `a` opens the reply editor)
@@ -592,10 +592,10 @@ on); the branch column stays visible and one click or `Tab` away.
 |---|---|
 | `↑` `↓` / `k` `j` | move within the focused column |
 | `g` / `G` | first / last row |
-| `Tab` / `←` / `→` / `h` / `l` | switch column (opens focused on commits) |
+| `Tab` / `←` / `→` / `l` | switch column (opens focused on commits) |
 | `/` | fuzzy search branches (type to filter, Enter keeps, Esc clears; Enter again picks) |
 | `Enter` | pick the branch or commit under the cursor |
-| `s` / `t` | switch to the other ref |
+| `b` / `h` | switch between base and head |
 | `r` | reload branches and the current branch's commits |
 | `Esc` / `q` | back to the tree (leaves search first) |
 | `Backspace` | delete the last character of the query |
@@ -603,7 +603,7 @@ on); the branch column stays visible and one click or `Tab` away.
 **Mouse**
 
 - **Click** — select a row; double-click it to open the diff or fold the directory; in the ref picker, click a branch to load its commits.
-- **Double-click** — open an uncommented line's editor, toggle a commented line or card fold, send to a session, or pick a branch's default ref (its latest commit, or the working tree when editing the target on the checked-out branch) or a commit.
+- **Double-click** — open an uncommented line's editor, toggle a commented line or card fold, send to a session, or pick a branch's default ref (its latest commit, or the working tree when editing the head on the checked-out branch) or a commit.
 - **Hover** — highlight rows, picker columns and header chips (lighter than the selected row).
 - **Wheel** — scroll the viewport on any list page without moving the cursor; in the ref picker it scrolls the column under the pointer.
 - **Header** — click a ref chip to pick that ref; click a quick button to edit it, double-click to apply.
@@ -636,11 +636,11 @@ readout stays visible (including the ref picker's focused-column
 
 ## The ref picker
 
-`s` and `t` open the source and target pickers. Both have the same shape: the
+`b` and `h` open the base and head pickers. Both have the same shape: the
 branches on the left, the commits of the selected branch on the right.
 
 ```
- refs › source ref                                        s ‹master› → t ‹feature/renewal›
+ refs › base ref                                          b ‹master› → h ‹feature/renewal›
  branches                                │  commits  in master
    feature/renewal                       │  * 9bb61c1  Alice Chen  3 weeks ago  initial import
  * master                                │
@@ -674,7 +674,7 @@ branches on the left, the commits of the selected branch on the right.
 - `/` fuzzy-searches the branches: `rtw` finds
   `origin/feature/retro_review-workflow`. Matches are ranked by how early and how
   tightly the characters line up. While searching, any printable character
-  (including `?`, `s`, `t`, digits and non-ASCII) goes into the query instead of
+  (including `?`, `b`, `h`, digits and non-ASCII) goes into the query instead of
   triggering shortcuts; `Backspace` deletes, `Enter` accepts the query keeping
   the filtered list (a second `Enter` picks the row), and `Esc` clears the
   search first and then backs out. Tree path filter and diff search follow the
@@ -722,8 +722,8 @@ before the picker itself quits). Review marks and comments are stored per reposi
 through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
-diffwalk comment list [--json] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--target REF] [--compare MODE]
-diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--target REF] [--compare MODE]
+diffwalk comment list [--json] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen]
 diffwalk comment resolve <id> --as Claude
 diffwalk comment reopen <id> --as Claude
@@ -910,7 +910,7 @@ keymap is on `?`.
 Change status is `A` / `M` / `D` / `R` / `?`. Untracked files get their own
 status `?` (shown in the tree row and the diff header, with a dedicated theme
 colour that is neither `Added` nor the accent colour) so they are never
-confused with a tracked added file `A`; they only appear when the target is
+confused with a tracked added file `A`; they only appear when the head is
 the working tree. A letter is unambiguous at a glance, while a pencil glyph
 has to be learned. Icons are used for what the path is: file
 types in the change tree, folders and a repository icon in the repository
@@ -1045,7 +1045,7 @@ cd /path/to/repo
 | Variable | Meaning |
 |---|---|
 | `DW_RAW=1` | escape ANSI sequences so the output is readable |
-| `DW_BASE` | source ref to preview (default: the same auto-detection as the real run) |
+| `DW_BASE` | base ref to preview (default: the same auto-detection as the real run) |
 
 ## License
 

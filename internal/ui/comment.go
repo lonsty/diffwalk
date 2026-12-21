@@ -265,7 +265,7 @@ func (m *model) applyCreate(old, new int, quote, body string) {
 		if m.compare == git.CompareThreeDot {
 			modeStr = "three-dot"
 		}
-		if _, mr := reviewIdentity(m.repo, m.compare, m.source, m.target, m.head.Branch); mr {
+		if _, mr := reviewIdentity(m.repo, m.compare, m.base, m.head, m.headInfo.Branch); mr {
 			kind = "mr"
 		}
 		created, err := m.store.CreateComment(store.NewComment{
@@ -347,7 +347,7 @@ func (m *model) addReply(id, body string) (Comment, bool) {
 }
 
 // anchorBlobFor returns the current blob hash of the file on a comment's
-// anchored side: the target side for new-side anchors, the baseline side for
+// anchored side: the head side for new-side anchors, the baseline side for
 // old-side anchors. oldPath is the file's pre-rename path (empty when not
 // renamed).
 func (m model) anchorBlobFor(path, oldPath string, old, new int) string {
@@ -355,13 +355,13 @@ func (m model) anchorBlobFor(path, oldPath string, old, new int) string {
 		return ""
 	}
 	if new > 0 {
-		// A ref target is immutable between reloads: reuse the cached blob.
-		if m.target.Rev() != "" {
-			if b := m.anchorBlobs.Target[path]; b != "" {
+		// A ref head is immutable between reloads: reuse the cached blob.
+		if m.head.Rev() != "" {
+			if b := m.anchorBlobs.Head[path]; b != "" {
 				return b
 			}
 		}
-		return m.repo.Fingerprint(m.target.Rev(), path)
+		return m.repo.Fingerprint(m.head.Rev(), path)
 	}
 	if old > 0 {
 		if oldPath == "" {
@@ -372,7 +372,7 @@ func (m model) anchorBlobFor(path, oldPath string, old, new int) string {
 		}
 		base := m.baseCommit
 		if base == "" {
-			base = resolvedCommit(m.repo, m.source)
+			base = resolvedCommit(m.repo, m.base)
 		}
 		return m.repo.Fingerprint(base, oldPath)
 	}
@@ -587,16 +587,16 @@ func (m *model) toggleAllCommentFold() (folded, found bool) {
 			break
 		}
 	}
-	target := !allFolded
+	folded = !allFolded
 	if m.foldedComments == nil {
 		m.foldedComments = map[string]bool{}
 	}
 	for _, c := range active {
-		m.foldedComments[foldKey(m.diffPath, c.ID)] = target
+		m.foldedComments[foldKey(m.diffPath, c.ID)] = folded
 	}
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
-	return target, true
+	return folded, true
 }
 
 // ignorableStoreErr reports store errors that mean the comment is session-only

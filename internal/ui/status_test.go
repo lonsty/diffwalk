@@ -130,7 +130,7 @@ func TestStatusBarRepoAndClaudeFeedback(t *testing.T) {
 	cm.cur = pageClaude
 	cm.prevPage = pageDiff
 	cm.claudePage.discover = func(string) []claude.Session {
-		return []claude.Session{{PID: 1, SessionID: "a", Name: "s", CWD: cm.repo.Dir, Status: "idle", Socket: "/tmp/a.sock", Token: "t"}}
+		return []claude.Session{{PID: 1, SessionID: "a", Name: "b", CWD: cm.repo.Dir, Status: "idle", Socket: "/tmp/a.sock", Token: "h"}}
 	}
 	nm2, _ := cm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'Y'}})
 	cm = nm2.(model)

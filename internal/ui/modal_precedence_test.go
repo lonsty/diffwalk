@@ -142,10 +142,10 @@ func TestHelpModalBeatsPageKeysAndYieldsToConfirm(t *testing.T) {
 	m := newQuickModel(t, 6)
 	m.width, m.height = 120, 30
 	m.showHelp = true
-	before := m.source
+	before := m.base
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'1'}})
 	m = nm.(model)
-	if m.source != before {
+	if m.base != before {
 		t.Fatal("digit must not run quick action under help")
 	}
 	if m.activeModal() != modalHelp {

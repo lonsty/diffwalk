@@ -21,7 +21,7 @@ type pageSpec struct {
 	// pageTitle segments set it alongside Title.
 	TitleSegs func(m model) []pageTitleSeg
 	Right     func(m model) string
-	// Chips marks the right block as the clickable source/target ref chips.
+	// Chips marks the right block as the clickable base/head ref chips.
 	// Pages without refs (the repository picker) leave it false; the
 	// framework skips chip hover and clicks for them.
 	Chips bool
@@ -241,7 +241,7 @@ func init() {
 				m.hintDescFor("tree-reviewed", space),
 				m.hintDescFor("tree-show-hidden", show),
 				m.hintFor("tree-compare"),
-				m.hintFor("tree-source-target"),
+				m.hintFor("tree-refs"),
 				m.hintFor("tree-help"),
 			)
 		},
@@ -400,9 +400,9 @@ func init() {
 	pickerPage = pageSpec{
 		Title: segsTitle,
 		TitleSegs: func(m model) []pageTitleSeg {
-			which := "source"
-			if m.picker.editing == targetHead {
-				which = "target"
+			which := "base"
+			if m.picker.editing == editHead {
+				which = "head"
 			}
 			return []pageTitleSeg{{text: "refs"}, {text: which + " ref"}}
 		},
@@ -703,13 +703,13 @@ func (m model) handlePickerMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				if double {
 					// Double-click on a branch picks that branch's default
 					// value directly: the working tree when editing the
-					// target and the branch is checked out, otherwise the
+					// head and the branch is checked out, otherwise the
 					// branch tip (its latest commit).
 					chosen := p.branchDefault(idx)
-					if p.editing == targetSource {
-						m.source = chosen
+					if p.editing == editBase {
+						m.base = chosen
 					} else {
-						m.target = chosen
+						m.head = chosen
 					}
 					return m.finishPick()
 				}
@@ -722,10 +722,10 @@ func (m model) handlePickerMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				p.ccursor = idx
 				if double {
 					chosen := p.normalizePick(p.commits[idx].ref)
-					if p.editing == targetSource {
-						m.source = chosen
+					if p.editing == editBase {
+						m.base = chosen
 					} else {
-						m.target = chosen
+						m.head = chosen
 					}
 					return m.finishPick()
 				}

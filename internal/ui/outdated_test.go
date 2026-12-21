@@ -26,8 +26,8 @@ func repoCommentModel(t *testing.T, repo *git.Repository) model {
 	m.cur = pageDiff
 	m.diffPath = "a.txt"
 	m.diffFile = &m.files[0]
-	m.source = m.source.Resolved(m.repo)
-	m.target = m.target.Resolved(m.repo)
+	m.base = m.base.Resolved(m.repo)
+	m.head = m.head.Resolved(m.repo)
 	return m
 }
 
@@ -85,8 +85,8 @@ func TestCommentIDsPersistAcrossRestart(t *testing.T) {
 		t.Fatalf("comment after restart = %+v ok=%v", c, ok)
 	}
 	// Another comment created after the restart gets a fresh id.
-	m2.source = m2.source.Resolved(m2.repo)
-	m2.target = m2.target.Resolved(m2.repo)
+	m2.base = m2.base.Resolved(m2.repo)
+	m2.head = m2.head.Resolved(m2.repo)
 	m2.cur = pageDiff
 	m2.diffPath = "a.txt"
 	m2.applyDiffLoaded(unifiedLines(), "")
@@ -280,7 +280,7 @@ func TestReattachModeFlow(t *testing.T) {
 		t.Fatalf("notice = %q", m.notice)
 	}
 	if _, ok := m.commentFor(1, 1); !ok {
-		t.Fatal("reattached comment should attach to the target line")
+		t.Fatal("reattached comment should attach to the head line")
 	}
 	// It is no longer reported by the old line.
 	if _, ok := m.commentFor(0, 2); ok {

@@ -66,7 +66,7 @@ func TestToggleReviewMarkDoesNotScaleGitCalls(t *testing.T) {
 	m.cursor = n - 1
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{' '}})
 	m = nm.(model)
-	// One file's fingerprint is at most 2 git calls (source side + target).
+	// One file's fingerprint is at most 2 git calls (base side + head).
 	if calls > 2 {
 		t.Fatalf("toggle with %d reviewed files started %d git processes, want <= 2", n-1, calls)
 	}

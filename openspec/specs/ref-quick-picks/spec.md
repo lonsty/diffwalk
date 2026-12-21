@@ -11,7 +11,7 @@
 
 #### Scenario: 文件树页 header 含三块
 - **WHEN** 用户位于文件树页
-- **THEN** header 行依次包含左侧页面信息（无 `diffwalk` 前缀，含 `[2-dot]`/`[3-dot]` 徽标）、ref 快捷动作块和带 `s`/`t` 键帽的 ref chips，分隔线与正文位于相同的屏幕行
+- **THEN** header 行依次包含左侧页面信息（无 `diffwalk` 前缀，含 `[2-dot]`/`[3-dot]` 徽标）、ref 快捷动作块和带 `b`/`h` 键帽的 ref chips，分隔线与正文位于相同的屏幕行
 
 #### Scenario: 其他页面不显示快捷按钮
 - **WHEN** 用户在 diff、ref picker 或帮助页
@@ -23,14 +23,14 @@
 
 #### Scenario: 窄终端回退顺序
 - **WHEN** 终端宽度逐步变窄
-- **THEN** 快捷按钮先按从右到左的顺序丢失（最左的 `¹` 最后消失）；仍放不下时整个快捷按钮块隐藏；之后才截断左侧页面信息；ref chips 及其 `s`/`t` 键帽始终保留
+- **THEN** 快捷按钮先按从右到左的顺序丢失（最左的 `¹` 最后消失）；仍放不下时整个快捷按钮块隐藏；之后才截断左侧页面信息；ref chips 及其 `b`/`h` 键帽始终保留
 
 #### Scenario: 窄终端不换行
 - **WHEN** 终端宽度不足以显示 header 全部内容
 - **THEN** 内容按回退顺序裁剪而不换行，页面总行数不变
 
 ### Requirement: 快捷项集合与可用性
-系统 SHALL 提供两个快捷按钮，键位固定为上标数字：`¹` 默认基线（按现有自动识别顺序确定）到 working tree、`²` 最近 `n` 个提交（`HEAD~n..HEAD`，`n` 默认为 1）。当默认基线不存在时 `¹` MUST NOT 显示；当请求的 `HEAD~n` 不在历史中时 `²` MUST 不携带可应用的源端（可隐藏或保留输入入口以便输入其他 n）。若快捷项解析出的两端 ref 与已显示项完全相同，则该重复项 MUST 隐藏；键位 MUST 保持固定，不因前面某项隐藏而整体左移重编号。快捷项可用性与激活态刷新 MUST 复用一次加载变更列表时取得的 HEAD 快照（HEAD 哈希、短哈希、当前分支与提交总数），MUST NOT 为取得 HEAD 信息重复启动 git 进程。
+系统 SHALL 提供两个快捷按钮，键位固定为上标数字：`¹` 默认基线（按现有自动识别顺序确定）到 working tree、`²` 最近 `n` 个提交（`HEAD~n..HEAD`，`n` 默认为 1）。当默认基线不存在时 `¹` MUST NOT 显示；当请求的 `HEAD~n` 不在历史中时 `²` MUST 不携带可应用的base（可隐藏或保留输入入口以便输入其他 n）。若快捷项解析出的两端 ref 与已显示项完全相同，则该重复项 MUST 隐藏；键位 MUST 保持固定，不因前面某项隐藏而整体左移重编号。快捷项可用性与激活态刷新 MUST 复用一次加载变更列表时取得的 HEAD 快照（HEAD 哈希、短哈希、当前分支与提交总数），MUST NOT 为取得 HEAD 信息重复启动 git 进程。
 
 #### Scenario: 正常仓库显示三项
 - **WHEN** 仓库有足够历史且存在默认基线
@@ -61,7 +61,7 @@
 
 #### Scenario: 输入 n 并应用
 - **WHEN** 用户在快捷栏按下 `2`，输入 `4` 并回车
-- **THEN** 源端设为 `HEAD~4`（解析为当前分支 + 该提交）、目标端设为 `HEAD`（规范化为当前分支引用），变更列表重新加载，按钮显示 `last 4`
+- **THEN** base设为 `HEAD~4`（解析为当前分支 + 该提交）、head设为 `HEAD`（规范化为当前分支引用），变更列表重新加载，按钮显示 `last 4`
 
 #### Scenario: 进入输入态显示选中值并覆盖输入
 - **WHEN** 当前 `last 3`，用户单击 `²` 或按 `2` 进入输入态后按下数字 `5`
@@ -77,7 +77,7 @@
 
 #### Scenario: Esc 取消
 - **WHEN** 用户在输入态按 `Esc`
-- **THEN** 输入态关闭，源端与目标端保持不变
+- **THEN** 输入态关闭，base 与 head保持不变
 
 #### Scenario: 空回车使用默认 1
 - **WHEN** 用户在输入态未输入数字直接回车
@@ -107,11 +107,11 @@
 - **THEN** 该按钮标签以激活态样式显示，其他按钮为普通样式
 
 ### Requirement: 快捷项视觉风格
-系统 SHALL 以低调的链接式按钮呈现快捷项：位于 header 右侧、ref chips 左边，与 ref chips 用分隔符隔开；上标数字键帽为中性白色加粗，标签使用次级暗色，按钮之间固定间隔；激活项标签仅以加粗白色提示（MUST NOT 加下划线），悬停项标签提亮为白色；MUST NOT 使用主题强调色（青色）、整块背景填充或边框。ref chips 名称 MUST 使用中性主体色而非主题强调色，chips 前的 `s`/`t` 快捷键键帽 MUST 与快捷项键帽同为中性加粗样式。所有宽度计算、裁剪与鼠标命中区间 MUST 以实际字符宽度为准，命中列区间 MUST 与渲染列一致。
+系统 SHALL 以低调的链接式按钮呈现快捷项：位于 header 右侧、ref chips 左边，与 ref chips 用分隔符隔开；上标数字键帽为中性白色加粗，标签使用次级暗色，按钮之间固定间隔；激活项标签仅以加粗白色提示（MUST NOT 加下划线），悬停项标签提亮为白色；MUST NOT 使用主题强调色（青色）、整块背景填充或边框。ref chips 名称 MUST 使用中性主体色而非主题强调色，chips 前的 `b`/`h` 快捷键键帽 MUST 与快捷项键帽同为中性加粗样式。所有宽度计算、裁剪与鼠标命中区间 MUST 以实际字符宽度为准，命中列区间 MUST 与渲染列一致。
 
 #### Scenario: 键帽与标签样式
 - **WHEN** 默认主题渲染 header
-- **THEN** 快捷按钮块位于 ref chips 左侧并有分隔符，上标数字为白色加粗、标签为暗色，普通按钮无背景填充，不使用青色强调色；chips 前的 `s`/`t` 键帽为中性加粗，chip 名称使用主体色
+- **THEN** 快捷按钮块位于 ref chips 左侧并有分隔符，上标数字为白色加粗、标签为暗色，普通按钮无背景填充，不使用青色强调色；chips 前的 `b`/`h` 键帽为中性加粗，chip 名称使用主体色
 
 #### Scenario: 激活项不加下划线
 - **WHEN** 某个快捷项与当前比较范围一致
@@ -122,23 +122,23 @@
 - **THEN** 触发该按钮；点击按钮之间的间隔不触发任何按钮
 
 ### Requirement: 快捷项设定后的 ref 展示
-系统 SHALL 在通过快捷项设定两端后保持 ref chip 显示语义：源端设为具体提交时 MUST 解析为该提交所属的当前分支并显示 `分支@短hash`（落后分支最新提交时带 `~N` 后缀）；`²` 的目标端 `HEAD` 规范化为当前分支最新提交（不固定 hash），工作区干净时 chip 只显示分支名，工作区不干净时显示 `分支@短hash`；`¹` 目标端为 working tree 时 MUST 显示 `working tree`。分离 HEAD 或无分支名时 MUST 显示提交短 hash 而非空分支。chips 名称 MUST 使用中性主体色，前方分别带 `s` 与 `t` 快捷键键帽，点击键帽或 chip 均打开对应端 picker。
+系统 SHALL 在通过快捷项设定两端后保持 ref chip 显示语义：base设为具体提交时 MUST 解析为该提交所属的当前分支并显示 `分支@短hash`（落后分支最新提交时带 `~N` 后缀）；`²` 的head `HEAD` 规范化为当前分支最新提交（不固定 hash），工作区干净时 chip 只显示分支名，工作区不干净时显示 `分支@短hash`；`¹` head 为 working tree 时 MUST 显示 `working tree`。分离 HEAD 或无分支名时 MUST 显示提交短 hash 而非空分支。chips 名称 MUST 使用中性主体色，前方分别带 `b` 与 `h` 快捷键键帽，点击键帽或 chip 均打开对应端 picker。
 
 #### Scenario: 最近 n 个提交的 chip 显示
 - **WHEN** 用户选择 `²` 并输入 `3`，且当前分支为 `main`、工作区干净
-- **THEN** 源端 chip 显示 `main@<HEAD~3 短hash> ~3`，目标端 chip 显示 `main`（无 hash、无 `~N`）
+- **THEN** base chip 显示 `main@<HEAD~3 短hash> ~3`，head chip 显示 `main`（无 hash、无 `~N`）
 
 #### Scenario: 最近 n 个提交且工作区不干净
 - **WHEN** 用户选择 `²` 并输入 `1`，当前分支为 `main`，工作区有未提交改动
-- **THEN** 源端 chip 显示 `main@<HEAD~1 短hash> ~1`，目标端 chip 显示 `main@<HEAD 短hash>`（无 `~N`）
+- **THEN** base chip 显示 `main@<HEAD~1 短hash> ~1`，head chip 显示 `main@<HEAD 短hash>`（无 `~N`）
 
 #### Scenario: 最近提交到工作区与基线的 chip 显示
 - **WHEN** 用户选择 `¹`
-- **THEN** 源端 chip 显示基线名，目标端为 `working tree`
+- **THEN** base chip 显示基线名，head 为 `working tree`
 
 #### Scenario: chip 前显示快捷键键帽
 - **WHEN** 树页 header 渲染
-- **THEN** 源端 chip 前显示 `s` 键帽、目标端 chip 前显示 `t` 键帽，点击键帽打开对应端 picker，与点击 chip 等效
+- **THEN** base chip 前显示 `b` 键帽、head chip 前显示 `h` 键帽，点击键帽打开对应端 picker，与点击 chip 等效
 
 ### Requirement: 快捷栏文档与帮助
 系统 SHALL 在帮助页、`--help` 输出与 README 中说明共享顶部快捷栏、上标数字键 `1`–`2`、`²` 的 `n` 输入方式（含编辑态覆盖输入与双击直接应用）。

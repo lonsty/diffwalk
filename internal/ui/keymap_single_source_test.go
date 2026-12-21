@@ -34,9 +34,9 @@ func TestKeymapIDsUnique(t *testing.T) {
 			t.Fatalf("multi-key hint entry %q needs a Short description", e.ID)
 		}
 	}
-	// The tree footer's source/target hint must have a description.
-	if e := keymapByID["tree-source-target"]; e == nil || e.Short == "" {
-		t.Fatalf("tree-source-target must define Short for the tree footer hint: %+v", e)
+	// The tree footer's refs hint must have a description.
+	if e := keymapByID["tree-refs"]; e == nil || e.Short == "" {
+		t.Fatalf("tree-refs must define Short for the tree footer hint: %+v", e)
 	}
 	if e := keymapByID["outdated-skip"]; e == nil || e.HintKey != "}" || e.Short != "next" {
 		t.Fatalf("outdated-skip entry = %+v, want } next", e)

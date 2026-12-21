@@ -499,8 +499,8 @@ func TestResolvedCommentPersistsAcrossReload(t *testing.T) {
 	repo, m := newModelRepo(t)
 	m.store = NewReviewStore(repo)
 	m.repo = repo
-	m.source = m.source.Resolved(repo)
-	m.target = m.target.Resolved(repo)
+	m.base = m.base.Resolved(repo)
+	m.head = m.head.Resolved(repo)
 	m.cur = pageDiff
 	m.diffPath = "a.txt"
 	m.applyDiffLoaded(unifiedLines(), "")
@@ -770,7 +770,7 @@ func TestWrappedCommentCardAppearsOnce(t *testing.T) {
 	if highlighted != 3 {
 		t.Fatalf("folded comment highlighted %d rows, want 3 (whole wrapped group):\n%s", highlighted, stripANSI(out))
 	}
-	// Comment actions from a continuation row target the same comment.
+	// Comment actions from a continuation row act on the same comment.
 	m.diffCur = 4
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
 	m = nm.(model)
@@ -893,10 +893,10 @@ func TestEditorInlineBelowTargetLine(t *testing.T) {
 	// so the editor top border must be body row 2 (screen line 4).
 	body := lines[2:]
 	if !strings.Contains(body[1], "one") {
-		t.Fatalf("target code line not at expected body row: %q", body[1])
+		t.Fatalf("head code line not at expected body row: %q", body[1])
 	}
 	if !strings.Contains(body[2], "new 1") {
-		t.Fatalf("editor should start right below the target line:\n%s", strings.Join(body, "\n"))
+		t.Fatalf("editor should start right below the head line:\n%s", strings.Join(body, "\n"))
 	}
 	// The bottom border of the editor is followed by the next code line, not
 	// the page footer; the last body row is empty padding.
@@ -966,7 +966,7 @@ func TestEditorCancelDiscardRestoresCard(t *testing.T) {
 }
 
 // TestInlineEditorVisibleWithCursor verifies the viewport keeps the edited
-// code line and the editor cursor visible when the target is near the bottom.
+// code line and the editor cursor visible when the line is near the bottom.
 func TestInlineEditorVisibleWithCursor(t *testing.T) {
 	lines := []string{"@@ -1,12 +1,12 @@"}
 	for i := 1; i <= 12; i++ {

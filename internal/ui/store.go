@@ -41,8 +41,8 @@ func (s *ReviewStore) Available() bool {
 // reviewIdentity decides whether a comparison is an MR (a branch pair) and
 // returns its storage key. It delegates to internal/store so the TUI and the
 // comment CLI derive identical scope keys.
-func reviewIdentity(repo *git.Repository, mode git.CompareMode, source, target git.Ref, headBranch string) (key string, mr bool) {
-	return store.ReviewIdentity(repo, mode, source, target, headBranch)
+func reviewIdentity(repo *git.Repository, mode git.CompareMode, base, head git.Ref, headBranch string) (key string, mr bool) {
+	return store.ReviewIdentity(repo, mode, base, head, headBranch)
 }
 
 // resolvedCommit returns the full commit hash a ref points at.
@@ -51,8 +51,8 @@ func resolvedCommit(repo *git.Repository, ref git.Ref) string {
 }
 
 // reviewBaselineCommit returns the commit the comparison's baseline is at.
-func reviewBaselineCommit(repo *git.Repository, mode git.CompareMode, source, target git.Ref) string {
-	return store.BaselineCommit(repo, mode, source, target)
+func reviewBaselineCommit(repo *git.Repository, mode git.CompareMode, base, head git.Ref) string {
+	return store.BaselineCommit(repo, mode, base, head)
 }
 
 // MetaBase returns the recorded baseline commit for an entry key, or "".
@@ -159,18 +159,18 @@ func (e storeError) Error() string { return string(e) }
 
 const errStoreUnavailable = storeError("comment store unavailable")
 
-// fingerprintsFor computes the "source:target" content fingerprints for
+// fingerprintsFor computes the "base:head" content fingerprints for
 // paths in batch: one git call per side regardless of how many paths there
 // are. An empty rev means the working tree.
-func fingerprintsFor(repo *git.Repository, source, target git.Ref, paths []string) map[string]string {
+func fingerprintsFor(repo *git.Repository, base, head git.Ref, paths []string) map[string]string {
 	out := make(map[string]string, len(paths))
 	if repo == nil || len(paths) == 0 {
 		return out
 	}
-	src := repo.Fingerprints(source.Rev(), paths)
+	src := repo.Fingerprints(base.Rev(), paths)
 	dst := src
-	if target.Rev() != source.Rev() {
-		dst = repo.Fingerprints(target.Rev(), paths)
+	if head.Rev() != base.Rev() {
+		dst = repo.Fingerprints(head.Rev(), paths)
 	}
 	for _, p := range paths {
 		out[p] = src[p] + ":" + dst[p]
@@ -178,18 +178,18 @@ func fingerprintsFor(repo *git.Repository, source, target git.Ref, paths []strin
 	return out
 }
 
-// pathFingerprints computes the "source:target" fingerprints for paths using
-// an explicit baseline commit on the source side (the merge-base for
-// three-dot) and the target's own rev (empty = working tree).
-func pathFingerprints(repo *git.Repository, baseCommit string, target git.Ref, paths []string) map[string]string {
+// pathFingerprints computes the "base:head" fingerprints for paths using
+// an explicit baseline commit on the base side (the merge-base for
+// three-dot) and the head's own rev (empty = working tree).
+func pathFingerprints(repo *git.Repository, baseCommit string, head git.Ref, paths []string) map[string]string {
 	out := make(map[string]string, len(paths))
 	if repo == nil || len(paths) == 0 {
 		return out
 	}
 	src := repo.Fingerprints(baseCommit, paths)
 	dst := src
-	if target.Rev() != baseCommit {
-		dst = repo.Fingerprints(target.Rev(), paths)
+	if head.Rev() != baseCommit {
+		dst = repo.Fingerprints(head.Rev(), paths)
 	}
 	for _, p := range paths {
 		out[p] = src[p] + ":" + dst[p]
@@ -197,16 +197,16 @@ func pathFingerprints(repo *git.Repository, baseCommit string, target git.Ref, p
 	return out
 }
 
-// anchorBlobsFor fetches the target-side and baseline-side blob hashes for
+// anchorBlobsFor fetches the head-side and baseline-side blob hashes for
 // every file in the change set, in two batch calls.
-func anchorBlobsFor(repo *git.Repository, baseCommit string, target git.Ref, files []diff.FileEntry) comment.AnchorBlobs {
+func anchorBlobsFor(repo *git.Repository, baseCommit string, head git.Ref, files []diff.FileEntry) comment.AnchorBlobs {
 	if repo == nil || len(files) == 0 {
 		return comment.AnchorBlobs{}
 	}
-	targetPaths := make([]string, 0, len(files))
+	headPaths := make([]string, 0, len(files))
 	basePaths := make([]string, 0, len(files))
 	for i := range files {
-		targetPaths = append(targetPaths, files[i].Path)
+		headPaths = append(headPaths, files[i].Path)
 		old := files[i].OldPath
 		if old == "" {
 			old = files[i].Path
@@ -214,37 +214,37 @@ func anchorBlobsFor(repo *git.Repository, baseCommit string, target git.Ref, fil
 		basePaths = append(basePaths, old)
 	}
 	return comment.AnchorBlobs{
-		Target: repo.Fingerprints(target.Rev(), targetPaths),
-		Base:   repo.Fingerprints(baseCommit, basePaths),
+		Head: repo.Fingerprints(head.Rev(), headPaths),
+		Base: repo.Fingerprints(baseCommit, basePaths),
 	}
 }
 
-// fingerprintsAndBlobs computes the per-file "base:target" fingerprints and
-// the target/base blob hashes for the change set from the same batch git
+// fingerprintsAndBlobs computes the per-file "base:head" fingerprints and
+// the head/base blob hashes for the change set from the same batch git
 // calls, so a reload with comments does not fetch each side twice.
-func fingerprintsAndBlobs(repo *git.Repository, baseCommit string, target git.Ref, files []diff.FileEntry) (map[string]string, comment.AnchorBlobs) {
+func fingerprintsAndBlobs(repo *git.Repository, baseCommit string, head git.Ref, files []diff.FileEntry) (map[string]string, comment.AnchorBlobs) {
 	fps := make(map[string]string, len(files))
-	blobs := comment.AnchorBlobs{Target: map[string]string{}, Base: map[string]string{}}
+	blobs := comment.AnchorBlobs{Head: map[string]string{}, Base: map[string]string{}}
 	if repo == nil || len(files) == 0 {
 		return fps, blobs
 	}
-	targetPaths := make([]string, 0, len(files))
+	headPaths := make([]string, 0, len(files))
 	renamed := false
 	for i := range files {
-		targetPaths = append(targetPaths, files[i].Path)
+		headPaths = append(headPaths, files[i].Path)
 		if files[i].OldPath != "" {
 			renamed = true
 		}
 	}
-	baseFps := repo.Fingerprints(baseCommit, targetPaths)
-	targetFps := baseFps
-	if target.Rev() != baseCommit {
-		targetFps = repo.Fingerprints(target.Rev(), targetPaths)
+	baseFps := repo.Fingerprints(baseCommit, headPaths)
+	headFps := baseFps
+	if head.Rev() != baseCommit {
+		headFps = repo.Fingerprints(head.Rev(), headPaths)
 	}
 	for i := range files {
 		p := files[i].Path
-		fps[p] = baseFps[p] + ":" + targetFps[p]
-		blobs.Target[p] = targetFps[p]
+		fps[p] = baseFps[p] + ":" + headFps[p]
+		blobs.Head[p] = headFps[p]
 		if files[i].OldPath == "" {
 			blobs.Base[p] = baseFps[p]
 		}

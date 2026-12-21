@@ -92,13 +92,13 @@ func TestReviewedMarkNotCarriedAcrossRangeChange(t *testing.T) {
 	if !fileReviewed(m, path) {
 		t.Fatalf("setup: %s not reviewed", path)
 	}
-	// Switching target to a different ref starts a new range: the in-memory
+	// Switching head to a different ref starts a new range: the in-memory
 	// mark must not carry across (the new range has no stored mark for it).
-	m.SetTarget("HEAD")
+	m.SetHead("HEAD")
 	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
 	m = runCmd(nm.(model), cmd)
 	if fileReviewed(m, path) {
-		t.Fatalf("reviewed mark leaked into a new target range for %s", path)
+		t.Fatalf("reviewed mark leaked into a new head range for %s", path)
 	}
 	_ = repo
 }

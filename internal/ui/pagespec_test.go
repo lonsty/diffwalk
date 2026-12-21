@@ -142,11 +142,11 @@ func TestQuickActionKeysUnavailableOnPagesWithoutActions(t *testing.T) {
 	m.cur = pageDiff
 	m.diffLines = []string{"a"}
 	m.diffPlain = []string{"a"}
-	prev := m.source
+	prev := m.base
 	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
 	m = nm.(model)
-	if m.source != prev || cmd != nil {
-		t.Fatalf("diff digit must not run tree actions: %+v cmd=%v", m.source, cmd)
+	if m.base != prev || cmd != nil {
+		t.Fatalf("diff digit must not run tree actions: %+v cmd=%v", m.base, cmd)
 	}
 	if _, ok := m.quickActionByKey(2); ok {
 		t.Fatal("diff page must declare no quick actions")
@@ -314,10 +314,10 @@ func TestFrameworkDrivenBySyntheticSpec(t *testing.T) {
 func TestFrameworkDispatchesQuickActionBeforePageKeys(t *testing.T) {
 	m := newQuickModel(t, 6)
 	m.width, m.height = 120, 30
-	before := m.source
+	before := m.base
 	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'1'}})
 	m = nm.(model)
-	if m.source == before && cmd == nil {
+	if m.base == before && cmd == nil {
 		t.Fatal("framework did not dispatch quick action 1 before page keys")
 	}
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
@@ -332,11 +332,11 @@ func TestFrameworkDispatchesQuickActionBeforePageKeys(t *testing.T) {
 	m.cur = pageDiff
 	m.diffLines = []string{"a"}
 	m.diffPlain = []string{"a"}
-	srcBefore := m.source
+	srcBefore := m.base
 	nm, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
 	m = nm.(model)
-	if m.source != srcBefore || cmd != nil {
-		t.Fatalf("digit on page without actions ran a quick action: %+v cmd=%v", m.source, cmd)
+	if m.base != srcBefore || cmd != nil {
+		t.Fatalf("digit on page without actions ran a quick action: %+v cmd=%v", m.base, cmd)
 	}
 	if _, ok := m.quickActionByKey(2); ok {
 		t.Fatal("diff page must declare no quick actions")
@@ -569,7 +569,7 @@ func TestCountNounSingularAndPlural(t *testing.T) {
 	}
 	cm := claudeTestModel(t)
 	cm.cur = pageClaude
-	cm.claudePage.sessions = []claude.Session{{PID: 1, Name: "s"}}
+	cm.claudePage.sessions = []claude.Session{{PID: 1, Name: "b"}}
 	if title := stripANSI(cm.pageSpec().Title(cm)); !strings.Contains(title, "1 session") || strings.Contains(title, "1 sessions") {
 		t.Fatalf("single-session title = %q", title)
 	}

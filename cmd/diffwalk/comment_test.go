@@ -262,15 +262,15 @@ func TestCommentCLICompareEnvAndTargetAndRefValidation(t *testing.T) {
 		t.Fatalf("two-dot list: code=%d out=%q", code, out)
 	}
 
-	// --target branch tip derives the same MR scope as the working tree.
-	code, out, _ = r.run(t, "", "list", "--target", "feature/x", "--json")
+	// --head branch tip derives the same MR scope as the working tree.
+	code, out, _ = r.run(t, "", "list", "--head", "feature/x", "--json")
 	if code != 0 || !strings.Contains(out, id) {
-		t.Fatalf("branch target list: code=%d out=%q", code, out)
+		t.Fatalf("branch head list: code=%d out=%q", code, out)
 	}
 
 	// Unresolvable refs are rejected rather than producing a bogus scope.
-	if code, _, errs := r.run(t, "", "list", "--target", "no-such-ref"); code == 0 || !strings.Contains(errs, "cannot resolve") {
-		t.Fatalf("bad target: code=%d errs=%q", code, errs)
+	if code, _, errs := r.run(t, "", "list", "--head", "no-such-ref"); code == 0 || !strings.Contains(errs, "cannot resolve") {
+		t.Fatalf("bad head: code=%d errs=%q", code, errs)
 	}
 	if code, _, errs := r.run(t, "", "list", "--base", "no-such-ref"); code == 0 || !strings.Contains(errs, "cannot resolve") {
 		t.Fatalf("bad base: code=%d errs=%q", code, errs)
@@ -351,7 +351,7 @@ func TestCommentCLIListStatusFilter(t *testing.T) {
 		t.Fatalf("resolve outdated failed: %s", errs)
 	}
 	// Move only the outdated note's quote: re-seed is keyed on the same
-	// target line, so change the file line text to mark all three outdated?
+	// head line, so change the file line text to mark all three outdated?
 	// Instead create the outdated comment by editing after seeding a fresh
 	// commit-free comment on a different line is not possible here; modify
 	// the working tree first and verify all three become outdated, then

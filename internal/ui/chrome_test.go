@@ -63,21 +63,21 @@ func TestChipKeycapClickOpensPicker(t *testing.T) {
 	m.width, m.height = 100, 30
 	lo, _, _, _ := m.refChipZones()
 	// Zone starts at the 's ' keycap; clicking the keycap itself (first cell)
-	// opens the source picker.
+	// opens the base picker.
 	nm, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: lo, Y: 0})
 	m = runCmd(nm.(model), cmd)
-	if m.cur != pagePicker || m.picker.editing != targetSource {
-		t.Fatalf("click source keycap: cur=%v editing=%v", m.cur, m.picker.editing)
+	if m.cur != pagePicker || m.picker.editing != editBase {
+		t.Fatalf("click base keycap: cur=%v editing=%v", m.cur, m.picker.editing)
 	}
-	// Re-open from target keycap.
+	// Re-open from head keycap.
 	_, m2 := newModelRepo(t)
 	m2.width, m2.height = 100, 30
 	lo2, _, dlo2, _ := m2.refChipZones()
 	_ = lo2
 	nm, cmd = m2.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: dlo2, Y: 0})
 	m2 = runCmd(nm.(model), cmd)
-	if m2.cur != pagePicker || m2.picker.editing != targetHead {
-		t.Fatalf("click target keycap: cur=%v editing=%v", m2.cur, m2.picker.editing)
+	if m2.cur != pagePicker || m2.picker.editing != editHead {
+		t.Fatalf("click head keycap: cur=%v editing=%v", m2.cur, m2.picker.editing)
 	}
 }
 
@@ -220,13 +220,13 @@ func TestStatusNoticeUsesBodyColor(t *testing.T) {
 }
 
 // TestNarrowHeaderWithChipsStaysInWidth guards the review finding that the
-// s/t keycaps made the chip block wider than the terminal at narrow widths:
+// b/h keycaps made the chip block wider than the terminal at narrow widths:
 // the header must stay on one line within the width and chip zones stay inside
 // [0, width).
 func TestNarrowHeaderWithChipsStaysInWidth(t *testing.T) {
 	m := newQuickModel(t, 6)
-	m.source = git.Ref{Branch: "work"}
-	m.target = git.Ref{}
+	m.base = git.Ref{Branch: "work"}
+	m.head = git.Ref{}
 	m.width = 25
 	out := m.View()
 	if got := len(strings.Split(out, "\n")); got != m.height {
@@ -954,7 +954,7 @@ func TestTreeFetchKeyTriggersAsyncFetch(t *testing.T) {
 		t.Fatalf("R in help overlay should do nothing: cmd=%v fetching=%v", cmd, m.fetching)
 	}
 	m.showHelp = false
-	nm, cmd = m.openPicker(targetSource)
+	nm, cmd = m.openPicker(editBase)
 	m = runCmd(nm.(model), cmd)
 	nm, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'R'}})
 	m = nm.(model)
@@ -987,8 +987,8 @@ func TestFetchMsgAppliesOnlyCurrentGen(t *testing.T) {
 // survive.
 func TestNarrowTitleKeepsCompareBadge(t *testing.T) {
 	m := newQuickModel(t, 6)
-	m.source = git.Ref{Branch: "work"}
-	m.target = git.Ref{}
+	m.base = git.Ref{Branch: "work"}
+	m.head = git.Ref{}
 	// Tree title with long comment stats.
 	m.tree = m.tree[:0]
 	m.rows = nil

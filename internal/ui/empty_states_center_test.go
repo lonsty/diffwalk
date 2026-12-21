@@ -147,7 +147,7 @@ func TestEmptyStatesCenteredAcrossPages(t *testing.T) {
 		t.Run("tree-empty", func(t *testing.T) {
 			m := testModel(0)
 			m.width, m.height = w, 20
-			m.source = git.Ref{Branch: "master"}
+			m.base = git.Ref{Branch: "master"}
 			body := bodyRows(m)
 			idx := findCenteredLine(t, m, body, "no changes")
 			// The tree root line occupies body row 0; the empty block is

@@ -70,7 +70,7 @@ func TestUnifiedBackNavigation(t *testing.T) {
 	{
 		_, m := newModelRepo(t)
 		m.width, m.height = 100, 30
-		m.picker = newPicker(m, targetSource)
+		m.picker = newPicker(m, editBase)
 		m.cur = pagePicker
 		m.picker.searching = true
 		m.picker.filter = "ma"
@@ -86,7 +86,7 @@ func TestUnifiedBackNavigation(t *testing.T) {
 	{
 		_, m := newModelRepo(t)
 		m.width, m.height = 100, 30
-		m.picker = newPicker(m, targetSource)
+		m.picker = newPicker(m, editBase)
 		m.cur = pagePicker
 		m = pressKey(m, "q")
 		if m.cur != pageTree {
@@ -108,26 +108,28 @@ func TestUnifiedBackNavigation(t *testing.T) {
 }
 
 // TestBackKeysDoNotUseHOrLeft guards that h and left never act as a back key
-// on diff or claude pages.
+// on diff or claude pages. On the diff page h opens the head picker.
 func TestBackKeysDoNotUseHOrLeft(t *testing.T) {
 	m := diffModelWithLines(t, unifiedLines())
 	m.width, m.height = 100, 30
-	for _, msg := range []tea.KeyMsg{
-		{Type: tea.KeyRunes, Runes: []rune{'h'}},
-		{Type: tea.KeyLeft},
-	} {
-		nm, _ := m.Update(msg)
-		m = nm.(model)
-		if m.cur != pageDiff {
-			t.Fatalf("%q on diff must not leave the page, cur=%v", msg.String(), m.cur)
-		}
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'h'}})
+	m = nm.(model)
+	if m.cur != pagePicker || m.picker.editing != editHead {
+		t.Fatalf("h on diff should open head picker: cur=%v editing=%v", m.cur, m.picker.editing)
+	}
+	m = diffModelWithLines(t, unifiedLines())
+	m.width, m.height = 100, 30
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	m = nm.(model)
+	if m.cur != pageDiff {
+		t.Fatalf("left on diff must not leave the page, cur=%v", m.cur)
 	}
 	cm := diffModelWithLines(t, unifiedLines())
 	cm.width, cm.height = 100, 30
 	cm.prevPage = pageDiff
 	cm.cur = pageClaude
 	cm = pressKey(cm, "h")
-	nm, _ := cm.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	nm, _ = cm.Update(tea.KeyMsg{Type: tea.KeyLeft})
 	cm = nm.(model)
 	if cm.cur != pageClaude {
 		t.Fatalf("h/left on claude picker must not leave the page, cur=%v", cm.cur)
@@ -165,7 +167,7 @@ func TestQInSearchIsTypedNotBack(t *testing.T) {
 
 	_, p := newModelRepo(t)
 	p.width, p.height = 100, 30
-	p.picker = newPicker(p, targetSource)
+	p.picker = newPicker(p, editBase)
 	p.cur = pagePicker
 	p = pressKey(p, "/")
 	p = pressKey(p, "q")

@@ -16,7 +16,7 @@ func TestPickerCommitCacheAvoidsRepeatGit(t *testing.T) {
 			t.Fatalf("branch %s: %v\n%s", name, err, out)
 		}
 	}
-	nm, cmd := m.openPicker(targetSource)
+	nm, cmd := m.openPicker(editBase)
 	m = nm.(model)
 	m = runCmd(m, cmd)
 	if m.picker.commitsLoading || len(m.picker.commits) == 0 {

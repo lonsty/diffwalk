@@ -39,7 +39,7 @@ func TestFormatThreadsAndCLIHints(t *testing.T) {
 	}
 	got := Format("svc", git.Ref{Branch: "master"}, git.Ref{}, git.CompareTwoDot, comments)
 	want := `# diffwalk review comments
-repo: svc | source: master | target: working tree | compare: two-dot | comments: 3
+repo: svc | base: master | head: working tree | compare: two-dot | comments: 3
 reply with: diffwalk comment reply <id> --as Claude --message <text> [--resolve]
 resolve with: diffwalk comment resolve <id> --as Claude
 leave open: no command needed; reply without --resolve keeps the thread open

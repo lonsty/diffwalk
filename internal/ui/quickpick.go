@@ -42,8 +42,8 @@ type quickAction struct {
 type quickPick struct {
 	key     int // fixed shortcut digit: 1 baseline, 2 last n
 	label   string
-	source  git.Ref
-	target  git.Ref
+	base    git.Ref
+	head    git.Ref
 	active  bool
 	editing bool // this entry accepts an n argument (the "last n" button)
 }
@@ -67,7 +67,7 @@ const (
 // to the working tree and the latest n commits (HEAD~n..HEAD, n from lastN,
 // default 1). Unavailable entries are dropped: the baseline when there is
 // none, and the last-n entry when n does not fit the history. Duplicate
-// (source, target) pairs keep the first occurrence; active is filled in by
+// (base, head) pairs keep the first occurrence; active is filled in by
 // refreshQuickPicks. head is the one-shot HEAD snapshot taken for this
 // refresh; the HEAD questions (branch, hash, short, commit count) are read
 // from it instead of running git again per button.
@@ -104,7 +104,7 @@ func computeQuickPicks(repo *git.Repository, head git.HeadInfo, lastN int) []qui
 		return rev
 	}
 	add := func(entry quickPick) {
-		key := [2]string{canon(entry.source.Rev()), canon(entry.target.Rev())}
+		key := [2]string{canon(entry.base.Rev()), canon(entry.head.Rev())}
 		if seen[key] {
 			return
 		}
@@ -116,7 +116,7 @@ func computeQuickPicks(repo *git.Repository, head git.HeadInfo, lastN int) []qui
 
 	// Default baseline to the working tree: the range diffwalk starts on.
 	if base := repo.AutoBase(); base != "" {
-		add(quickPick{key: quickBaseline, label: base, source: git.Ref{Branch: base}.Resolved(repo), target: git.Ref{}})
+		add(quickPick{key: quickBaseline, label: base, base: git.Ref{Branch: base}.Resolved(repo), head: git.Ref{}})
 	}
 
 	// HEAD~N pinned to the current branch (empty when detached) so the chip
@@ -133,7 +133,7 @@ func computeQuickPicks(repo *git.Repository, head git.HeadInfo, lastN int) []qui
 	}
 
 	// The last-n entry is hidden when n does not fit the history (the
-	// specification's "history too short" scenario); when it has a source it
+	// specification's "history too short" scenario); when it has a base it
 	// keeps its key even if the pair duplicates an earlier entry, since the
 	// pair becomes distinct once the user types another n.
 	lastLabel := "last " + strconv.Itoa(lastN)
@@ -141,7 +141,7 @@ func computeQuickPicks(repo *git.Repository, head git.HeadInfo, lastN int) []qui
 		key := [2]string{canon(src.Rev()), canon(headRef.Rev())}
 		if !seen[key] {
 			seen[key] = true
-			out = append(out, quickPick{key: quickLastN, label: lastLabel, source: src, target: headRef, editing: true})
+			out = append(out, quickPick{key: quickLastN, label: lastLabel, base: src, head: headRef, editing: true})
 		}
 	}
 	return out
@@ -152,18 +152,18 @@ func computeQuickPicks(repo *git.Repository, head git.HeadInfo, lastN int) []qui
 // comparison.
 func (m *model) refreshQuickPicks() {
 	if m.repo == nil {
-		m.head = git.HeadInfo{}
+		m.headInfo = git.HeadInfo{}
 		m.quick = nil
 		return
 	}
-	m.head = m.repo.HeadSnapshot()
-	m.quick = computeQuickPicks(m.repo, m.head, m.lastN)
-	src := m.canonicalRev(m.source.Rev())
-	dst := m.canonicalRev(m.target.Rev())
+	m.headInfo = m.repo.HeadSnapshot()
+	m.quick = computeQuickPicks(m.repo, m.headInfo, m.lastN)
+	src := m.canonicalRev(m.base.Rev())
+	dst := m.canonicalRev(m.head.Rev())
 	for i := range m.quick {
 		q := &m.quick[i]
-		q.active = q.source.Rev() != "" &&
-			m.canonicalRev(q.source.Rev()) == src && m.canonicalRev(q.target.Rev()) == dst
+		q.active = q.base.Rev() != "" &&
+			m.canonicalRev(q.base.Rev()) == src && m.canonicalRev(q.head.Rev()) == dst
 	}
 }
 
@@ -208,7 +208,7 @@ func treeQuickActions(m model) []quickAction {
 			}
 		} else {
 			a.Run = func(mm model, _ string) (tea.Model, tea.Cmd, bool) {
-				return mm, mm.applyQuickRef(q.source, q.target, q.label), true
+				return mm, mm.applyQuickRef(q.base, q.head, q.label), true
 			}
 		}
 		out = append(out, a)
@@ -258,8 +258,8 @@ func (m *model) runQuickActionFor(spec pageSpec, key int) (tea.Model, tea.Cmd, b
 }
 
 // applyQuickRef applies a resolved pair of refs and reloads asynchronously.
-func (m *model) applyQuickRef(source, target git.Ref, _ string) tea.Cmd {
-	m.source, m.target = source, target
+func (m *model) applyQuickRef(base, head git.Ref, _ string) tea.Cmd {
+	m.base, m.head = base, head
 	m.cursor, m.offset = 0, 0
 	return m.reloadCmd()
 }
@@ -306,8 +306,8 @@ func (m model) runLastN(arg string) (tea.Model, tea.Cmd, bool) {
 	}
 	m.lastN = n
 	m.refreshQuickPicks()
-	if q := m.quickEntry(quickLastN); q != nil && q.source.Rev() != "" {
-		return m, m.applyQuickRef(q.source, q.target, q.label), true
+	if q := m.quickEntry(quickLastN); q != nil && q.base.Rev() != "" {
+		return m, m.applyQuickRef(q.base, q.head, q.label), true
 	}
 	m.setNotice("HEAD~" + strconv.Itoa(n) + " does not exist")
 	return m, nil, true

@@ -144,7 +144,7 @@ func TestScaffoldHasStableHeight(t *testing.T) {
 
 func TestEmptyTreeLinesDistinguishesStates(t *testing.T) {
 	m := testModel(0)
-	m.source = git.Ref{Branch: "master"}
+	m.base = git.Ref{Branch: "master"}
 	lines := strings.Join(m.emptyTreeLines(), "\n")
 	if !strings.Contains(stripANSI(lines), "no changes") {
 		t.Fatalf("no files should say no changes:\n%s", stripANSI(lines))
@@ -314,17 +314,17 @@ func TestRefChipClickOpensPicker(t *testing.T) {
 	repo := &git.Repository{Dir: t.TempDir()}
 	m := testModel(0)
 	m.repo = repo
-	m.source = git.Ref{Branch: "master", Short: "abc1234"}
-	m.target = git.Ref{Branch: "feature", Short: "def5678"}
+	m.base = git.Ref{Branch: "master", Short: "abc1234"}
+	m.head = git.Ref{Branch: "feature", Short: "def5678"}
 	m.width = 100
 	lo, hi, _, _ := m.refChipZones()
 	nm, _ := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: lo, Y: 0})
 	mm := nm.(model)
 	if mm.cur != pagePicker {
-		t.Fatalf("clicking source chip should open picker, cur=%v", mm.cur)
+		t.Fatalf("clicking base chip should open picker, cur=%v", mm.cur)
 	}
-	if mm.picker.editing != targetSource {
-		t.Fatalf("editing = %v, want source", mm.picker.editing)
+	if mm.picker.editing != editBase {
+		t.Fatalf("editing = %v, want base", mm.picker.editing)
 	}
 	_ = hi
 }
@@ -369,21 +369,21 @@ func TestRefChipShowsBranchOrRelativePosition(t *testing.T) {
 	m := testModel(0)
 	m.width = 120
 	cases := []struct {
-		name   string
-		source git.Ref
-		target git.Ref
-		want   string
+		name string
+		base git.Ref
+		head git.Ref
+		want string
 	}{
-		{"branch only", git.Ref{Branch: "origin/main"}, git.Ref{}, "s ‹origin/main› → t ‹working tree›"},
-		{"branch tip commit", git.Ref{Branch: "main", Commit: "1c13fce123", Short: "1c13fce", AtTip: true}, git.Ref{Branch: "feat", Commit: "9ed9dc8", Short: "9ed9dc8", AtTip: true}, "s ‹main› → t ‹feat›"},
-		{"behind branch tip", git.Ref{Branch: "main", Commit: "d02eb61", Short: "d02eb61", Behind: 2}, git.Ref{}, "s ‹main@d02eb61 ~2› → t ‹working tree›"},
-		{"commit only", git.Ref{Commit: "abc1234def", Short: "abc1234"}, git.Ref{}, "s ‹abc1234› → t ‹working tree›"},
-		{"unset source", git.Ref{}, git.Ref{}, "s ‹unset› → t ‹working tree›"},
+		{"branch only", git.Ref{Branch: "origin/main"}, git.Ref{}, "b ‹origin/main› → h ‹working tree›"},
+		{"branch tip commit", git.Ref{Branch: "main", Commit: "1c13fce123", Short: "1c13fce", AtTip: true}, git.Ref{Branch: "feat", Commit: "9ed9dc8", Short: "9ed9dc8", AtTip: true}, "b ‹main› → h ‹feat›"},
+		{"behind branch tip", git.Ref{Branch: "main", Commit: "d02eb61", Short: "d02eb61", Behind: 2}, git.Ref{}, "b ‹main@d02eb61 ~2› → h ‹working tree›"},
+		{"commit only", git.Ref{Commit: "abc1234def", Short: "abc1234"}, git.Ref{}, "b ‹abc1234› → h ‹working tree›"},
+		{"unset base", git.Ref{}, git.Ref{}, "b ‹unset› → h ‹working tree›"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			mm := m
-			mm.source, mm.target = c.source, c.target
+			mm.base, mm.head = c.base, c.head
 			if got := stripANSI(mm.headerChips()); got != c.want {
 				t.Fatalf("headerChips = %q, want %q", got, c.want)
 			}

@@ -69,7 +69,7 @@ func repoPickerModel(t *testing.T) (model, string) {
 		}
 		run("init", "-q")
 		run("config", "user.email", "t@t")
-		run("config", "user.name", "t")
+		run("config", "user.name", "h")
 		if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}

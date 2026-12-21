@@ -7,16 +7,16 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// TestDiffPageSTOpensRefPicker guards that s/t on the diff page open the
-// source/target ref picker and that confirming or cancelling lands back on the
+// TestDiffPageSTOpensRefPicker guards that b/h on the diff page open the
+// base/head ref picker and that confirming or cancelling lands back on the
 // tree.
 func TestDiffPageSTOpensRefPicker(t *testing.T) {
 	for _, tc := range []struct {
 		key  string
 		side pickTarget
 	}{
-		{"s", targetSource},
-		{"t", targetHead},
+		{"b", editBase},
+		{"h", editHead},
 	} {
 		m := diffModelWithLines(t, unifiedLines())
 		m.width, m.height = 100, 30
@@ -50,7 +50,7 @@ func TestOutdatedModeOldSkipKeysIgnored(t *testing.T) {
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
 	m = nm.(model)
 	for _, msg := range []tea.KeyMsg{
-		{Type: tea.KeyRunes, Runes: []rune{'s'}},
+		{Type: tea.KeyRunes, Runes: []rune{'b'}},
 		{Type: tea.KeyRunes, Runes: []rune{'S'}},
 		{Type: tea.KeyTab},
 		{Type: tea.KeyShiftTab},
@@ -61,8 +61,8 @@ func TestOutdatedModeOldSkipKeysIgnored(t *testing.T) {
 			t.Fatalf("%q must not skip in outdated mode: id=%q", msg.String(), m.reattachID)
 		}
 	}
-	// s/t on the diff page in outdated mode must not open the ref picker.
-	for _, k := range []string{"s", "t"} {
+	// b/h on the diff page in outdated mode must not open the ref picker.
+	for _, k := range []string{"b", "h"} {
 		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
 		m = nm.(model)
 		if m.cur != pageDiff {

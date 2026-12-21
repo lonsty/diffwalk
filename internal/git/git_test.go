@@ -443,26 +443,26 @@ func TestCompareModesDifferOnDivergedBranches(t *testing.T) {
 	tr.write("shared.txt", "a\n")
 	tr.write("base.txt", "base\n")
 	tr.commit("base")
-	tr.git("checkout", "-qb", "source")
-	tr.write("shared.txt", "source-change\n")
-	tr.commit("source change")
+	tr.git("checkout", "-qb", "basebr")
+	tr.write("shared.txt", "base-change\n")
+	tr.commit("base change")
 	tr.git("checkout", "-q", "master")
-	tr.git("checkout", "-qb", "target")
-	tr.write("base.txt", "target-change\n")
-	tr.commit("target change")
+	tr.git("checkout", "-qb", "headbr")
+	tr.write("base.txt", "head-change\n")
+	tr.commit("head change")
 	tr.git("checkout", "-q", "master")
 
-	// Two-dot: source vs target. shared.txt differs because only source has
+	// Two-dot: basebr vs headbr. shared.txt differs because only basebr has
 	// the change, so it shows as modified; base.txt also differs.
-	two, err := tr.ListChanged(CompareTwoDot, "source", "target", nil)
+	two, err := tr.ListChanged(CompareTwoDot, "basebr", "headbr", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(two) != 2 || findEntry(two, "shared.txt") == nil || findEntry(two, "base.txt") == nil {
 		t.Fatalf("two-dot files = %+v, want shared.txt and base.txt", two)
 	}
-	// Three-dot: merge-base (base) vs target — only the target's own change.
-	three, err := tr.ListChanged(CompareThreeDot, "source", "target", nil)
+	// Three-dot: merge-base vs headbr — only headbr's own change.
+	three, err := tr.ListChanged(CompareThreeDot, "basebr", "headbr", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -471,14 +471,14 @@ func TestCompareModesDifferOnDivergedBranches(t *testing.T) {
 	}
 
 	// FileDiff follows the same mode.
-	rawTwo, err := tr.FileDiff(CompareTwoDot, "source", "target", "shared.txt", "", false)
+	rawTwo, err := tr.FileDiff(CompareTwoDot, "basebr", "headbr", "shared.txt", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(rawTwo, "-source-change") || !strings.Contains(rawTwo, "+a") {
+	if !strings.Contains(rawTwo, "-base-change") || !strings.Contains(rawTwo, "+a") {
 		t.Fatalf("two-dot FileDiff for shared.txt unexpected:\n%s", rawTwo)
 	}
-	rawThree, err := tr.FileDiff(CompareThreeDot, "source", "target", "shared.txt", "", false)
+	rawThree, err := tr.FileDiff(CompareThreeDot, "basebr", "headbr", "shared.txt", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

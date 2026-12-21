@@ -82,10 +82,10 @@ func TestQuickPicksSetAndOrder(t *testing.T) {
 	if !qs[1].editing {
 		t.Fatalf("last-n entry should be editable")
 	}
-	if qs[1].source.Behind != 1 || qs[1].target.Branch != "work" || qs[1].target.Commit != "" || qs[1].target.Behind != 0 {
-		t.Fatalf("last 1 = %+v, want behind 1 source and normalized branch target", qs[1])
+	if qs[1].base.Behind != 1 || qs[1].head.Branch != "work" || qs[1].head.Commit != "" || qs[1].head.Behind != 0 {
+		t.Fatalf("last 1 = %+v, want behind 1 base and normalized branch head", qs[1])
 	}
-	if qs[0].target != (git.Ref{}) || qs[0].source.Branch != "origin/main" {
+	if qs[0].head != (git.Ref{}) || qs[0].base.Branch != "origin/main" {
 		t.Fatalf("baseline = %+v", qs[0])
 	}
 }
@@ -102,12 +102,12 @@ func TestQuickPicksHideWhenHistoryShort(t *testing.T) {
 		t.Fatalf("HEAD~1→wt quick pick must be gone: %v", quickLabels(qs))
 	}
 	// Asking for n=2 with only 2 commits keeps the editable entry visible so
-	// the user can type another n, with no source ref yet.
+	// the user can type another n, with no base ref yet.
 	qs = computeQuickPicks(repo, repo.HeadSnapshot(), 2)
 	for _, q := range qs {
 		if q.editing {
-			if q.source.Rev() != "" {
-				t.Fatalf("unavailable last-2 should carry no source: %+v", q)
+			if q.base.Rev() != "" {
+				t.Fatalf("unavailable last-2 should carry no base: %+v", q)
 			}
 			if q.label != "last 2" {
 				t.Fatalf("label = %q, want last 2", q.label)
@@ -142,7 +142,7 @@ func TestQuickPicksFixedKeysAndNoDuplicatePairs(t *testing.T) {
 	qs := computeQuickPicks(repo, repo.HeadSnapshot(), 1)
 	seen := map[[2]string]bool{}
 	for _, q := range qs {
-		key := [2]string{q.source.Rev(), q.target.Rev()}
+		key := [2]string{q.base.Rev(), q.head.Rev()}
 		if seen[key] {
 			t.Fatalf("duplicate quick pick %q (%v)", q.label, key)
 		}
@@ -209,11 +209,11 @@ func TestApplyQuickPickSetsRefsAndReloads(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("enter should return a reload command")
 	}
-	if m.source.Branch != "work" || m.source.Behind != 3 {
-		t.Fatalf("source = %+v, want work behind 3", m.source)
+	if m.base.Branch != "work" || m.base.Behind != 3 {
+		t.Fatalf("base = %+v, want work behind 3", m.base)
 	}
-	if m.target.Branch != "work" || m.target.Behind != 0 {
-		t.Fatalf("target = %+v, want work at tip", m.target)
+	if m.head.Branch != "work" || m.head.Behind != 0 {
+		t.Fatalf("head = %+v, want work at tip", m.head)
 	}
 	m = runCmd(m, cmd)
 	if m.reloading {
@@ -233,14 +233,14 @@ func TestApplyQuickPickSetsRefsAndReloads(t *testing.T) {
 	}
 	chips := stripANSI(m.headerChips())
 	if !strings.Contains(chips, "work@") || !strings.Contains(chips, " ~3") {
-		t.Fatalf("source chip = %q, want work@hash ~3", chips)
+		t.Fatalf("base chip = %q, want work@hash ~3", chips)
 	}
 	if strings.Contains(chips, "~0") {
-		t.Fatalf("target chip must not show ~0: %q", chips)
+		t.Fatalf("head chip must not show ~0: %q", chips)
 	}
-	// The target is the clean branch tip, so the chip shows just the branch.
-	if !strings.Contains(chips, "→ t ‹work›") {
-		t.Fatalf("clean target chip = %q, want → t ‹work›", chips)
+	// The head is the clean branch tip, so the chip shows just the branch.
+	if !strings.Contains(chips, "→ h ‹work›") {
+		t.Fatalf("clean head chip = %q, want → h ‹work›", chips)
 	}
 }
 
@@ -260,11 +260,11 @@ func TestQuickNInputDefaultsAndCancel(t *testing.T) {
 		t.Fatal("selected value should carry the SelBg background")
 	}
 	// Esc cancels without changing refs.
-	before := m.source
+	before := m.base
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	m = nm.(model)
-	if m.headerEditing() || m.quickN != "" || m.source != before {
-		t.Fatalf("esc should cancel: edit=%v n=%q source=%+v", m.headerEditing(), m.quickN, m.source)
+	if m.headerEditing() || m.quickN != "" || m.base != before {
+		t.Fatalf("esc should cancel: edit=%v n=%q base=%+v", m.headerEditing(), m.quickN, m.base)
 	}
 	// Backspacing past the value leaves an empty input showing the dim default;
 	// Enter then applies the default 1.
@@ -281,8 +281,8 @@ func TestQuickNInputDefaultsAndCancel(t *testing.T) {
 	}
 	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = nm.(model)
-	if m.source.Behind != 1 {
-		t.Fatalf("empty input should default to 1, behind=%d", m.source.Behind)
+	if m.base.Behind != 1 {
+		t.Fatalf("empty input should default to 1, behind=%d", m.base.Behind)
 	}
 	if cmd == nil {
 		t.Fatal("empty enter should apply last 1")
@@ -367,15 +367,15 @@ func TestQuickBarRenderedAndZonesMatch(t *testing.T) {
 
 func TestQuickBarActiveStyleAndSharedChrome(t *testing.T) {
 	m := newQuickModel(t, 6)
-	// The source starts as HEAD, so the baseline may or may not match; only
+	// The base starts as HEAD, so the baseline may or may not match; only
 	// ensure applying last-1 activates exactly that button afterwards.
-	m.source = git.Ref{Branch: "unrelated"}
+	m.base = git.Ref{Branch: "unrelated"}
 	// Apply the last-1 entry so its button turns active.
 	q := m.quickEntry(quickLastN)
-	if q == nil || q.source.Rev() == "" {
+	if q == nil || q.base.Rev() == "" {
 		t.Fatalf("last 1 entry missing: %v", quickLabels(m.quick))
 	}
-	m = runCmd(m, m.applyQuickRef(q.source, q.target, q.label))
+	m = runCmd(m, m.applyQuickRef(q.base, q.head, q.label))
 	bar := strings.Split(m.View(), "\n")[0]
 	// Active label is bold white (Body), no underline and no cyan Accent.
 	if !strings.Contains(bar, "\x1b[1m\x1b[38;5;252mlast 1") {
@@ -425,49 +425,49 @@ func TestQuickBarDigitKeysTreeOnly(t *testing.T) {
 	}
 	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = nm.(model)
-	if m.source.Behind != 1 || cmd == nil {
-		t.Fatalf("tree key 2 enter: source=%+v cmd=%v", m.source, cmd)
+	if m.base.Behind != 1 || cmd == nil {
+		t.Fatalf("tree key 2 enter: base=%+v cmd=%v", m.base, cmd)
 	}
 	m = runCmd(m, cmd)
 	// Diff: digits do nothing to the quick bar.
 	m.cur = pageDiff
 	m.diffLines = []string{"a"}
 	m.diffPlain = []string{"a"}
-	prev := m.source
+	prev := m.base
 	nm, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
 	m = nm.(model)
-	if m.source != prev || cmd != nil {
-		t.Fatalf("digit on diff must not apply quick: %+v cmd=%v", m.source, cmd)
+	if m.base != prev || cmd != nil {
+		t.Fatalf("digit on diff must not apply quick: %+v cmd=%v", m.base, cmd)
 	}
 	// Picker: digits are not quick triggers (search mode keeps them in the
 	// query; outside search they are unbound).
-	nm, cmd = m.openPicker(targetSource)
+	nm, cmd = m.openPicker(editBase)
 	m = nm.(model)
 	m = runCmd(m, cmd)
 	m.picker.searching = true
 	m.picker.filter = ""
-	prev = m.source
+	prev = m.base
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'1'}})
 	m = nm.(model)
-	if m.picker.filter != "1" || m.source != prev {
-		t.Fatalf("picker search: filter=%q source=%+v", m.picker.filter, m.source)
+	if m.picker.filter != "1" || m.base != prev {
+		t.Fatalf("picker search: filter=%q base=%+v", m.picker.filter, m.base)
 	}
 	// Help: digits pass through as scrolling, never apply quick.
 	m.cur = pageTree
 	m.showHelp = true
-	prev = m.source
+	prev = m.base
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
 	m = nm.(model)
-	if m.source != prev {
-		t.Fatalf("help digit changed source: %+v", m.source)
+	if m.base != prev {
+		t.Fatalf("help digit changed base: %+v", m.base)
 	}
 	// Out-of-range digit is a no-op on tree too.
 	m.showHelp = false
-	prev = m.source
+	prev = m.base
 	nm, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'9'}})
 	m = nm.(model)
-	if m.source != prev || cmd != nil {
-		t.Fatalf("digit 9 changed state: %+v cmd=%v", m.source, cmd)
+	if m.base != prev || cmd != nil {
+		t.Fatalf("digit 9 changed state: %+v cmd=%v", m.base, cmd)
 	}
 }
 
@@ -486,15 +486,15 @@ func TestQuickBarMouseClickAndHover(t *testing.T) {
 	m = nm.(model)
 	zones = m.quickZones()
 	// Clicking the gap between buttons does nothing.
-	before := m.source
+	before := m.base
 	gapX := zones[0][1] + 1
 	if gapX >= zones[1][0] {
 		gapX = zones[1][0] - 1
 	}
 	nm, cmd = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: gapX, Y: 0})
 	m = nm.(model)
-	if m.source != before || cmd != nil {
-		t.Fatalf("click in gap changed state: %+v", m.source)
+	if m.base != before || cmd != nil {
+		t.Fatalf("click in gap changed state: %+v", m.base)
 	}
 	// Hovering a button sets hoverQuick and brightens to Body.
 	z = m.quickZones()[1]
@@ -513,8 +513,8 @@ func TestQuickBarMouseClickAndHover(t *testing.T) {
 			if m.headerEditing() {
 				t.Fatal("double-click should apply without leaving edit mode open")
 			}
-			if cmd == nil || m.source.Behind != 1 {
-				t.Fatalf("double-click apply: behind=%d cmd=%v", m.source.Behind, cmd != nil)
+			if cmd == nil || m.base.Behind != 1 {
+				t.Fatalf("double-click apply: behind=%d cmd=%v", m.base.Behind, cmd != nil)
 			}
 		}
 	}
@@ -528,11 +528,11 @@ func TestQuickBarMouseClickAndHover(t *testing.T) {
 	if zones := m.quickZones(); len(zones) != 0 {
 		t.Fatalf("diff quickZones = %v, want none", zones)
 	}
-	prev := m.source
+	prev := m.base
 	nm, cmd = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 70, Y: 0})
 	m = nm.(model)
-	if m.source != prev || cmd != nil {
-		t.Fatalf("diff header click changed source: %+v", m.source)
+	if m.base != prev || cmd != nil {
+		t.Fatalf("diff header click changed base: %+v", m.base)
 	}
 }
 
@@ -549,7 +549,7 @@ func TestHelpMentionsQuickBar(t *testing.T) {
 
 func TestHeaderNarrowFallbackOrder(t *testing.T) {
 	m := newQuickModel(t, 6)
-	m.source = git.Ref{Branch: "work"}
+	m.base = git.Ref{Branch: "work"}
 	// Wide: all three quick buttons, chips, and title are present.
 	m.width = 120
 	hdr := stripANSI(strings.Split(m.View(), "\n")[0])
@@ -610,14 +610,14 @@ func TestQuickNInputBlursOnOutsideClick(t *testing.T) {
 	}
 	// Click outside the quick block (a body row) blurs the input without
 	// applying anything.
-	before := m.source
+	before := m.base
 	nm, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 5, Y: 6})
 	m = nm.(model)
 	if m.headerEditing() || m.quickN != "" {
 		t.Fatalf("outside click should blur input: edit=%v n=%q", m.headerEditing(), m.quickN)
 	}
-	if m.source != before || cmd != nil {
-		t.Fatalf("outside click must not apply: %+v cmd=%v", m.source, cmd)
+	if m.base != before || cmd != nil {
+		t.Fatalf("outside click must not apply: %+v cmd=%v", m.base, cmd)
 	}
 	// Pressing 2 again starts fresh at the selected current value, not "last 2".
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
@@ -634,8 +634,8 @@ func TestQuickNInputBlursOnOutsideClick(t *testing.T) {
 	m = nm.(model)
 	nm, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = nm.(model)
-	if cmd == nil || m.source.Behind != 3 {
-		t.Fatalf("after blur+reopen: source behind=%d cmd=%v", m.source.Behind, cmd != nil)
+	if cmd == nil || m.base.Behind != 3 {
+		t.Fatalf("after blur+reopen: base behind=%d cmd=%v", m.base.Behind, cmd != nil)
 	}
 }
 
@@ -683,8 +683,8 @@ func TestHeaderInputBlursOnOtherKeyAndPageSwitch(t *testing.T) {
 	m = nm.(model)
 	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = nm.(model)
-	if cmd == nil || m.source.Behind != 2 {
-		t.Fatalf("after blur: behind=%d cmd=%v", m.source.Behind, cmd != nil)
+	if cmd == nil || m.base.Behind != 2 {
+		t.Fatalf("after blur: behind=%d cmd=%v", m.base.Behind, cmd != nil)
 	}
 	// Opening the picker while editing clears the mode.
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
@@ -692,7 +692,7 @@ func TestHeaderInputBlursOnOtherKeyAndPageSwitch(t *testing.T) {
 	if !m.headerEditing() {
 		t.Fatal("expected editing")
 	}
-	nm, _ = m.openPicker(targetSource)
+	nm, _ = m.openPicker(editBase)
 	m = nm.(model)
 	if m.headerEditing() {
 		t.Fatal("opening picker must clear header input")
@@ -727,7 +727,7 @@ func TestQuickNInvalidKeepsInputAndLastN(t *testing.T) {
 		t.Fatalf("lastN = %d, want 1", m.lastN)
 	}
 	m.refreshQuickPicks()
-	if m.quickEntry(quickLastN) == nil || m.quickEntry(quickLastN).source.Rev() == "" {
+	if m.quickEntry(quickLastN) == nil || m.quickEntry(quickLastN).base.Rev() == "" {
 		t.Fatalf("last-n action lost after invalid n: %v", quickLabels(m.quick))
 	}
 	// Backspace twice clears the input (placeholder default), then type 2.
@@ -745,8 +745,8 @@ func TestQuickNInvalidKeepsInputAndLastN(t *testing.T) {
 	if m.headerEditing() {
 		t.Fatal("valid enter should close input")
 	}
-	if cmd == nil || m.source.Behind != 2 {
-		t.Fatalf("after correction: behind=%d cmd=%v", m.source.Behind, cmd != nil)
+	if cmd == nil || m.base.Behind != 2 {
+		t.Fatalf("after correction: behind=%d cmd=%v", m.base.Behind, cmd != nil)
 	}
 }
 

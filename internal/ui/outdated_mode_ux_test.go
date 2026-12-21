@@ -47,7 +47,7 @@ func TestOutdatedModeKeyboardMoveEntersPreAttach(t *testing.T) {
 	if m.reattachInfoCardHeight() != 0 {
 		t.Fatal("info card should be hidden during pre-attach")
 	}
-	// Enter confirms the pre-attached target.
+	// Enter confirms the pre-attached line.
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = nm.(model)
 	if m.reattachID != "c2" {

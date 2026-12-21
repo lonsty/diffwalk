@@ -38,16 +38,16 @@ func setupRepo(t *testing.T) (*git.Repository, string) {
 	return git.Open(dir), dir
 }
 
-// blobsFor computes the target/base blob hashes used by ComputeOutdated.
-func blobsFor(t *testing.T, repo *git.Repository, baseRev, targetRev string, files []diff.FileEntry) AnchorBlobs {
+// blobsFor computes the head/base blob hashes used by ComputeOutdated.
+func blobsFor(t *testing.T, repo *git.Repository, baseRev, headRev string, files []diff.FileEntry) AnchorBlobs {
 	t.Helper()
 	paths := make([]string, 0, len(files))
 	for i := range files {
 		paths = append(paths, files[i].Path)
 	}
 	return AnchorBlobs{
-		Target: repo.Fingerprints(targetRev, paths),
-		Base:   repo.Fingerprints(baseRev, paths),
+		Head: repo.Fingerprints(headRev, paths),
+		Base: repo.Fingerprints(baseRev, paths),
 	}
 }
 
@@ -62,9 +62,9 @@ func TestComputeOutdated(t *testing.T) {
 		t.Fatal(err)
 	}
 	blobs := blobsFor(t, repo, src.Rev(), dst.Rev(), files)
-	targetBlob := blobs.Target["a.txt"]
+	headBlob := blobs.Head["a.txt"]
 	c := map[string]map[string]Comment{
-		"a.txt": {"c1": {ID: "c1", New: 1, Quote: "one", Messages: []Message{{Seq: 1, Body: "note"}}, Blob: targetBlob}},
+		"a.txt": {"c1": {ID: "c1", New: 1, Quote: "one", Messages: []Message{{Seq: 1, Body: "note"}}, Blob: headBlob}},
 	}
 	if o := ComputeOutdated(repo, src.Rev(), dst, files, blobs, c); len(o) != 0 {
 		t.Fatalf("unchanged line should stay active: %+v", o)
@@ -116,7 +116,7 @@ func TestComputeOutdatedBlobChangedSameQuote(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := blobsFor(t, repo, src.Rev(), dst.Rev(), files)
-	blob := before.Target["a.txt"]
+	blob := before.Head["a.txt"]
 	c := map[string]map[string]Comment{
 		"a.txt": {"c1": {ID: "c1", New: 1, Quote: "one", Messages: []Message{{Seq: 1, Body: "note"}}, Blob: blob}},
 	}
@@ -131,7 +131,7 @@ func TestComputeOutdatedBlobChangedSameQuote(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := blobsFor(t, repo, src.Rev(), dst.Rev(), files)
-	if after.Target["a.txt"] == blob {
+	if after.Head["a.txt"] == blob {
 		t.Fatal("test setup: blob should have changed")
 	}
 	if o := ComputeOutdated(repo, src.Rev(), dst, files, after, c); !o["a.txt"]["c1"] {
@@ -159,7 +159,7 @@ func TestComputeOutdatedDeletedLineUsesBaseSide(t *testing.T) {
 	}
 	c["a.txt"]["c1"] = Comment{ID: "c1", Old: 1, Quote: "different", Messages: []Message{{Seq: 1, Body: "why delete"}}, Blob: baseBlob}
 	if o := ComputeOutdated(repo, src.Rev(), dst, files, blobs, c); !o["a.txt"]["c1"] {
-		t.Fatalf("changed source line should be outdated: %+v", o)
+		t.Fatalf("changed base line should be outdated: %+v", o)
 	}
 	_ = diff.FileEntry{}
 }

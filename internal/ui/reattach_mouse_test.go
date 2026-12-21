@@ -47,7 +47,7 @@ func TestPreAttachClickAndPreviewCard(t *testing.T) {
 	if m.reattachInfoCardHeight() != 0 {
 		t.Fatalf("info card should be hidden in pre-attach, height=%d", m.reattachInfoCardHeight())
 	}
-	// The preview card renders below the target line with dashed borders.
+	// The preview card renders below the pre-attach line with dashed borders.
 	card := stripANSI(strings.Join(m.preAttachCardLines(m.commentCardWidth()), "\n"))
 	for _, want := range []string{"pre-attach c1", "was old 1", "> old line 1", "fix note 1", "╭┄", "┆", "╰"} {
 		if !strings.Contains(card, want) {
@@ -88,7 +88,7 @@ func TestPreAttachClickAndPreviewCard(t *testing.T) {
 		}
 	}
 	if codeRow < 0 || cardRow < 0 || cardRow <= codeRow {
-		t.Fatalf("preview card not below target line: code=%d card=%d\n%s", codeRow, cardRow, body)
+		t.Fatalf("preview card not below pre-attach line: code=%d card=%d\n%s", codeRow, cardRow, body)
 	}
 	// Footer badge switches to pre-attach wording; the hint keeps the keycaps.
 	if badge := m.pageSpec().Badge(m); !strings.Contains(badge, "pre-attach c1") {

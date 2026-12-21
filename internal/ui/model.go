@@ -27,8 +27,8 @@ const (
 type pickTarget int
 
 const (
-	targetSource pickTarget = iota
-	targetHead
+	editBase pickTarget = iota
+	editHead
 )
 
 // ---------- async messages ----------
@@ -54,8 +54,8 @@ type diffLoadedMsg struct {
 type reloadMsg struct {
 	gen          int
 	files        []diff.FileEntry
-	source       git.Ref
-	target       git.Ref
+	base         git.Ref
+	head         git.Ref
 	scope        string
 	baseCommit   string
 	baseBefore   string // recorded baseline before this load; "" when unknown
@@ -80,15 +80,15 @@ type fetchMsg struct {
 // bar, changed files/tree/rows, tree cursor and scroll, low-attention rules
 // and reload/fetch generations.
 type changeListState struct {
-	source       git.Ref             // what we diff from
-	target       git.Ref             // what we diff to (zero value = working tree)
-	compare      git.CompareMode     // two-dot (direct) or three-dot (merge-base to target)
-	fingerprints map[string]string   // path -> "base:target" content fingerprint, computed in batch on load
+	base         git.Ref             // what we diff from
+	head         git.Ref             // what we diff to (zero value = working tree)
+	compare      git.CompareMode     // two-dot (direct) or three-dot (merge-base to head)
+	fingerprints map[string]string   // path -> "base:head" content fingerprint, computed in batch on load
 	rangeScope   string              // review identity key of the currently loaded change list
 	baseCommit   string              // resolved baseline commit of the loaded comparison
-	anchorBlobs  comment.AnchorBlobs // target/base blob hashes for the loaded change set
+	anchorBlobs  comment.AnchorBlobs // head/baseline blob hashes for the loaded change set
 	savedMarks   map[string]bool     // paths restored from the store for the current scope (for diffed saves)
-	head         git.HeadInfo        // one-shot HEAD snapshot taken by refreshQuickPicks
+	headInfo     git.HeadInfo        // one-shot HEAD snapshot taken by refreshQuickPicks
 	status       git.RepoStatus      // repository status summary for the tree root line
 	statusOK     bool                // status was read successfully (Err false)
 	quick        []quickPick         // shared quick-bar entries, recomputed on reload
@@ -157,8 +157,8 @@ type inputState struct {
 	// with the other transient state.
 	listClick clickTracker
 	// hoverRow is 1-based (0 = nothing hovered), hoverCol is the picker column
-	// under the pointer, hoverChip is 1 for the source chip and 2 for the
-	// target chip (0 = none).
+	// under the pointer, hoverChip is 1 for the base chip and 2 for the
+	// head chip (0 = none).
 	hoverRow   int
 	hoverCol   int
 	hoverChip  int
@@ -336,7 +336,7 @@ func (m *model) setNotice(text string) {
 	time.AfterFunc(statusTTL, func() { send(noticeExpiredMsg{gen: gen}) })
 }
 
-// New builds the TUI model for a repository and initial source ref.
+// New builds the TUI model for a repository and initial base ref.
 func New(repo *git.Repository, base string, opts Options) (model, error) {
 	if opts.Theme.Name == "" {
 		opts.Theme = DefaultOptions().Theme
@@ -345,7 +345,7 @@ func New(repo *git.Repository, base string, opts Options) (model, error) {
 		repo:         repo,
 		opts:         opts,
 		theme:        opts.Theme,
-		source:       git.Ref{Branch: base},
+		base:         git.Ref{Branch: base},
 		compare:      opts.Compare,
 		store:        NewReviewStore(repo),
 		commentState: commentState{actor: store.Actor{Name: repo.UserIdentity(), Source: comment.SourceHuman}},
@@ -360,9 +360,9 @@ func New(repo *git.Repository, base string, opts Options) (model, error) {
 	return m, nil
 }
 
-// SetTarget sets the comparison target (a ref; empty means the working tree).
-func (m *model) SetTarget(ref string) {
-	m.target = git.Ref{Branch: ref}
+// SetHead sets the comparison head (a ref; empty means the working tree).
+func (m *model) SetHead(ref string) {
+	m.head = git.Ref{Branch: ref}
 }
 
 // SetCompare sets the comparison mode.
@@ -398,8 +398,8 @@ type reloadInput struct {
 	repo       *git.Repository
 	store      *ReviewStore
 	mode       git.CompareMode
-	source     git.Ref
-	target     git.Ref
+	base       git.Ref
+	head       git.Ref
 	headBranch string // checked-out branch ("" when detached)
 	match      func(string) bool
 	oldScope   string
@@ -409,8 +409,8 @@ type reloadInput struct {
 
 type reloadResult struct {
 	files        []diff.FileEntry
-	source       git.Ref
-	target       git.Ref
+	base         git.Ref
+	head         git.Ref
 	scope        string
 	baseCommit   string
 	baseBefore   string // recorded baseline before this load; "" when unknown
@@ -428,12 +428,12 @@ type reloadResult struct {
 // refs, read the repo status, fingerprint files, carry over or load review
 // marks and comments, and compute outdated comment state.
 func performReload(in reloadInput) reloadResult {
-	files, err := in.repo.ListChanged(in.mode, in.source.Rev(), in.target.Rev(), in.match)
+	files, err := in.repo.ListChanged(in.mode, in.base.Rev(), in.head.Rev(), in.match)
 	if err != nil {
 		return reloadResult{err: err}
 	}
-	source := in.source.Resolved(in.repo)
-	target := in.target.Resolved(in.repo)
+	base := in.base.Resolved(in.repo)
+	head := in.head.Resolved(in.repo)
 	st := git.StatusSummary(in.repo.Dir)
 	headBranch := in.headBranch
 	if headBranch == "" {
@@ -443,9 +443,9 @@ func performReload(in reloadInput) reloadResult {
 	for i := range files {
 		paths = append(paths, files[i].Path)
 	}
-	scope, _ := reviewIdentity(in.repo, in.mode, source, target, headBranch)
-	baseCommit := reviewBaselineCommit(in.repo, in.mode, source, target)
-	fps, blobs := fingerprintsAndBlobs(in.repo, baseCommit, target, files)
+	scope, _ := reviewIdentity(in.repo, in.mode, base, head, headBranch)
+	baseCommit := reviewBaselineCommit(in.repo, in.mode, base, head)
+	fps, blobs := fingerprintsAndBlobs(in.repo, baseCommit, head, files)
 	baseBefore := ""
 	if in.store != nil {
 		baseBefore = in.store.MetaBase(scope)
@@ -469,9 +469,9 @@ func performReload(in reloadInput) reloadResult {
 	for i := range files {
 		files[i].Reviewed = reviewed[files[i].Path]
 	}
-	outdated := comment.ComputeOutdated(in.repo, baseCommit, target, files, blobs, comments)
+	outdated := comment.ComputeOutdated(in.repo, baseCommit, head, files, blobs, comments)
 	return reloadResult{
-		files: files, source: source, target: target, scope: scope,
+		files: files, base: base, head: head, scope: scope,
 		baseCommit: baseCommit, baseBefore: baseBefore,
 		comments: comments, outdated: outdated, fingerprints: fps, anchorBlobs: blobs,
 		storedMarks: storedMarks,
@@ -495,7 +495,7 @@ func (m *model) reloadInput() reloadInput {
 	}
 	return reloadInput{
 		repo: m.repo, store: m.store, mode: m.compare,
-		source: m.source, target: m.target, headBranch: headBranch,
+		base: m.base, head: m.head, headBranch: headBranch,
 		match:    m.ignore.Match,
 		oldScope: m.rangeScope, oldFps: oldFps, oldMarked: oldMarked,
 	}
@@ -506,7 +506,7 @@ func (m *model) reloadInput() reloadInput {
 func (m *model) applyReloadResult(res reloadResult) {
 	m.files = res.files
 	m.maxChange = maxChangeOf(res.files)
-	m.source, m.target = res.source, res.target
+	m.base, m.head = res.base, res.head
 	m.rangeScope = res.scope
 	m.baseCommit = res.baseCommit
 	m.anchorBlobs = res.anchorBlobs
@@ -687,7 +687,7 @@ func (m *model) reloadCmd() tea.Cmd {
 			return reloadMsg{gen: gen, err: res.err}
 		}
 		return reloadMsg{
-			gen: gen, files: res.files, source: res.source, target: res.target,
+			gen: gen, files: res.files, base: res.base, head: res.head,
 			scope: res.scope, baseCommit: res.baseCommit, baseBefore: res.baseBefore,
 			comments: res.comments, outdated: res.outdated,
 			fingerprints: res.fingerprints, anchorBlobs: res.anchorBlobs,
@@ -728,12 +728,12 @@ func (m *model) applyFetch(msg fetchMsg) tea.Cmd {
 		return nil
 	}
 	m.fetchErr = ""
-	beforeSrc, beforeDst := m.canonicalRev(m.source.Rev()), m.canonicalRev(m.target.Rev())
+	beforeBase, beforeHead := m.canonicalRev(m.base.Rev()), m.canonicalRev(m.head.Rev())
 	m.refreshQuickPicks()
 	if st := git.StatusSummary(m.repo.Dir); !st.Err {
 		m.status, m.statusOK = st, true
 	}
-	if m.canonicalRev(m.source.Rev()) != beforeSrc || m.canonicalRev(m.target.Rev()) != beforeDst {
+	if m.canonicalRev(m.base.Rev()) != beforeBase || m.canonicalRev(m.head.Rev()) != beforeHead {
 		m.setNotice("fetch: refs updated, reloading")
 		return m.reloadCmd()
 	}
@@ -939,7 +939,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// started against the previous state and must be dropped.
 		m.diffGen++
 		m.applyReloadResult(reloadResult{
-			files: msg.files, source: msg.source, target: msg.target, scope: msg.scope,
+			files: msg.files, base: msg.base, head: msg.head, scope: msg.scope,
 			baseCommit: msg.baseCommit, baseBefore: msg.baseBefore,
 			comments: msg.comments, outdated: msg.outdated,
 			fingerprints: msg.fingerprints, anchorBlobs: msg.anchorBlobs,
@@ -1348,11 +1348,11 @@ func (m model) rangeKey() string {
 	if m.repo == nil {
 		return m.rangeScope
 	}
-	headBranch := m.head.Branch
+	headBranch := m.headInfo.Branch
 	if headBranch == "" {
 		headBranch = m.repo.HeadBranchName()
 	}
-	key, _ := reviewIdentity(m.repo, m.compare, m.source, m.target, headBranch)
+	key, _ := reviewIdentity(m.repo, m.compare, m.base, m.head, headBranch)
 	return key
 }
 
@@ -1386,7 +1386,7 @@ func (m *model) persist(refresh ...string) {
 		m.fingerprints = map[string]string{}
 	}
 	if len(refresh) > 0 {
-		for p, fp := range pathFingerprints(m.repo, m.baseCommit, m.target, refresh) {
+		for p, fp := range pathFingerprints(m.repo, m.baseCommit, m.head, refresh) {
 			m.fingerprints[p] = fp
 		}
 	}
@@ -1405,16 +1405,16 @@ func (m *model) persist(refresh ...string) {
 	// A model built without a load (mostly tests) has no snapshot entries;
 	// fill those in as one batch call, never one process per reviewed file.
 	if len(uncached) > 0 {
-		for p, fp := range pathFingerprints(m.repo, m.baseCommit, m.target, uncached) {
+		for p, fp := range pathFingerprints(m.repo, m.baseCommit, m.head, uncached) {
 			m.fingerprints[p] = fp
 		}
 	}
-	headBranch := m.head.Branch
+	headBranch := m.headInfo.Branch
 	if headBranch == "" && m.repo != nil {
 		headBranch = m.repo.HeadBranchName()
 	}
 	kind := "range"
-	if _, mr := reviewIdentity(m.repo, m.compare, m.source, m.target, headBranch); mr {
+	if _, mr := reviewIdentity(m.repo, m.compare, m.base, m.head, headBranch); mr {
 		kind = "mr"
 	}
 	var removed []string

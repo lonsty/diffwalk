@@ -16,8 +16,8 @@ import (
 )
 
 const commentUsage = `usage:
-  diffwalk comment list [--json] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--target REF] [--compare MODE]
-  diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--target REF] [--compare MODE]
+  diffwalk comment list [--json] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen]
   diffwalk comment resolve <id> --as NAME
   diffwalk comment reopen <id> --as NAME
@@ -121,14 +121,14 @@ type scopeSpec struct {
 	mode    git.CompareMode
 	kind    string
 	base    string
-	source  string  // source rev used for the derived identity
-	target  git.Ref // resolved target ref (zero value = working tree)
+	baseRev string  // base rev used for the derived identity
+	head    git.Ref // resolved head ref (zero value = working tree)
 	derived bool
 }
 
 // deriveScope computes the review scope from the repository's current refs
 // using the same rules as the TUI startup path.
-func deriveScope(repo *git.Repository, baseFlag, targetFlag, compareFlag string) (scopeSpec, error) {
+func deriveScope(repo *git.Repository, baseFlag, headFlag, compareFlag string) (scopeSpec, error) {
 	if compareFlag == "" {
 		compareFlag = os.Getenv("DIFFWALK_COMPARE")
 	}
@@ -144,27 +144,27 @@ func deriveScope(repo *git.Repository, baseFlag, targetFlag, compareFlag string)
 		base = repo.AutoBase()
 	}
 	if base == "" {
-		return scopeSpec{}, fmt.Errorf("cannot determine the source ref; pass --base")
+		return scopeSpec{}, fmt.Errorf("cannot determine the base ref; pass --base")
 	}
-	source, err := resolveRefArg(repo, base)
+	baseRef, err := resolveRefArg(repo, base)
 	if err != nil {
 		return scopeSpec{}, fmt.Errorf("--base %q: %w", base, err)
 	}
-	var target git.Ref
-	if targetFlag != "" {
-		target, err = resolveRefArg(repo, targetFlag)
+	var head git.Ref
+	if headFlag != "" {
+		head, err = resolveRefArg(repo, headFlag)
 		if err != nil {
-			return scopeSpec{}, fmt.Errorf("--target %q: %w", targetFlag, err)
+			return scopeSpec{}, fmt.Errorf("--head %q: %w", headFlag, err)
 		}
 	}
 	headBranch := repo.HeadBranchName()
-	key, mr := store.ReviewIdentity(repo, mode, source, target, headBranch)
+	key, mr := store.ReviewIdentity(repo, mode, baseRef, head, headBranch)
 	kind := "range"
 	if mr {
 		kind = "mr"
 	}
-	baseCommit := store.BaselineCommit(repo, mode, source, target)
-	return scopeSpec{repo: repo, key: key, mode: mode, kind: kind, base: baseCommit, source: source.Rev(), target: target, derived: true}, nil
+	baseCommit := store.BaselineCommit(repo, mode, baseRef, head)
+	return scopeSpec{repo: repo, key: key, mode: mode, kind: kind, base: baseCommit, baseRev: baseRef.Rev(), head: head, derived: true}, nil
 }
 
 // scopeFromFlag builds a scopeSpec for an explicitly passed --scope key,
@@ -221,34 +221,34 @@ func outdatedMap(spec scopeSpec, comments map[string]map[string]comment.Comment)
 	if !spec.derived || spec.repo == nil {
 		return nil, false
 	}
-	files, err := spec.repo.ListChanged(spec.mode, spec.source, spec.target.Rev(), nil)
+	files, err := spec.repo.ListChanged(spec.mode, spec.baseRev, spec.head.Rev(), nil)
 	if err != nil {
 		return nil, false
 	}
-	target := spec.target
-	blobs := comment.AnchorBlobs{Target: map[string]string{}, Base: map[string]string{}}
-	targetPaths := make([]string, 0, len(files))
+	head := spec.head
+	blobs := comment.AnchorBlobs{Head: map[string]string{}, Base: map[string]string{}}
+	headPaths := make([]string, 0, len(files))
 	oldPaths := make([]string, 0, len(files))
 	for i := range files {
-		targetPaths = append(targetPaths, files[i].Path)
+		headPaths = append(headPaths, files[i].Path)
 		old := files[i].OldPath
 		if old == "" {
 			old = files[i].Path
 		}
 		oldPaths = append(oldPaths, old)
 	}
-	tfps := spec.repo.Fingerprints(target.Rev(), targetPaths)
+	headFps := spec.repo.Fingerprints(head.Rev(), headPaths)
 	bfps := spec.repo.Fingerprints(spec.base, oldPaths)
 	for i := range files {
 		p := files[i].Path
-		blobs.Target[p] = tfps[p]
+		blobs.Head[p] = headFps[p]
 		old := files[i].OldPath
 		if old == "" {
 			old = p
 		}
 		blobs.Base[old] = bfps[old]
 	}
-	return comment.ComputeOutdated(spec.repo, spec.base, target, files, blobs, comments), true
+	return comment.ComputeOutdated(spec.repo, spec.base, head, files, blobs, comments), true
 }
 
 // ---------------------------------------------------------------------------
@@ -436,7 +436,7 @@ func commentStatusType(resolved, outdated bool) string {
 }
 
 func (c *commentCLI) cmdList(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "target", "compare"}, []string{"json"}, []string{"status"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare"}, []string{"json"}, []string{"status"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
 		return 2
@@ -463,7 +463,7 @@ func (c *commentCLI) cmdList(args []string) int {
 	if sc := pf.values["scope"]; sc != "" {
 		spec = scopeFromFlag(repo, db, sc)
 	} else {
-		spec, err = deriveScope(repo, pf.values["base"], pf.values["target"], pf.values["compare"])
+		spec, err = deriveScope(repo, pf.values["base"], pf.values["head"], pf.values["compare"])
 		if err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
 			return 1
@@ -472,7 +472,7 @@ func (c *commentCLI) cmdList(args []string) int {
 	comments := db.LoadComments(spec.key)
 	outdated, known := outdatedMap(spec, comments)
 	if len(statusFilter) > 0 && !known {
-		fmt.Fprintln(c.stderr, "diffwalk comment list: --status needs the comment scope to be derived from the current work tree (pass --base/--target so outdated state is known)")
+		fmt.Fprintln(c.stderr, "diffwalk comment list: --status needs the comment scope to be derived from the current work tree (pass --base/--head so outdated state is known)")
 		return 1
 	}
 	filterSet := map[string]bool{}
@@ -570,7 +570,7 @@ func nonEmpty(s, fallback string) string {
 }
 
 func (c *commentCLI) cmdShow(args []string) int {
-	pf, err := parseFlags(args, []string{"scope", "base", "target", "compare"}, []string{"json"})
+	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare"}, []string{"json"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment show: %v\n", err)
 		return 2
@@ -596,7 +596,7 @@ func (c *commentCLI) cmdShow(args []string) int {
 	if sc := pf.values["scope"]; sc != "" {
 		spec = scopeFromFlag(repo, db, sc)
 	} else {
-		spec, err = deriveScope(repo, pf.values["base"], pf.values["target"], pf.values["compare"])
+		spec, err = deriveScope(repo, pf.values["base"], pf.values["head"], pf.values["compare"])
 		if err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk comment show: %v\n", err)
 			return 1

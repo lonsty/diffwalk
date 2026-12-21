@@ -12,7 +12,7 @@ import (
 	"github.com/lonsty/diffwalk/internal/store"
 )
 
-// mrRepo builds a repository on feature/x with master as the source. a.txt is
+// mrRepo builds a repository on feature/x with master as the base. a.txt is
 // committed on master, then changed on feature/x (committed) so the working
 // tree and the branch tip share the same change.
 func mrRepo(t *testing.T) (*git.Repository, string) {
@@ -57,8 +57,8 @@ func addMRComment(t *testing.T, repo *git.Repository) model {
 		t.Fatal(err)
 	}
 	m.width, m.height = 100, 30
-	m.source = m.source.Resolved(m.repo)
-	m.target = m.target.Resolved(m.repo)
+	m.base = m.base.Resolved(m.repo)
+	m.head = m.head.Resolved(m.repo)
 	m.cur = pageDiff
 	m.diffPath = "a.txt"
 	m.applyDiffLoaded(unifiedLines(), "")
@@ -75,21 +75,21 @@ func TestMRWorkingTreeAndBranchTargetShareComments(t *testing.T) {
 	if m.rangeScope != "master...feature/x" {
 		t.Fatalf("scope = %q, want master...feature/x", m.rangeScope)
 	}
-	// Selecting the feature/x branch tip as the target is the same MR.
+	// Selecting the feature/x branch tip as the head is the same MR.
 	m2, err := New(repo, "master", OptionsFromEnv())
 	if err != nil {
 		t.Fatal(err)
 	}
-	m2.SetTarget("feature/x")
+	m2.SetHead("feature/x")
 	if err := m2.Reload(); err != nil {
 		t.Fatal(err)
 	}
 	if m2.rangeScope != m.rangeScope {
-		t.Fatalf("branch target scope %q != working-tree scope %q", m2.rangeScope, m.rangeScope)
+		t.Fatalf("branch head scope %q != working-tree scope %q", m2.rangeScope, m.rangeScope)
 	}
 	c, ok := onlyComment(m2, "a.txt")
 	if !ok || c.RootText() != "note" {
-		t.Fatalf("same MR branch target did not restore comment: %+v", m2.comments)
+		t.Fatalf("same MR branch head did not restore comment: %+v", m2.comments)
 	}
 	if m2.isOutdated("a.txt", c.ID) {
 		t.Fatal("comment should stay active on the same MR")
@@ -158,9 +158,9 @@ func TestMRBaselineAdvanceNoticeAndRecheck(t *testing.T) {
 	if !strings.Contains(m2.notice, before[:8]) || !strings.Contains(m2.notice, m2.baseCommit[:8]) {
 		t.Fatalf("notice = %q, want old %s and new %s short hashes", m2.notice, before[:8], m2.baseCommit[:8])
 	}
-	// The target-side anchor is unchanged, so the comment stays active.
+	// The head-side anchor is unchanged, so the comment stays active.
 	if m2.isOutdated("a.txt", "c1") {
-		t.Fatalf("target-side comment should stay active after baseline advance: %+v", m2.outdatedComments)
+		t.Fatalf("head-side comment should stay active after baseline advance: %+v", m2.outdatedComments)
 	}
 	// Reloading again with the recorded new baseline emits no notice.
 	m2.notice = ""
@@ -354,7 +354,7 @@ func TestCommentStoresAndPreservesAnchoredBlob(t *testing.T) {
 	}
 	want := repo.Fingerprint("", "a.txt")
 	if c.Blob != want {
-		t.Fatalf("created blob = %q, want target-side %q", c.Blob, want)
+		t.Fatalf("created blob = %q, want head-side %q", c.Blob, want)
 	}
 	m.setComment(1, 2, "TWO feature", "edited")
 	c2, _ := m.commentFor(1, 2)
@@ -383,7 +383,7 @@ func TestReloadBlobFetchIsBatchedNotPerFile(t *testing.T) {
 		if _, err := m.store.CreateComment(store.NewComment{
 			Scope: m.rangeKey(), Mode: "two-dot", Kind: "mr", Base: m.baseCommit,
 			Path: p, New: 1, Quote: "x", Blob: blob, Body: "n",
-		}, store.Actor{Name: "t", Source: comment.SourceHuman}); err != nil {
+		}, store.Actor{Name: "h", Source: comment.SourceHuman}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -418,13 +418,13 @@ func TestAsyncReloadCarriesAnchorBlobs(t *testing.T) {
 	}
 	// Run an async reload through the message loop and confirm the model keeps
 	// the batched blob snapshot instead of dropping it to nil.
-	m.head = git.HeadInfo{}
+	m.headInfo = git.HeadInfo{}
 	m = runCmd(m, m.reloadCmd())
-	if len(m.anchorBlobs.Target) == 0 || m.anchorBlobs.Target["a.txt"] == "" {
+	if len(m.anchorBlobs.Head) == 0 || m.anchorBlobs.Head["a.txt"] == "" {
 		t.Fatalf("async reload dropped anchor blobs: %+v", m.anchorBlobs)
 	}
-	if m.anchorBlobs.Target["a.txt"] != repo.Fingerprint("", "a.txt") {
-		t.Fatalf("async reload blob = %q, want current target blob", m.anchorBlobs.Target["a.txt"])
+	if m.anchorBlobs.Head["a.txt"] != repo.Fingerprint("", "a.txt") {
+		t.Fatalf("async reload blob = %q, want current head blob", m.anchorBlobs.Head["a.txt"])
 	}
 }
 

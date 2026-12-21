@@ -214,7 +214,7 @@ func TestReloadDiffRefreshSkipsOutdatedRecompute(t *testing.T) {
 	m.diffOpened = false
 	// A synthetic reload message landing while diff is showing schedules a
 	// load command with computeOutdated=false.
-	nm, cmd := m.Update(reloadMsg{gen: m.reloadGen, files: m.files, source: m.source, target: m.target, scope: m.rangeKey(), fingerprints: m.fingerprints})
+	nm, cmd := m.Update(reloadMsg{gen: m.reloadGen, files: m.files, base: m.base, head: m.head, scope: m.rangeKey(), fingerprints: m.fingerprints})
 	m = nm.(model)
 	if cmd == nil {
 		t.Fatal("reload while diff showing should start a diff reload")
