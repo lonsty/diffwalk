@@ -89,9 +89,14 @@ func TestChipZonesMatchRenderedColumns(t *testing.T) {
 			t.Errorf("compare %v: head zone [%d,%d), rendered keycap+chip [%d,%d]", compare, dlo, dhi, opens[1]-2, closes[1]+1)
 		}
 		slo, shi := m.refChipSepZone()
-		sepStart := closes[0] + 1
-		if slo != sepStart || shi != opens[1]-2 || string(runes[slo:shi]) != sep {
-			t.Errorf("compare %v: sep zone [%d,%d) rendered %q, want [%d,%d) %q", compare, slo, shi, string(runes[slo:shi]), sepStart, opens[1]-2, sep)
+		sepStart := closes[0] + 2
+		sepEnd := sepStart + vw(strings.TrimSpace(sep))
+		if slo != sepStart || shi != sepEnd || string(runes[slo:shi]) != strings.TrimSpace(sep) {
+			t.Errorf("compare %v: sep zone [%d,%d) rendered %q, want [%d,%d) %q", compare, slo, shi, string(runes[slo:shi]), sepStart, sepEnd, strings.TrimSpace(sep))
+		}
+		// The spaces flanking the dots are outside the separator zone.
+		if slo < 1 || shi >= len(runes) || runes[slo-1] != ' ' || runes[shi] != ' ' {
+			t.Errorf("compare %v: separator zone must exclude the surrounding spaces: %q", compare, string(runes[slo:shi]))
 		}
 	}
 }

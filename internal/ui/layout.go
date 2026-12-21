@@ -349,15 +349,17 @@ func (m model) scaffold(body string) string {
 // refChipZones returns the 0-based column ranges occupied by the two ref chips
 // in the rendered header row, so a click on the row can open the matching
 // picker. Chips are the rightmost block; the quick block (when shown) sits to
-// their left. When the chips are wider than the header the right block is
-// clipped from the right, so the zones are clamped to the same rendered extent.
+// their left. The zones are derived from the same header layout that renders
+// the row, so they match the drawn columns at every width.
 func (m model) refChipZones() (srcLo, srcHi, dstLo, dstHi int) {
 	z := m.refChipLayout()
 	return z.srcLo, z.srcHi, z.dstLo, z.dstHi
 }
 
 // refChipLayout holds the rendered 0-based column range of each header chip
-// piece: base chip span, range separator, and head chip span.
+// piece: base chip span, range separator, and head chip span. The separator
+// zone covers only the dots; the spaces on either side stay plain and are not
+// clickable.
 type refChipLayout struct {
 	srcLo, srcHi int
 	sepLo, sepHi int
@@ -365,49 +367,84 @@ type refChipLayout struct {
 }
 
 func (m model) refChipLayout() refChipLayout {
-	src := m.chipSpan(m.base, "base")
-	sep := m.chipSeparator()
-	dst := m.chipSpan(m.head, "head")
-	srcW, sepW, dstW := vw(src), vw(sep), vw(dst)
-	rw := srcW + sepW + dstW
-	avail := max(0, m.width-1)
-	offset := max(0, avail-rw)
-	return refChipLayout{
-		srcLo: min(offset, avail),
-		srcHi: min(offset+srcW, avail),
-		sepLo: min(offset+srcW, avail),
-		sepHi: min(offset+srcW+sepW, avail),
-		dstLo: min(offset+srcW+sepW, avail),
-		dstHi: min(offset+srcW+sepW+dstW, avail),
+	hl := m.computeHeader(m.headerTitle())
+	rbw := vw(hl.rightBlock)
+	chipsStart := hl.start
+	if hl.shown > 0 {
+		// The right block also holds the quick buttons and a separator; the
+		// chips sit at its tail.
+		chipsStart = hl.start + vw(hl.rightBlock) - vw(hl.right)
 	}
+	if rbw > m.width-1 {
+		// renderHeaderWithTitle clips the right block from the right edge and
+		// drops the title; chips start at its left edge (column 0).
+		chipsStart = 0
+	}
+	avail := max(0, m.width-1)
+	src := m.chipSpan(m.base, "base")
+	srcW := vw(src)
+	sepText := m.chipSeparatorText()
+	sepGap := vw(m.chipSeparator()) - vw(sepText)
+	sepW := vw(sepText)
+	dst := m.chipSpan(m.head, "head")
+	dstW := vw(dst)
+	// Leading space before the dots, as rendered by headerChips.
+	lead := sepGap / 2
+	if vw(m.chipSeparator())-vw(sepText) == 1 {
+		lead = 1
+	}
+	sepStart := chipsStart + srcW + lead
+	sepEnd := sepStart + sepW
+	dstStart := chipsStart + srcW + sepGap + sepW
+	clamp := func(v int) int { return max(0, min(v, avail)) }
+	z := refChipLayout{
+		srcLo: clamp(chipsStart),
+		srcHi: clamp(chipsStart + srcW),
+		sepLo: clamp(sepStart),
+		sepHi: clamp(sepEnd),
+		dstLo: clamp(dstStart),
+		dstHi: clamp(dstStart + dstW),
+	}
+	// A piece clipped entirely off the header has no hit zone.
+	if z.sepLo >= z.sepHi {
+		z.sepLo, z.sepHi = 0, 0
+	}
+	return z
 }
 
 // refChipSepZone returns the clickable range of the .. / ... separator between
-// the two chips.
+// the two chips; an empty range means the separator is clipped off-screen.
 func (m model) refChipSepZone() (lo, hi int) {
 	z := m.refChipLayout()
 	return z.sepLo, z.sepHi
 }
 
-// chipSeparator renders the range notation between the base and head chips:
-// git's two-dot (base..head) or three-dot (base...head) comparison.
-func (m model) chipSeparator() string {
+// chipSeparatorText is the bare range notation between the chips: git's
+// two-dot (base..head) or three-dot (base...head) comparison.
+func (m model) chipSeparatorText() string {
 	if m.compare == git.CompareThreeDot {
-		return " ... "
+		return "..."
 	}
-	return " .. "
+	return ".."
+}
+
+// chipSeparator renders the separator with one plain space on each side so it
+// keeps visual distance from the chips. The spaces stay outside the hover and
+// click zone.
+func (m model) chipSeparator() string {
+	return " " + m.chipSeparatorText() + " "
 }
 
 // headerChips renders both ends with their shortcut keycaps. When the picker
 // is open, the side being edited is boxed so the click has visible feedback.
 func (m model) headerChips() string {
 	src := m.chipSpanStyled(m.base, "base")
-	sep := fg(m.theme.Dim, m.chipSeparator())
+	sep := fg(m.theme.Dim, m.chipSeparatorText())
 	if m.hoverChip == 3 {
 		sep = bgc(m.theme.HoverBg, sep)
 	}
 	dst := m.chipSpanStyled(m.head, "head")
-	return src + sep + dst
+	return src + " " + sep + " " + dst
 }
 
 func (m model) chipSpanStyled(ref git.Ref, which string) string {
