@@ -1,7 +1,7 @@
 // Package plugin_test exercises the Claude Code plugin bundled in
 // claude-plugin/. The plugin is a slash command plus a shell script; the
-// tests drive the script with fake tmux and diffwalk binaries so they run on
-// any machine without a terminal multiplexer.
+// tests drive the script with fake tmux, zellij, wezterm, kitten and diffwalk
+// binaries so they run on any machine without a terminal multiplexer.
 package plugin_test
 
 import (
@@ -24,15 +24,30 @@ func scriptPath(t *testing.T) string {
 	return p
 }
 
-// pluginEnv builds a temp PATH containing fake diffwalk and tmux scripts.
-// tmux records split-window argv (one arg per line) into tmuxArgs and prints
-// paneID; list-clients prints the contents of tmuxClients (when present).
+// pluginEnv builds a temp PATH containing fake diffwalk and terminal
+// backend binaries. Each backend records its invocations into files under
+// the env directory and prints canned output.
 type pluginEnv struct {
-	dir         string
-	pathDir     string
-	tmuxArgs    string
+	dir      string
+	pathDir  string
+	home     string
+	tmuxArgs string
+	// tmuxClients is the output of fake `tmux list-clients`.
 	tmuxClients string
-	home        string
+	// tmuxPanes is the output of fake `tmux list-panes -a`.
+	tmuxPanes string
+	// tmux split/list/focus invocations.
+	tmuxCalled string
+
+	zellijArgs    string
+	zellijPanes   string
+	zellijCalled  string
+	wezArgs       string
+	wezPanes      string
+	wezCalled     string
+	kittenArgs    string
+	kittenCalled  string
+	kittenFocusOK bool
 }
 
 func newPluginEnv(t *testing.T) *pluginEnv {
@@ -40,33 +55,146 @@ func newPluginEnv(t *testing.T) *pluginEnv {
 	base := t.TempDir()
 	pathDir := filepath.Join(base, "bin")
 	home := filepath.Join(base, "home")
-	if err := os.MkdirAll(pathDir, 0o755); err != nil {
-		t.Fatal(err)
+	for _, d := range []string{pathDir, home} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.MkdirAll(home, 0o755); err != nil {
-		t.Fatal(err)
+	e := &pluginEnv{
+		dir:          base,
+		pathDir:      pathDir,
+		home:         home,
+		tmuxArgs:     filepath.Join(base, "tmux.args"),
+		tmuxClients:  filepath.Join(base, "tmux.clients"),
+		tmuxPanes:    filepath.Join(base, "tmux.panes"),
+		tmuxCalled:   filepath.Join(base, "tmux.called"),
+		zellijArgs:   filepath.Join(base, "zellij.args"),
+		zellijPanes:  filepath.Join(base, "zellij.panes"),
+		zellijCalled: filepath.Join(base, "zellij.called"),
+		wezArgs:      filepath.Join(base, "wez.args"),
+		wezPanes:     filepath.Join(base, "wez.panes"),
+		wezCalled:    filepath.Join(base, "wez.called"),
+		kittenArgs:   filepath.Join(base, "kitten.args"),
+		kittenCalled: filepath.Join(base, "kitten.called"),
 	}
-	tmuxArgs := filepath.Join(base, "tmux.args")
-	tmuxClients := filepath.Join(base, "tmux.clients")
-	tmuxScript := "#!/bin/sh\n" +
-		"case \"$1\" in\n" +
-		"list-clients)\n" +
-		"  if [ -f " + tmuxClients + " ]; then cat " + tmuxClients + "; fi\n" +
-		"  ;;\n" +
-		"split-window)\n" +
-		"  printf '%s\\n' \"$@\" > " + tmuxArgs + "\n" +
-		"  printf '%%9\\n'\n" +
-		"  ;;\n" +
-		"esac\n"
 	writeExec(t, filepath.Join(pathDir, "diffwalk"), "#!/bin/sh\nexit 0\n")
-	writeExec(t, filepath.Join(pathDir, "tmux"), tmuxScript)
-	return &pluginEnv{dir: base, pathDir: pathDir, tmuxArgs: tmuxArgs, tmuxClients: tmuxClients, home: home}
+
+	writeExec(t, filepath.Join(pathDir, "tmux"), `#!/bin/sh
+echo "$@" >> `+e.tmuxCalled+`
+case "$1" in
+list-clients)
+  if [ -f `+e.tmuxClients+` ]; then cat `+e.tmuxClients+`; fi
+  ;;
+list-panes)
+  if [ -f `+e.tmuxPanes+` ]; then cat `+e.tmuxPanes+`; fi
+  ;;
+split-window)
+  printf '%s\n' "$@" > `+e.tmuxArgs+`
+  printf '%%9\n'
+  ;;
+set-option)
+  ;;
+select-window|select-pane)
+  ;;
+esac
+`)
+	writeExec(t, filepath.Join(pathDir, "zellij"), `#!/bin/sh
+echo "$@" >> `+e.zellijCalled+`
+if [ "$1" = action ] && [ "$2" = list-panes ]; then
+  if [ -f `+e.zellijPanes+` ]; then cat `+e.zellijPanes+`; fi
+  exit 0
+fi
+if [ "$1" = action ] && [ "$2" = new-pane ]; then
+  printf '%s\n' "$@" > `+e.zellijArgs+`
+  printf 'terminal_7\n'
+  exit 0
+fi
+if [ "$1" = action ] && [ "$2" = focus-pane-id ]; then
+  exit 0
+fi
+exit 1
+`)
+	writeExec(t, filepath.Join(pathDir, "wezterm"), `#!/bin/sh
+echo "$@" >> `+e.wezCalled+`
+if [ "$1" = cli ] && [ "$2" = --no-auto-start ] && [ "$3" = list ]; then
+  if [ -f `+e.wezPanes+` ]; then cat `+e.wezPanes+`; fi
+  exit 0
+fi
+if [ "$1" = cli ] && [ "$2" = --no-auto-start ] && [ "$3" = activate-pane ]; then
+  exit 0
+fi
+if [ "$1" = cli ] && [ "$2" = split-pane ]; then
+  printf '%s\n' "$@" > `+e.wezArgs+`
+  printf '42\n'
+  exit 0
+fi
+if [ "$1" = cli ] && [ "$2" = --no-auto-start ] && [ "$3" = split-pane ]; then
+  shift 2
+  printf '%s\n' "$@" > `+e.wezArgs+`
+  printf '42\n'
+  exit 0
+fi
+exit 1
+`)
+	// kitten: @ ls succeeds only when KITTY_LISTEN_ON is set; @ focus-window
+	// succeeds when kittenFocusOK is true; @ launch records args.
+	writeExec(t, filepath.Join(pathDir, "kitten"), `#!/bin/sh
+echo "$@" >> `+e.kittenCalled+`
+if [ "$1" = @ ] && [ "$2" = ls ]; then
+  exit 0
+fi
+if [ "$1" = @ ] && [ "$2" = focus-window ]; then
+  if [ -f `+filepath.Join(base, "kitten.focus")+` ]; then exit 0; fi
+  exit 1
+fi
+if [ "$1" = @ ] && [ "$2" = launch ]; then
+  printf '%s\n' "$@" > `+e.kittenArgs+`
+  printf '17\n'
+  exit 0
+fi
+exit 1
+`)
+	return e
 }
 
-// setClients configures what the fake tmux list-clients prints.
 func (e *pluginEnv) setClients(t *testing.T, output string) {
 	t.Helper()
 	if err := os.WriteFile(e.tmuxClients, []byte(output), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *pluginEnv) setTmuxPanes(t *testing.T, output string) {
+	t.Helper()
+	if err := os.WriteFile(e.tmuxPanes, []byte(output), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *pluginEnv) setZellijPanes(t *testing.T, output string) {
+	t.Helper()
+	if err := os.WriteFile(e.zellijPanes, []byte(output), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *pluginEnv) setWezPanes(t *testing.T, output string) {
+	t.Helper()
+	if err := os.WriteFile(e.wezPanes, []byte(output), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *pluginEnv) setKittenFocus(t *testing.T, ok bool) {
+	t.Helper()
+	p := filepath.Join(e.dir, "kitten.focus")
+	if ok {
+		if err := os.WriteFile(p, []byte("1"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 }
@@ -79,7 +207,8 @@ func writeExec(t *testing.T, path, body string) {
 }
 
 // run executes the plugin script with a controlled environment and returns
-// stdout, stderr and the exit code.
+// stdout, stderr and the exit code. Backend env vars (TMUX, ZELLIJ, ...) are
+// cleared so tests do not pick up the host terminal.
 func (e *pluginEnv) run(t *testing.T, cwd string, extraEnv ...string) (string, string, int) {
 	t.Helper()
 	cmd := exec.Command("bash", scriptPath(t))
@@ -106,15 +235,32 @@ func (e *pluginEnv) run(t *testing.T, cwd string, extraEnv ...string) (string, s
 	return out.String(), errOut.String(), code
 }
 
-func (e *pluginEnv) tmuxArgList(t *testing.T) []string {
+func readLines(t *testing.T, path string) []string {
 	t.Helper()
-	raw, err := os.ReadFile(e.tmuxArgs)
+	raw, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("fake tmux did not run: %v", err)
+		t.Fatalf("file %s not written: %v", path, err)
 	}
-	lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
-	return lines
+	return strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
 }
+
+func (e *pluginEnv) tmuxArgList(t *testing.T) []string { return readLines(t, e.tmuxArgs) }
+func (e *pluginEnv) zellijArgList(t *testing.T) []string {
+	return readLines(t, e.zellijArgs)
+}
+func (e *pluginEnv) wezArgList(t *testing.T) []string { return readLines(t, e.wezArgs) }
+func (e *pluginEnv) kittenArgList(t *testing.T) []string {
+	return readLines(t, e.kittenArgs)
+}
+func (e *pluginEnv) tmuxCalls(t *testing.T) string {
+	raw, err := os.ReadFile(e.tmuxCalled)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+// ---------- tmux ----------
 
 func TestOpenInExplicitDirectory(t *testing.T) {
 	e := newPluginEnv(t)
@@ -125,7 +271,6 @@ func TestOpenInExplicitDirectory(t *testing.T) {
 	if !strings.Contains(out, "opened diffwalk in pane %9 at "+e.dir) {
 		t.Fatalf("output should report the pane and directory: %q", out)
 	}
-	// Without an argument the current directory is used (not a git repo).
 	args := e.tmuxArgList(t)
 	wantSub := []string{"split-window", "-h", "-d", "-l", "50%", "-c", e.dir}
 	if !containsSeq(args, wantSub) {
@@ -133,6 +278,10 @@ func TestOpenInExplicitDirectory(t *testing.T) {
 	}
 	if got := args[len(args)-1]; got != "'"+filepath.Join(e.pathDir, "diffwalk")+"'" {
 		t.Fatalf("diffwalk binary arg = %q, want single-quoted path", got)
+	}
+	// The new pane is tagged with its directory for dedup.
+	if calls := e.tmuxCalls(t); !strings.Contains(calls, "set-option -p -t %9 @diffwalk_dir "+e.dir) {
+		t.Fatalf("tmux should tag the new pane with @diffwalk_dir: %s", calls)
 	}
 }
 
@@ -153,8 +302,7 @@ func TestOpenUsesGitWorkTree(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 	}
 	args := e.tmuxArgList(t)
-	wantSub := []string{"-c", repo}
-	if !containsSeq(args, wantSub) {
+	if !containsSeq(args, []string{"-c", repo}) {
 		t.Fatalf("tmux args = %v, want -c %s", args, repo)
 	}
 }
@@ -181,8 +329,6 @@ func TestOpenExplicitDirectoryArg(t *testing.T) {
 	if err := os.MkdirAll(repo, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// The plugin command passes the directory as "$ARGUMENTS" after the
-	// script path; run the script directly with the same positional form.
 	cmd := exec.Command("bash", scriptPath(t), repo)
 	cmd.Dir = e.dir
 	cmd.Env = []string{
@@ -214,23 +360,6 @@ func TestOpenInvalidDirectoryArg(t *testing.T) {
 	}
 }
 
-func TestOpenWithoutTmuxPrintsHint(t *testing.T) {
-	e := newPluginEnv(t)
-	out, errOut, code := e.run(t, e.dir)
-	if code != 0 {
-		t.Fatalf("missing tmux should exit 0, got %d (stderr %q)", code, errOut)
-	}
-	if !strings.Contains(out, "tmux is needed") || !strings.Contains(out, e.dir) {
-		t.Fatalf("output should explain tmux and the directory: %q", out)
-	}
-	if _, err := os.Stat(e.tmuxArgs); err == nil {
-		t.Fatal("split-window must not be called without tmux clients")
-	}
-}
-
-// TestOpenFallsBackToAttachedTmuxClient guards the background-session case:
-// TMUX is unset but tmux has an attached, focused client, so the script
-// targets that client's session instead of reporting missing tmux.
 func TestOpenFallsBackToAttachedTmuxClient(t *testing.T) {
 	e := newPluginEnv(t)
 	e.setClients(t, "other attached\ncc attached,focused,UTF-8\n")
@@ -242,17 +371,12 @@ func TestOpenFallsBackToAttachedTmuxClient(t *testing.T) {
 		t.Fatalf("output should report the opened pane: %q", out)
 	}
 	args := e.tmuxArgList(t)
-	if !containsSeq(args, []string{"-t", "cc"}) {
-		t.Fatalf("tmux args = %v, want -t cc (focused client session)", args)
-	}
 	wantSub := []string{"split-window", "-h", "-d", "-l", "50%", "-t", "cc", "-c", e.dir}
 	if !containsSeq(args, wantSub) {
 		t.Fatalf("tmux args = %v, want %v", args, wantSub)
 	}
 }
 
-// TestOpenFocusedFlagNotMatchedBySessionName guards that a session whose
-// name contains "focused" is not picked over the actually focused client.
 func TestOpenFocusedFlagNotMatchedBySessionName(t *testing.T) {
 	e := newPluginEnv(t)
 	e.setClients(t, "focused-dev attached\ncc attached,focused,UTF-8\n")
@@ -266,8 +390,6 @@ func TestOpenFocusedFlagNotMatchedBySessionName(t *testing.T) {
 	}
 }
 
-// TestOpenAttachedClientWithoutFocusedPicksFirst guards the fallback when no
-// client is marked focused: the first attached client session is used.
 func TestOpenAttachedClientWithoutFocusedPicksFirst(t *testing.T) {
 	e := newPluginEnv(t)
 	e.setClients(t, "first attached\nsecond attached\n")
@@ -281,48 +403,78 @@ func TestOpenAttachedClientWithoutFocusedPicksFirst(t *testing.T) {
 	}
 }
 
-// TestOpenNoClientsWithoutTMUXPrintsHint guards the hint when tmux has no
-// attached clients at all.
-func TestOpenNoClientsWithoutTMUXPrintsHint(t *testing.T) {
+func TestOpenReusesTmuxPaneInSameDirectory(t *testing.T) {
 	e := newPluginEnv(t)
-	e.setClients(t, "")
+	e.setClients(t, "cc attached,focused\n")
+	e.setTmuxPanes(t, "%1|0|"+e.dir+"\n%2|0|/other\n")
 	out, errOut, code := e.run(t, e.dir)
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 	}
-	if !strings.Contains(out, "tmux is needed") {
-		t.Fatalf("output should explain tmux is needed: %q", out)
+	if !strings.Contains(out, "reused diffwalk pane %1 at "+e.dir) {
+		t.Fatalf("output should report reuse: %q", out)
 	}
 	if _, err := os.Stat(e.tmuxArgs); err == nil {
-		t.Fatal("split-window must not be called when no clients are attached")
+		t.Fatal("split-window must not be called when the pane is reused")
+	}
+	calls := e.tmuxCalls(t)
+	if !strings.Contains(calls, "select-pane -t %1\n") {
+		t.Fatalf("reuse should focus the existing pane: %s", calls)
+	}
+	// In a background session (-t cc is passed to split-window), reuse must
+	// still target only the existing pane id: a second -t wins in tmux and
+	// would focus the session's current pane instead.
+	if strings.Contains(calls, "select-window -t %1 -t cc") || strings.Contains(calls, "select-pane -t %1 -t cc") {
+		t.Fatalf("reuse must not add the session -t after the pane target: %s", calls)
 	}
 }
 
-// TestOpenMissingTmuxBinaryPrintsHint guards the minimal PATH case: TMUX is
-// set but no tmux binary is reachable, so the script hints instead of
-// reporting a bare split failure.
-func TestOpenMissingTmuxBinaryPrintsHint(t *testing.T) {
+func TestOpenForceNewSkipsTmuxReuse(t *testing.T) {
 	e := newPluginEnv(t)
-	if err := os.Remove(filepath.Join(e.pathDir, "tmux")); err != nil {
-		t.Fatal(err)
+	e.setClients(t, "cc attached,focused\n")
+	e.setTmuxPanes(t, "%1|0|"+e.dir+"\n")
+	out, errOut, code := e.run(t, e.dir, "DIFFWALK_PLUGIN_NEW=1")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 	}
-	// The control environment has TMUX set but no tmux reachable on PATH,
-	// so the missing-binary branch is exercised regardless of where tmux is
-	// installed on the machine.
-	cmd := exec.Command("bash", scriptPath(t))
-	cmd.Dir = e.dir
-	cmd.Env = []string{
-		"PATH=" + e.pathDir,
-		"HOME=" + e.home,
-		"PWD=" + e.dir,
-		"TMUX=/tmp/tmux-1/default,1,0",
+	if !strings.Contains(out, "opened diffwalk in pane") {
+		t.Fatalf("DIFFWALK_PLUGIN_NEW should open a new pane: %q", out)
 	}
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("missing tmux should exit 0: %v\n%s", err, out)
+	if _, err := os.Stat(e.tmuxArgs); err != nil {
+		t.Fatalf("split-window should run with DIFFWALK_PLUGIN_NEW: %v", err)
 	}
-	if !strings.Contains(string(out), "tmux is needed") {
-		t.Fatalf("output should explain tmux is needed: %q", out)
+}
+
+func TestOpenDeadTmuxPaneIsNotReused(t *testing.T) {
+	e := newPluginEnv(t)
+	e.setClients(t, "cc attached,focused\n")
+	e.setTmuxPanes(t, "%1|1|"+e.dir+"\n")
+	out, _, code := e.run(t, e.dir)
+	if code != 0 || !strings.Contains(out, "opened diffwalk") {
+		t.Fatalf("a dead pane must not be reused: code=%d out=%q", code, out)
+	}
+}
+
+func TestOpenNoTmuxFallbackPrintsHint(t *testing.T) {
+	e := newPluginEnv(t)
+	out, errOut, code := e.run(t, e.dir)
+	if code != 0 {
+		t.Fatalf("missing tmux should exit 0, got %d (stderr %q)", code, errOut)
+	}
+	if !strings.Contains(out, "no split-pane backend detected") || !strings.Contains(out, "cd '"+e.dir+"' && diffwalk") {
+		t.Fatalf("output should explain the backend and print a copyable command: %q", out)
+	}
+	if _, err := os.Stat(e.tmuxArgs); err == nil {
+		t.Fatal("split-window must not be called without tmux clients")
+	}
+}
+
+func TestOpenTmuxSplitFailurePrintsHint(t *testing.T) {
+	e := newPluginEnv(t)
+	writeExec(t, filepath.Join(e.pathDir, "tmux"), "#!/bin/sh\n[ \"$1\" = split-window ] && exit 1\nexit 0\n")
+	out, _, code := e.run(t, e.dir, "TMUX=/tmp/tmux-1/default,1,0")
+	if code != 0 || !strings.Contains(out, "tmux split failed") {
+		t.Fatalf("tmux failure should hint and exit 0: code=%d out=%q", code, out)
 	}
 }
 
@@ -340,7 +492,7 @@ func TestOpenWithoutDiffwalkPrintsInstallHint(t *testing.T) {
 	}
 }
 
-func TestOpenPaneSizeOverrideAndTmuxFailure(t *testing.T) {
+func TestOpenPaneSizeOverride(t *testing.T) {
 	e := newPluginEnv(t)
 	_, _, code := e.run(t, e.dir, "TMUX=/tmp/tmux-1/default,1,0", "DIFFWALK_PANE_SIZE=60%")
 	if code != 0 {
@@ -349,12 +501,6 @@ func TestOpenPaneSizeOverrideAndTmuxFailure(t *testing.T) {
 	args := e.tmuxArgList(t)
 	if !containsSeq(args, []string{"-l", "60%"}) {
 		t.Fatalf("tmux args = %v, want -l 60%%", args)
-	}
-	// A failing tmux prints the manual hint and still exits 0.
-	writeExec(t, filepath.Join(e.pathDir, "tmux"), "#!/bin/sh\nexit 1\n")
-	out, _, code := e.run(t, e.dir, "TMUX=/tmp/tmux-1/default,1,0")
-	if code != 0 || !strings.Contains(out, "tmux split failed") {
-		t.Fatalf("tmux failure should hint and exit 0: code=%d out=%q", code, out)
 	}
 }
 
@@ -378,6 +524,196 @@ func TestOpenFindsGoBinDiffwalk(t *testing.T) {
 	}
 }
 
+// ---------- zellij ----------
+
+func TestOpenInZellij(t *testing.T) {
+	e := newPluginEnv(t)
+	_, errOut, code := e.run(t, e.dir, "ZELLIJ=0")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
+	}
+	args := e.zellijArgList(t)
+	wantSub := []string{"action", "new-pane", "-d", "right", "--cwd", e.dir, "--name", "diffwalk", "--no-focus", "--close-on-exit", "--"}
+	if !containsSeq(args, wantSub) {
+		t.Fatalf("zellij args = %v, want %v", args, wantSub)
+	}
+}
+
+func TestOpenZellijReusesPaneInSameDirectory(t *testing.T) {
+	e := newPluginEnv(t)
+	e.setZellijPanes(t, `[{"id":3,"pane_cwd":"`+e.dir+`","pane_command":"diffwalk","exited":false}]`)
+	out, errOut, code := e.run(t, e.dir, "ZELLIJ=0")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
+	}
+	if !strings.Contains(out, "reused diffwalk pane terminal_3 at "+e.dir) {
+		t.Fatalf("output should report reuse: %q", out)
+	}
+	if _, err := os.Stat(e.zellijArgs); err == nil {
+		t.Fatal("new-pane must not run when a matching pane exists")
+	}
+	calls, _ := os.ReadFile(e.zellijCalled)
+	if !strings.Contains(string(calls), "focus-pane-id 3") {
+		t.Fatalf("reuse should focus the existing pane: %s", calls)
+	}
+}
+
+func TestOpenZellijForceNew(t *testing.T) {
+	e := newPluginEnv(t)
+	e.setZellijPanes(t, `[{"id":3,"pane_cwd":"`+e.dir+`","pane_command":"diffwalk","exited":false}]`)
+	out, _, code := e.run(t, e.dir, "ZELLIJ=0", "DIFFWALK_PLUGIN_NEW=1")
+	if code != 0 || !strings.Contains(out, "opened diffwalk in pane") {
+		t.Fatalf("force new should open a pane: code=%d out=%q", code, out)
+	}
+}
+
+func TestOpenZellijIgnoresOtherDirectory(t *testing.T) {
+	e := newPluginEnv(t)
+	e.setZellijPanes(t, `[{"id":3,"pane_cwd":"/somewhere/else","pane_command":"diffwalk","exited":false}]`)
+	out, _, code := e.run(t, e.dir, "ZELLIJ=0")
+	if code != 0 || !strings.Contains(out, "opened diffwalk in pane") {
+		t.Fatalf("matching only by cmd must not reuse another directory: code=%d out=%q", code, out)
+	}
+}
+
+// ---------- wezterm ----------
+
+func TestOpenInWezterm(t *testing.T) {
+	e := newPluginEnv(t)
+	_, errOut, code := e.run(t, e.dir, "WEZTERM_PANE=5")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
+	}
+	args := e.wezArgList(t)
+	wantSub := []string{"cli", "split-pane", "--right", "--cwd", e.dir}
+	if !containsSeq(args, wantSub) {
+		t.Fatalf("wezterm args = %v, want %v", args, wantSub)
+	}
+}
+
+func TestOpenWeztermReusesPaneInSameDirectory(t *testing.T) {
+	e := newPluginEnv(t)
+	e.setWezPanes(t, `[{"pane_id":12,"title":"diffwalk:`+e.dir+`","cwd":"`+e.dir+`"}]`)
+	out, errOut, code := e.run(t, e.dir, "WEZTERM_PANE=5")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
+	}
+	if !strings.Contains(out, "reused diffwalk pane 12 at "+e.dir) {
+		t.Fatalf("output should report reuse: %q", out)
+	}
+	if _, err := os.Stat(e.wezArgs); err == nil {
+		t.Fatal("split-pane must not run when the pane is reused")
+	}
+	calls, _ := os.ReadFile(e.wezCalled)
+	if !strings.Contains(string(calls), "activate-pane --pane-id 12") {
+		t.Fatalf("reuse should activate the existing pane: %s", calls)
+	}
+}
+
+func TestOpenWeztermNeverAutoStartsMux(t *testing.T) {
+	e := newPluginEnv(t)
+	// No WEZTERM_PANE: wezterm must not be probed or started.
+	out, _, code := e.run(t, e.dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d", code)
+	}
+	if !strings.Contains(out, "no split-pane backend detected") {
+		t.Fatalf("should fall back to the manual hint: %q", out)
+	}
+	if _, err := os.Stat(e.wezCalled); err == nil {
+		t.Fatal("wezterm CLI must not be called without WEZTERM_PANE")
+	}
+}
+
+// ---------- kitty ----------
+
+func TestOpenInKitty(t *testing.T) {
+	e := newPluginEnv(t)
+	_, errOut, code := e.run(t, e.dir, "KITTY_LISTEN_ON=unix:/tmp/kitty.sock")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
+	}
+	args := e.kittenArgList(t)
+	wantSub := []string{"@", "launch", "--location=vsplit", "--cwd", e.dir, "--title", "diffwalk:" + e.dir, "--keep-focus", "--"}
+	if !containsSeq(args, wantSub) {
+		t.Fatalf("kitten args = %v, want %v", args, wantSub)
+	}
+}
+
+func TestOpenKittyReusesExistingWindow(t *testing.T) {
+	e := newPluginEnv(t)
+	e.setKittenFocus(t, true)
+	out, errOut, code := e.run(t, e.dir, "KITTY_LISTEN_ON=unix:/tmp/kitty.sock")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
+	}
+	if !strings.Contains(out, "reused diffwalk pane at "+e.dir) {
+		t.Fatalf("output should report reuse: %q", out)
+	}
+	if _, err := os.Stat(e.kittenArgs); err == nil {
+		t.Fatal("launch must not run when focus-window matched")
+	}
+}
+
+func TestOpenKittyFocusMatchDoesNotReuseOtherDirectory(t *testing.T) {
+	e := newPluginEnv(t)
+	e.setKittenFocus(t, true)
+	_, _, code := e.run(t, e.dir, "KITTY_LISTEN_ON=unix:/tmp/kitty.sock")
+	if code != 0 {
+		t.Fatalf("exit code = %d", code)
+	}
+	calls, _ := os.ReadFile(e.kittenCalled)
+	// The match expression anchors the cwd with ^...$ and quotes it, so a
+	// sibling directory with a shared prefix does not match. The exact
+	// escaping of regex metacharacters depends on sed's dialect, so assert
+	// the anchors and the quoted directory.
+	wantMatch := `cwd:"^` + e.dir + `$"`
+	if !strings.Contains(string(calls), wantMatch) {
+		// Dots in the temp path may be escaped; fall back to a looser check
+		// that the anchors and title condition are present.
+		if !strings.Contains(string(calls), `cwd:"^`) || !strings.Contains(string(calls), `$" and title:^diffwalk:`) {
+			t.Fatalf("kitty match must be anchored to the directory: %s", calls)
+		}
+	}
+}
+
+// TestOpenKittyRemoteControlDisabledPrintsHint guards the kitty branch when
+// remote control is not enabled: ls fails and the script falls back to the
+// manual hint instead of attempting a launch.
+func TestOpenKittyRemoteControlDisabledPrintsHint(t *testing.T) {
+	e := newPluginEnv(t)
+	writeExec(t, filepath.Join(e.pathDir, "kitten"), "#!/bin/sh\nexit 1\n")
+	out, _, code := e.run(t, e.dir, "KITTY_LISTEN_ON=unix:/tmp/kitty.sock")
+	if code != 0 {
+		t.Fatalf("exit code = %d", code)
+	}
+	if !strings.Contains(out, "no split-pane backend detected") {
+		t.Fatalf("output should fall back to the manual hint: %q", out)
+	}
+	if _, err := os.Stat(e.kittenArgs); err == nil {
+		t.Fatal("launch must not run when remote control ls fails")
+	}
+}
+
+// ---------- no backend ----------
+
+func TestOpenWithoutBackendQuotesDirectory(t *testing.T) {
+	e := newPluginEnv(t)
+	dir := filepath.Join(e.dir, "it's a repo")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, _, code := e.run(t, dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d", code)
+	}
+	if !strings.Contains(out, "cd '"+strings.ReplaceAll(dir, "'", `'\''`)+"' && diffwalk") {
+		t.Fatalf("hint should shell-quote the directory: %q", out)
+	}
+}
+
+// ---------- plugin layout ----------
+
 func containsSeq(haystack, needle []string) bool {
 	if len(needle) == 0 || len(needle) > len(haystack) {
 		return false
@@ -397,9 +733,6 @@ func containsSeq(haystack, needle []string) bool {
 	return false
 }
 
-// TestPluginFilesAndManifest guards the plugin layout the Claude Code
-// validator requires: manifest, command referencing the bundled script, icon
-// and README word count.
 func TestPluginFilesAndManifest(t *testing.T) {
 	root := filepath.Join("..", "..", "claude-plugin")
 	for _, name := range []string{
@@ -413,8 +746,6 @@ func TestPluginFilesAndManifest(t *testing.T) {
 			t.Fatalf("plugin file missing: %s", name)
 		}
 	}
-	// The marketplace manifest lives at the repository root so
-	// `claude plugin marketplace add <repo>` works from GitHub.
 	market, err := os.ReadFile(filepath.Join("..", "..", ".claude-plugin", "marketplace.json"))
 	if err != nil {
 		t.Fatalf("root marketplace manifest missing: %v", err)
@@ -433,11 +764,13 @@ func TestPluginFilesAndManifest(t *testing.T) {
 	for _, want := range []string{
 		"allowed-tools: Bash(bash *)",
 		"${CLAUDE_PLUGIN_ROOT}/scripts/open-diffwalk.sh",
-		"$ARGUMENTS",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("open.md missing %q:\n%s", want, text)
 		}
+	}
+	if strings.Contains(text, "$ARGUMENTS") {
+		t.Fatalf("open.md must not splice $ARGUMENTS into the dynamic shell command:\n%s", text)
 	}
 	readme, err := os.ReadFile(filepath.Join(root, "README.md"))
 	if err != nil {

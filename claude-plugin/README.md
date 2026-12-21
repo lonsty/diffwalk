@@ -7,10 +7,12 @@ the left while the agent keeps working on the right.
 
 ## What it provides
 
-- `/diffwalk:open [repo-dir]` — a slash command that splits the current tmux
-  window horizontally (keeping focus in the Claude Code pane) and runs
-  `diffwalk` in the new pane at the repository root. When the directory is not
-  a git repository, diffwalk opens its repository picker there.
+- `/diffwalk:open` — a slash command that opens a right-hand split pane in the
+  terminal hosting the session (tmux, zellij, wezterm or kitty), keeping focus
+  in the Claude Code pane, and runs `diffwalk` at the repository root. When the
+  directory is not a git repository, diffwalk opens its repository picker there.
+  The command takes no user arguments; it uses the session's working
+  directory, git root or `$CLAUDE_PROJECT_DIR`.
 
 The command runs a bundled script through dynamic shell execution
 (`allowed-tools: Bash(bash *)`), so Claude does not need to make a tool call
@@ -20,11 +22,14 @@ or spend a turn launching the pane.
 
 - `diffwalk` on `PATH` (or at `~/go/bin/diffwalk`):
   `go install github.com/lonsty/diffwalk/cmd/diffwalk@latest`
-- `tmux` for split panes. When the Claude Code session has no `TMUX`
-  environment variable (background/daemon sessions), the script targets the
-  focused attached tmux client's session (or the first attached client).
-  Outside tmux the command prints the directory and the command to run
-  manually, and exits successfully.
+- A detected split-pane backend: tmux (`$TMUX`, or an attached tmux client
+  for background/daemon sessions), zellij (`$ZELLIJ`), wezterm
+  (`$WEZTERM_PANE`), or kitty (`$KITTY_LISTEN_ON` with
+  `allow_remote_control`). No server or terminal is started automatically.
+  Without a backend the command prints a copyable `cd '<dir>' && diffwalk`
+  hint and exits successfully.
+- Re-running in the same directory reuses the existing diffwalk pane instead
+  of opening another; set `DIFFWALK_PLUGIN_NEW=1` to force a new pane.
 
 ## Try it locally
 
@@ -69,9 +74,11 @@ The repository-root `.claude-plugin/marketplace.json` lists this plugin with
 
 ## Limits
 
-- One new tmux pane is created per invocation; close the pane when done.
+- One split pane is reused per directory; close the pane when done.
 - `DIFFWALK_PANE_SIZE` overrides the default `50%` split size.
-- Without tmux (or any attached tmux client) the split is not attempted; the
-  command prints a manual hint.
+- Without a supported backend the split is not attempted; the command prints a
+  manual hint.
 - Multiple tmux servers: only the default tmux server is queried for attached
   clients.
+- kitty requires `allow_remote_control`; without it the command falls back to
+  the manual hint.

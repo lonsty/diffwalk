@@ -788,8 +788,8 @@ workspace repository.
 Claude Code has no first-party API for embedding an arbitrary TUI in the
 session sidebar. Desktop panes, mods and agent-team split views only render
 Claude Code's own components or teammates. The practical path is a plugin
-command that shells out to `tmux split-window`, which is what this plugin
-does. The slash command runs the bundled script through dynamic shell
+command that shells out to the terminal's split-pane CLI, which is what this
+plugin does. The slash command runs the bundled script through dynamic shell
 execution (`!` + `allowed-tools: Bash(bash *)`), so the model does not need a
 turn to start the pane.
 
@@ -812,25 +812,36 @@ For a local clone, pass the clone's root path to `marketplace add` instead of
 at the repository root and points at `./claude-plugin`.
 
 Then run `/diffwalk:open` inside a Claude Code session. The script picks the
-directory in this order: an explicit argument (`/diffwalk:open /path/to/repo`),
-`git rev-parse --show-toplevel` from the current directory,
-`$CLAUDE_PROJECT_DIR`, then `$PWD` (diffwalk opens its repository picker
-outside a git repository). It creates a right-hand tmux pane with
-`split-window -h -d` so the Claude Code pane keeps focus and runs `diffwalk`
-there. `DIFFWALK_PANE_SIZE` overrides the default `50%` split width.
+directory in this order: `git rev-parse --show-toplevel` from the current
+directory, `$CLAUDE_PROJECT_DIR`, then `$PWD` (diffwalk opens its repository
+picker outside a git repository). The command takes no user arguments and does
+not splice them into a shell command; to target another repository, start the
+session there or set `CLAUDE_PROJECT_DIR`.
 
+The script chooses the first detected split-pane backend, without starting
+any server or terminal:
+
+| Backend | Detection | Split |
+|---|---|---|
+| tmux | `$TMUX`, or a background session while tmux has an attached client | `split-window -h -d` on the current window or the focused attached client's session |
+| zellij | `$ZELLIJ` | `new-pane -d right --no-focus --close-on-exit -- diffwalk` |
+| wezterm | `$WEZTERM_PANE` | `split-pane --right --percent N -- ...` (nothing is started without `WEZTERM_PANE`) |
+| kitty | `$KITTY_LISTEN_ON` and `allow_remote_control` (`kitten @ ls` works) | `launch --location=vsplit --keep-focus -- diffwalk` |
+
+Every backend keeps focus in the Claude Code pane and opens the new pane on
+the right. `DIFFWALK_PANE_SIZE` overrides the default `50%` split size.
 Background/daemon Claude Code sessions (including the `bg-pty-host` sessions
 used for background jobs) do not inherit the user's terminal environment, so
-`TMUX` can be empty even though tmux is running. When `TMUX` is unset, the
-script asks tmux for attached clients and targets the focused one's session
-(or the first attached client), so the pane still opens in the user's session.
-When tmux has no attached client at all, the command prints the directory and
-a manual hint and exits successfully.
+`TMUX` can be empty even though tmux is running; the script then targets the
+focused attached tmux client's session (or the first attached client).
 
-Requirements: `diffwalk` on `PATH` (or at `~/go/bin/diffwalk`) and `tmux`
-reachable from the command's `PATH`. Outside tmux or without `diffwalk`, the
-command prints the directory and a manual hint and exits successfully; an
-explicit directory argument that does not exist exits nonzero.
+Re-running `/diffwalk:open` in the same directory reuses the existing plugin
+diffwalk pane (tmux tags panes with `@diffwalk_dir`; zellij and wezterm match
+the pane cwd; kitty matches cwd and title) and reports `reused diffwalk pane`.
+Set `DIFFWALK_PLUGIN_NEW=1` to force a new pane. When no backend is available,
+or `diffwalk` is missing, the command prints a copyable
+`cd '<dir>' && diffwalk` / install hint and exits successfully; an explicit
+directory argument that does not exist exits nonzero.
 
 ## Low-attention files
 
