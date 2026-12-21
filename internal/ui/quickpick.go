@@ -79,7 +79,7 @@ func computeQuickPicks(repo *git.Repository, head git.HeadInfo, lastN int) []qui
 		lastN = 1
 	}
 	cur := head.Branch
-	// Head HEAD is normalised to a branch reference (not pinned to a hash):
+	// HEAD is normalised to a branch reference (not pinned to a hash):
 	// a branch-only ref follows the branch tip, and the chip shows the branch
 	// name (or branch@short while the working tree is dirty). Detached HEAD
 	// has no branch and falls back to the pinned commit.
@@ -162,8 +162,7 @@ func (m *model) refreshQuickPicks() {
 	dst := m.canonicalRev(m.head.Rev())
 	for i := range m.quick {
 		q := &m.quick[i]
-		q.active = q.base.Rev() != "" &&
-			m.canonicalRev(q.base.Rev()) == src && m.canonicalRev(q.head.Rev()) == dst
+		q.active = m.canonicalRev(q.base.Rev()) == src && m.canonicalRev(q.head.Rev()) == dst
 	}
 }
 

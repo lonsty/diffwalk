@@ -94,7 +94,7 @@ CLI 的所有写入子命令 MUST 要求显式身份参数 `--as <name>`，未�
 - **THEN** 输出该评论的状态、锚点、解决人、范围键与全部消息及作者
 
 #### Scenario: show JSON 报告真实范围与 outdated
-- **WHEN** agent 对当前范围的一条评论运行 `diffwalk comment show 7k2m6qxa --json`，且该评论因head 文件变化而为 outdated
+- **WHEN** agent 对当前范围的一条评论运行 `diffwalk comment show 7k2m6qxa --json`，且该评论因 head 文件变化而为 outdated
 - **THEN** 输出对象包含该评论所属的 `scope` 与 `"outdated": true`，不设置 `outdatedUnknown`
 
 #### Scenario: show 评论不在当前推导范围

@@ -178,8 +178,24 @@ func TestPickerFuzzySearch(t *testing.T) {
 		nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
 		m = nm.(model)
 	}
-	if m.picker.editing != editBase {
-		t.Fatalf("typing t in search changed editing side")
+	if m.picker.editing != editBase || m.picker.filter != "rtw" {
+		t.Fatalf("typing in search changed editing side or filter: side=%v filter=%q", m.picker.editing, m.picker.filter)
+	}
+	// Typing b/h in search is filter input, not a side switch.
+	for _, k := range []string{"b", "h"} {
+		nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
+		m = nm.(model)
+	}
+	if m.picker.editing != editBase || m.picker.filter != "rtwbh" {
+		t.Fatalf("b/h in search changed side or were swallowed: side=%v filter=%q", m.picker.editing, m.picker.filter)
+	}
+	// Backspace removes the two typed keys so the original query matches.
+	for _, k := range []string{"backspace", "backspace"} {
+		nm, _ := m.Update(keyMsgFor(k))
+		m = nm.(model)
+	}
+	if m.picker.filter != "rtw" {
+		t.Fatalf("filter = %q, want rtw", m.picker.filter)
 	}
 	vis := m.picker.visibleBranches()
 	if len(vis) == 0 || vis[0].ref.Branch != "feature/retro_review-workflow" {

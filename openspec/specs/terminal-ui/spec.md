@@ -93,14 +93,14 @@
 - **THEN** 树光标位于当前（或刚查看的）diff 文件所在行并滚动到可见
 
 ### Requirement: ref picker 页面
-系统 SHALL 提供双列选择器：左列为分支（本地在前、远端在后，远端前缀以不同样式显示），右列为所选分支的最近提交，并在head 为当前分支时提供 working tree 行。选择器打开时 MUST 默认高亮提交列（current focus 位于 commit 列）；仍 MUST 支持模糊匹配过滤分支（按匹配的早与紧排序）、切换列、记住某端所选的分支与提交组合、标记当前端所指向的值以及标记当前检出分支。分支过滤输入 MUST 遵循统一文本输入规则（见「统一文本输入」）。在分支行确认 MUST 选择该分支，在提交行确认 MUST 选择该提交；鼠标单击分支行 MUST 只选中分支并在右列展示其提交，鼠标双击分支行 MUST 直接选中该分支的默认项（最新提交；head编辑当前分支时为 working tree 行）并关闭选择器。选择器页脚 MUST 在右侧显示当前聚焦列的位置/总数（`cursor/total`），并在分支列处于 `/` 过滤时于列头显示匹配数与总数（`matched/total`）。页脚主提示 MUST 包含切换编辑端（`b/h`）的提示。
+系统 SHALL 提供双列选择器：左列为分支（本地在前、远端在后，远端前缀以不同样式显示），右列为所选分支的最近提交，并在 head 为当前分支时提供 working tree 行。选择器打开时 MUST 默认高亮提交列（current focus 位于 commit 列）；仍 MUST 支持模糊匹配过滤分支（按匹配的早与紧排序）、切换列、记住某端所选的分支与提交组合、标记当前端所指向的值以及标记当前检出分支。分支过滤输入 MUST 遵循统一文本输入规则（见「统一文本输入」）。在分支行确认 MUST 选择该分支，在提交行确认 MUST 选择该提交；鼠标单击分支行 MUST 只选中分支并在右列展示其提交，鼠标双击分支行 MUST 直接选中该分支的默认项（最新提交；head 编辑当前分支时为 working tree 行）并关闭选择器。选择器页脚 MUST 在右侧显示当前聚焦列的位置/总数（`cursor/total`），并在分支列处于 `/` 过滤时于列头显示匹配数与总数（`matched/total`）。页脚主提示 MUST 包含切换编辑端（`b/h`）的提示。
 #### Scenario: 模糊搜索分支
 - **WHEN** 用户在 picker 中按搜索键并输入 `rtw`
 - **THEN** 列表只保留按序包含这三个字符的分支，且更早、更连续的匹配排在前面
 
 #### Scenario: 搜索只接收可打印字符
-- **WHEN** 搜索模式下用户输入 `s`、`t` 或 `?`
-- **THEN** 字符进入查询串，不切换base/head，也不打开帮助页
+- **WHEN** 搜索模式下用户输入 `b`、`h` 或 `?`
+- **THEN** 字符进入查询串，不切换 base/head，也不打开帮助页
 
 #### Scenario: 搜索接受查询与选择
 - **WHEN** 搜索输入态下用户按下 `Enter`
@@ -120,11 +120,11 @@
 
 #### Scenario: 单击分支展示提交列表
 - **WHEN** 用户在分支列单击某个分支
-- **THEN** 该分支被选中，右列显示该分支的提交列表（head编辑当前分支时首行为 working tree），选择器保持打开
+- **THEN** 该分支被选中，右列显示该分支的提交列表（head 编辑当前分支时首行为 working tree），选择器保持打开
 
 #### Scenario: 双击分支默认选中最新提交
 - **WHEN** 用户在分支列双击某个分支
-- **THEN** 该端被设为该分支的最新提交（head编辑当前分支时为 working tree 行）并关闭选择器，即使该分支的提交列表仍在异步加载也 MUST 在选择完成后生效
+- **THEN** 该端被设为该分支的最新提交（head 编辑当前分支时为 working tree 行）并关闭选择器，即使该分支的提交列表仍在异步加载也 MUST 在选择完成后生效
 
 #### Scenario: 位置读数与过滤计数
 - **WHEN** 用户在 ref picker 中移动光标或输入分支过滤
@@ -142,11 +142,11 @@
 - **THEN** 帮助页显示滚动提示，方向键/分页键滚动帮助内容
 
 ### Requirement: 鼠标交互
-系统 SHALL 支持点击选择行、再次点击打开文件或折叠目录、点击标题栏的 ref chip 打开对应端的选择器（在任何页面均有效），并在 picker 中点击分支加载提交、双击分支选择该分支的默认值（最新提交或 working tree）并关闭选择器、双击提交完成选择。鼠标悬停 MUST 提供轻高亮、选中行 MUST 使用更深的选中背景高亮，形成两级视觉反馈；悬停高亮 MUST 适用于树行、仓库树行、ref 选择器的分支列/提交列、标题栏 ref chip 以及 diff 页的代码行。滚轮在所有页面（文件树、diff、ref 选择器、仓库选择器、Claude 会话选择器与帮助页）MUST 只滚动视口，MUST NOT 改变任何光标、选中行、键盘焦点或加载状态；键盘操作或点击行才移动光标并保持光标可见。ref 选择器中的滚轮 MUST 作用于鼠标指针所在的列（分支列或提交列），而不是键盘当前高亮列。在 diff 页点击代码行 MUST 把当前行光标移到该行，并在无评论编辑器打开时更新该行悬停高亮。
+系统 SHALL 支持点击选择行、再次点击打开文件或折叠目录、点击标题栏的 ref chip 打开对应端的选择器（在任何页面均有效），并在 picker 中点击分支加载提交、双击分支选择该分支的默认值（最新提交或 working tree）并关闭选择器、双击提交完成选择。鼠标悬停 MUST 提供轻高亮、选中行 MUST 使用更深的选中背景高亮，形成两级视觉反馈；悬停高亮 MUST 适用于树行、仓库树行、ref 选择器的分支列/提交列、标题栏 ref chip 以及 diff 页的代码行。滚轮在所有页面（文件树、diff、ref 选择器、仓库选择器、Claude 会话选择器与帮助页）MUST 只滚动视口，MUST NOT 改变任何光标、选中行或键盘焦点；ref 选择器在提交列滚轮到达已加载底部时 MAY 触发提交分页加载；键盘操作或点击行才移动光标并保持光标可见。ref 选择器中的滚轮 MUST 作用于鼠标指针所在的列（分支列或提交列），而不是键盘当前高亮列。在 diff 页点击代码行 MUST 把当前行光标移到该行，并在无评论编辑器打开时更新该行悬停高亮。
 
 #### Scenario: 点击 ref chip
 - **WHEN** 用户在 diff 页面点击 base chip
-- **THEN** 打开base ref picker
+- **THEN** 打开 base ref picker
 
 #### Scenario: 所有页面滚轮只滚动视口
 - **WHEN** 用户在文件树、diff、ref 选择器、仓库选择器、Claude 会话选择器或帮助页滚动滚轮
@@ -267,7 +267,7 @@
 - **THEN** 关闭当前 diff 返回文件树，并按新模式重新加载变更列表
 
 ### Requirement: 顶部 ref chip 显示语义
-系统 SHALL 在单仓库页面的标题栏右侧显示base 与 head 两个 ref chip，并让用户可以直观判断该端指向分支最新提交、某个相对位置的历史提交，还是工作区：仅指向分支时 MUST 只显示分支名（代表该分支最新提交）；指向的提交就是该分支最新提交时 MUST 同样只显示分支名（不显示 `@hash` 与 `~N`）；指向更早的历史提交时 MUST 显示 `branch@short ~N` 形式（`~N` 为落后该分支最新提交的提交数）；head 默认为工作区时 MUST 显示 `working tree`；head 指向当前检出分支最新提交且工作区不干净（有暂存、未暂存或未跟踪改动）时 MUST 显示 `branch@short` 以提示改动不在比较范围内，工作区干净时 MUST 省略 hash。点击 chip 仍 MUST 打开对应端的选择器。chips 名称 MUST 使用中性主体色，chips 前方 MUST 分别带有 `b` 与 `h` 快捷键键帽显示可交互入口。
+系统 SHALL 在单仓库页面的标题栏右侧显示 base 与 head 两个 ref chip，并让用户可以直观判断该端指向分支最新提交、某个相对位置的历史提交，还是工作区：仅指向分支时 MUST 只显示分支名（代表该分支最新提交）；指向的提交就是该分支最新提交时 MUST 同样只显示分支名（不显示 `@hash` 与 `~N`）；指向更早的历史提交时 MUST 显示 `branch@short ~N` 形式（`~N` 为落后该分支最新提交的提交数）；head 默认为工作区时 MUST 显示 `working tree`；head 指向当前检出分支最新提交且工作区不干净（有暂存、未暂存或未跟踪改动）时 MUST 显示 `branch@short` 以提示改动不在比较范围内，工作区干净时 MUST 省略 hash。点击 chip 仍 MUST 打开对应端的选择器。chips 名称 MUST 使用中性主体色，chips 前方 MUST 分别带有 `b` 与 `h` 快捷键键帽显示可交互入口。
 
 #### Scenario: base 为分支最新提交
 - **WHEN** base 选择 `origin/main` 且未固定到历史提交
@@ -290,7 +290,7 @@
 - **THEN** chip 显示 `main@d02eb61 ~2`
 
 #### Scenario: head 为工作区
-- **WHEN** head保持默认的未提交工作区
+- **WHEN** head 保持默认的未提交工作区
 - **THEN** chip 显示 `working tree`
 
 ### Requirement: 评论与导出键位
@@ -376,7 +376,7 @@
 
 #### Scenario: chips 带快捷键键帽且可点击
 - **WHEN** 单仓库页面渲染 header
-- **THEN** 右侧依次为 `b` 键帽、base chip、箭头、`h` 键帽、head chip；点击键帽或 chip 打开对应端 picker，命中列与渲染列一致
+- **THEN** 右侧依次为 `b` 键帽、base chip、范围分隔符（`..` 或 `...`）、`h` 键帽、head chip；点击键帽或 chip 打开对应端 picker，命中列与渲染列一致
 
 #### Scenario: 仓库与 Claude 页无 ref chips
 - **WHEN** 仓库选择页或 Claude 会话页渲染
@@ -398,7 +398,7 @@
 - **THEN** 有会话时正文第一行即第一个会话行，不重复标题文字；无会话时无会话说明在正文区域内居中显示，不重复标题文字
 
 ### Requirement: 键帽式键位提示
-系统 SHALL 在状态栏无反馈时显示该页面的键位提示，采用键帽样式（键名加粗主体色、说明为暗色），只列约 4–7 个主按键，其余键位由 `?` 帮助页完整列出；各页提示（空闲与上下文模式）MUST 是声明提供的已格式化文本，框架不再统一套用暗色。存在上下文输入态、模式或确认态时，页脚 MUST 显示该状态的键帽式上下文提示（如 `type n  ⏎ apply  Esc cancel`、`⏎ attach  s skip  x resolve  d delete  Esc cancel`）。上下文模式的标签（如 `outdated c1 1/2`、搜索、输入态）MUST 作为状态栏左侧的模式徽章呈现，MUST NOT 拼在键帽提示文本中。diff 页空闲提示中 `m` 的说明 MUST 为 `outdated`（处理 outdated 评论），帮助页与 `--help` MUST 使用一致的 outdated 模式称谓。
+系统 SHALL 在状态栏无反馈时显示该页面的键位提示，采用键帽样式（键名加粗主体色、说明为暗色），只列约 4–7 个主按键，其余键位由 `?` 帮助页完整列出；各页提示（空闲与上下文模式）MUST 是声明提供的已格式化文本，框架不再统一套用暗色。存在上下文输入态、模式或确认态时，页脚 MUST 显示该状态的键帽式上下文提示（如 `type n  ⏎ apply  Esc cancel`、`⏎ attach  } skip  x resolve  d delete  Esc cancel`）。上下文模式的标签（如 `outdated c1 1/2`、搜索、输入态）MUST 作为状态栏左侧的模式徽章呈现，MUST NOT 拼在键帽提示文本中。diff 页空闲提示中 `m` 的说明 MUST 为 `outdated`（处理 outdated 评论），帮助页与 `--help` MUST 使用一致的 outdated 模式称谓。
 
 #### Scenario: 键帽式提示与输入态提示
 - **WHEN** 页面空闲、header 的 `n` 输入态打开、确认态或 outdated 模式打开
@@ -518,7 +518,7 @@
 - **THEN** 分别执行切换到下一条 outdated 评论、resolve 或删除当前 outdated 评论，不触发普通模式的页面操作
 
 #### Scenario: diff 页切换比较端
-- **WHEN** 用户在 diff 页按 `s` 或 `t`
+- **WHEN** 用户在 diff 页按 `b` 或 `h`
 - **THEN** 打开对应端的 ref picker；确认选择后变更列表按新 ref 重载，或按 `Esc` 取消，均停留在文件树页面
 
 #### Scenario: 未跟踪文件标题状态
@@ -1008,7 +1008,7 @@ ref picker 提交列 SHALL 按当前终端可见行数分页加载提交，MUST 
 
 #### Scenario: 首屏按可见行数加载
 - **WHEN** 用户在高度为 H 的终端打开 ref picker
-- **THEN** 提交列加载 H-4 行（至少 1 行）的提交，而不是固定 80 条
+- **THEN** 提交列加载 H-5 行（至少 1 行，即正文可见行去掉列头一行）的提交，而不是固定 80 条
 
 #### Scenario: 光标接近底部加载下一页
 - **WHEN** 用户在提交列把光标移动到已加载列表末尾附近且历史未耗尽

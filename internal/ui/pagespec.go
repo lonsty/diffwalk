@@ -688,10 +688,15 @@ func (m model) handlePickerMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if onLeft {
 			p.boffset = vp.scroll(p.boffset, len(p.visibleBranches()), 3)
 		} else {
+			beforeOffset := p.coffset
 			p.coffset = vp.scroll(p.coffset, len(p.commits), 3)
-		}
-		if !onLeft {
-			return m, m.maybeMoreCommits()
+			// At the loaded bottom (the viewport cannot move further, or the
+			// commit column fits the viewport so the offset stays 0), wheel
+			// down requests the next page.
+			maxTop := max(0, len(p.commits)-vp.listRows())
+			if p.coffset == maxTop || (maxTop == 0 && beforeOffset == 0) {
+				return m, m.commitWheelPaged()
+			}
 		}
 	case isPress && msg.Button == tea.MouseButtonLeft:
 		if onLeft {

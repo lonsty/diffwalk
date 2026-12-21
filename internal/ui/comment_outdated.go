@@ -506,7 +506,7 @@ func (m *model) confirmReattachTarget(old, new int) {
 }
 
 // updateReattachKey handles keys while the outdated processing mode is
-// active: cursor movement, Enter (reattach), s/S/Tab (skip), x (resolve),
+// active: cursor movement, Enter (reattach), }/{ (skip), x (resolve),
 // d (delete with confirmation) and Esc (exit). Every other key is consumed
 // without triggering page shortcuts or opening the editor.
 func (m model) updateReattachKey(k string) (tea.Model, tea.Cmd) {

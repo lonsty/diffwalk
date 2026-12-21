@@ -861,7 +861,7 @@ func TestOutdatedModeSkipWhenCurrentNoLongerOutdated(t *testing.T) {
 	if m.reattachID != "c2" {
 		t.Fatalf("skip from missing current should land on first target comment c2, got %q", m.reattachID)
 	}
-	// Same for S: wraps to the last target comment c3.
+	// Same for {: wraps to the last target comment c3.
 	m.reattachID = "c1"
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'{'}})
 	m = nm.(model)

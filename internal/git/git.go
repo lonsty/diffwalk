@@ -30,11 +30,10 @@ type Ref struct {
 	AtTip  bool   // Commit is the latest commit of Branch (resolved by Resolved)
 }
 
-// Rev is the argument handed to git.
+// Rev is the argument handed to git. A commit-only ref (detached HEAD or a
+// commit hash passed on the command line) resolves to that commit; only a zero
+// Ref means the working tree.
 func (r Ref) Rev() string {
-	if r.Branch == "" {
-		return ""
-	}
 	if r.Commit != "" {
 		return r.Commit
 	}

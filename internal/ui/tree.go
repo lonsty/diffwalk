@@ -347,7 +347,7 @@ func (m model) emptyTreeLines() []string {
 	if len(m.files) == 0 {
 		return []string{
 			fg(m.theme.Body, "no changes"),
-			fg(m.theme.Dim, m.base.Label()+" → "+m.head.Label()),
+			fg(m.theme.Dim, m.base.Label()+m.chipSeparator()+m.head.Label()),
 			fg(m.theme.Faint, "b choose another base · h choose another head · r reload"),
 		}
 	}
@@ -355,7 +355,7 @@ func (m model) emptyTreeLines() []string {
 	return []string{
 		fg(m.theme.Body, head),
 		fg(m.theme.Dim, "locked, generated and test files are filtered by the ignore rules"),
-		fg(m.theme.Faint, "a include them · I generate default ignore config (press twice) · s or t pick another ref"),
+		fg(m.theme.Faint, "a include them · I generate default ignore config (press twice) · b choose another base · h choose another head"),
 	}
 }
 

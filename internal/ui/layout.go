@@ -465,7 +465,7 @@ func (m model) refChip(ref git.Ref, which string) string {
 	return fg(m.theme.Faint, "‹") + underline(out) + fg(m.theme.Faint, "›")
 }
 
-// chipKeycap renders the shortcut keycap shown before a ref chip (s for the
+// chipKeycap renders the shortcut keycap shown before a ref chip (b for the
 // base, h for the head). Clicking the keycap acts like clicking the chip.
 func (m model) chipKeycap(which string) string {
 	k := "b"

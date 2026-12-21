@@ -901,7 +901,7 @@ on every page. Switching pages never makes the frame jump.
 
 Only the body differs between pages. The title bar starts with the page
 context rather than the app name; single-repository pages carry the two ref
-chips (each with its `s`/`t` shortcut keycap) on the right, while the
+chips (each with its `b`/`h` shortcut keycap) on the right, while the
 repository picker shows the scan root there instead. The footer is a
 btop-style keycap bar with the primary keys for the current page; the full
 keymap is on `?`.

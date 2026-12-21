@@ -824,7 +824,16 @@ func (m *model) syncAfter(before model, msg tea.Msg) {
 	case pagePicker:
 		nb, nc := len(m.picker.visibleBranches()), len(m.picker.commits)
 		ob, oc := len(before.picker.visibleBranches()), len(before.picker.commits)
-		if resized || m.picker.bcursor != before.picker.bcursor || m.picker.ccursor != before.picker.ccursor ||
+		// Appending pages grows only the commit list: keep the wheel-scrolled
+		// viewport where the user left it instead of snapping back to a
+		// cursor that did not move.
+		grewOnly := !resized && nc > oc && nb == ob &&
+			m.picker.bcursor == before.picker.bcursor && m.picker.ccursor == before.picker.ccursor
+		if grewOnly {
+			vp := m.pickerViewport()
+			m.picker.boffset = vp.clamp(m.picker.boffset, nb)
+			m.picker.coffset = vp.clamp(m.picker.coffset, nc)
+		} else if resized || m.picker.bcursor != before.picker.bcursor || m.picker.ccursor != before.picker.ccursor ||
 			nb != ob || nc != oc {
 			m.syncPickerViewport()
 		} else {

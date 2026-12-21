@@ -62,7 +62,7 @@ func TestChipKeycapClickOpensPicker(t *testing.T) {
 	_, m := newModelRepo(t)
 	m.width, m.height = 100, 30
 	lo, _, _, _ := m.refChipZones()
-	// Zone starts at the 's ' keycap; clicking the keycap itself (first cell)
+	// Zone starts at the 'b ' keycap; clicking the keycap itself (first cell)
 	// opens the base picker.
 	nm, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: lo, Y: 0})
 	m = runCmd(nm.(model), cmd)
@@ -143,7 +143,7 @@ func TestRepoAndClaudeBodyDedup(t *testing.T) {
 		}
 	}
 	hdr := strings.Split(plain, "\n")[0]
-	if strings.Contains(hdr, "‹") || strings.Contains(hdr, "→") {
+	if strings.Contains(hdr, "‹") || strings.Contains(hdr, " .. ") || strings.Contains(hdr, " ... ") {
 		t.Fatalf("claude header must not show ref chips: %q", hdr)
 	}
 	if !strings.Contains(hdr, shortHome(cm.repo.Dir)) {

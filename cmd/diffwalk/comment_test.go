@@ -277,10 +277,25 @@ func TestCommentCLICompareEnvAndTargetAndRefValidation(t *testing.T) {
 	}
 
 	// A commit hash is pinned as a commit ref, not treated as a branch name.
+	// The head stays the working tree, so the key is baseCommit..wt@HEAD.
 	commit := strings.TrimSpace(gitOut(t, r.dir, "rev-parse", "HEAD"))
 	code, out, _ = r.run(t, "", "list", "--base", commit)
 	if code != 0 || strings.Contains(out, " ... ") || strings.Contains(out, commit+"...") {
 		t.Fatalf("pinned base should produce a range scope: code=%d out=%q", code, out)
+	}
+	if !strings.Contains(out, commit+"..wt@") {
+		t.Fatalf("pinned base scope must use the commit as base: code=%d out=%q", code, out)
+	}
+
+	// --head as a commit hash pins the head end to that commit instead of
+	// silently falling back to the working tree.
+	baseCommit := strings.TrimSpace(gitOut(t, r.dir, "rev-parse", "master"))
+	code, out, _ = r.run(t, "", "list", "--base", "master", "--head", baseCommit)
+	if code != 0 || strings.Contains(out, "wt@") || !strings.Contains(out, baseCommit+".."+baseCommit) {
+		t.Fatalf("commit head scope must resolve the commit, not the working tree: code=%d out=%q", code, out)
+	}
+	if code, out, _ = r.run(t, "", "list", "--base", commit, "--head", baseCommit); code != 0 || strings.Contains(out, "wt@") || !strings.Contains(out, commit+".."+baseCommit) {
+		t.Fatalf("commit pair scope must resolve both ends: code=%d out=%q", code, out)
 	}
 }
 

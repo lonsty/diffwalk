@@ -56,6 +56,7 @@ func TestRefLabelAndRev(t *testing.T) {
 		{git.Ref{}, "", "", "working tree"},
 		{git.Ref{Branch: "master"}, "master", "master", "master"},
 		{git.Ref{Branch: "feat", Commit: "abc123def456", Short: "abc123d"}, "abc123def456", "feat@abc123d", ""},
+		{git.Ref{Commit: "abc123def456", Short: "abc123d"}, "abc123def456", "", ""},
 	}
 	for _, c := range cases {
 		if got := c.ref.Rev(); got != c.want {
@@ -145,19 +146,35 @@ func TestScaffoldHasStableHeight(t *testing.T) {
 func TestEmptyTreeLinesDistinguishesStates(t *testing.T) {
 	m := testModel(0)
 	m.base = git.Ref{Branch: "master"}
-	lines := strings.Join(m.emptyTreeLines(), "\n")
-	if !strings.Contains(stripANSI(lines), "no changes") {
-		t.Fatalf("no files should say no changes:\n%s", stripANSI(lines))
+	lines := joinEmpty(m)
+	if !strings.Contains(lines, "no changes") || !strings.Contains(lines, "master .. working tree") {
+		t.Fatalf("no files should say no changes with range separator:\n%s", lines)
 	}
+	m.compare = git.CompareThreeDot
+	if lines3 := joinEmpty(m); !strings.Contains(lines3, "master ... working tree") {
+		t.Fatalf("three-dot empty state should use ... separator:\n%s", lines3)
+	}
+	m.compare = git.CompareTwoDot
 
 	m.files = []diff.FileEntry{{Path: "go.sum", LowAttention: true}}
-	lines = strings.Join(m.emptyTreeLines(), "\n")
-	if !strings.Contains(stripANSI(lines), "only low-attention files changed") {
-		t.Fatalf("hidden-only should name the filter:\n%s", stripANSI(lines))
+	lines = joinEmpty(m)
+	if !strings.Contains(lines, "only low-attention files changed") {
+		t.Fatalf("hidden-only should name the filter:\n%s", lines)
+	}
+	if !strings.Contains(lines, "b choose another base") || !strings.Contains(lines, "h choose another head") || strings.Contains(lines, "s or t") {
+		t.Fatalf("hidden-only hint should use b/h keys:\n%s", lines)
 	}
 	if strings.Contains(stripANSI(lines), "no changes") {
 		t.Fatalf("hidden-only must not claim nothing changed:\n%s", stripANSI(lines))
 	}
+}
+
+func joinEmpty(m model) string {
+	lines := m.emptyTreeLines()
+	for i := range lines {
+		lines[i] = stripANSI(lines[i])
+	}
+	return strings.Join(lines, "\n")
 }
 
 func TestTreeToggleReviewedAndCounts(t *testing.T) {

@@ -45,6 +45,7 @@ type pickerState struct {
 	repo            *git.Repository
 	commitCache     map[string]*commitCacheEntry // branch -> loaded pages, avoids repeated git log
 	commitGen       int                          // guards against stale async commit loads
+	commitInst      int                          // identity of this picker state; a fetch carries both gen and inst
 	commitsFor      string                       // branch whose commits are loaded/loading
 	commitsLoading  bool                         // first page of a branch is in flight
 	loadingMore     bool                         // a later page is in flight
@@ -69,11 +70,17 @@ type commitCacheEntry struct {
 // exhausted.
 type commitsLoadedMsg struct {
 	gen       int
+	inst      int
 	branch    string
 	skip      int
 	requested int
 	items     []refItem
 }
+
+// pickerInstSeq is a process-wide counter seeding each new picker's commitInst.
+// commitGen restarts at 0 inside a fresh pickerState, so the instance id keeps
+// a page started by a previous picker (side switch or reload) from matching.
+var pickerInstSeq int
 
 // visibleBranches applies the query as a fuzzy match: the characters must
 // appear in order, but not adjacently. "rtw" finds "origin/feature/retro_review-workflow".
@@ -142,7 +149,8 @@ func newPicker(m model, side pickTarget) pickerState {
 	// The commit column is the child list the user acts on: open with it
 	// focused so the first arrow/wheel moves commits, not branches. The branch
 	// column stays visible and one click (or Tab) away.
-	p := pickerState{editing: side, repo: m.repo, col: 1, commitCache: map[string]*commitCacheEntry{}}
+	pickerInstSeq++
+	p := pickerState{editing: side, repo: m.repo, col: 1, commitCache: map[string]*commitCacheEntry{}, commitInst: pickerInstSeq}
 
 	cur := ""
 	if m.repo != nil {
@@ -189,7 +197,11 @@ func newPicker(m model, side pickTarget) pickerState {
 	// otherwise the picker opens with an empty commit column and the caller
 	// runs pendingLoadCmd to fetch them.
 	p.pendingCmd = p.loadCommits(m)
-	p.applyPendingCommit()
+	if !p.applyPendingCommit() && p.pendingCmd == nil {
+		// The branch's first page was served from cache but the remembered
+		// commit is older: page forward until it is found.
+		p.pendingCmd = p.moreCommits(m)
+	}
 	return p
 }
 
@@ -212,8 +224,7 @@ func (p *pickerState) pendingLoadCmd() tea.Cmd {
 // commit column for its branch has loaded enough pages to contain it. It
 // reports whether the search is finished (found, or the history ended).
 func (p *pickerState) applyPendingCommit() bool {
-	if p.wantCommit == "" || len(p.commits) == 0 {
-		p.wantCommit = ""
+	if p.wantCommit == "" {
 		return true
 	}
 	for i, c := range p.commits {
@@ -224,7 +235,9 @@ func (p *pickerState) applyPendingCommit() bool {
 			return true
 		}
 	}
-	if p.commitExhausted {
+	if p.commitExhausted || p.branch == "" || p.repo == nil {
+		// The remembered commit is not in this branch's history (or there is
+		// no fetch that could bring it in).
 		p.wantCommit = ""
 		return true
 	}
@@ -251,9 +264,10 @@ func commitItems(branch string, entries []git.CommitEntry) []refItem {
 func (p *pickerState) fetchCommitPage(branch string, skip, n int) tea.Cmd {
 	repo := p.repo
 	gen := p.commitGen
+	inst := p.commitInst
 	return func() tea.Msg {
 		items := commitItems(branch, repo.ListCommitsPage(branch, skip, n))
-		return commitsLoadedMsg{gen: gen, branch: branch, skip: skip, requested: n, items: items}
+		return commitsLoadedMsg{gen: gen, inst: inst, branch: branch, skip: skip, requested: n, items: items}
 	}
 }
 
@@ -268,6 +282,7 @@ func (p *pickerState) loadCommits(m model) tea.Cmd {
 	p.loadingMore = false
 	p.pendingSkip = 0
 	p.commitExhausted = false
+	p.reloadCursorOK = false
 	// Every reset invalidates any page still in flight, whether it was for
 	// this branch or the previous one.
 	p.commitGen++
@@ -294,27 +309,42 @@ func (p *pickerState) loadCommits(m model) tea.Cmd {
 	// The head's default is the working tree, which is not a branch, so it
 	// cannot live in the branch column. It sits at the top of the commit
 	// column as the "no commit pinned" option.
+	wt := 0
 	if p.editing == editHead && branch == p.curBranch {
 		p.commits = append(p.commits, refItem{kind: refWorktree, ref: git.Ref{}})
+		wt = 1
 	}
 	if p.repo == nil {
 		return nil
 	}
-	page := m.commitPageSize()
+	rows := m.pickerViewport().listRows()
 	if entry, ok := p.commitCache[branch]; ok {
-		// Switching back resets paging to one page; the remaining cached
-		// rows stay in the cache and are re-requested as the user scrolls.
-		if len(entry.items) > page {
-			p.commits = append(p.commits, entry.items[:page]...)
-			p.commitExhausted = false
-		} else {
-			p.commits = append(p.commits, entry.items...)
-			p.commitExhausted = entry.exhausted
+		// Switching back resets paging to one displayed page; the remaining
+		// cached rows stay in the cache and are re-requested as the user
+		// scrolls. The working-tree row counts toward the visible page.
+		show := min(len(entry.items), rows-wt)
+		p.commits = append(p.commits, entry.items[:show]...)
+		p.commitExhausted = show == len(entry.items) && entry.exhausted
+		if p.commitExhausted || len(p.commits) >= rows {
+			return nil
 		}
-		return nil
+		// The cache is short of the visible rows and the history is not
+		// exhausted: fetch the next page beyond what the cache has.
+		p.commitsLoading = true
+		skip := len(entry.items)
+		return p.fetchCommitPage(branch, skip, max(1, rows-wt))
 	}
 	p.commitsLoading = true
-	return p.fetchCommitPage(branch, 0, page)
+	return p.fetchCommitPage(branch, 0, max(1, rows-wt))
+}
+
+// worktreeRows is the number of leading working-tree rows in the commit
+// column (one when editing the head on the checked-out branch).
+func (p *pickerState) worktreeRows() int {
+	if p.editing == editHead && p.branch == p.curBranch && len(p.commits) > 0 && p.commits[0].kind == refWorktree {
+		return 1
+	}
+	return 0
 }
 
 // moreCommits starts loading the next page for the current branch when the
@@ -323,48 +353,76 @@ func (p *pickerState) moreCommits(m model) tea.Cmd {
 	if p.repo == nil || p.branch == "" || p.commitsLoading || p.loadingMore || p.commitExhausted {
 		return nil
 	}
-	loaded := len(p.commits)
-	if p.editing == editHead && p.branch == p.curBranch && loaded > 0 && p.commits[0].kind == refWorktree {
-		loaded--
-	}
+	loaded := len(p.commits) - p.worktreeRows()
 	p.loadingMore = true
 	p.pendingSkip = loaded
 	p.commitGen++
-	return p.fetchCommitPage(p.branch, loaded, m.commitPageSize())
+	rows := m.pickerViewport().listRows()
+	return p.fetchCommitPage(p.branch, loaded, max(1, rows-p.worktreeRows()))
 }
 
-// nearCommitEnd reports whether the commit column is scrolled or positioned
-// close enough to the bottom that the next page should be requested.
-func (m model) nearCommitEnd() bool {
+// commitEndMode selects which page-end trigger to evaluate: filling an
+// underfilled column, keyboard cursor proximity, or a wheel/scroll hitting
+// the loaded bottom.
+type commitEndMode int
+
+const (
+	endFill commitEndMode = iota
+	endCursor
+	endWheel
+)
+
+// nearCommitEnd reports whether a page should be requested for mode: filling
+// a column shorter than the viewport, the keyboard cursor sitting within a
+// few rows of the loaded end, or a wheel reaching the loaded bottom while the
+// pointer is over the commit column.
+func (m model) nearCommitEnd(mode commitEndMode) bool {
 	p := &m.picker
 	if p.repo == nil || p.branch == "" || p.commitsLoading || p.loadingMore || p.commitExhausted {
 		return false
 	}
 	rows := m.pickerViewport().listRows()
-	// Fewer rows loaded than the viewport can show: keep filling.
-	if len(p.commits) < rows {
-		return true
+	switch mode {
+	case endFill:
+		return len(p.commits) < rows
+	case endWheel:
+		// The wheel scrolls the column under the pointer; once the viewport is
+		// showing the loaded bottom (including a column that fits the
+		// viewport), request the next page.
+		top := m.pickerViewport().clamp(p.coffset, len(p.commits))
+		return len(p.commits) == 0 || top+rows >= len(p.commits)
+	default:
+		if p.col != 1 {
+			return false
+		}
+		threshold := 3
+		return p.ccursor >= len(p.commits)-threshold
 	}
-	// The cursor sits within a few rows of the end, or the viewport shows the
-	// last loaded rows.
-	threshold := 3
-	if p.col == 1 && p.ccursor >= len(p.commits)-threshold {
-		return true
-	}
-	top := m.pickerViewport().clamp(p.coffset, len(p.commits))
-	if top+rows >= len(p.commits) {
-		// Near the loaded end: request the next page unless the cursor is
-		// scrolled far above it and the user is just looking.
-		return p.col == 1 || p.coffset > 0
-	}
-	return false
 }
 
-// maybeMoreCommits requests the next page when the commit column approaches
-// its loaded end. Pointer receiver: moreCommits marks the page as in flight
-// on the picker state.
+// maybeMoreCommits fills the commit column when it has fewer rows than the
+// viewport can show (resize, reload, cache hit). Pointer receiver:
+// moreCommits marks the page as in flight on the picker state.
 func (m *model) maybeMoreCommits() tea.Cmd {
-	if !m.nearCommitEnd() {
+	if !m.nearCommitEnd(endFill) {
+		return nil
+	}
+	return m.picker.moreCommits(*m)
+}
+
+// commitCursorPaged requests the next page when keyboard movement brings the
+// commit cursor close to the loaded end.
+func (m *model) commitCursorPaged() tea.Cmd {
+	if !m.nearCommitEnd(endCursor) {
+		return nil
+	}
+	return m.picker.moreCommits(*m)
+}
+
+// commitWheelPaged requests the next page when a wheel press over the commit
+// column reaches the loaded bottom.
+func (m *model) commitWheelPaged() tea.Cmd {
+	if !m.nearCommitEnd(endWheel) {
 		return nil
 	}
 	return m.picker.moreCommits(*m)
@@ -379,7 +437,7 @@ func (m *model) applyCommits(msg commitsLoadedMsg) tea.Cmd {
 	if p.commitCache == nil {
 		p.commitCache = map[string]*commitCacheEntry{}
 	}
-	if msg.gen != p.commitGen || msg.branch != p.commitsFor {
+	if msg.gen != p.commitGen || msg.inst != p.commitInst || msg.branch != p.commitsFor {
 		return nil // superseded by newer movement
 	}
 	if msg.skip > 0 && msg.skip != p.pendingSkip {
@@ -397,9 +455,10 @@ func (m *model) applyCommits(msg commitsLoadedMsg) tea.Cmd {
 		entry.items = entry.items[:msg.skip]
 	}
 	entry.items = append(entry.items, msg.items...)
-	if len(msg.items) < msg.requested {
-		entry.exhausted = true
-	}
+	// Recompute exhaustion from this page: a full page means more history may
+	// follow, so a cached branch revisited after reaching the end must not
+	// stay marked exhausted from the previous visit.
+	entry.exhausted = len(msg.items) < msg.requested
 	p.commitExhausted = entry.exhausted
 	if msg.skip == 0 {
 		p.commitsLoading = false
@@ -544,7 +603,7 @@ func (m model) pickerMove(k string) (tea.Model, tea.Cmd) {
 		}
 	}
 	if p.col == 1 {
-		return m, m.maybeMoreCommits()
+		return m, m.commitCursorPaged()
 	}
 	return m, nil
 }
@@ -563,7 +622,7 @@ func (m model) pickerGoto(k string) (tea.Model, tea.Cmd) {
 		return m, p.loadCommits(m)
 	}
 	if k == "G" || k == "end" {
-		return m, m.maybeMoreCommits()
+		return m, m.commitCursorPaged()
 	}
 	return m, nil
 }
@@ -632,12 +691,18 @@ func (m model) pickerReload(k string) (tea.Model, tea.Cmd) {
 	}
 	keepBranch := p.branch
 	keepCursor := p.ccursor
+	keepCol := p.col
 	keepFilter := p.filter
 	keepSearching := p.searching
+	keepCommit := ""
+	if p.col == 1 && p.ccursor >= 0 && p.ccursor < len(p.commits) && p.commits[p.ccursor].ref.Commit != "" {
+		keepCommit = p.commits[p.ccursor].ref.Commit
+	}
 	m.picker = newPicker(m, p.editing)
 	p = &m.picker
 	p.filter = keepFilter
 	p.searching = keepSearching
+	p.col = keepCol
 	if keepBranch != "" {
 		for i, it := range p.visibleBranches() {
 			if it.ref.Branch == keepBranch {
@@ -646,10 +711,29 @@ func (m model) pickerReload(k string) (tea.Model, tea.Cmd) {
 			}
 		}
 	}
-	p.wantCommit = ""
+	p.wantCommit = keepCommit
 	p.reloadCursor = keepCursor
-	p.reloadCursorOK = true
-	return m, p.loadCommits(m)
+	p.reloadCursorOK = keepCommit == ""
+	// Drop the initial command newPicker started; this reload issues its own
+	// first-page fetch (or none when the branch is filtered out).
+	p.pendingCmd = nil
+	cmd := p.loadCommits(m)
+	if cmd == nil {
+		if p.branch == "" {
+			// No branch is selected, so nothing can consume the restore state.
+			p.reloadCursorOK = false
+			p.wantCommit = ""
+			return m, nil
+		}
+		// A cached branch may still need its visible rows filled or its
+		// remembered commit paged in.
+		if p.wantCommit != "" {
+			cmd = p.moreCommits(m)
+		} else if len(p.commits) < m.pickerViewport().listRows() && !p.commitExhausted {
+			cmd = p.moreCommits(m)
+		}
+	}
+	return m, cmd
 }
 
 // ---------- picker view ----------

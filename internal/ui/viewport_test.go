@@ -51,32 +51,43 @@ func TestViewportTreeClickMatchesDrawnRow(t *testing.T) {
 // TestChipZonesMatchRenderedColumns guards that the ref-chip click zones are
 // the exact 0-based columns the chips occupy in the rendered title bar.
 func TestChipZonesMatchRenderedColumns(t *testing.T) {
-	m := testModel(0)
-	m.width = 100
-	m.base = git.Ref{Branch: "origin/master", Short: "8729f0f"}
-	m.head = git.Ref{Branch: "add-repo-picker", Short: "294a197"}
-	runes := []rune(strings.Split(stripANSI(m.View()), "\n")[0])
-	var opens, closes []int
-	for i, r := range runes {
-		switch r {
-		case '‹':
-			opens = append(opens, i)
-		case '›':
-			closes = append(closes, i)
+	for _, compare := range []git.CompareMode{git.CompareTwoDot, git.CompareThreeDot} {
+		m := testModel(0)
+		m.compare = compare
+		m.width = 100
+		m.base = git.Ref{Branch: "origin/master", Short: "8729f0f"}
+		m.head = git.Ref{Branch: "add-repo-picker", Short: "294a197"}
+		header := strings.Split(stripANSI(m.View()), "\n")[0]
+		sep := " .. "
+		if compare == git.CompareThreeDot {
+			sep = " ... "
 		}
-	}
-	// The title prefix uses › as separators; only the last two › belong to chips.
-	if len(opens) != 2 || len(closes) < 2 {
-		t.Fatalf("expected 2 chips, found opens=%v closes=%v", opens, closes)
-	}
-	closes = closes[len(closes)-2:]
-	lo, hi, dlo, dhi := m.refChipZones()
-	// Each zone covers the shortcut keycap ("s " / "t ") plus the chip.
-	if lo != opens[0]-2 || hi != closes[0]+1 {
-		t.Errorf("base zone [%d,%d), rendered keycap+chip [%d,%d]", lo, hi, opens[0]-2, closes[0]+1)
-	}
-	if dlo != opens[1]-2 || dhi != closes[1]+1 {
-		t.Errorf("head zone [%d,%d), rendered keycap+chip [%d,%d]", dlo, dhi, opens[1]-2, closes[1]+1)
+		if !strings.Contains(header, "b ‹origin/master›"+sep+"h ‹add-repo-picker›") {
+			t.Fatalf("compare %v: header missing range separator %q: %q", compare, sep, header)
+		}
+		runes := []rune(header)
+		var opens, closes []int
+		for i, r := range runes {
+			switch r {
+			case '‹':
+				opens = append(opens, i)
+			case '›':
+				closes = append(closes, i)
+			}
+		}
+		// The title prefix uses › as separators; only the last two › belong to chips.
+		if len(opens) != 2 || len(closes) < 2 {
+			t.Fatalf("compare %v: expected 2 chips, found opens=%v closes=%v", compare, opens, closes)
+		}
+		closes = closes[len(closes)-2:]
+		lo, hi, dlo, dhi := m.refChipZones()
+		// Each zone covers the shortcut keycap ("b " / "h ") plus the chip.
+		if lo != opens[0]-2 || hi != closes[0]+1 {
+			t.Errorf("compare %v: base zone [%d,%d), rendered keycap+chip [%d,%d]", compare, lo, hi, opens[0]-2, closes[0]+1)
+		}
+		if dlo != opens[1]-2 || dhi != closes[1]+1 {
+			t.Errorf("compare %v: head zone [%d,%d), rendered keycap+chip [%d,%d]", compare, dlo, dhi, opens[1]-2, closes[1]+1)
+		}
 	}
 }
 
