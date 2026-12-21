@@ -108,3 +108,18 @@ CLI 的所有写入子命令 MUST 要求显式身份参数 `--as <name>`，未�
 #### Scenario: 按状态筛选评论
 - **WHEN** agent 运行 `diffwalk comment list --status open --json`（或 `--status open,outdated`）
 - **THEN** 只返回匹配筛选状态类型的评论，JSON 字段与不筛选时一致；未知状态值以退出码 2 失败；过滤后无匹配时 JSON 输出空数组、人读输出范围与 `no comments`
+
+### Requirement: CLI 提交范围推导
+`diffwalk comment list` 与 `show` MUST 支持 `--commit REF`（单 commit 范围 `REF^..REF`）与 `--commits OLDEST..NEWEST`（连续区间），推导出与 TUI 相同的 commit/commits scope key；两者 MUST 互斥，同时提供或格式无效时 MUST 以非零退出码失败。提交范围推导 MUST 始终按 two-dot 计算，并支持 outdated 派生状态。
+
+#### Scenario: 按单 commit 查询评论
+- **WHEN** 用户运行 `diffwalk comment list --commit <hash>`
+- **THEN** 输出该 commit 范围（`<hash>^..<hash>`）的评论，与 TUI commit 模式同一 scope
+
+#### Scenario: 按连续区间查询
+- **WHEN** 用户运行 `diffwalk comment list --commits OLD..NEW`
+- **THEN** 输出该连续区间的评论，与 TUI commits 模式同一 scope
+
+#### Scenario: 非法组合失败
+- **WHEN** 用户同时传入 `--commit` 与 `--commits`，或 `--commits` 不是 `OLD..NEW` 形式
+- **THEN** 命令以非零退出码失败并输出可读错误

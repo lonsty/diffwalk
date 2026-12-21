@@ -23,6 +23,17 @@ const (
 	pageClaude
 )
 
+// rangeKind selects what kind of comparison object the model currently
+// reviews: an ordinary ref range, a single commit (commit^..commit), or a
+// contiguous run of commits (oldest^..newest).
+type rangeKind int
+
+const (
+	rangeKindRef rangeKind = iota
+	rangeKindCommit
+	rangeKindCommits
+)
+
 // Which end of the comparison the picker edits.
 type pickTarget int
 
@@ -93,23 +104,33 @@ type changeListState struct {
 	statusOK     bool                // status was read successfully (Err false)
 	quick        []quickPick         // shared quick-bar entries, recomputed on reload
 	lastN        int                 // n for the "last n" quick button, default 1
-	files        []diff.FileEntry
-	maxChange    int // largest Added+Deleted across all files (incl. hidden low-attention), for the diff bar scale
-	tree         []*diff.TreeNode
-	rows         []diff.Row
-	cursor       int
-	offset       int
-	showAll      bool
-	filterMode   bool              // tree path filter input is active
-	filter       string            // tree path filter query (case-insensitive substring)
-	ignore       *diff.IgnoreRules // low-attention rules loaded from the global ignore config
-	ignoreErr    string            // last ignore config load error (shown on the tree page)
-	listErr      string            // the change list failed to load; shown on the tree
-	reloadGen    int
-	reloading    bool
-	fetching     bool   // an explicit R-key fetch is running
-	fetchErr     string // last fetch failure, shown in the status bar
-	fetchGen     int    // guards against stale fetch results
+	// rangeKind and the range* fields record a commit comparison object: the
+	// model still stores its two ends as commit refs in source/target so the
+	// existing diff path works unchanged, while chips, scope kind and titles
+	// read the range object.
+	rangeKind        rangeKind
+	rangeOldest      string // full hash of the oldest commit in the range
+	rangeNewest      string // full hash of the newest commit in the range
+	rangeOldestShort string
+	rangeNewestShort string
+	rangeCount       int
+	files            []diff.FileEntry
+	maxChange        int // largest Added+Deleted across all files (incl. hidden low-attention), for the diff bar scale
+	tree             []*diff.TreeNode
+	rows             []diff.Row
+	cursor           int
+	offset           int
+	showAll          bool
+	filterMode       bool              // tree path filter input is active
+	filter           string            // tree path filter query (case-insensitive substring)
+	ignore           *diff.IgnoreRules // low-attention rules loaded from the global ignore config
+	ignoreErr        string            // last ignore config load error (shown on the tree page)
+	listErr          string            // the change list failed to load; shown on the tree
+	reloadGen        int
+	reloading        bool
+	fetching         bool   // an explicit R-key fetch is running
+	fetchErr         string // last fetch failure, shown in the status bar
+	fetchGen         int    // guards against stale fetch results
 	// filterAnchor is the tree row the cursor was on when the path filter
 	// started; clearing the filter restores the cursor there.
 	filterAnchorPath string
@@ -362,7 +383,84 @@ func New(repo *git.Repository, base string, opts Options) (model, error) {
 
 // SetTarget sets the comparison target (a ref; empty means the working tree).
 func (m *model) SetTarget(ref string) {
+	m.clearCommitRange()
 	m.target = git.Ref{Branch: ref}
+}
+
+// clearCommitRange returns the model to an ordinary ref comparison.
+func (m *model) clearCommitRange() {
+	m.rangeKind = rangeKindRef
+	m.rangeOldest, m.rangeNewest = "", ""
+	m.rangeOldestShort, m.rangeNewestShort = "", ""
+	m.rangeCount = 0
+}
+
+// setCommitRange installs a commit comparison object: source becomes the
+// baseline parent of the oldest commit (the empty tree for a root commit) and
+// target becomes the newest commit. Both are pinned commit refs, so the
+// ordinary two-dot comparison and the review identity derive from them.
+func (m *model) setCommitRange(repo *git.Repository, oldest, newest string, count int) {
+	if repo == nil {
+		return
+	}
+	base := repo.CommitParent(oldest)
+	kind := rangeKindCommits
+	if count <= 1 {
+		kind = rangeKindCommit
+		count = 1
+	}
+	m.rangeKind = kind
+	m.rangeOldest, m.rangeNewest = oldest, newest
+	m.rangeOldestShort = repo.ShortRev(oldest)
+	m.rangeNewestShort = repo.ShortRev(newest)
+	m.rangeCount = count
+	baseShort := repo.ShortRev(base)
+	if base == git.EmptyTreeHash {
+		baseShort = "empty"
+	}
+	m.source = git.Ref{Commit: base, Short: baseShort}
+	m.target = git.Ref{Commit: newest, Short: m.rangeNewestShort}
+}
+
+// commitRangeLabel returns the header chip label for a commit comparison
+// ("commit abc123" or "abc123..def456") and whether one is active.
+func (m model) commitRangeLabel() (string, bool) {
+	switch m.rangeKind {
+	case rangeKindCommit:
+		s := m.rangeNewestShort
+		if s == "" {
+			s = refShort(m.target)
+		}
+		return "commit " + s, true
+	case rangeKindCommits:
+		o, n := m.rangeOldestShort, m.rangeNewestShort
+		if o == "" {
+			o = refShort(m.source)
+		}
+		if n == "" {
+			n = refShort(m.target)
+		}
+		return o + ".." + n, true
+	}
+	return "", false
+}
+
+// rangeKindName is the persisted scope kind for the current comparison.
+func (m model) rangeKindName() string {
+	switch m.rangeKind {
+	case rangeKindCommit:
+		return "commit"
+	case rangeKindCommits:
+		return "commits"
+	}
+	headBranch := m.head.Branch
+	if headBranch == "" && m.repo != nil {
+		headBranch = m.repo.HeadBranchName()
+	}
+	if _, mr := reviewIdentity(m.repo, m.compare, m.source, m.target, headBranch); mr {
+		return "mr"
+	}
+	return "range"
 }
 
 // SetCompare sets the comparison mode.
@@ -398,6 +496,7 @@ type reloadInput struct {
 	repo       *git.Repository
 	store      *ReviewStore
 	mode       git.CompareMode
+	rangeKind  rangeKind
 	source     git.Ref
 	target     git.Ref
 	headBranch string // checked-out branch ("" when detached)
@@ -428,7 +527,13 @@ type reloadResult struct {
 // refs, read the repo status, fingerprint files, carry over or load review
 // marks and comments, and compute outdated comment state.
 func performReload(in reloadInput) reloadResult {
-	files, err := in.repo.ListChanged(in.mode, in.source.Rev(), in.target.Rev(), in.match)
+	// Commit comparison objects compare the parent directly with the newest
+	// commit; the compare mode (two-dot/three-dot) applies only to ref ranges.
+	mode := in.mode
+	if in.rangeKind != rangeKindRef {
+		mode = git.CompareTwoDot
+	}
+	files, err := in.repo.ListChanged(mode, in.source.Rev(), in.target.Rev(), in.match)
 	if err != nil {
 		return reloadResult{err: err}
 	}
@@ -443,8 +548,8 @@ func performReload(in reloadInput) reloadResult {
 	for i := range files {
 		paths = append(paths, files[i].Path)
 	}
-	scope, _ := reviewIdentity(in.repo, in.mode, source, target, headBranch)
-	baseCommit := reviewBaselineCommit(in.repo, in.mode, source, target)
+	scope, _ := reviewIdentity(in.repo, mode, source, target, headBranch)
+	baseCommit := reviewBaselineCommit(in.repo, mode, source, target)
 	fps, blobs := fingerprintsAndBlobs(in.repo, baseCommit, target, files)
 	baseBefore := ""
 	if in.store != nil {
@@ -494,7 +599,7 @@ func (m *model) reloadInput() reloadInput {
 		headBranch = m.repo.HeadBranchName()
 	}
 	return reloadInput{
-		repo: m.repo, store: m.store, mode: m.compare,
+		repo: m.repo, store: m.store, mode: m.compare, rangeKind: m.rangeKind,
 		source: m.source, target: m.target, headBranch: headBranch,
 		match:    m.ignore.Match,
 		oldScope: m.rangeScope, oldFps: oldFps, oldMarked: oldMarked,
@@ -1346,8 +1451,17 @@ func (m model) rangeKey() string {
 	if headBranch == "" {
 		headBranch = m.repo.HeadBranchName()
 	}
-	key, _ := reviewIdentity(m.repo, m.compare, m.source, m.target, headBranch)
+	key, _ := reviewIdentity(m.repo, m.effectiveCompare(), m.source, m.target, headBranch)
 	return key
+}
+
+// effectiveCompare returns the compare mode that applies to the current
+// comparison: commit ranges always compare directly (two-dot).
+func (m model) effectiveCompare() git.CompareMode {
+	if m.rangeKind != rangeKindRef {
+		return git.CompareTwoDot
+	}
+	return m.compare
 }
 
 // fileAt returns a pointer to the FileEntry for path in m.files, or nil.
@@ -1403,21 +1517,14 @@ func (m *model) persist(refresh ...string) {
 			m.fingerprints[p] = fp
 		}
 	}
-	headBranch := m.head.Branch
-	if headBranch == "" && m.repo != nil {
-		headBranch = m.repo.HeadBranchName()
-	}
-	kind := "range"
-	if _, mr := reviewIdentity(m.repo, m.compare, m.source, m.target, headBranch); mr {
-		kind = "mr"
-	}
+	kind := m.rangeKindName()
 	var removed []string
 	for p := range m.savedMarks {
 		if !reviewed[p] {
 			removed = append(removed, p)
 		}
 	}
-	m.store.SaveMarks(m.rangeKey(), m.baseCommit, m.compare, kind, reviewed, removed, paths, m.fingerprints)
+	m.store.SaveMarks(m.rangeKey(), m.baseCommit, m.effectiveCompare(), kind, reviewed, removed, paths, m.fingerprints)
 	m.savedMarks = reviewed
 }
 

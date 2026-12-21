@@ -400,6 +400,9 @@ func init() {
 	pickerPage = pageSpec{
 		Title: segsTitle,
 		TitleSegs: func(m model) []pageTitleSeg {
+			if m.picker.mode != pickerModeRange {
+				return []pageTitleSeg{{text: "refs"}, {text: m.picker.mode.String()}}
+			}
 			which := "source"
 			if m.picker.editing == targetHead {
 				which = "target"
@@ -409,8 +412,11 @@ func init() {
 		Right: func(m model) string { return m.headerChips() },
 		Chips: true,
 		Badge: func(m model) string {
-			if m.textInputKind() == inputPickerSearch {
+			switch {
+			case m.textInputKind() == inputPickerSearch:
 				return "search"
+			case m.picker.selAnchor >= 0 && m.picker.mode != pickerModeRange:
+				return "select"
 			}
 			return ""
 		},
@@ -426,12 +432,21 @@ func init() {
 			if m.textInputKind() == inputPickerSearch {
 				return hintGroup(m.hintFor("search-type"), m.hintFor("search-backspace"), m.hintFor("search-keep"), m.hintFor("search-clear"))
 			}
+			if m.picker.mode != pickerModeRange {
+				return hintGroup(
+					m.hintFor("picker-move"),
+					m.hintFor("picker-select"),
+					m.hintFor("picker-pick"),
+					m.hintFor("picker-mode"),
+					m.hintFor("picker-cancel"),
+				)
+			}
 			return hintGroup(
 				m.hintFor("picker-move"),
 				m.hintFor("picker-column"),
-				m.hintFor("picker-search"),
+				m.hintFor("picker-select"),
 				m.hintFor("picker-pick"),
-				m.hintFor("picker-side"),
+				m.hintFor("picker-mode"),
 				m.hintFor("picker-cancel"),
 			)
 		},
@@ -451,8 +466,15 @@ func init() {
 		},
 		Hover: func(m model, msg tea.MouseMsg) model {
 			p := &m.picker
-			leftW, _ := m.pickerColumns()
 			vp := m.pickerViewport()
+			if p.mode != pickerModeRange {
+				top := vp.clamp(p.coffset, len(p.commits))
+				if idx := m.listIndexAt(msg.Y, vp, top, len(p.commits)); idx >= 0 {
+					m.hoverRow, m.hoverCol = idx+1, 1
+				}
+				return m
+			}
+			leftW, _ := m.pickerColumns()
 			if msg.X < leftW {
 				top := vp.clamp(p.boffset, len(p.visibleBranches()))
 				if idx := m.listIndexAt(msg.Y, vp, top, len(p.visibleBranches())); idx >= 0 {
@@ -672,10 +694,22 @@ func (m model) handlePickerMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	btop := vp.clamp(p.boffset, len(p.visibleBranches()))
 	ctop := vp.clamp(p.coffset, len(p.commits))
 	// 0-based X: columns [0, leftW) are the branch column, then " │ "
-	// and the commit column starts at leftW+3.
-	onLeft := msg.X < leftW
+	// and the commit column starts at leftW+3. Modes commit/commits show the
+	// commit list across the full width.
+	onLeft := p.mode == pickerModeRange && msg.X < leftW
+	commitX := msg.X
+	if p.mode == pickerModeRange {
+		commitX = msg.X - (leftW + 3)
+	}
 
 	isPress := msg.Action == tea.MouseActionPress
+	isRelease := msg.Action == tea.MouseActionRelease
+	commitRow := -1
+	if !onLeft {
+		if idx := m.listIndexAt(msg.Y, vp, ctop, len(p.commits)); idx >= 0 {
+			commitRow = idx
+		}
+	}
 	switch {
 	case isPress && msg.Button == tea.MouseButtonWheelUp:
 		if onLeft {
@@ -702,6 +736,7 @@ func (m model) handlePickerMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 					// target and the branch is checked out, otherwise the
 					// branch tip (its latest commit).
 					chosen := p.branchDefault(idx)
+					m.clearCommitRange()
 					if p.editing == targetSource {
 						m.source = chosen
 					} else {
@@ -711,21 +746,65 @@ func (m model) handlePickerMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				}
 				return m, p.loadCommits()
 			}
-		} else {
-			p.col = 1
-			if idx := m.listIndexAt(msg.Y, vp, ctop, len(p.commits)); idx >= 0 {
-				double := m.listClick.hit(idx*2+1, clickNow())
-				p.ccursor = idx
-				if double {
-					chosen := p.normalizePick(p.commits[idx].ref)
-					if p.editing == targetSource {
-						m.source = chosen
-					} else {
-						m.target = chosen
-					}
-					return m.finishPick()
+			return m, nil
+		}
+		p.col = 1
+		_ = commitX
+		if commitRow >= 0 {
+			inCommitMode := p.mode != pickerModeRange
+			if msg.Shift && p.ccursor >= 0 && p.ccursor < len(p.commits) && inCommitMode {
+				// Shift+click extends a contiguous selection from the cursor.
+				if p.selAnchor < 0 {
+					p.selAnchor = p.ccursor
 				}
+				p.selFocus = commitRow
+				p.ccursor = commitRow
+				return m, nil
 			}
+			double := m.listClick.hit(commitRow*2+1, clickNow())
+			p.ccursor = commitRow
+			if inCommitMode {
+				if double {
+					return m.pickerApplyCommitSelection()
+				}
+				// Press in commit mode starts a drag selection; a release on
+				// the same row without dragging applies that single commit.
+				p.selAnchor = commitRow
+				p.selFocus = commitRow
+				p.dragging = true
+				return m, nil
+			}
+			if double {
+				chosen := p.normalizePick(p.commits[commitRow].ref)
+				m.clearCommitRange()
+				if p.editing == targetSource {
+					m.source = chosen
+				} else {
+					m.target = chosen
+				}
+				return m.finishPick()
+			}
+		}
+	case msg.Action == tea.MouseActionMotion && p.dragging && !onLeft:
+		// Dragging across commit rows extends the contiguous selection.
+		if commitRow >= 0 {
+			p.selFocus = commitRow
+			if commitRow != p.ccursor {
+				p.ccursor = commitRow
+				return m, p.maybeMoreCommits(false)
+			}
+		}
+	case isRelease && p.dragging:
+		p.dragging = false
+		if commitRow >= 0 {
+			p.selFocus = commitRow
+			if p.mode != pickerModeRange && p.selAnchor >= 0 {
+				// Release applies the clicked commit or the dragged range.
+				return m.pickerApplyCommitSelection()
+			}
+		} else if p.mode == pickerModeCommits && p.selAnchor >= 0 && p.selFocus != p.selAnchor {
+			// Released outside the rows after dragging: apply what was selected.
+			return m.pickerApplyCommitSelection()
 		}
 	}
 	return m, nil

@@ -120,6 +120,11 @@ func (m model) handleHelpMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 
 func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if msg.Action == tea.MouseActionMotion {
+		// The ref picker consumes motion while a drag selection is active so
+		// dragging across commit rows extends the selection.
+		if m.cur == pagePicker && m.picker.dragging {
+			return m.dispatchPageMouse(msg)
+		}
 		return m.updateHover(msg), nil
 	}
 	if m.showHelp {
@@ -150,6 +155,17 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	// The ref chips are on the title bar of every page that declares them, so
 	// a click on them is handled before any page-specific logic.
 	if chips && isPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
+		// A commit/commits range chip reopens the picker in its own mode.
+		if _, isRange := m.commitRangeLabel(); isRange {
+			if msg.X >= srcLo && msg.X < srcHi {
+				mode := pickerModeCommit
+				if m.rangeKind == rangeKindCommits {
+					mode = pickerModeCommits
+				}
+				return m.openPickerMode(targetSource, mode)
+			}
+			return m, nil
+		}
 		if msg.X >= srcLo && msg.X < srcHi {
 			return m.openPicker(targetSource)
 		}

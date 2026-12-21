@@ -259,6 +259,7 @@ func (m *model) runQuickActionFor(spec pageSpec, key int) (tea.Model, tea.Cmd, b
 
 // applyQuickRef applies a resolved pair of refs and reloads asynchronously.
 func (m *model) applyQuickRef(source, target git.Ref, _ string) tea.Cmd {
+	m.clearCommitRange()
 	m.source, m.target = source, target
 	m.cursor, m.offset = 0, 0
 	return m.reloadCmd()

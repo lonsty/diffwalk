@@ -352,11 +352,19 @@ func (m model) scaffold(body string) string {
 // their left. When the chips are wider than the header the right block is
 // clipped from the right, so the zones are clamped to the same rendered extent.
 func (m model) refChipZones() (srcLo, srcHi, dstLo, dstHi int) {
+	avail := max(0, m.width-1)
+	if label, ok := m.commitRangeLabel(); ok {
+		span := m.rangeChipSpan(label)
+		rw := vw(span)
+		offset := max(0, avail-rw)
+		srcLo = min(offset, avail)
+		srcHi = min(offset+rw, avail)
+		return srcLo, srcHi, srcHi, srcHi
+	}
 	src := m.chipSpan(m.source, "source")
 	arrow := fg(m.theme.Dim, " → ")
 	dst := m.chipSpan(m.target, "target")
 	rw := vw(src) + vw(arrow) + vw(dst)
-	avail := max(0, m.width-1)
 	offset := max(0, avail-rw)
 	srcLo = min(offset, avail)
 	srcHi = min(offset+vw(src), avail)
@@ -365,12 +373,35 @@ func (m model) refChipZones() (srcLo, srcHi, dstLo, dstHi int) {
 	return srcLo, srcHi, dstLo, dstHi
 }
 
+// rangeChipSpan renders the single chip shown for a commit comparison object:
+// the picker keycap followed by the "commit <short>" or "<oldest>..<newest>"
+// label, styled like the ref chips.
+func (m model) rangeChipSpan(label string) string {
+	out := bold(fg(m.theme.Body, "r")) + " " +
+		fg(m.theme.Faint, "‹") + underline(fg(m.theme.Body, label)) + fg(m.theme.Faint, "›")
+	return out
+}
+
 // headerChips renders both ends with their shortcut keycaps. When the picker
 // is open, the side being edited is boxed so the click has visible feedback.
 func (m model) headerChips() string {
+	if label, ok := m.commitRangeLabel(); ok {
+		return m.rangeChipStyled(label)
+	}
 	src := m.chipSpanStyled(m.source, "source")
 	dst := m.chipSpanStyled(m.target, "target")
 	return src + fg(m.theme.Dim, " → ") + dst
+}
+
+func (m model) rangeChipStyled(label string) string {
+	span := m.rangeChipSpan(label)
+	if m.hoverChip == 1 {
+		return bgc(m.theme.HoverBg, span)
+	}
+	if m.cur == pagePicker {
+		return bgc(m.theme.SelBg, span)
+	}
+	return span
 }
 
 func (m model) chipSpanStyled(ref git.Ref, which string) string {

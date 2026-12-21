@@ -32,11 +32,11 @@ type Ref struct {
 
 // Rev is the argument handed to git.
 func (r Ref) Rev() string {
-	if r.Branch == "" {
-		return ""
-	}
 	if r.Commit != "" {
 		return r.Commit
+	}
+	if r.Branch == "" {
+		return ""
 	}
 	return r.Branch
 }
@@ -624,6 +624,98 @@ func (r *Repository) ListCommitsPage(ref string, skip, n int) []CommitEntry {
 		})
 	}
 	return res
+}
+
+// ---------- commit ranges ----------
+
+// EmptyTreeHash is git's well-known empty tree object. A root commit has no
+// parent, so its diff is taken against this hash.
+const EmptyTreeHash = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+// CommitRange is an inclusive range of consecutive commits whose diff is
+// base..head. Kind is "commit" (one commit), "commits" (a contiguous run),
+// or "range" (ordinary ref comparison, see CompareMode).
+type CommitRange struct {
+	Kind   string // "range", "commit", "commits"
+	Base   string // resolved base tree (commit hash or EmptyTreeHash)
+	Head   string // resolved head commit hash
+	Oldest string // oldest commit of the range (full hash)
+	Newest string // newest commit of the range (full hash)
+	Count  int    // number of commits in the range
+}
+
+// CommitParent returns the first parent of commit, or EmptyTreeHash for a
+// root commit. Merge commits use their first parent, matching `commit^`.
+func (r *Repository) CommitParent(commit string) string {
+	if out, err := r.Out("rev-parse", "--verify", commit+"^1"); err == nil && out != "" {
+		return out
+	}
+	return EmptyTreeHash
+}
+
+// ResolveCommitRange turns one or more consecutive commit hashes (oldest..
+// newest, newest may be repeated for a single commit) into a CommitRange.
+// The caller supplies the resolved full hashes in history order (oldest
+// first). Root commits compare against the empty tree; merge commits use
+// their first parent.
+func (r *Repository) CommitRange(oldest, newest string, count int) CommitRange {
+	return CommitRange{
+		Kind:   commitRangeKind(count),
+		Base:   r.CommitParent(oldest),
+		Head:   newest,
+		Oldest: oldest,
+		Newest: newest,
+		Count:  count,
+	}
+}
+
+// RangeCommits resolves an oldest/newest pair of commit-ish revisions into a
+// CommitRange, counting the commits in parent(oldest)..newest.
+func (r *Repository) RangeCommits(oldestRev, newestRev string) (CommitRange, error) {
+	oldest, err := r.Out("rev-parse", "--verify", oldestRev+"^{commit}")
+	if err != nil || oldest == "" {
+		return CommitRange{}, fmt.Errorf("cannot resolve %q to a commit", oldestRev)
+	}
+	newest, err := r.Out("rev-parse", "--verify", newestRev+"^{commit}")
+	if err != nil || newest == "" {
+		return CommitRange{}, fmt.Errorf("cannot resolve %q to a commit", newestRev)
+	}
+	base := r.CommitParent(oldest)
+	count := 1
+	if out, err := r.Out("rev-list", "--count", base+".."+newest); err == nil {
+		if n, err := strconv.Atoi(out); err == nil && n > 0 {
+			count = n
+		}
+	}
+	return CommitRange{Kind: commitRangeKind(count), Base: base, Head: newest, Oldest: oldest, Newest: newest, Count: count}, nil
+}
+
+func commitRangeKind(count int) string {
+	if count == 1 {
+		return "commit"
+	}
+	return "commits"
+}
+
+// ShortRev returns the abbreviated hash of commit.
+func (r *Repository) ShortRev(commit string) string {
+	if s, err := r.Out("rev-parse", "--short", commit); err == nil && s != "" {
+		return s
+	}
+	if len(commit) > 8 {
+		return commit[:8]
+	}
+	return commit
+}
+
+// ParentOf returns the abbreviated hash of commit's first parent, or "" for a
+// root commit (whose parent is the empty tree).
+func (r *Repository) ParentOf(commit string) string {
+	p := r.CommitParent(commit)
+	if p == EmptyTreeHash {
+		return ""
+	}
+	return r.ShortRev(p)
 }
 
 // ---------- file diff ----------

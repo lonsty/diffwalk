@@ -404,8 +404,15 @@ func otherCompare(mode git.CompareMode) git.CompareMode {
 	return git.CompareTwoDot
 }
 
-// compareLabel is the short mode name shown in page titles.
+// compareLabel is the short mode name shown in page titles: the compare mode
+// for ref ranges, or commit/commits for commit range objects.
 func (m model) compareLabel() string {
+	switch m.rangeKind {
+	case rangeKindCommit:
+		return "commit"
+	case rangeKindCommits:
+		return "commits"
+	}
 	if m.compare == git.CompareThreeDot {
 		return "3-dot"
 	}

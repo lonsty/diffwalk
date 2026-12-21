@@ -108,7 +108,7 @@ func (m *model) loadCmdModeOpt(path string, opened, computeOutdated bool) tea.Cm
 	width := m.diffWidth()
 	themeName := m.theme.Name
 	noColor := m.opts.NoColor || m.theme.Name == "mono"
-	mode := m.compare
+	mode := m.effectiveCompare()
 	target := m.target
 	baseCommit := m.baseCommit
 	files := m.files

@@ -44,6 +44,9 @@ func (m model) backStep(k string) (tea.Model, tea.Cmd, bool) {
 		m.closeDiff()
 		return m, nil, true
 	case pagePicker:
+		if nm, cmd, ok := m.pickerBack(k); ok {
+			return nm, cmd, true
+		}
 		if m.picker.searching || m.picker.filter != "" {
 			m.picker.searching = false
 			m.picker.filter = ""

@@ -515,7 +515,7 @@ the file to read when a terminal refuses OSC 52.
 | `n` / `N` | jump to the next / previous unreviewed file (wraps) |
 | `I` | generate default ignore config (press twice to confirm; never overwrites an existing one) |
 | `1`–`2` | tree header quick buttons: baseline to working tree, last n commits |
-| `s` / `t` | choose source / target ref |
+| `s` / `t` | open the comparison picker on the source / target end (range, commit or commits mode) |
 | `c` | switch compare mode (2-dot direct / 3-dot from merge-base) |
 | `y` | export open comments to clipboard and .git/diffwalk/comments.md |
 | `Y` | send open comments to a running Claude Code session |
@@ -547,7 +547,7 @@ the file to read when a terminal refuses OSC 52.
 | `y` | export open comments to clipboard and .git/diffwalk/comments.md |
 | `Y` | send open comments to a running Claude Code session |
 | `c` | switch compare mode and return to the tree |
-| `s` / `t` | choose source / target ref and return to the tree |
+| `s` / `t` | open the comparison picker on the source / target end and return to the tree |
 | `Esc` / `q` | back one level: clear the search query, then return to the tree |
 
 **Comment editor** (open from the diff page with `i` or double-click; `a` opens the reply editor)
@@ -594,7 +594,10 @@ on); the branch column stays visible and one click or `Tab` away.
 | `g` / `G` | first / last row |
 | `Tab` / `←` / `→` / `h` / `l` | switch column (opens focused on commits) |
 | `/` | fuzzy search branches (type to filter, Enter keeps, Esc clears; Enter again picks) |
-| `Enter` | pick the branch or commit under the cursor |
+| `Enter` | pick the branch or commit under the cursor (in commit/commits mode: apply the commit or selected range) |
+| `1` / `2` / `3` | switch comparison mode: range (branches), commit (single commit), commits (contiguous commit range) |
+| `v` | start or clear a contiguous commit selection in the commit column |
+| `c` | switch compare mode (2-dot / 3-dot) while in range mode |
 | `s` / `t` | switch to the other ref |
 | `Esc` / `q` | back to the tree (leaves search first) |
 | `Backspace` | delete the last character of the query |
@@ -633,10 +636,29 @@ until a later successful action clears them. The right-hand position/count
 readout stays visible (including the ref picker's focused-column
 `cursor/total` and filter count).
 
-## The ref picker
+## The comparison picker
 
-`s` and `t` open the source and target pickers. Both have the same shape: the
-branches on the left, the commits of the selected branch on the right.
+`s` and `t` open the unified comparison picker on the source or target end.
+It has three modes, switched with `1` / `2` / `3` (or `v`, which enters the
+commits mode with a selection started):
+
+- **range** (default): branches on the left, the selected branch's commits on
+  the right — the classic source/target ref picker.
+- **commit**: one full-width commit list; the commit under the cursor previews
+  as `commit^..commit` (a root commit compares against the empty tree, a merge
+  commit uses its first parent), and `Enter` applies it as a commit comparison
+  object.
+- **commits**: the same commit list with contiguous range selection; `v` starts
+  a selection at the cursor, moving extends it, `Enter` applies
+  `oldest^..newest`; `v` again clears it. Dragging across commit rows selects a
+  contiguous run and applies it on release; `Shift+click` extends from the
+  cursor; double-clicking a commit applies that single commit.
+
+Commit and commits comparisons are first-class objects: each has its own scope
+key (comments and review marks do not mix with ref ranges), its own header chip
+(`commit abc123` or `abc123..def456`, which reopens the picker in that mode),
+and its title badge (`[commit]` / `[commits]`). They always compare directly
+(two-dot); `c` toggles two-dot/three-dot only in range mode.
 
 ```
  refs › source ref                                        s ‹master› → t ‹feature/renewal›
@@ -645,12 +667,14 @@ branches on the left, the commits of the selected branch on the right.
  * master                                │
 ```
 
-- `enter` on a branch chooses **the branch** (its tip); `enter` on a commit
-  chooses that commit. To compare two branches, pick each one in its own
-  picker — no trip through the commit column is needed.
+- In range mode, `enter` on a branch chooses **the branch** (its tip); `enter`
+  on a commit chooses that commit for the side being edited. To compare two
+  branches, pick each one in its own picker — no trip through the commit column
+  is needed.
 - The picker opens focused on the commit column. The wheel scrolls whichever
   column the pointer is over, without moving that column's cursor or the
-  keyboard focus.
+  keyboard focus. The commit list pages past 80 commits automatically as the
+  cursor nears the end.
 - The value the side currently points at is marked `*`, in whichever column it
   lives — a branch, a commit, or the working-tree row. A side that names only a
   branch points at that branch's tip, so the top commit row carries the mark.
@@ -674,7 +698,9 @@ branches on the left, the commits of the selected branch on the right.
 
 Branch-only chips read `name` (that branch's latest commit); pinned commits
 read `name@hash`, plus ` ~N` when the commit is N behind the branch tip, so
-the two ends and their distance from latest are visible at a glance.
+the two ends and their distance from latest are visible at a glance. A commit
+or commits comparison shows a single chip instead — `commit abc123` or
+`abc123..def456` — with the `r` keycap, never a ref pair.
 
 ## Repository picker
 
@@ -714,8 +740,8 @@ before the picker itself quits). Review marks and comments are stored per reposi
 through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
-diffwalk comment list [--json] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--target REF] [--compare MODE]
-diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--target REF] [--compare MODE]
+diffwalk comment list [--json] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--target REF] [--compare MODE] [--commit REF] [--commits OLDEST..NEWEST]
+diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--target REF] [--compare MODE] [--commit REF] [--commits OLDEST..NEWEST]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen]
 diffwalk comment resolve <id> --as Claude
 diffwalk comment reopen <id> --as Claude
@@ -734,6 +760,9 @@ diffwalk comment delete <id> --as Claude
   derivable scope so outdated state is known.
 - `list` and `show` without `--scope` derive the current MR or range from the
   work tree exactly like the TUI; `--scope` selects another stored scope key.
+  `--commit REF` derives the single-commit scope (`REF^..REF`) and
+  `--commits OLDEST..NEWEST` the contiguous commit range scope, matching the
+  TUI's commit and commits comparison modes.
   `show` reports the comment's scope and its derived outdated state when the
   comment belongs to the evaluated scope (`outdatedUnknown` in JSON
   otherwise); `list` and `show` never modify the database.
@@ -884,8 +913,8 @@ $XDG_CONFIG_HOME/diffwalk/ignore   (fallback: ~/.config/diffwalk/ignore)
 
 ### One frame for every page
 
-There are six pages — tree, diff, ref picker, help, repository picker and the
-Claude session picker — and all of them are built by the same `scaffold()`:
+There are six pages — tree, diff, comparison picker, help, repository picker
+and the Claude session picker — and all of them are built by the same `scaffold()`:
 title bar, rule, body, rule, footer. The body is forced to exactly
 `bodyHeight()` lines, so the lower rule and footer land on the same screen row
 on every page. Switching pages never makes the frame jump.

@@ -28,9 +28,39 @@ const (
 // Two columns: branches on the left, the selected branch's commits on the
 // right. This is the shape of every git UI people already know, so nothing
 // needs to be learned about how refs are nested.
+// pickerMode is the top mode bar of the unified comparison picker: ref range
+// (base branch + target branch/working tree), a single commit, or a
+// contiguous commit range.
+type pickerMode int
+
+const (
+	pickerModeRange pickerMode = iota
+	pickerModeCommit
+	pickerModeCommits
+)
+
+func (m pickerMode) String() string {
+	switch m {
+	case pickerModeCommit:
+		return "commit"
+	case pickerModeCommits:
+		return "commits"
+	}
+	return "range"
+}
+
 type pickerState struct {
 	editing pickTarget
+	mode    pickerMode
 	col     int // 0 = branches, 1 = commits
+	// selAnchor is the commit row where a contiguous selection started; -1
+	// means no selection is active. selFocus is the moving end of the range
+	// (usually the commit cursor).
+	selAnchor int
+	selFocus  int
+	// dragging is true while the left mouse button is held in the commit
+	// column for a drag selection.
+	dragging bool
 
 	branches       []refItem
 	commits        []refItem
@@ -135,11 +165,111 @@ func (p *pickerState) list() []refItem {
 	return p.commits
 }
 
+// selBounds returns the inclusive [lo, hi] commit-row bounds of the active
+// selection and whether a selection is active.
+func (p *pickerState) selBounds() (lo, hi int, ok bool) {
+	if p.selAnchor < 0 || len(p.commits) == 0 {
+		return 0, 0, false
+	}
+	a := clamp(p.selAnchor, 0, len(p.commits)-1)
+	f := clamp(p.selFocus, 0, len(p.commits)-1)
+	if a > f {
+		a, f = f, a
+	}
+	// A selection on the working-tree row alone has no commit to compare.
+	if p.commits[a].kind == refWorktree {
+		a++
+	}
+	if a > f {
+		return 0, 0, false
+	}
+	return a, f, true
+}
+
+// clearSelection drops any active commit selection.
+func (p *pickerState) clearSelection() {
+	p.selAnchor = -1
+	p.selFocus = -1
+	p.dragging = false
+}
+
+// pickerBack handles Esc/q inside the picker: an active selection clears
+// first; otherwise the caller's back ladder closes the picker.
+func (m model) pickerBack(k string) (tea.Model, tea.Cmd, bool) {
+	p := &m.picker
+	if p.searching || p.filter != "" {
+		return m, nil, false
+	}
+	if p.selAnchor >= 0 {
+		p.clearSelection()
+		return m, nil, true
+	}
+	return m, nil, false
+}
+
+// selectCommit makes row the resting selection (a single commit).
+func (p *pickerState) selectCommit(row int) {
+	p.selAnchor = row
+	p.selFocus = row
+}
+
+// startSelection begins a selection at the cursor row; a second press on the
+// same selection start clears it.
+func (p *pickerState) startSelection() {
+	if p.selAnchor >= 0 {
+		p.clearSelection()
+		return
+	}
+	p.col = 1
+	p.selectCommit(p.ccursor)
+}
+
+// commitRangeAt extracts the oldest and newest commit hashes and count for a
+// selected inclusive [lo, hi] row range. ok is false when the range contains
+// no commit rows.
+func (p *pickerState) commitRangeAt(lo, hi int) (oldest, newest string, count int, ok bool) {
+	for i := lo; i <= hi && i < len(p.commits); i++ {
+		it := p.commits[i]
+		if it.kind != refCommit || it.ref.Commit == "" {
+			continue
+		}
+		if !ok {
+			// Rows are newest first: hi is the oldest commit, lo the newest.
+			ok = true
+		}
+	}
+	if !ok {
+		return "", "", 0, false
+	}
+	for i := hi; i >= lo; i-- {
+		if i < len(p.commits) && p.commits[i].kind == refCommit && p.commits[i].ref.Commit != "" {
+			oldest = p.commits[i].ref.Commit
+			break
+		}
+	}
+	for i := lo; i <= hi && i < len(p.commits); i++ {
+		if p.commits[i].kind == refCommit && p.commits[i].ref.Commit != "" {
+			newest = p.commits[i].ref.Commit
+			break
+		}
+	}
+	for i := lo; i <= hi && i < len(p.commits); i++ {
+		if p.commits[i].kind == refCommit && p.commits[i].ref.Commit != "" {
+			count++
+		}
+	}
+	return oldest, newest, count, oldest != "" && newest != ""
+}
+
 func newPicker(m model, side pickTarget) pickerState {
+	return newPickerMode(m, side, pickerModeRange)
+}
+
+func newPickerMode(m model, side pickTarget, mode pickerMode) pickerState {
 	// The commit column is the child list the user acts on: open with it
 	// focused so the first arrow/wheel moves commits, not branches. The branch
 	// column stays visible and one click (or Tab) away.
-	p := pickerState{editing: side, repo: m.repo, col: 1, commitCache: map[string][]refItem{}, commitFull: map[string]bool{}}
+	p := pickerState{editing: side, mode: mode, repo: m.repo, col: 1, commitCache: map[string][]refItem{}, commitFull: map[string]bool{}, selAnchor: -1, selFocus: -1}
 
 	cur := ""
 	if m.repo != nil {
@@ -374,9 +504,14 @@ func (p *pickerState) nextCommitCmd() tea.Cmd {
 // openPicker switches to the picker for one side and starts any async commit
 // load it needs.
 func (m model) openPicker(side pickTarget) (tea.Model, tea.Cmd) {
+	return m.openPickerMode(side, pickerModeRange)
+}
+
+// openPickerMode opens the unified comparison picker in one of its modes.
+func (m model) openPickerMode(side pickTarget, mode pickerMode) (tea.Model, tea.Cmd) {
 	m.resetTransient()
 	m.listClick.reset()
-	m.picker = newPicker(m, side)
+	m.picker = newPickerMode(m, side, mode)
 	m.showHelp = false
 	m.helpSearching = false
 	m.helpQuery = ""
@@ -405,6 +540,7 @@ func (m model) finishPick() (tea.Model, tea.Cmd) {
 // staying pinned to a fixed hash. A historical commit (or a pick made before
 // its branch's commits loaded) is returned unchanged.
 func (p *pickerState) normalizePick(chosen git.Ref) git.Ref {
+	chosen = cloneRef(chosen)
 	if chosen.Commit == "" || chosen.Branch == "" {
 		return chosen
 	}
@@ -423,6 +559,13 @@ func (p *pickerState) normalizePick(chosen git.Ref) git.Ref {
 	return chosen
 }
 
+// cloneRef breaks the value alias between the branch list and a selected
+// commit: later AtTip/Behind updates on the picker list must not rewrite a
+// ref that is already the model's comparison end.
+func cloneRef(r git.Ref) git.Ref {
+	return git.Ref{Branch: r.Branch, Commit: r.Commit, Short: r.Short, Behind: r.Behind, AtTip: r.AtTip}
+}
+
 func (p *pickerState) branchDefault(idx int) git.Ref {
 	vis := p.visibleBranches()
 	if idx < 0 || idx >= len(vis) {
@@ -432,7 +575,7 @@ func (p *pickerState) branchDefault(idx int) git.Ref {
 	if p.editing == targetHead && it.ref.Branch == p.curBranch {
 		return git.Ref{}
 	}
-	return it.ref
+	return cloneRef(it.ref)
 }
 
 // pickerViewport describes the picker page's visible window. The body has a
@@ -465,6 +608,7 @@ func (m model) pickerMove(k string) (tea.Model, tea.Cmd) {
 			*cur--
 			if p.col == 0 {
 				p.wantCommit = ""
+				p.clearSelection()
 				return m, p.loadCommits()
 			}
 		}
@@ -473,9 +617,14 @@ func (m model) pickerMove(k string) (tea.Model, tea.Cmd) {
 			*cur++
 			if p.col == 0 {
 				p.wantCommit = ""
+				p.clearSelection()
 				return m, p.loadCommits()
 			}
 		}
+	}
+	if p.col == 1 && p.selAnchor >= 0 {
+		// Moving with an active selection extends its moving end.
+		p.selFocus = p.ccursor
 	}
 	if p.col == 1 {
 		return m, p.maybeMoreCommits(false)
@@ -494,7 +643,11 @@ func (m model) pickerGoto(k string) (tea.Model, tea.Cmd) {
 	}
 	if p.col == 0 {
 		p.wantCommit = ""
+		p.clearSelection()
 		return m, p.loadCommits()
+	}
+	if p.selAnchor >= 0 {
+		p.selFocus = p.ccursor
 	}
 	return m, p.maybeMoreCommits(false)
 }
@@ -514,6 +667,7 @@ func (m model) pickerSearch(k string) (tea.Model, tea.Cmd) {
 	p.col = 0
 	p.filter = ""
 	p.bcursor, p.boffset = 0, 0
+	p.clearSelection()
 	return m, p.loadCommits()
 }
 
@@ -524,13 +678,25 @@ func (m model) pickerPick(k string) (tea.Model, tea.Cmd) {
 	if len(list) == 0 {
 		return m, nil
 	}
+	// Commit and commits modes act on the commit column and apply a commit
+	// comparison object directly (both ends at once).
+	if p.mode == pickerModeCommit || p.mode == pickerModeCommits {
+		if p.col == 0 {
+			// Enter on the branch column switches to the commit column so a
+			// branch only selects whose history is listed.
+			p.col = 1
+			return m, nil
+		}
+		return m.pickerApplyCommitSelection()
+	}
 	var chosen git.Ref
 	if p.col == 0 {
 		// A branch row picks the branch itself, i.e. its tip.
-		chosen = list[*cur].ref
+		chosen = cloneRef(list[*cur].ref)
 	} else {
 		chosen = p.normalizePick(p.commits[*cur].ref)
 	}
+	m.clearCommitRange()
 	if p.editing == targetSource {
 		m.source = chosen
 	} else {
@@ -540,8 +706,77 @@ func (m model) pickerPick(k string) (tea.Model, tea.Cmd) {
 	return m.finishPick()
 }
 
+// pickerApplyCommitSelection applies the selected commit or contiguous commit
+// range as the comparison object and finishes the pick.
+func (m model) pickerApplyCommitSelection() (tea.Model, tea.Cmd) {
+	p := &m.picker
+	lo, hi, ok := p.selBounds()
+	if !ok {
+		if len(p.commits) == 0 || p.ccursor < 0 || p.ccursor >= len(p.commits) {
+			return m, nil
+		}
+		lo, hi = p.ccursor, p.ccursor
+	}
+	oldest, newest, count, ok := p.commitRangeAt(lo, hi)
+	if !ok {
+		m.setNotice("pick a commit row to compare")
+		return m, nil
+	}
+	m.setCommitRange(m.repo, oldest, newest, count)
+	m.listClick.reset()
+	m.cur = pageTree
+	m.cursor = 0
+	m.offset = 0
+	return m, m.reloadCmd()
+}
+
+// pickerToggleSelection starts or clears the contiguous selection in the
+// commit column (v in commits mode).
+func (m model) pickerToggleSelection(k string) (tea.Model, tea.Cmd) {
+	p := &m.picker
+	if p.col != 1 {
+		p.col = 1
+	}
+	if p.mode == pickerModeRange {
+		p.mode = pickerModeCommits
+	}
+	p.startSelection()
+	return m, nil
+}
+
+// pickerSetMode switches the picker mode (1 range, 2 commit, 3 commits).
+func (m model) pickerSetMode(k string) (tea.Model, tea.Cmd) {
+	p := &m.picker
+	switch k {
+	case "1", "m":
+		p.mode = pickerModeRange
+	case "2":
+		p.mode = pickerModeCommit
+	case "3":
+		p.mode = pickerModeCommits
+	}
+	p.clearSelection()
+	if p.mode != pickerModeRange {
+		p.col = 1
+	}
+	return m, nil
+}
+
+// pickerCompareMode toggles two-dot/three-dot while the picker is open in
+// range mode.
+func (m model) pickerCompareMode(k string) (tea.Model, tea.Cmd) {
+	if m.picker.mode != pickerModeRange {
+		return m, nil
+	}
+	m.compare = otherCompare(m.compare)
+	return m, nil
+}
+
 func (m model) pickerSide(k string) (tea.Model, tea.Cmd) {
 	p := &m.picker
+	if p.mode != pickerModeRange {
+		return m, nil
+	}
 	if k == "s" {
 		if p.editing != targetSource {
 			return m.openPicker(targetSource)
@@ -624,33 +859,88 @@ func (m model) viewPicker() string {
 	leftW, rightW := m.pickerColumns()
 
 	vis := p.visibleBranches()
-
-	// View must not mutate state (the receiver is a copy); offsets are synced
-	// in Update only when the cursor moves. Draw from the clamped stored
-	// offsets so rendering and mouse handling map the same rows after a wheel
-	// scroll that leaves a cursor outside the window.
 	vp := m.pickerViewport()
+	topPad := 1 // column/mode header row
 	btop := vp.clamp(p.boffset, len(vis))
 	ctop := vp.clamp(p.coffset, len(p.commits))
+	rowsH := max(1, bodyH-topPad)
 
-	leftLines := make([]string, 0, bodyH)
+	if p.mode != pickerModeRange {
+		// commit/commits modes show one full-width commit list under a single
+		// header line: mode + branch + live preview of the selected commit or
+		// contiguous range.
+		header := " " + fg(m.theme.Accent, p.mode.String())
+		if p.branch != "" {
+			header += fg(m.theme.Faint, "  in ") + m.branchLabel(p.branch, true)
+		}
+		header += "  " + fg(m.theme.Faint, "1 range · 2 commit · 3 commits")
+		if lo, hi, ok := p.selBounds(); ok {
+			oldest, newest, count, rok := p.commitRangeAt(lo, hi)
+			if rok {
+				label := "commit " + m.previewShort(oldest)
+				if count > 1 {
+					label = m.previewShort(oldest) + ".." + m.previewShort(newest)
+				}
+				header += fg(m.theme.Faint, "  ·  ") + fg(m.theme.Body, "preview "+label) +
+					fg(m.theme.Dim, fmt.Sprintf(" (%d commit%s)", count, pluralS(count)))
+			}
+		} else if cur := p.atCursorCommit(); cur != "" {
+			header += fg(m.theme.Faint, "  ·  ") + fg(m.theme.Body, "preview commit "+m.previewShort(cur))
+		}
+		lines := make([]string, 0, bodyH)
+		lines = append(lines, fill(clip(header, m.width), m.width))
+		if len(p.commits) == 0 {
+			lines = append(lines, centerBlock([]string{fg(m.theme.Dim, "no commits")}, m.width, rowsH)...)
+		} else {
+			lo, hi, hasSel := p.selBounds()
+			for i := ctop; i < len(p.commits) && len(lines) < 1+rowsH; i++ {
+				it := p.commits[i]
+				sel := i == p.ccursor
+				inSel := hasSel && i >= lo && i <= hi
+				var line string
+				if it.kind == refWorktree {
+					line = " " + fg(m.theme.Dim, "  ") + fg(m.theme.Accent, "working tree") +
+						fg(m.theme.Dim, "  uncommitted changes")
+				} else {
+					gutter := fg(m.theme.Dim, "  ")
+					if inSel {
+						gutter = fg(m.theme.Accent, "▌ ")
+					}
+					author := fill(clip(it.author, 14), 14)
+					line = " " + gutter + fg(m.theme.Hash, it.ref.Short) + "  " +
+						fg(m.theme.Dim, author) + " " +
+						fg(m.theme.Faint, fillit(it.when, 13)) + " " +
+						fg(m.theme.Body, clip(it.subject, max(8, m.width-48)))
+				}
+				line = fill(clip(line, m.width), m.width)
+				hovered := m.hoverRow == i+1
+				if inSel && !sel {
+					line = bgc(m.theme.SelBg, line)
+				} else {
+					line = withHover(line, sel && p.col == 1, hovered, m.theme)
+				}
+				lines = append(lines, line)
+			}
+		}
+		for len(lines) < bodyH {
+			lines = append(lines, "")
+		}
+		return m.scaffold(strings.Join(lines[:bodyH], "\n"))
+	}
+
+	leftLines := make([]string, 0, rowsH)
 	if len(vis) == 0 {
 		msg := "no branches"
 		if p.filter != "" {
 			msg = "no match"
 		}
-		// An empty column centres its message in the data rows below the
-		// column header, matching the other pages' empty states. Pad each
-		// row to the column width so the │ separator stays aligned.
-		leftLines = append(leftLines, padColumn(centerBlock([]string{fg(m.theme.Dim, msg)}, leftW, bodyH), leftW)...)
+		leftLines = append(leftLines, padColumn(centerBlock([]string{fg(m.theme.Dim, msg)}, leftW, rowsH), leftW)...)
 	}
-	for i := btop; i < len(vis) && len(leftLines) < bodyH; i++ {
+	for i := btop; i < len(vis) && len(leftLines) < rowsH; i++ {
 		it := vis[i]
 		sel := i == p.bcursor
 		focused := p.col == 0
 
-		// A two-column gutter: "*" for the current value of the side being
-		// edited, "●" for the checked-out branch.
 		var line string
 		switch it.kind {
 		case refWorktree:
@@ -669,17 +959,15 @@ func (m model) viewPicker() string {
 		line = withHover(line, sel && focused, hovered, m.theme)
 		leftLines = append(leftLines, line)
 	}
-	for len(leftLines) < bodyH {
+	for len(leftLines) < rowsH {
 		leftLines = append(leftLines, strings.Repeat(" ", leftW))
 	}
 
-	rightLines := make([]string, 0, bodyH)
+	rightLines := make([]string, 0, rowsH)
 	if len(p.commits) == 0 {
-		// See leftLines: an empty commit column centres its message too and
-		// pads rows to the column width.
-		rightLines = append(rightLines, padColumn(centerBlock([]string{fg(m.theme.Dim, "no commits")}, rightW, bodyH), rightW)...)
+		rightLines = append(rightLines, padColumn(centerBlock([]string{fg(m.theme.Dim, "no commits")}, rightW, rowsH), rightW)...)
 	}
-	for i := ctop; i < len(p.commits) && len(rightLines) < bodyH; i++ {
+	for i := ctop; i < len(p.commits) && len(rightLines) < rowsH; i++ {
 		it := p.commits[i]
 		sel := i == p.ccursor
 		focused := p.col == 1
@@ -697,8 +985,6 @@ func (m model) viewPicker() string {
 			rightLines = append(rightLines, line)
 			continue
 		}
-		// Highlight only the side being edited: the same commit can sit in
-		// another branch's list without being this side's current pick.
 		cur := it.ref.Commit == m.effectiveCommit() &&
 			it.ref.Branch == m.currentSideBranch()
 		hashColor := m.theme.Hash
@@ -707,23 +993,20 @@ func (m model) viewPicker() string {
 			hashColor = m.theme.Accent
 			gutter = fg(m.theme.Accent, "* ")
 		}
-		// gutter · hash · author · time · subject. Author and time are
-		// column-aligned so the subject starts at the same place on every row.
 		author := fill(clip(it.author, 14), 14)
 		line := " " + gutter + fg(hashColor, it.ref.Short) + "  " +
 			fg(m.theme.Dim, author) + " " +
-			fg(m.theme.Faint, fill(it.when, 13)) + " " +
+			fg(m.theme.Faint, fillit(it.when, 13)) + " " +
 			fg(m.theme.Body, clip(it.subject, max(8, rightW-44)))
 		line = fill(clip(line, rightW), rightW)
 		hovered := m.hoverCol == 1 && m.hoverRow == i+1
 		line = withHover(line, sel && focused, hovered, m.theme)
 		rightLines = append(rightLines, line)
 	}
-	for len(rightLines) < bodyH {
+	for len(rightLines) < rowsH {
 		rightLines = append(rightLines, strings.Repeat(" ", rightW))
 	}
 
-	// column headers
 	lc := fg(m.theme.Dim, " branches")
 	if p.col == 0 {
 		lc = fg(m.theme.Accent, " branches")
@@ -750,11 +1033,53 @@ func (m model) viewPicker() string {
 
 	body := make([]string, 0, bodyH)
 	body = append(body, fill(lc, leftW)+sep+fill(rc, rightW))
-	for i := 0; i < bodyH; i++ {
+	for i := 0; i < rowsH; i++ {
 		body = append(body, leftLines[i]+sep+rightLines[i])
 	}
 
 	return m.scaffold(strings.Join(body, "\n"))
+}
+
+// fillit pads s to width with trailing spaces when shorter (kept separate
+// from the local fill helper for clarity in the mode view).
+func fillit(s string, width int) string {
+	if vw(s) >= width {
+		return s
+	}
+	return s + strings.Repeat(" ", width-vw(s))
+}
+
+// pluralS returns "s" for a count other than 1.
+func pluralS(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
+// previewShort abbreviates a commit hash for the mode-bar preview.
+func (m model) previewShort(hash string) string {
+	if m.repo != nil {
+		if s, err := m.repo.Out("rev-parse", "--short", hash); err == nil && s != "" {
+			return s
+		}
+	}
+	if len(hash) > 8 {
+		return hash[:8]
+	}
+	return hash
+}
+
+// atCursorCommit returns the commit hash under the commit column cursor.
+func (p *pickerState) atCursorCommit() string {
+	if p.ccursor < 0 || p.ccursor >= len(p.commits) {
+		return ""
+	}
+	it := p.commits[p.ccursor]
+	if it.kind != refCommit {
+		return ""
+	}
+	return it.ref.Commit
 }
 
 // padColumn pads each emitted column row (including blank padding rows) to
