@@ -261,9 +261,12 @@ func (m *model) applyCreate(old, new int, quote, body string) {
 	blob := m.anchorBlobFor(m.diffPath, m.diffOldPath, old, new)
 	var c Comment
 	if m.store != nil && m.store.Available() && m.repo != nil {
-		modeStr, kind := "two-dot", m.rangeKindName()
-		if m.effectiveCompare() == git.CompareThreeDot {
+		modeStr, kind := "two-dot", "range"
+		if m.compare == git.CompareThreeDot {
 			modeStr = "three-dot"
+		}
+		if _, mr := reviewIdentity(m.repo, m.compare, m.source, m.target, m.head.Branch); mr {
+			kind = "mr"
 		}
 		created, err := m.store.CreateComment(store.NewComment{
 			Scope: m.rangeKey(), Mode: modeStr, Kind: kind, Base: m.baseCommit,

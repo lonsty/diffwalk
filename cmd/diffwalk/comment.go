@@ -16,8 +16,8 @@ import (
 )
 
 const commentUsage = `usage:
-  diffwalk comment list [--json] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--target REF] [--compare MODE] [--commit REF] [--commits OLDEST..NEWEST]
-  diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--target REF] [--compare MODE] [--commit REF] [--commits OLDEST..NEWEST]
+  diffwalk comment list [--json] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--target REF] [--compare MODE]
+  diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--target REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen]
   diffwalk comment resolve <id> --as NAME
   diffwalk comment reopen <id> --as NAME
@@ -26,9 +26,8 @@ const commentUsage = `usage:
 All write commands require --as NAME (agents pass e.g. --as Claude).
 --message - reads the reply body from standard input.
 Without --scope, list derives the current scope from the work tree the same
-way the TUI does. --commit REF targets one commit (REF^..REF); --commits
-OLDEST..NEWEST targets a contiguous commit range. --status filters list to
-open, resolved or outdated comments (repeatable or comma-separated).
+way the TUI does. --status filters list to open, resolved or outdated comments
+(repeatable or comma-separated).
 `
 
 // commentCLI holds the injectable environment for testing.
@@ -125,58 +124,17 @@ type scopeSpec struct {
 	source  string  // source rev used for the derived identity
 	target  git.Ref // resolved target ref (zero value = working tree)
 	derived bool
-	// commitRange is set when the scope comes from --commit or --commits;
-	// it replaces the source/target pair for listing and outdated checks.
-	commitRange *git.CommitRange
 }
 
 // deriveScope computes the review scope from the repository's current refs
 // using the same rules as the TUI startup path.
 func deriveScope(repo *git.Repository, baseFlag, targetFlag, compareFlag string) (scopeSpec, error) {
-	return deriveScopeRange(repo, baseFlag, targetFlag, compareFlag, "", "")
-}
-
-// deriveScopeRange is deriveScope extended with commit range selectors: a
-// single commit (--commit REF, compared as REF^..REF) or a contiguous range
-// (--commits OLDEST..NEWEST). A commit range is always two-dot and derives
-// the same scope key the TUI commit/commits modes produce.
-func deriveScopeRange(repo *git.Repository, baseFlag, targetFlag, compareFlag, commitFlag, commitsFlag string) (scopeSpec, error) {
 	if compareFlag == "" {
 		compareFlag = os.Getenv("DIFFWALK_COMPARE")
 	}
 	mode, err := git.ParseCompareMode(compareFlag)
 	if err != nil {
 		return scopeSpec{}, err
-	}
-	if commitFlag != "" || commitsFlag != "" {
-		if commitFlag != "" && commitsFlag != "" {
-			return scopeSpec{}, fmt.Errorf("use either --commit or --commits, not both")
-		}
-		oldest, newest := commitFlag, commitFlag
-		if commitsFlag != "" {
-			if strings.Contains(commitsFlag, "...") {
-				return scopeSpec{}, fmt.Errorf("--commits needs OLDEST..NEWEST (two dots)")
-			}
-			a, b, ok := strings.Cut(commitsFlag, "..")
-			if !ok || a == "" || b == "" || strings.Contains(b, "..") || strings.HasPrefix(b, ".") {
-				return scopeSpec{}, fmt.Errorf("--commits needs OLDEST..NEWEST")
-			}
-			oldest, newest = a, b
-		}
-		cr, err := repo.RangeCommits(oldest, newest)
-		if err != nil {
-			return scopeSpec{}, err
-		}
-		source := git.Ref{Commit: cr.Base, Short: repo.ShortRev(cr.Base)}
-		if cr.Base == git.EmptyTreeHash {
-			source.Short = "empty"
-		}
-		target := git.Ref{Commit: cr.Newest, Short: repo.ShortRev(cr.Newest)}
-		key, _ := store.ReviewIdentity(repo, git.CompareTwoDot, source, target, repo.HeadBranchName())
-		return scopeSpec{
-			repo: repo, key: key, mode: git.CompareTwoDot, kind: cr.Kind, base: cr.Base,
-			source: source.Rev(), target: target, derived: true, commitRange: &cr,
-		}, nil
 	}
 	base := baseFlag
 	if base == "" {
@@ -478,7 +436,7 @@ func commentStatusType(resolved, outdated bool) string {
 }
 
 func (c *commentCLI) cmdList(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "target", "compare", "commit", "commits"}, []string{"json"}, []string{"status"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "target", "compare"}, []string{"json"}, []string{"status"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
 		return 2
@@ -505,7 +463,7 @@ func (c *commentCLI) cmdList(args []string) int {
 	if sc := pf.values["scope"]; sc != "" {
 		spec = scopeFromFlag(repo, db, sc)
 	} else {
-		spec, err = deriveScopeRange(repo, pf.values["base"], pf.values["target"], pf.values["compare"], pf.values["commit"], pf.values["commits"])
+		spec, err = deriveScope(repo, pf.values["base"], pf.values["target"], pf.values["compare"])
 		if err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
 			return 1
@@ -612,7 +570,7 @@ func nonEmpty(s, fallback string) string {
 }
 
 func (c *commentCLI) cmdShow(args []string) int {
-	pf, err := parseFlags(args, []string{"scope", "base", "target", "compare", "commit", "commits"}, []string{"json"})
+	pf, err := parseFlags(args, []string{"scope", "base", "target", "compare"}, []string{"json"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment show: %v\n", err)
 		return 2
@@ -638,7 +596,7 @@ func (c *commentCLI) cmdShow(args []string) int {
 	if sc := pf.values["scope"]; sc != "" {
 		spec = scopeFromFlag(repo, db, sc)
 	} else {
-		spec, err = deriveScopeRange(repo, pf.values["base"], pf.values["target"], pf.values["compare"], pf.values["commit"], pf.values["commits"])
+		spec, err = deriveScope(repo, pf.values["base"], pf.values["target"], pf.values["compare"])
 		if err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk comment show: %v\n", err)
 			return 1

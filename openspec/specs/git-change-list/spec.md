@@ -51,7 +51,6 @@
 #### Scenario: 未跟踪文件独立状态
 - **WHEN** 目标为 working tree 且存在未跟踪文件，同时另有已跟踪新增文件
 - **THEN** 未跟踪文件状态为 `?`（`Untracked`），已跟踪新增文件状态为 `A`，两者不同
-
 ### Requirement: 单次 git 调用获取元数据
 系统 SHALL 在一次 git 调用中取得变更列表的统计与状态信息，而不是对同一范围重复调用 git 获取同类数据。解析 MUST 使用以 NUL 分隔的输出，以便安全处理任意合法路径。
 
@@ -125,37 +124,3 @@
 #### Scenario: 不自动执行
 - **WHEN** 仓库启动、加载变更列表或普通重载
 - **THEN** 不调用 fetch，不产生网络访问
-
-### Requirement: 提交列表分页读取
-系统 SHALL 提供按偏移分页读取某 ref 可达提交的操作：给定 ref、跳过的提交数与页大小，返回该页最新的提交条目（短 hash、完整 hash、相对时间、作者、主题），页大小不足时表示已到历史末尾。该操作 MUST NOT 有固定上限，并 MUST 提供不分页的便捷包装供现有调用使用。
-
-#### Scenario: 读取第二页提交
-- **WHEN** 对某分支以跳过 80、页大小 80 读取提交
-- **THEN** 返回第 81–160 条提交，顺序与完整历史一致
-
-#### Scenario: 历史末尾短页
-- **WHEN** 请求偏移超过或接近历史末尾
-- **THEN** 返回剩余提交（可能为空或短于页大小），不报错
-
-### Requirement: commit 范围解析与空树/第一父规则
-系统 SHALL 支持把单个 commit 或连续 commit 区间解析为比较范围：单 commit 的比较基线为其第一父提交（`commit^1`），连续区间 `oldest..newest` 的基线为 `oldest` 的第一父提交；根提交没有父提交时 MUST 使用 git 空树对象作为基线；merge commit MUST 使用其第一父提交。比较 MUST 按两端的树直接 diff（two-dot），MUST NOT 应用 three-dot 的 merge-base 逻辑。仅含 `Commit` 的 ref MUST 把该 commit 作为其 rev 解析，不得当作 working tree。
-
-#### Scenario: 单 commit 范围
-- **WHEN** 对非根 commit 解析单 commit 范围
-- **THEN** 基线为该 commit 的第一父，head 为该 commit 本身，计数为 1
-
-#### Scenario: 根提交范围
-- **WHEN** 对仓库根 commit 解析单 commit 范围
-- **THEN** 基线为空树对象，head 与变更列表为该 commit 相对空树的全部新增文件
-
-#### Scenario: 连续 commit 区间
-- **WHEN** 解析 `oldest..newest` 连续区间
-- **THEN** 基线为 `oldest` 的第一父，head 为 `newest`，文件列表为该区间内所有提交的合并变更
-
-#### Scenario: 仅 commit 的 ref 作为比较端
-- **WHEN** 比较端是只携带完整 commit hash 的 ref
-- **THEN** 差异读取使用该 commit 的树，而不是工作区
-
-#### Scenario: merge commit 取第一父
-- **WHEN** 解析的 commit 是 merge commit
-- **THEN** 基线为其第一父提交
