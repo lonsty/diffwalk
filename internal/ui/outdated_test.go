@@ -304,7 +304,7 @@ func TestReattachConflictAndNonCommentableLine(t *testing.T) {
 	if m.reattachID != c.ID {
 		t.Fatalf("reattachID = %q, want c1", m.reattachID)
 	}
-	// Target line already has another comment: refuse and stay in mode.
+	// Head line already has another comment: refuse and stay in mode.
 	m.diffCur = 1
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = nm.(model)
@@ -859,14 +859,14 @@ func TestOutdatedModeSkipWhenCurrentNoLongerOutdated(t *testing.T) {
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'}'}})
 	m = nm.(model)
 	if m.reattachID != "c2" {
-		t.Fatalf("skip from missing current should land on first target c2, got %q", m.reattachID)
+		t.Fatalf("skip from missing current should land on first target comment c2, got %q", m.reattachID)
 	}
-	// Same for S: wraps to the last target c3.
+	// Same for S: wraps to the last target comment c3.
 	m.reattachID = "c1"
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'{'}})
 	m = nm.(model)
 	if m.reattachID != "c3" {
-		t.Fatalf("S from missing current should land on last target c3, got %q", m.reattachID)
+		t.Fatalf("S from missing current should land on last target comment c3, got %q", m.reattachID)
 	}
 }
 

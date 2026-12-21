@@ -195,7 +195,7 @@ type outdatedState struct {
 
 // diffState is the diff page feature unit: the file being shown, its raw and
 // rendered lines, parsed metadata, display list, cursor/viewport, whole-file
-// toggle, async load generation and the double-click code target. Embedded in
+// toggle, async load generation and the double-click code row. Embedded in
 // model so m.diffPath and friends keep working via field promotion.
 type diffState struct {
 	diffPath     string

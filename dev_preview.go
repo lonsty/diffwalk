@@ -24,7 +24,7 @@ import (
 // 1-based screen cells.
 //
 //	DW_RAW=1     escape ANSI sequences instead of printing them
-//	DW_BASE=ref  source ref to preview (default: auto-detected)
+//	DW_BASE=ref  base ref to preview (default: auto-detected)
 //
 // Outside a git work tree it opens the repository picker, like the real binary.
 func main() {

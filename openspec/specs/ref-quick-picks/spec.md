@@ -77,7 +77,7 @@
 
 #### Scenario: Esc 取消
 - **WHEN** 用户在输入态按 `Esc`
-- **THEN** 输入态关闭，base 与 head保持不变
+- **THEN** 输入态关闭，base 与 head 保持不变
 
 #### Scenario: 空回车使用默认 1
 - **WHEN** 用户在输入态未输入数字直接回车

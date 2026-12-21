@@ -109,16 +109,17 @@ Discovery rules:
 ### Choosing what to compare
 
 The base and head are shown as two chips in the top right of every
-single-repository screen: `‹origin/master› → ‹working tree›`. A branch chip
+single-repository screen: `‹origin/master› .. ‹working tree›`. A branch chip
 names the branch's latest commit. When a side is pinned to a historical commit,
 the chip shows that commit and how far it sits behind the branch's latest
 commit: `‹main@d02eb61 ~2›` for the commit two places behind it. A branch chip
 at the branch's latest commit shows just the branch name (`‹main›`), except
 the head side when the working tree is dirty: then it reads
 `‹main@1c13fce›` to distinguish the tip from the uncommitted working tree.
-Both chips are clickable, and `b` / `h` open the same pickers on the tree
-page; on the diff page `b` / `h` open the pickers and return to the tree after
-choosing.
+The separator between the chips is git's range notation: `..` in two-dot mode
+and `...` in three-dot mode. Both chips are clickable, and `b` / `h` open the
+same pickers on the tree page; on the diff page `b` / `h` open the pickers and
+return to the tree after choosing.
 
 The tree page's repository root row repeats the repository-picker status
 summary next to the repository name: the current branch and the `+N` staged,
@@ -172,7 +173,7 @@ Pick the mode at startup with `--compare two-dot|three-dot` or the
 The loop is: open a file, read it, go to the next one.
 
 ```
- tree › 7 files · 1 reviewed › [2-dot]                             ¹ master   ² last 1 │ b ‹master› → h ‹feature/renewal›
+ tree › 7 files · 1 reviewed › [2-dot]                             ¹ master   ² last 1 │ b ‹master› .. h ‹feature/renewal›
 ────────────────────────────────────────────────────────────────────────────────────────
  scheduler/
  ├─ cmd/                                                                         1
@@ -242,7 +243,7 @@ edited it), the file turns unreviewed again — the diff page reports
 switching comparison range or mode does not carry marks across.
 
 ```
- diff › M internal/logic/batch_field_mapper.go › changed hunks › [2-dot]               b ‹master› → h ‹feature/renewal›
+ diff › M internal/logic/batch_field_mapper.go › changed hunks › [2-dot]               b ‹master› .. h ‹feature/renewal›
 ────────────────────────────────────────────────────────────────────────
    1 ⋮  1 │package logic
    2 ⋮  2 │
@@ -640,7 +641,7 @@ readout stays visible (including the ref picker's focused-column
 branches on the left, the commits of the selected branch on the right.
 
 ```
- refs › base ref                                          b ‹master› → h ‹feature/renewal›
+ refs › base ref                                          b ‹master› .. h ‹feature/renewal›
  branches                                │  commits  in master
    feature/renewal                       │  * 9bb61c1  Alice Chen  3 weeks ago  initial import
  * master                                │

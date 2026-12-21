@@ -231,7 +231,7 @@
 - **THEN** 该评论沿用原 ID，不再获得新 ID
 
 ### Requirement: 评论 active 与 outdated 状态
-系统 SHALL 在加载或刷新评论所在文件时，按当前 MR 的基线侧与head 侧内容核对每条评论：评论锚定的文件与行仍可定位、该行当前完整原文与评论保存的原文一致、且评论锚定侧的 blob hash 与创建时记录一致时 MUST 为 active；锚定侧 blob hash 变化、锚定行原文被改写、锚定行被删除、文件不再参与当前比较或head 文件缺失时 MUST 为 outdated。系统 MUST NOT 自动把 outdated 评论重定位到其他行，MUST NOT 通过模糊匹配推断新的位置。outdated 是加载时按当前内容判定的状态，不是已解决；内容恢复一致且锚定侧 blob 与记录一致后重新加载 MUST 恢复 active。outdated 评论 MUST NOT 作为评论卡片渲染在代码行下方。创建与重新挂载评论时 MUST 记录当时锚定侧文件的 blob hash（新侧评论记head 侧，旧侧评论记基线/base侧），重新挂载到新行时 MUST 更新为该行所在锚定侧当前的 blob hash。
+系统 SHALL 在加载或刷新评论所在文件时，按当前 MR 的基线侧与 head 侧内容核对每条评论：评论锚定的文件与行仍可定位、该行当前完整原文与评论保存的原文一致、且评论锚定侧的 blob hash 与创建时记录一致时 MUST 为 active；锚定侧 blob hash 变化、锚定行原文被改写、锚定行被删除、文件不再参与当前比较或 head 文件缺失时 MUST 为 outdated。系统 MUST NOT 自动把 outdated 评论重定位到其他行，MUST NOT 通过模糊匹配推断新的位置。outdated 是加载时按当前内容判定的状态，不是已解决；内容恢复一致且锚定侧 blob 与记录一致后重新加载 MUST 恢复 active。outdated 评论 MUST NOT 作为评论卡片渲染在代码行下方。创建与重新挂载评论时 MUST 记录当时锚定侧文件的 blob hash（新侧评论记 head 侧，旧侧评论记基线/base 侧），重新挂载到新行时 MUST 更新为该行所在锚定侧当前的 blob hash。
 
 #### Scenario: 内容未变化保持 active
 - **WHEN** 评论保存后重新加载该文件，锚定行原文一致且锚定侧 blob hash 未变
@@ -438,10 +438,10 @@ outdated 评论处理模式的循环列表 MUST 包含当前文件所有 outdate
 - **THEN** 列出回复键与编辑器键位，回复编辑器空内容不追加消息的说明与实际行为一致
 
 ### Requirement: 审阅（MR）身份
-系统 SHALL 为分支对比较建立审阅（MR）身份：当base是分支引用且head 是 working tree（检出分支）或分支引用时，评论与审阅标记按 `(比较模式, base 分支名, head 分支名)` 归为同一个 MR；同一分支对无论通过 working tree 还是该分支 tip 选择，MUST 落到同一个 MR 并共享评论与审阅标记。head 为 detached HEAD 的 working tree、base 为固定历史提交、以及比较两个固定提交时 MUST 使用按解析后 commit 计算的稳定 range key，MUST NOT 与任何 MR 共享评论。two-dot 与 three-dot 模式 MUST 各自拥有独立的 MR 评论集。切换检出的 feature 分支或改变分支对 MUST NOT 显示或导出其他 MR 的评论。
+系统 SHALL 为分支对比较建立审阅（MR）身份：当base 是分支引用且head 是 working tree（检出分支）或分支引用时，评论与审阅标记按 `(比较模式, base 分支名, head 分支名)` 归为同一个 MR；同一分支对无论通过 working tree 还是该分支 tip 选择，MUST 落到同一个 MR 并共享评论与审阅标记。head 为 detached HEAD 的 working tree、base 为固定历史提交、以及比较两个固定提交时 MUST 使用按解析后 commit 计算的稳定 range key，MUST NOT 与任何 MR 共享评论。two-dot 与 three-dot 模式 MUST 各自拥有独立的 MR 评论集。切换检出的 feature 分支或改变分支对 MUST NOT 显示或导出其他 MR 的评论。
 
 #### Scenario: 同一分支对的多入口归为同一 MR
-- **WHEN** 用户先以base `origin/master`、head working tree（检出 `feature/x`）添加评论，随后改为选择 `origin/master` 与 `feature/x` 分支 tip，再重启重新打开 working tree 目标
+- **WHEN** 用户先以 base `origin/master`、head working tree（检出 `feature/x`）添加评论，随后改为选择 `origin/master` 与 `feature/x` 分支 tip，再重启重新打开 working tree 目标
 - **THEN** 三个入口加载到同一个 MR 的同一组评论与审阅标记
 
 #### Scenario: 切换 feature 分支隔离评论
@@ -453,14 +453,14 @@ outdated 评论处理模式的循环列表 MUST 包含当前文件所有 outdate
 - **THEN** 当前 MR 不显示也不导出 three-dot 的评论，切回 three-dot 时原评论恢复
 
 #### Scenario: 非分支对比较不共享评论
-- **WHEN** 用户把base固定到历史 commit，或head 是 detached HEAD 的 working tree
+- **WHEN** 用户把base 固定到历史 commit，或head 是 detached HEAD 的 working tree
 - **THEN** 评论按解析后的 commit 对存储，不与同名的分支 MR 混用
 
 ### Requirement: MR 基线追踪与前进提示
-系统 SHALL 为每个 MR 记录上次加载时生效的比较基线 commit：two-dot 为base 解析的 commit，three-dot 为base 与 head的 merge-base。重新加载时若基线 commit 发生变化（例如 fetch 或base 分支前进），MUST 在状态栏给出可见提示，包含旧、新基线短 hash 与被重新校验的评论数量，且 MUST NOT 静默更新记录而不提示。基线未变时 MUST NOT 给出该提示。基线变化时仅锚定侧 blob 发生变化的评论 MUST 被标记为 outdated，锚定侧 blob 未变且引用文本一致的评论 MUST 保持 active。
+系统 SHALL 为每个 MR 记录上次加载时生效的比较基线 commit：two-dot 为 base 解析的 commit，three-dot 为 base 与 head 的 merge-base。重新加载时若基线 commit 发生变化（例如 fetch 或 base 分支前进），MUST 在状态栏给出可见提示，包含旧、新基线短 hash 与被重新校验的评论数量，且 MUST NOT 静默更新记录而不提示。基线未变时 MUST NOT 给出该提示。基线变化时仅锚定侧 blob 发生变化的评论 MUST 被标记为 outdated，锚定侧 blob 未变且引用文本一致的评论 MUST 保持 active。
 
 #### Scenario: 基线前进给出提示
-- **WHEN** MR 已记录基线 commit `a1b2c3`，fetch 后base 分支前进到 `d4e5f6`，用户重新加载
+- **WHEN** MR 已记录基线 commit `a1b2c3`，fetch 后 base 分支前进到 `d4e5f6`，用户重新加载
 - **THEN** 状态栏提示基线已前进（含旧、新短 hash 与重新校验的评论数量），MR 记录更新为新基线，未被base变化影响的评论保持 active
 
 #### Scenario: 基线未变不提示

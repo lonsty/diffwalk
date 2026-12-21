@@ -79,7 +79,7 @@ func computeQuickPicks(repo *git.Repository, head git.HeadInfo, lastN int) []qui
 		lastN = 1
 	}
 	cur := head.Branch
-	// Target HEAD is normalised to a branch reference (not pinned to a hash):
+	// Head HEAD is normalised to a branch reference (not pinned to a hash):
 	// a branch-only ref follows the branch tip, and the chip shows the branch
 	// name (or branch@short while the working tree is dirty). Detached HEAD
 	// has no branch and falls back to the pinned commit.

@@ -69,7 +69,7 @@ func addMRComment(t *testing.T, repo *git.Repository) model {
 	return m
 }
 
-func TestMRWorkingTreeAndBranchTargetShareComments(t *testing.T) {
+func TestMRWorkingTreeAndBranchHeadShareComments(t *testing.T) {
 	repo, _ := mrRepo(t)
 	m := addMRComment(t, repo)
 	if m.rangeScope != "master...feature/x" {

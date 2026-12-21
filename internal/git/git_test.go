@@ -148,7 +148,7 @@ func TestListChangedCrossRefStatus(t *testing.T) {
 		t.Fatalf("untracked file must not appear when comparing two refs: %+v", e)
 	}
 
-	// Target is the working tree: untracked files are included.
+	// Head is the working tree: untracked files are included.
 	files, err = tr.ListChanged(CompareThreeDot, "master", "", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -696,7 +696,7 @@ func TestCommonDirSharedAcrossWorktrees(t *testing.T) {
 
 func TestUserIdentityFallbacks(t *testing.T) {
 	// Isolate from the machine's global git config so removals fall through to
-	// the next source.
+	// the next base.
 	empty := t.TempDir()
 	t.Setenv("HOME", empty)
 	t.Setenv("XDG_CONFIG_HOME", empty)

@@ -879,9 +879,9 @@ func TestEditorCursorUsesCommentCursorColours(t *testing.T) {
 	}
 }
 
-// TestEditorInlineBelowTargetLine verifies the editor renders directly below
+// TestEditorInlineBelowHeadLine verifies the editor renders directly below
 // the edited code line, not docked at the bottom of the page.
-func TestEditorInlineBelowTargetLine(t *testing.T) {
+func TestEditorInlineBelowHeadLine(t *testing.T) {
 	m := diffModelWithLines(t, unifiedLines())
 	m.width = 60
 	m.height = 30

@@ -353,16 +353,25 @@ func (m model) scaffold(body string) string {
 // clipped from the right, so the zones are clamped to the same rendered extent.
 func (m model) refChipZones() (srcLo, srcHi, dstLo, dstHi int) {
 	src := m.chipSpan(m.base, "base")
-	arrow := fg(m.theme.Dim, " → ")
+	sep := fg(m.theme.Dim, m.chipSeparator())
 	dst := m.chipSpan(m.head, "head")
-	rw := vw(src) + vw(arrow) + vw(dst)
+	rw := vw(src) + vw(sep) + vw(dst)
 	avail := max(0, m.width-1)
 	offset := max(0, avail-rw)
 	srcLo = min(offset, avail)
 	srcHi = min(offset+vw(src), avail)
-	dstLo = min(offset+vw(src)+vw(arrow), avail)
-	dstHi = min(offset+vw(src)+vw(arrow)+vw(dst), avail)
+	dstLo = min(offset+vw(src)+vw(sep), avail)
+	dstHi = min(offset+vw(src)+vw(sep)+vw(dst), avail)
 	return srcLo, srcHi, dstLo, dstHi
+}
+
+// chipSeparator renders the range notation between the base and head chips:
+// git's two-dot (base..head) or three-dot (base...head) comparison.
+func (m model) chipSeparator() string {
+	if m.compare == git.CompareThreeDot {
+		return " ... "
+	}
+	return " .. "
 }
 
 // headerChips renders both ends with their shortcut keycaps. When the picker
@@ -370,7 +379,7 @@ func (m model) refChipZones() (srcLo, srcHi, dstLo, dstHi int) {
 func (m model) headerChips() string {
 	src := m.chipSpanStyled(m.base, "base")
 	dst := m.chipSpanStyled(m.head, "head")
-	return src + fg(m.theme.Dim, " → ") + dst
+	return src + fg(m.theme.Dim, m.chipSeparator()) + dst
 }
 
 func (m model) chipSpanStyled(ref git.Ref, which string) string {

@@ -239,8 +239,8 @@ func TestApplyQuickPickSetsRefsAndReloads(t *testing.T) {
 		t.Fatalf("head chip must not show ~0: %q", chips)
 	}
 	// The head is the clean branch tip, so the chip shows just the branch.
-	if !strings.Contains(chips, "→ h ‹work›") {
-		t.Fatalf("clean head chip = %q, want → h ‹work›", chips)
+	if !strings.Contains(chips, ".. h ‹work›") {
+		t.Fatalf("clean head chip = %q, want .. h ‹work›", chips)
 	}
 }
 

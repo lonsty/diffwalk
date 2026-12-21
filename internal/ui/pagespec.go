@@ -760,7 +760,7 @@ func (m model) handleDiffMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		// line that already has a comment (folded or expanded), or on its
 		// card, toggles that comment's folded state. Folded comments have
 		// no summary row, so the highlighted code line itself is the
-		// double-click target; `i` edits an existing comment.
+		// double-click line; `i` edits an existing comment.
 		if !m.listClick.hit(idx, clickNow()) {
 			return m, nil
 		}

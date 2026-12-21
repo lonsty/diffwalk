@@ -166,7 +166,7 @@ func (m *model) preAttachAllowed(mt diffLineMeta) bool {
 		return false
 	}
 	if m.anyOtherCommentAtAnchor(m.diffPath, mt.old, mt.new, m.reattachID) {
-		m.setNotice("target line already has a comment")
+		m.setNotice("line already has a comment")
 		return false
 	}
 	return true
@@ -489,7 +489,7 @@ func (m *model) confirmReattachTarget(old, new int) {
 		return
 	}
 	if m.anyOtherCommentAtAnchor(m.diffPath, mt.old, mt.new, m.reattachID) {
-		m.setNotice("target line already has a comment")
+		m.setNotice("line already has a comment")
 		return
 	}
 	id := m.reattachID

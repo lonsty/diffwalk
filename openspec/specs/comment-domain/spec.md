@@ -48,7 +48,7 @@
 - **THEN** 输出不包含该评论，评论数只计未解决评论
 
 ### Requirement: 评论锚定侧 blob hash
-评论领域模型 MUST 包含评论锚定侧的 blob hash 字段，并在持久化中保存与恢复；新侧评论（有 `new` 行号）的 blob hash MUST 对应head 侧文件，旧侧评论（只有 `old` 行号）的 MUST 对应基线/base侧文件。缺少该字段的评论 MUST 视为锚定侧已变化并被判定为 outdated。
+评论领域模型 MUST 包含评论锚定侧的 blob hash 字段，并在持久化中保存与恢复；新侧评论（有 `new` 行号）的 blob hash MUST 对应head 侧文件，旧侧评论（只有 `old` 行号）的 MUST 对应基线/base 侧文件。缺少该字段的评论 MUST 视为锚定侧已变化并被判定为 outdated。
 
 #### Scenario: 持久化并恢复 blob hash
 - **WHEN** 一条带锚定侧 blob hash 的评论被保存后重新加载

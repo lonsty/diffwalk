@@ -42,7 +42,7 @@ func TestPickerOpensOnCommitColumn(t *testing.T) {
 	}
 }
 
-func TestPickerTargetDefaultsToWorkingTreeRow(t *testing.T) {
+func TestPickerHeadDefaultsToWorkingTreeRow(t *testing.T) {
 	_, m := newModelRepo(t)
 	m.width, m.height = 100, 30
 	nm, cmd := m.openPicker(editHead)
@@ -187,7 +187,7 @@ func TestPickerDoubleClickBranchPicksLatestCommit(t *testing.T) {
 	}
 }
 
-func TestPickerDoubleClickBranchOnTargetCurrentPicksWorktree(t *testing.T) {
+func TestPickerDoubleClickBranchOnHeadCurrentPicksWorktree(t *testing.T) {
 	m := openPickerModel(t)
 	m = setPickerEditing(t, m, editHead)
 	// The checked-out branch is master; find its row.
@@ -355,11 +355,11 @@ func TestRefChipTipAndDirtyHead(t *testing.T) {
 		head git.Ref
 		want string
 	}{
-		{"pinned tip base shows branch", git.Ref{Branch: "main", Commit: "1c13fce123", Short: "1c13fce", AtTip: true}, git.Ref{}, "b ‹main› → h ‹working tree›"},
-		{"branch head dirty shows hash", git.Ref{Branch: "main", AtTip: true, Short: "1c13fce"}, git.Ref{Branch: "main"}, "b ‹main› → h ‹main@1c13fce›"},
-		{"pinned tip head dirty shows hash", git.Ref{Branch: "main", Short: "1c13fce"}, git.Ref{Branch: "main", Commit: "1c13fce123", Short: "1c13fce", AtTip: true}, "b ‹main› → h ‹main@1c13fce›"},
-		{"historical head stays pinned", git.Ref{Branch: "main"}, git.Ref{Branch: "main", Commit: "d02eb61", Short: "d02eb61", Behind: 2}, "b ‹main› → h ‹main@d02eb61 ~2›"},
-		{"other branch head not dirty rule", git.Ref{Branch: "main"}, git.Ref{Branch: "feat", AtTip: true, Short: "9ed9dc8"}, "b ‹main› → h ‹feat›"},
+		{"pinned tip base shows branch", git.Ref{Branch: "main", Commit: "1c13fce123", Short: "1c13fce", AtTip: true}, git.Ref{}, "b ‹main› .. h ‹working tree›"},
+		{"branch head dirty shows hash", git.Ref{Branch: "main", AtTip: true, Short: "1c13fce"}, git.Ref{Branch: "main"}, "b ‹main› .. h ‹main@1c13fce›"},
+		{"pinned tip head dirty shows hash", git.Ref{Branch: "main", Short: "1c13fce"}, git.Ref{Branch: "main", Commit: "1c13fce123", Short: "1c13fce", AtTip: true}, "b ‹main› .. h ‹main@1c13fce›"},
+		{"historical head stays pinned", git.Ref{Branch: "main"}, git.Ref{Branch: "main", Commit: "d02eb61", Short: "d02eb61", Behind: 2}, "b ‹main› .. h ‹main@d02eb61 ~2›"},
+		{"other branch head not dirty rule", git.Ref{Branch: "main"}, git.Ref{Branch: "feat", AtTip: true, Short: "9ed9dc8"}, "b ‹main› .. h ‹feat›"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -373,12 +373,17 @@ func TestRefChipTipAndDirtyHead(t *testing.T) {
 	// A clean working tree drops the hash on the branch head.
 	m.status = git.RepoStatus{}
 	m.base, m.head = git.Ref{Branch: "main"}, git.Ref{Branch: "main"}
-	if got := stripANSI(m.headerChips()); got != "b ‹main› → h ‹main›" {
-		t.Fatalf("clean head chip = %q, want b ‹main› → h ‹main›", got)
+	if got := stripANSI(m.headerChips()); got != "b ‹main› .. h ‹main›" {
+		t.Fatalf("clean head chip = %q, want b ‹main› .. h ‹main›", got)
 	}
 	// Detached HEAD head keeps the short hash.
 	m.base, m.head = git.Ref{Branch: "main"}, git.Ref{Commit: "1c13fce123", Short: "1c13fce"}
-	if got := stripANSI(m.headerChips()); got != "b ‹main› → h ‹1c13fce›" {
+	if got := stripANSI(m.headerChips()); got != "b ‹main› .. h ‹1c13fce›" {
 		t.Fatalf("detached head chip = %q", got)
+	}
+	// Three-dot mode uses the ... range separator between the chips.
+	m.compare = git.CompareThreeDot
+	if got := stripANSI(m.headerChips()); got != "b ‹main› ... h ‹1c13fce›" {
+		t.Fatalf("three-dot chips = %q", got)
 	}
 }

@@ -859,7 +859,7 @@ func (m *model) openCommentEditor() tea.Cmd {
 	m.resetTransient()
 	m.editor = commentEditor{open: true, path: m.diffPath, old: mt.old, new: mt.new, quote: m.lineQuote(mt)}
 	m.editor.setText(text)
-	// The editor is an inline row below the target line; rebuild and keep the
+	// The editor is an inline row below the commented line; rebuild and keep the
 	// edited line plus the editor cursor visible.
 	m.rebuildEditorDisplay()
 	return disableMouseCmd()
