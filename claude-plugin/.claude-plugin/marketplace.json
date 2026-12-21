@@ -1,0 +1,16 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "diffwalk",
+  "description": "Claude Code plugin that opens diffwalk in a split pane beside the current session.",
+  "owner": {
+    "name": "lonsty"
+  },
+  "plugins": [
+    {
+      "name": "diffwalk",
+      "source": "./",
+      "description": "Open diffwalk in a split pane beside the current Claude Code session.",
+      "category": "development"
+    }
+  ]
+}

@@ -1,0 +1,65 @@
+# diffwalk Claude Code plugin
+
+Open [diffwalk](https://github.com/lonsty/diffwalk) in a split pane beside the
+current Claude Code session, automatically rooted at the repository of the
+project you are working in. Review a change set and leave review comments on
+the left while the agent keeps working on the right.
+
+## What it provides
+
+- `/diffwalk:open [repo-dir]` — a slash command that splits the current tmux
+  window horizontally (keeping focus in the Claude Code pane) and runs
+  `diffwalk` in the new pane at the repository root. When the directory is not
+  a git repository, diffwalk opens its repository picker there.
+
+The command runs a bundled script through dynamic shell execution
+(`allowed-tools: Bash(bash *)`), so Claude does not need to make a tool call
+or spend a turn launching the pane.
+
+## Requirements
+
+- `diffwalk` on `PATH` (or at `~/go/bin/diffwalk`):
+  `go install github.com/lonsty/diffwalk/cmd/diffwalk@latest`
+- `tmux` for split panes. Outside tmux the command prints the directory and
+  the command to run manually, and exits successfully.
+
+## Try it locally
+
+Load the plugin for one session without installing it:
+
+```bash
+claude --plugin-dir /path/to/diffwalk/claude-plugin
+```
+
+Or point Claude Code at the directory via `CLAUDE_CODE_PLUGIN_DIRS`, or add
+`claude-plugin/` as a local marketplace and install `diffwalk@diffwalk`:
+
+```bash
+claude plugin marketplace add /path/to/diffwalk/claude-plugin
+claude plugin install diffwalk@diffwalk
+```
+
+## How Claude Code handles split panes
+
+Claude Code has no first-party API for embedding an arbitrary TUI inside the
+session sidebar. Desktop panes, mods and agent-team split views only render
+Claude Code's own components or teammates. The practical path for a companion
+TUI is a plugin command that shells out to a terminal multiplexer
+(`tmux split-window`), which is what this plugin does.
+
+## Files
+
+```
+claude-plugin/
+├── .claude-plugin/plugin.json
+├── .claude-plugin/marketplace.json
+├── .claude-plugin/icon.png
+├── commands/open.md
+└── scripts/open-diffwalk.sh
+```
+
+## Limits
+
+- One new tmux pane is created per invocation; close the pane when done.
+- `DIFFWALK_PANE_SIZE` overrides the default `50%` split size.
+- Without tmux the split is not attempted; the command prints a manual hint.

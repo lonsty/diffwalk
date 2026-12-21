@@ -779,6 +779,46 @@ future Claude Code releases; when the registry or fields are absent the picker
 simply lists no sessions or reports a readable error, and commenting plus `y`
 export are unaffected.
 
+## Claude Code plugin: open diffwalk beside a session
+
+The `claude-plugin/` directory packages diffwalk as a Claude Code plugin that
+opens diffwalk in a split pane beside the current session, rooted at the
+workspace repository.
+
+Claude Code has no first-party API for embedding an arbitrary TUI in the
+session sidebar. Desktop panes, mods and agent-team split views only render
+Claude Code's own components or teammates. The practical path is a plugin
+command that shells out to `tmux split-window`, which is what this plugin
+does. The slash command runs the bundled script through dynamic shell
+execution (`!` + `allowed-tools: Bash(bash *)`), so the model does not need a
+turn to start the pane.
+
+**Load it for one session without installing:**
+
+```bash
+claude --plugin-dir /path/to/diffwalk/claude-plugin
+```
+
+**Or add the plugin directory as a local marketplace:**
+
+```bash
+claude plugin marketplace add /path/to/diffwalk/claude-plugin
+claude plugin install diffwalk@diffwalk
+```
+
+Then run `/diffwalk:open` inside a Claude Code session. The script picks the
+directory in this order: an explicit argument (`/diffwalk:open /path/to/repo`),
+`git rev-parse --show-toplevel` from the current directory,
+`$CLAUDE_PROJECT_DIR`, then `$PWD` (diffwalk opens its repository picker
+outside a git repository). It creates a right-hand tmux pane with
+`split-window -h -d` so the Claude Code pane keeps focus and runs `diffwalk`
+there. `DIFFWALK_PANE_SIZE` overrides the default `50%` split width.
+
+Requirements: `diffwalk` on `PATH` (or at `~/go/bin/diffwalk`) and `tmux`
+reachable from the command's `PATH`. Outside tmux or without `diffwalk`, the
+command prints the directory and a manual hint and exits successfully; an
+explicit directory argument that does not exist exits nonzero.
+
 ## Low-attention files
 
 Lock files, generated code and test files are hidden by default and shown
@@ -920,6 +960,7 @@ go build -o "$(go env GOPATH)/bin/diffwalk" ./cmd/diffwalk  # build
 go test ./...                                   # unit tests
 go test -bench . -benchtime 300x                # render benchmarks
 go vet ./... && gofmt -l .                      # what CI checks
+claude plugin validate --strict claude-plugin   # Claude Code plugin manifest
 ```
 
 The code is organised as `cmd/diffwalk` (process entry and the `comment`
@@ -927,7 +968,9 @@ CLI), `internal/git` (git command access), `internal/diff` (changed-file
 model, tree and ignore rules), `internal/comment` (comment-thread domain
 model), `internal/store` (global SQLite persistence), `internal/claude`
 (running Claude Code session discovery and local socket delivery) and
-`internal/ui` (bubbletea model, pages and rendering).
+`internal/ui` (bubbletea model, pages and rendering). The `claude-plugin/`
+directory holds the Claude Code plugin (command, script, manifest and icon);
+`internal/plugin` tests the plugin script and layout.
 
 `dev_preview.go` renders one screen offscreen, without a terminal. It sits
 behind the `preview` build tag, so it is not in the shipped binary.
