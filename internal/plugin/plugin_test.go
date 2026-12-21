@@ -5,12 +5,16 @@
 package plugin_test
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
+
+var semverRe = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
 func scriptPath(t *testing.T) string {
 	t.Helper()
@@ -771,6 +775,43 @@ func TestPluginFilesAndManifest(t *testing.T) {
 	}
 	if strings.Contains(text, "$ARGUMENTS") {
 		t.Fatalf("open.md must not splice $ARGUMENTS into the dynamic shell command:\n%s", text)
+	}
+	// The plugin version is semantic and shared with the marketplace entry so
+	// `claude plugin update` notices behavior changes.
+	manifest, err := os.ReadFile(filepath.Join(root, ".claude-plugin", "plugin.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pj struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(manifest, &pj); err != nil {
+		t.Fatalf("plugin.json invalid: %v", err)
+	}
+	if !semverRe.MatchString(pj.Version) {
+		t.Fatalf("plugin version %q is not semantic (MAJOR.MINOR.PATCH)", pj.Version)
+	}
+	var mj struct {
+		Plugins []struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+		} `json:"plugins"`
+	}
+	if err := json.Unmarshal(market, &mj); err != nil {
+		t.Fatalf("marketplace.json invalid: %v", err)
+	}
+	found := false
+	for _, p := range mj.Plugins {
+		if p.Name != "diffwalk" {
+			continue
+		}
+		found = true
+		if p.Version != "" && p.Version != pj.Version {
+			t.Fatalf("marketplace version %q != plugin.json version %q", p.Version, pj.Version)
+		}
+	}
+	if !found {
+		t.Fatal("marketplace.json does not list the diffwalk plugin")
 	}
 	readme, err := os.ReadFile(filepath.Join(root, "README.md"))
 	if err != nil {

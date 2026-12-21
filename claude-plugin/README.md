@@ -51,6 +51,18 @@ For a local clone use `claude plugin marketplace add /path/to/diffwalk` (the
 repository root, not this folder). The marketplace manifest lives at
 `.claude-plugin/marketplace.json` in the repository root.
 
+After a new plugin version is published, update an installed copy with:
+
+```bash
+claude plugin marketplace update diffwalk
+claude plugin update diffwalk@diffwalk
+```
+
+and reload plugins in the session (`/reload-plugins`). The plugin cache is
+keyed by `plugin.json`'s version, so the version is bumped whenever the
+command behavior changes (`0.2.0`: multi-backend panes and same-directory
+reuse).
+
 ## How Claude Code handles split panes
 
 Claude Code has no first-party API for embedding an arbitrary TUI inside the

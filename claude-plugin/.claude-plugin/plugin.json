@@ -1,6 +1,6 @@
 {
   "name": "diffwalk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Open diffwalk in a split pane beside the current Claude Code session to review changes and comments.",
   "author": {
     "name": "lonsty"

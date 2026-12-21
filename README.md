@@ -811,6 +811,16 @@ For a local clone, pass the clone's root path to `marketplace add` instead of
 `lonsty/diffwalk`. The marketplace manifest is `.claude-plugin/marketplace.json`
 at the repository root and points at `./claude-plugin`.
 
+To pick up a newer plugin version after an update:
+
+```bash
+claude plugin marketplace update diffwalk
+claude plugin update diffwalk@diffwalk
+```
+
+then run `/reload-plugins` (or restart the session). `claude --plugin-dir`
+reads the working copy directly, so it needs no update step.
+
 Then run `/diffwalk:open` inside a Claude Code session. The script picks the
 directory in this order: `git rev-parse --show-toplevel` from the current
 directory, `$CLAUDE_PROJECT_DIR`, then `$PWD` (diffwalk opens its repository
