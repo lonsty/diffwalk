@@ -22,7 +22,7 @@
 - **THEN** 选择器显示无可用会话的说明与返回提示，不崩溃、不尝试启动新进程
 
 ### Requirement: 会话选择器页面
-系统 SHALL 在 diff 页与文件树页提供发送快捷键（`Y`）打开 Claude session 选择器页面；该页面 MUST 使用统一页面框架，支持上下移动、首尾跳转、确认发送、`Esc` 取消、鼠标点击选择与双击发送、滚轮移动。选择器 MUST 显示每个会话的名称、目录与状态，并在发送中/发送结果时给出可见状态。选择器页标题 MUST 显示会话数量，header 右侧 MUST 显示当前仓库目录概要而 MUST NOT 显示 ref chips（该页与 ref 无关）；正文 MUST 直接以会话行开始，MUST NOT 以单独一行重复 `running Claude sessions` 标题；没有运行中的会话时显示无会话说明。确认后 MUST 保存导出副本到 `.git/diffwalk/comments.md`、向所选会话发送评论文本并给出成功或失败提示；当前范围没有评论时 MUST 给出无评论提示且不打开发送或发送。
+系统 SHALL 在 diff 页与文件树页提供发送快捷键（`Y`）打开 Claude session 选择器页面；该页面 MUST 使用统一页面框架，支持上下移动、首尾跳转、确认发送、`Esc` 取消、鼠标点击选择与双击发送、滚轮移动。选择器 MUST 显示每个会话的名称、目录与状态，并在发送中/发送结果时给出可见状态。选择器页标题 MUST 显示会话数量，header 右侧 MUST 显示当前仓库目录概要而 MUST NOT 显示 ref chips（该页与 ref 无关）；正文 MUST 直接以会话行开始，MUST NOT 以单独一行重复 `running Claude sessions` 标题；没有运行中的会话时在正文区域内居中显示无会话说明。确认后 MUST 保存导出副本到 `.git/diffwalk/comments.md`、向所选会话发送评论文本并给出成功或失败提示；当前范围没有评论时 MUST 给出无评论提示且不打开发送或发送。
 
 #### Scenario: 打开并选择会话
 - **WHEN** 当前范围存在评论，用户在 diff 页按 `Y`
@@ -38,7 +38,7 @@
 
 #### Scenario: 会话选择器 header 与正文
 - **WHEN** 会话选择器页面渲染
-- **THEN** header 标题含会话数量，右侧显示当前仓库目录概要且无 ref chips；正文第一行即第一个会话行（或空状态说明），不重复标题文字
+- **THEN** header 标题含会话数量，右侧显示当前仓库目录概要且无 ref chips；有会话时正文第一行即第一个会话行，无会话时无会话说明在正文区域内居中显示，不重复标题文字
 
 ### Requirement: 向运行中的会话投递评论
 系统 SHALL 通过所选会话记录中的本地 Unix 域套接字、按行分隔的 JSON 协议投递评论：先发送 `{"type":"auth","token":"<令牌>"}`，再发送 `{"type":"user","message":{"role":"user","content":"<导出 Markdown 文本>"}}`。导出文本 MUST 包含当前范围每条 open 评论线程的全部消息与作者，并附带 `diffwalk comment reply/resolve --as <name>` CLI 用法提示，使接收方 agent 能在处理后通过 CLI 回复、解决或保持打开。投递 MUST 带有限超时且不阻塞界面；连接失败、认证失败、套接字不存在、协议字段缺失或发送错误时 MUST 显示可读的失败原因，且 MUST NOT 启动新进程、使用 `--resume`/`--continue` 恢复会话或把消息写入非目标会话。发送前 MUST 把同一份导出文本写入 `.git/diffwalk/comments.md`；发送失败时副本 MUST 保留。
@@ -58,4 +58,3 @@
 #### Scenario: 超时
 - **WHEN** 连接或写入在限定时间内未完成
 - **THEN** 发送被视为失败并提示超时，界面恢复可操作状态
-

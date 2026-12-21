@@ -190,13 +190,12 @@ func (m model) viewClaudePicker() string {
 
 	lines := make([]string, 0, bodyH)
 	if len(s.sessions) == 0 {
-		// The explanation starts at body line 0 so the first body line is
-		// the empty-state text rather than a blank row.
-		lines = append(lines, centerLines([]string{
+		// Empty state is centred in the body like every other page.
+		lines = append(lines, centerBlock([]string{
 			fg(m.theme.Body, "no running Claude sessions"),
 			fg(m.theme.Dim, "only sessions already open in Claude Code can receive comments"),
 			fg(m.theme.Faint, "r rescan · esc back"),
-		}, w)...)
+		}, w, bodyH)...)
 	}
 	for i := start; i < len(s.sessions) && len(lines) < bodyH; i++ {
 		lines = append(lines, m.renderClaudeRow(s.sessions[i], i == s.cursor, m.hoverRow == i+1, w))

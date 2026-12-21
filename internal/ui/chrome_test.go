@@ -248,17 +248,14 @@ func TestNarrowHeaderWithChipsStaysInWidth(t *testing.T) {
 	}
 }
 
-// TestEmptyStatesStartAtBodyLineZero guards the "body does not repeat header"
-// requirement: empty repo and Claude pickers start with the explanation on the
-// first body line.
-func TestEmptyStatesStartAtBodyLineZero(t *testing.T) {
+// TestEmptyStatesCenteredInBody guards the unified empty-state requirement:
+// the repo and Claude picker empty explanations are centred in the body
+// (horizontally and vertically) instead of pinned to the first body line.
+func TestEmptyStatesCenteredInBody(t *testing.T) {
 	em := NewRepoPicker(t.TempDir(), DefaultOptions())
 	em.width, em.height = 100, 24
 	em = runCmd(em, em.Init())
-	lines := strings.Split(stripANSI(em.View()), "\n")
-	if !strings.Contains(lines[2], "no repositories found") {
-		t.Fatalf("repo empty state should start on body line 0: %q", lines[2])
-	}
+	checkCenteredEmptyBlock(t, em, "no repositories found")
 
 	cm := claudeTestModel(t)
 	cm.width, cm.height = 100, 24
@@ -268,9 +265,51 @@ func TestEmptyStatesStartAtBodyLineZero(t *testing.T) {
 	if cm.cur != pageClaude {
 		t.Fatalf("Y should open claude picker; cur=%v", cm.cur)
 	}
-	lines = strings.Split(stripANSI(cm.View()), "\n")
-	if !strings.Contains(lines[2], "no running Claude sessions") {
-		t.Fatalf("claude empty state should start on body line 0: %q", lines[2])
+	checkCenteredEmptyBlock(t, cm, "no running Claude sessions")
+}
+
+// checkCenteredEmptyBlock asserts that the page body shows want as a block
+// centred both horizontally and vertically instead of pinned to the top.
+func checkCenteredEmptyBlock(t *testing.T, m model, want string) {
+	t.Helper()
+	lines := strings.Split(stripANSI(m.View()), "\n")
+	if len(lines) != m.height {
+		t.Fatalf("view has %d lines, want %d", len(lines), m.height)
+	}
+	bodyH := m.bodyHeight()
+	body := lines[2 : 2+bodyH]
+	idx := -1
+	for i, ln := range body {
+		if strings.Contains(ln, want) {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		t.Fatalf("empty state %q missing from body:\n%s", want, strings.Join(body, "\n"))
+	}
+	// The block is three lines; find its vertical extent.
+	block := body[idx:min(idx+3, len(body))]
+	top, bottom := idx, idx+len(block)
+	if top < 1 {
+		t.Fatalf("empty state pinned to the top of the body (line %d):\n%s", top, strings.Join(body, "\n"))
+	}
+	above, below := top, bodyH-bottom
+	if d := above - below; d < -1 || d > 1 {
+		t.Fatalf("empty state not vertically centred: %d blank rows above, %d below", above, below)
+	}
+	// Horizontal centring: each non-blank line's left and right margins
+	// differ by at most one column.
+	for _, ln := range block {
+		plain := strings.TrimRight(ln, " ")
+		if plain == "" {
+			continue
+		}
+		left := len(plain) - len(strings.TrimLeft(plain, " "))
+		right := m.width - vw(plain)
+		if d := left - right; d < -1 || d > 1 {
+			t.Fatalf("empty state not horizontally centred: left pad %d, right pad %d: %q", left, right, plain)
+		}
 	}
 }
 

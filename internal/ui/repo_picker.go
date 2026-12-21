@@ -541,21 +541,22 @@ func (m model) viewRepoPicker() string {
 
 	lines := make([]string, 0, bodyH)
 	if len(p.rows) == 0 && !p.loading && p.err == "" {
-		// The explanation starts at body line 0 so the first body line is
-		// the empty-state text rather than a blank row.
+		// Empty states are centred in the body like every other page.
+		var block []string
 		if q := strings.TrimSpace(p.filter); q != "" && len(p.tree) > 0 {
-			lines = append(lines, centerLines([]string{
+			block = []string{
 				fg(m.theme.Body, "no repositories match \""+p.filter+"\""),
 				fg(m.theme.Dim, "repo filter is case-insensitive and matches repo names and paths"),
 				fg(m.theme.Faint, "esc clear filter · / edit filter"),
-			}, w)...)
+			}
 		} else {
-			lines = append(lines, centerLines([]string{
+			block = []string{
 				fg(m.theme.Body, "no repositories found"),
 				fg(m.theme.Dim, "scanned "+shortHome(p.root)+" up to two group levels deep"),
 				fg(m.theme.Faint, "r rescan · q quit"),
-			}, w)...)
+			}
 		}
+		lines = append(lines, centerBlock(block, w, bodyH)...)
 	}
 	for i := start; i < len(p.rows) && len(lines) < bodyH; i++ {
 		lines = append(lines, m.renderRepoRow(p.rows[i], i == p.cursor, m.hoverRow == i+1, w))

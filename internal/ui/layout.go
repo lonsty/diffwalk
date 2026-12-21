@@ -470,7 +470,8 @@ func (m model) chipSpan(ref git.Ref, which string) string {
 }
 
 // centerLines centres each line horizontally within width, without adding
-// vertical padding.
+// vertical padding. Empty states and other short blocks are centred with
+// centerBlock so no list page parks its explanation at the top-left corner.
 func centerLines(lines []string, width int) []string {
 	out := make([]string, 0, len(lines))
 	for _, ln := range lines {
@@ -481,7 +482,8 @@ func centerLines(lines []string, width int) []string {
 }
 
 // centerBlock pads a short block of lines with blank rows above and below,
-// and centres each line horizontally.
+// and centres each line horizontally. It is the shared empty-state layout
+// for every page: the block sits in the middle of the region it belongs to.
 func centerBlock(lines []string, width, height int) []string {
 	out := make([]string, 0, height)
 	top := max(0, (height-len(lines))/2)

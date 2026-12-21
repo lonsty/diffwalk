@@ -542,11 +542,14 @@ func (m model) viewPicker() string {
 
 	leftLines := make([]string, 0, bodyH)
 	if len(vis) == 0 {
-		msg := " no branches"
+		msg := "no branches"
 		if p.filter != "" {
-			msg = " no match"
+			msg = "no match"
 		}
-		leftLines = append(leftLines, fill(fg(m.theme.Dim, msg), leftW))
+		// An empty column centres its message in the data rows below the
+		// column header, matching the other pages' empty states. Pad each
+		// row to the column width so the │ separator stays aligned.
+		leftLines = append(leftLines, padColumn(centerBlock([]string{fg(m.theme.Dim, msg)}, leftW, bodyH), leftW)...)
 	}
 	for i := btop; i < len(vis) && len(leftLines) < bodyH; i++ {
 		it := vis[i]
@@ -579,7 +582,9 @@ func (m model) viewPicker() string {
 
 	rightLines := make([]string, 0, bodyH)
 	if len(p.commits) == 0 {
-		rightLines = append(rightLines, fill(fg(m.theme.Dim, " no commits"), rightW))
+		// See leftLines: an empty commit column centres its message too and
+		// pads rows to the column width.
+		rightLines = append(rightLines, padColumn(centerBlock([]string{fg(m.theme.Dim, "no commits")}, rightW, bodyH), rightW)...)
 	}
 	for i := ctop; i < len(p.commits) && len(rightLines) < bodyH; i++ {
 		it := p.commits[i]
@@ -657,4 +662,14 @@ func (m model) viewPicker() string {
 	}
 
 	return m.scaffold(strings.Join(body, "\n"))
+}
+
+// padColumn pads each emitted column row (including blank padding rows) to
+// width so the │ separator stays on the same screen column across rows.
+func padColumn(lines []string, width int) []string {
+	out := make([]string, len(lines))
+	for i, ln := range lines {
+		out[i] = fill(clip(ln, width), width)
+	}
+	return out
 }

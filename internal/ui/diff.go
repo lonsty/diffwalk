@@ -883,7 +883,7 @@ func (m model) viewDiff() string {
 			fg(m.theme.Deleted, "diff failed: "+m.diffErr),
 			fg(m.theme.Dim, m.diffDetail()+" · "+m.diffMode()),
 			fg(m.theme.Faint, "r retry · Esc back"),
-		}, w, diffRows)...)
+		}, m.width, diffRows)...)
 		for len(view) < bodyH {
 			view = append(view, "")
 		}
@@ -907,7 +907,7 @@ func (m model) viewDiff() string {
 			fg(m.theme.Body, "no changes in this file"),
 			fg(m.theme.Dim, m.diffDetail()+" · "+m.diffMode()),
 			fg(m.theme.Faint, "f switch whole file / changed hunks"),
-		}, w, diffRows)...)
+		}, m.width, diffRows)...)
 	} else {
 		for dispIdx := m.diffOff; dispIdx < end; dispIdx++ {
 			d := m.diffDisplay[dispIdx]

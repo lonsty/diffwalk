@@ -18,23 +18,30 @@ func (m model) helpLines() []string {
 	lines := m.helpKeymapLinesFor(q)
 	legend := m.repoStatusLegendFor(q)
 	if len(lines) == 0 && len(legend) == 0 {
-		msgs := []struct {
-			color string
-			text  string
-		}{
-			{m.theme.Body, "no keys match \"" + q + "\""},
-			{m.theme.Dim, "help search is case-insensitive and matches keys and descriptions"},
-			{m.theme.Faint, "esc clear search · / edit search"},
-		}
-		out := make([]string, 0, 4)
-		for _, msg := range msgs {
-			for _, wl := range wrapTextLines(msg.text, max(1, m.width-1)) {
-				out = append(out, " "+fg(msg.color, wl))
-			}
-		}
-		return out
+		return m.helpNoMatchLines(q)
 	}
 	return append(lines, legend...)
+}
+
+// helpNoMatchLines is the explanation shown when a help search matches no
+// keymap entry or repo-status legend row. Its lines have no leading indent so
+// viewHelp can centre the block in the body like every other empty state.
+func (m model) helpNoMatchLines(q string) []string {
+	msgs := []struct {
+		color string
+		text  string
+	}{
+		{m.theme.Body, "no keys match \"" + q + "\""},
+		{m.theme.Dim, "help search is case-insensitive and matches keys and descriptions"},
+		{m.theme.Faint, "esc clear search · / edit search"},
+	}
+	out := make([]string, 0, 4)
+	for _, msg := range msgs {
+		for _, wl := range wrapTextLines(msg.text, max(1, m.width-1)) {
+			out = append(out, fg(msg.color, wl))
+		}
+	}
+	return out
 }
 
 // repoStatusLegend explains the status markers on repository rows.
@@ -124,6 +131,11 @@ func (m model) viewHelp() string {
 	bodyH := m.bodyHeight()
 	lines := m.helpLines()
 	m.helpTotal = len(lines)
+	if m.helpNoMatch() {
+		// A search with no matches is an empty state: centre it in the body
+		// instead of leaving it pinned to the top-left.
+		return m.scaffold(strings.Join(centerBlock(lines, m.width, bodyH), "\n"))
+	}
 	maxOff := max(0, len(lines)-bodyH)
 	off := clamp(m.helpOff, 0, maxOff)
 	end := min(off+bodyH, len(lines))
@@ -135,6 +147,16 @@ func (m model) viewHelp() string {
 	}
 
 	return m.scaffold(strings.Join(view, "\n"))
+}
+
+// helpNoMatch reports whether the current help search has no matching
+// entries, so the rendered body is the no-match explanation.
+func (m model) helpNoMatch() bool {
+	q := strings.TrimSpace(m.helpQuery)
+	if q == "" {
+		return false
+	}
+	return len(m.helpKeymapLinesFor(q)) == 0 && len(m.repoStatusLegendFor(q)) == 0
 }
 
 func badge(th Theme, s string) string { return fg(th.Dim, "── "+s+" ") }
