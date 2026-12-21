@@ -564,7 +564,7 @@ the file to read when a terminal refuses OSC 52.
 | `Ctrl+U` / `Ctrl+K` | delete to line start / end |
 | `Ctrl+Y` | paste the last deleted text |
 | `Esc` | cancel without saving (press twice when the text was modified) |
-| `Ctrl+C` | quit diffwalk |
+| `Ctrl+C` | quit diffwalk (press twice when the text was modified) |
 
 **Claude session picker** (open from the diff or tree page with `Y`)
 

@@ -222,7 +222,7 @@ var keymap = []keyEntry{
 	{ID: "editor-kill-line", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "ctrl+u k", ReadmeKeys: "`Ctrl+U` / `Ctrl+K`", Long: "delete to line start / end", Usage: true},
 	{ID: "editor-yank", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "ctrl+y", ReadmeKeys: "`Ctrl+Y`", Long: "paste the last deleted text", Usage: true},
 	{ID: "editor-cancel", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "esc", ReadmeKeys: "`Esc`", HintKey: "esc", Short: "cancel", Long: "cancel without saving (press twice when the text was modified)", Usage: true},
-	{ID: "editor-quit", ReadmeSec: rmEditor, Keys: "ctrl+c", ReadmeKeys: "`Ctrl+C`", Long: "quit diffwalk", Usage: false},
+	{ID: "editor-quit", ReadmeSec: rmEditor, Keys: "ctrl+c", ReadmeKeys: "`Ctrl+C`", Long: "quit diffwalk (press twice when the text was modified)", Usage: false},
 
 	// ---- claude sessions ----
 	{ID: "claude-move", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j` / `g` `G`", HintKey: "↑↓", Short: "move", Long: "move between running sessions", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeMove, "up", "k", "down", "j", "home", "g", "end", "G")}},

@@ -39,6 +39,10 @@ type commentEditor struct {
 	// a second Esc discards the edit, any other key cancels the confirmation
 	// and is consumed without reaching the editor.
 	confirmDiscard bool
+	// confirmQuit marks the editor after Ctrl+C was pressed on modified text:
+	// a second Ctrl+C quits diffwalk, any other key cancels the confirmation
+	// and keeps editing without reaching the editor.
+	confirmQuit bool
 }
 
 // editorMode distinguishes the comment editor (create/edit the root message)
@@ -745,13 +749,32 @@ func (m *model) rebuildEditorDisplay() {
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
 }
 
+// editorCtrlC handles Ctrl+C while the inline editor is open: an untouched
+// editor quits immediately, a modified one arms confirmQuit on the first press
+// and quits on the second; any other key cancels the armed confirmation and
+// stays in the editor.
+func (m model) editorCtrlC() (tea.Model, tea.Cmd) {
+	if m.editor.confirmQuit {
+		m.editor.confirmQuit = false
+		return m, tea.Quit
+	}
+	if m.editor.dirty() {
+		m.editor.confirmDiscard = false
+		m.editor.confirmQuit = true
+		return m, nil
+	}
+	return m, tea.Quit
+}
+
 // updateCommentEditor routes a key to the open editor. The editor receives the
 // raw tea.KeyMsg (not the string form) so pasted multi-rune text and Alt+Enter
 // can be told apart.
 func (m model) updateCommentEditor(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	// Ctrl+C keeps its global quit meaning.
+	// Ctrl+C keeps its global quit meaning; a dirty editor asks first so a
+	// stray Ctrl+C cannot throw away an unsaved comment. A second Ctrl+C
+	// confirms the quit, any other key returns to editing.
 	if msg.Type == tea.KeyCtrlC {
-		return m, tea.Quit
+		return m.editorCtrlC()
 	}
 	// A dirty editor asks before discarding: the first Esc arms the
 	// confirmation (the footer shows it), a second Esc discards, any other
@@ -765,6 +788,10 @@ func (m model) updateCommentEditor(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.rebuildDiffDisplay()
 		m.ensureDiffCursorVisible(m.diffVisibleRows())
 		return m, enableMouseCmd()
+	}
+	if m.editor.confirmQuit {
+		m.editor.confirmQuit = false
+		return m, nil
 	}
 	if msg.Type == tea.KeyEsc && m.editor.dirty() {
 		m.editor.confirmDiscard = true

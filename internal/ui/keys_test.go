@@ -80,9 +80,15 @@ func TestShiftEnterInEditorViaCSI(t *testing.T) {
 	if !m.editor.open || len(m.editor.lines) != 2 {
 		t.Fatalf("shift+enter should insert a newline: open=%v lines=%q", m.editor.open, m.editor.lines)
 	}
-	// Ctrl+C decoded from CSI-u still quits.
-	_, cmd := m.Update(fakeUnknownCSI("\x1b[99;5u"))
+	// Ctrl+C decoded from CSI-u still quits; on a modified editor the first
+	// press arms the quit confirmation and the second quits.
+	nm, cmd := m.Update(fakeUnknownCSI("\x1b[99;5u"))
+	m = nm.(model)
+	if cmd != nil || !m.editor.confirmQuit {
+		t.Fatalf("first ctrl+c CSI-u on a dirty editor should arm confirmation: cmd=%v confirm=%v", cmd != nil, m.editor.confirmQuit)
+	}
+	_, cmd = m.Update(fakeUnknownCSI("\x1b[99;5u"))
 	if cmd == nil {
-		t.Fatal("ctrl+c CSI-u in editor should quit")
+		t.Fatal("second ctrl+c CSI-u in editor should quit")
 	}
 }

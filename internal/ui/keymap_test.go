@@ -296,14 +296,43 @@ func TestEditorDiscardConfirmFlow(t *testing.T) {
 	if m.editor.open {
 		t.Fatal("whitespace-only change must not require confirmation")
 	}
-	// Ctrl+C still quits even with a dirty editor.
+	// Ctrl+C on a dirty editor asks first: the first press only arms the
+	// confirmation, a second press quits.
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
 	m = nm.(model)
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("z")})
 	m = nm.(model)
-	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	m = nm.(model)
+	if cmd != nil || !m.editor.confirmQuit || !m.editor.open {
+		t.Fatalf("first ctrl+c on a dirty editor should arm confirmation: cmd=%v confirm=%v open=%v", cmd != nil, m.editor.confirmQuit, m.editor.open)
+	}
+	if foot := lastLine(stripANSI(m.View())); !strings.Contains(foot, "quit diffwalk?") || !strings.Contains(foot, "Ctrl+C confirm") {
+		t.Fatalf("status bar should explain the quit confirmation: %q", foot)
+	}
+	// Any other key cancels the confirmation and keeps editing.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	m = nm.(model)
+	if m.editor.confirmQuit || !m.editor.open || !strings.HasSuffix(m.editor.text(), "z") || strings.HasSuffix(m.editor.text(), "zy") {
+		t.Fatalf("other key should cancel quit confirmation and keep editing: confirm=%v open=%v text=%q", m.editor.confirmQuit, m.editor.open, m.editor.text())
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	m = nm.(model)
+	if !m.editor.confirmQuit {
+		t.Fatal("ctrl+c should arm confirmation again")
+	}
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
 	if cmd == nil {
-		t.Fatal("ctrl+c in a dirty editor should still quit")
+		t.Fatal("second ctrl+c on a dirty editor should quit")
+	}
+
+	// An untouched editor quits on the first Ctrl+C without confirmation.
+	m2 := diffModelWithLines(t, unifiedLines())
+	m2.diffCur = 3
+	nm2, _ := m2.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+	m2 = nm2.(model)
+	if _, cmd := m2.Update(tea.KeyMsg{Type: tea.KeyCtrlC}); cmd == nil {
+		t.Fatal("ctrl+c on an untouched editor should quit immediately")
 	}
 }
 

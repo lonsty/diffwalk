@@ -776,11 +776,23 @@ diff 页的显示、加载、光标、搜索与点击状态 MUST 归属于对应
 - **THEN** 点击不关闭帮助，滚轮滚动帮助内容
 
 ### Requirement: 评论编辑器键位说明准确
-帮助页与 `--help` 中评论编辑器的按键说明 MUST 准确描述按键语义：`Enter` 保存，`Shift+Enter` 换行，`Ctrl+J` MUST 被说明为终端无法上报 `Shift+Enter` 时的换行回退，`Ctrl+S` MUST 被说明为与 `Enter` 等价的保存键；说明 MUST NOT 将 `Ctrl+S` 描述为 `Shift+Enter` 的回退或把终端兼容性原因归于 `Ctrl+S`。
+帮助页与 `--help` 中评论编辑器的按键说明 MUST 准确描述按键语义：`Enter` 保存，`Shift+Enter` 换行，`Ctrl+J` MUST 被说明为终端无法上报 `Shift+Enter` 时的换行回退，`Ctrl+S` MUST 被说明为与 `Enter` 等价的保存键；说明 MUST NOT 将 `Ctrl+S` 描述为 `Shift+Enter` 的回退或把终端兼容性原因归于 `Ctrl+S`。`Ctrl+C` MUST 被说明为退出 diffwalk 且在编辑器文本已修改时需二次确认。
 
 #### Scenario: 键位说明准确
 - **WHEN** 用户查看帮助页或 `--help` 的评论编辑器键位说明
-- **THEN** `Ctrl+J` 被说明为终端无法上报 `Shift+Enter` 时的换行回退，`Ctrl+S` 被说明为与 `Enter` 等价的保存键，不再声称 `Ctrl+S` 是 `Shift+Enter` 的回退
+- **THEN** `Ctrl+J` 被说明为终端无法上报 `Shift+Enter` 时的换行回退，`Ctrl+S` 被说明为与 `Enter` 等价的保存键，不再声称 `Ctrl+S` 是 `Shift+Enter` 的回退，`Ctrl+C` 说明包含编辑修改时需二次确认
+
+#### Scenario: 编辑器 Ctrl+C 二次确认
+- **WHEN** 评论或回复编辑器打开且文本已修改，用户按 `Ctrl+C`
+- **THEN** 不退出程序，状态栏显示 `quit diffwalk? Ctrl+C confirm · any other key keep editing`；再次按 `Ctrl+C` 才退出，按其他键取消确认并保持编辑
+
+#### Scenario: 未修改编辑器 Ctrl+C 直接退出
+- **WHEN** 评论编辑器打开且文本未修改，用户按 `Ctrl+C`
+- **THEN** 立即退出 diffwalk
+
+#### Scenario: 编辑器外 Ctrl+C 不变
+- **WHEN** 评论编辑器未打开时用户按 `Ctrl+C`
+- **THEN** 立即退出 diffwalk，不显示确认提示
 
 ### Requirement: 帮助页键位搜索与对齐
 帮助页 MUST 支持以 `/` 进入键位搜索输入态：按查询不区分大小写子串匹配键位表的键名与说明（含备注行）以及 repo status 图例的键名与说明，只显示命中条目并保留其分区标题，过滤结果为空时显示说明而不是空白；查询为空时显示完整键位表。帮助页所有分区的键名与说明 MUST 以一致的列宽对齐，该列宽 MUST 按帮助页键位表中最宽的键位文本自适应计算（不小于既有 15 列下限），使每行说明从同一列开始且键位与说明之间至少保留一个空格；`--help` 的键位块 MUST 使用同一列宽计算，最宽键位（如 `shift+↓ shift+↑`）MUST NOT 与说明粘连或导致其他行说明错位。帮助页的说明与备注文本（含 repo status 图例行）超出当前终端宽度下说明列的可用宽度时 MUST 按词软换行，续行 MUST 从说明列的起始列开始并与首行对齐，MUST NOT 在终端右边缘被截断；单行无空格长文本 MUST 按宽度硬断。`--help` 的键位块与 README 键位表 MUST 保持单行完整说明，不随终端宽度折行。帮助页的行数统计与滚动范围 MUST 按换行后的实际显示行计算，帮助搜索 MUST 按原始完整说明匹配；终端尺寸变化时帮助页滚动位置 MUST 夹紧到新的帮助高度范围内，搜索无匹配说明文本 MUST 同样按终端宽度换行而不被截断。

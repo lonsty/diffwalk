@@ -45,6 +45,9 @@ func (m model) statusBarText() (text, color string) {
 	if m.pendingConfirm != confirmNone {
 		return m.pendingConfirm.prompt(), m.theme.Body
 	}
+	if m.editor.confirmQuit {
+		return "quit diffwalk? Ctrl+C confirm · any other key keep editing", m.theme.Body
+	}
 	if m.editor.confirmDiscard {
 		return "discard unsaved comment? Esc confirm · any other key keep editing", m.theme.Body
 	}

@@ -1041,7 +1041,7 @@ func (m model) dispatchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// fire while it is open.
 	if m.diffEditorOpen() {
 		if msg.Type == tea.KeyCtrlC {
-			return m, tea.Quit
+			return m.editorCtrlC()
 		}
 		m.setNotice("")
 		m.hoverRow, m.hoverCol, m.hoverChip = 0, 0, 0
@@ -1099,7 +1099,7 @@ func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 		// intercepts raw keys for the editor first. Replay only carries single
 		// runes, so rebuild the KeyMsg for the editor's own handler.
 		if k == "ctrl+c" {
-			return m, tea.Quit
+			return m.editorCtrlC()
 		}
 		m.setNotice("")
 		m.hoverRow, m.hoverCol, m.hoverChip = 0, 0, 0
