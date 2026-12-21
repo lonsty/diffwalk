@@ -62,9 +62,29 @@ fi
 
 # tmux must be reachable from the command's PATH.
 tmux_bin=$(command -v tmux 2>/dev/null || true)
-if [ -z "${TMUX:-}" ] || [ -z "$tmux_bin" ]; then
+if [ -z "$tmux_bin" ]; then
 	info "tmux is needed to open a split pane; run diffwalk in $dir instead"
 	exit 0
+fi
+
+# Background/daemon Claude Code sessions do not inherit the user's terminal
+# environment, so TMUX can be empty even though tmux has an attached client.
+# In that case target the focused attached client's session (or the first
+# attached one) so the pane still opens in the user's session.
+target=()
+if [ -z "${TMUX:-}" ]; then
+	clients=$("$tmux_bin" list-clients -F '#{client_session} #{client_flags}' 2>/dev/null || true)
+	# Match only the flags column (the last field), so a session named
+	# "focused-dev" does not masquerade as the focused client.
+	session=$(printf '%s\n' "$clients" | awk '$1 != "" && $NF ~ /focused/ {print $1; exit}')
+	if [ -z "$session" ]; then
+		session=$(printf '%s\n' "$clients" | awk '$1 != "" && $NF ~ /attached/ {print $1; exit}')
+	fi
+	if [ -z "$session" ]; then
+		info "tmux is needed to open a split pane; run diffwalk in $dir instead"
+		exit 0
+	fi
+	target=(-t "$session")
 fi
 
 # -d keeps focus on the Claude Code pane, -h puts diffwalk on the right and
@@ -72,7 +92,12 @@ fi
 # single-quote the binary path to survive spaces or shell metacharacters in
 # it. Pane output is captured so the command can report the new pane.
 quoted_bin="'$(printf '%s' "$bin" | sed "s/'/'\\\\''/g")'"
-pane=$("$tmux_bin" split-window -h -d -l "${DIFFWALK_PANE_SIZE:-50%}" -c "$dir" -P -F '#{pane_id}' "$quoted_bin" 2>/dev/null) || {
+split_args=(-h -d -l "${DIFFWALK_PANE_SIZE:-50%}")
+if [ "${#target[@]}" -gt 0 ]; then
+	split_args+=("${target[@]}")
+fi
+split_args+=(-c "$dir" -P -F '#{pane_id}' "$quoted_bin")
+pane=$("$tmux_bin" split-window "${split_args[@]}" 2>/dev/null) || {
 	info "tmux split failed; run diffwalk in $dir instead"
 	exit 0
 }

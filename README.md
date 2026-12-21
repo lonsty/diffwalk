@@ -814,6 +814,14 @@ outside a git repository). It creates a right-hand tmux pane with
 `split-window -h -d` so the Claude Code pane keeps focus and runs `diffwalk`
 there. `DIFFWALK_PANE_SIZE` overrides the default `50%` split width.
 
+Background/daemon Claude Code sessions (including the `bg-pty-host` sessions
+used for background jobs) do not inherit the user's terminal environment, so
+`TMUX` can be empty even though tmux is running. When `TMUX` is unset, the
+script asks tmux for attached clients and targets the focused one's session
+(or the first attached client), so the pane still opens in the user's session.
+When tmux has no attached client at all, the command prints the directory and
+a manual hint and exits successfully.
+
 Requirements: `diffwalk` on `PATH` (or at `~/go/bin/diffwalk`) and `tmux`
 reachable from the command's `PATH`. Outside tmux or without `diffwalk`, the
 command prints the directory and a manual hint and exits successfully; an

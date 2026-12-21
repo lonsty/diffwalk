@@ -20,8 +20,11 @@ or spend a turn launching the pane.
 
 - `diffwalk` on `PATH` (or at `~/go/bin/diffwalk`):
   `go install github.com/lonsty/diffwalk/cmd/diffwalk@latest`
-- `tmux` for split panes. Outside tmux the command prints the directory and
-  the command to run manually, and exits successfully.
+- `tmux` for split panes. When the Claude Code session has no `TMUX`
+  environment variable (background/daemon sessions), the script targets the
+  focused attached tmux client's session (or the first attached client).
+  Outside tmux the command prints the directory and the command to run
+  manually, and exits successfully.
 
 ## Try it locally
 
@@ -62,4 +65,7 @@ claude-plugin/
 
 - One new tmux pane is created per invocation; close the pane when done.
 - `DIFFWALK_PANE_SIZE` overrides the default `50%` split size.
-- Without tmux the split is not attempted; the command prints a manual hint.
+- Without tmux (or any attached tmux client) the split is not attempted; the
+  command prints a manual hint.
+- Multiple tmux servers: only the default tmux server is queried for attached
+  clients.

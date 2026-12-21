@@ -25,12 +25,14 @@ func scriptPath(t *testing.T) string {
 }
 
 // pluginEnv builds a temp PATH containing fake diffwalk and tmux scripts.
-// tmux records its argv (one arg per line) into tmuxArgs and prints paneID.
+// tmux records split-window argv (one arg per line) into tmuxArgs and prints
+// paneID; list-clients prints the contents of tmuxClients (when present).
 type pluginEnv struct {
-	dir      string
-	pathDir  string
-	tmuxArgs string
-	home     string
+	dir         string
+	pathDir     string
+	tmuxArgs    string
+	tmuxClients string
+	home        string
 }
 
 func newPluginEnv(t *testing.T) *pluginEnv {
@@ -45,9 +47,28 @@ func newPluginEnv(t *testing.T) *pluginEnv {
 		t.Fatal(err)
 	}
 	tmuxArgs := filepath.Join(base, "tmux.args")
+	tmuxClients := filepath.Join(base, "tmux.clients")
+	tmuxScript := "#!/bin/sh\n" +
+		"case \"$1\" in\n" +
+		"list-clients)\n" +
+		"  if [ -f " + tmuxClients + " ]; then cat " + tmuxClients + "; fi\n" +
+		"  ;;\n" +
+		"split-window)\n" +
+		"  printf '%s\\n' \"$@\" > " + tmuxArgs + "\n" +
+		"  printf '%%9\\n'\n" +
+		"  ;;\n" +
+		"esac\n"
 	writeExec(t, filepath.Join(pathDir, "diffwalk"), "#!/bin/sh\nexit 0\n")
-	writeExec(t, filepath.Join(pathDir, "tmux"), "#!/bin/sh\nprintf '%s\\n' \"$@\" > "+tmuxArgs+"\nprintf '%%9\\n'\n")
-	return &pluginEnv{dir: base, pathDir: pathDir, tmuxArgs: tmuxArgs, home: home}
+	writeExec(t, filepath.Join(pathDir, "tmux"), tmuxScript)
+	return &pluginEnv{dir: base, pathDir: pathDir, tmuxArgs: tmuxArgs, tmuxClients: tmuxClients, home: home}
+}
+
+// setClients configures what the fake tmux list-clients prints.
+func (e *pluginEnv) setClients(t *testing.T, output string) {
+	t.Helper()
+	if err := os.WriteFile(e.tmuxClients, []byte(output), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func writeExec(t *testing.T, path, body string) {
@@ -203,7 +224,77 @@ func TestOpenWithoutTmuxPrintsHint(t *testing.T) {
 		t.Fatalf("output should explain tmux and the directory: %q", out)
 	}
 	if _, err := os.Stat(e.tmuxArgs); err == nil {
-		t.Fatal("fake tmux must not be called without TMUX")
+		t.Fatal("split-window must not be called without tmux clients")
+	}
+}
+
+// TestOpenFallsBackToAttachedTmuxClient guards the background-session case:
+// TMUX is unset but tmux has an attached, focused client, so the script
+// targets that client's session instead of reporting missing tmux.
+func TestOpenFallsBackToAttachedTmuxClient(t *testing.T) {
+	e := newPluginEnv(t)
+	e.setClients(t, "other attached\ncc attached,focused,UTF-8\n")
+	out, errOut, code := e.run(t, e.dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
+	}
+	if !strings.Contains(out, "opened diffwalk in pane %9 at "+e.dir) {
+		t.Fatalf("output should report the opened pane: %q", out)
+	}
+	args := e.tmuxArgList(t)
+	if !containsSeq(args, []string{"-t", "cc"}) {
+		t.Fatalf("tmux args = %v, want -t cc (focused client session)", args)
+	}
+	wantSub := []string{"split-window", "-h", "-d", "-l", "50%", "-t", "cc", "-c", e.dir}
+	if !containsSeq(args, wantSub) {
+		t.Fatalf("tmux args = %v, want %v", args, wantSub)
+	}
+}
+
+// TestOpenFocusedFlagNotMatchedBySessionName guards that a session whose
+// name contains "focused" is not picked over the actually focused client.
+func TestOpenFocusedFlagNotMatchedBySessionName(t *testing.T) {
+	e := newPluginEnv(t)
+	e.setClients(t, "focused-dev attached\ncc attached,focused,UTF-8\n")
+	_, errOut, code := e.run(t, e.dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
+	}
+	args := e.tmuxArgList(t)
+	if !containsSeq(args, []string{"-t", "cc"}) {
+		t.Fatalf("tmux args = %v, want -t cc (flags column focused)", args)
+	}
+}
+
+// TestOpenAttachedClientWithoutFocusedPicksFirst guards the fallback when no
+// client is marked focused: the first attached client session is used.
+func TestOpenAttachedClientWithoutFocusedPicksFirst(t *testing.T) {
+	e := newPluginEnv(t)
+	e.setClients(t, "first attached\nsecond attached\n")
+	_, errOut, code := e.run(t, e.dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
+	}
+	args := e.tmuxArgList(t)
+	if !containsSeq(args, []string{"-t", "first"}) {
+		t.Fatalf("tmux args = %v, want -t first", args)
+	}
+}
+
+// TestOpenNoClientsWithoutTMUXPrintsHint guards the hint when tmux has no
+// attached clients at all.
+func TestOpenNoClientsWithoutTMUXPrintsHint(t *testing.T) {
+	e := newPluginEnv(t)
+	e.setClients(t, "")
+	out, errOut, code := e.run(t, e.dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
+	}
+	if !strings.Contains(out, "tmux is needed") {
+		t.Fatalf("output should explain tmux is needed: %q", out)
+	}
+	if _, err := os.Stat(e.tmuxArgs); err == nil {
+		t.Fatal("split-window must not be called when no clients are attached")
 	}
 }
 
