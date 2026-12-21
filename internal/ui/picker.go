@@ -44,19 +44,32 @@ type pickerState struct {
 	curBranch      string // checked-out branch name
 	repo           *git.Repository
 	commitCache    map[string][]refItem // branch -> commits, avoids repeated git log
+	commitFull     map[string]bool      // branch -> all commits loaded (no more pages)
 	commitGen      int                  // guards against stale async commit loads
 	commitsFor     string               // branch whose commits are loaded/loading
 	commitsLoading bool
-	wantCommit     string  // commit to focus once its branch's commits arrive
-	pendingCmd     tea.Cmd // set by loadCommits when a fetch must run
+	// commitsExhausted is true once a page came back shorter than
+	// commitPageSize (or the cache recorded the branch's history as complete).
+	commitsExhausted bool
+	loadingMore      bool
+	loadingMoreGen   int
+	wantCommit       string  // commit to focus once its branch's commits arrive
+	pendingCmd       tea.Cmd // set by loadCommits when a fetch must run
 }
+
+// commitPageSize is how many commits one page request fetches. Scrolling near
+// the end of the loaded rows asks for the next page, so long histories are
+// reachable without loading every commit up front.
+const commitPageSize = 80
 
 // commitsLoadedMsg carries the commit list for one branch, loaded off the
 // update path so fast cursor movement never blocks on git.
 type commitsLoadedMsg struct {
 	gen    int
 	branch string
+	off    int // number of real commits already loaded before this page
 	items  []refItem
+	more   bool // the page was full, so another page may exist
 }
 
 // visibleBranches applies the query as a fuzzy match: the characters must
@@ -126,7 +139,7 @@ func newPicker(m model, side pickTarget) pickerState {
 	// The commit column is the child list the user acts on: open with it
 	// focused so the first arrow/wheel moves commits, not branches. The branch
 	// column stays visible and one click (or Tab) away.
-	p := pickerState{editing: side, repo: m.repo, col: 1, commitCache: map[string][]refItem{}}
+	p := pickerState{editing: side, repo: m.repo, col: 1, commitCache: map[string][]refItem{}, commitFull: map[string]bool{}}
 
 	cur := ""
 	if m.repo != nil {
@@ -195,11 +208,16 @@ func (p *pickerState) applyPendingCommit() {
 		if c.ref.Commit == p.wantCommit {
 			p.ccursor = i
 			p.col = 1
-			break
+			// The remembered commit is only ever applied once, when the picker
+			// opens (or once its page loads).
+			p.wantCommit = ""
+			return
 		}
 	}
-	// The remembered commit is only ever applied once, when the picker opens.
-	p.wantCommit = ""
+	// Keep looking through further pages; stop once the history is exhausted.
+	if p.commitsExhausted {
+		p.wantCommit = ""
+	}
 }
 
 // commitsForBranch returns the commit rows for branch. Cached results and the
@@ -209,6 +227,8 @@ func (p *pickerState) loadCommits() tea.Cmd {
 	p.commits = nil
 	p.ccursor, p.coffset = 0, 0
 	p.commitsLoading = false
+	p.commitsExhausted = false
+	p.loadingMore = false
 	vis := p.visibleBranches()
 	if p.bcursor < 0 || p.bcursor >= len(vis) {
 		p.branch = "" // the header must not keep naming the previous branch
@@ -237,16 +257,36 @@ func (p *pickerState) loadCommits() tea.Cmd {
 	if items, ok := p.commitCache[branch]; ok {
 		p.commits = append(p.commits, items...)
 		p.commitsFor = branch
-		return nil
+		p.commitsExhausted = p.commitFull[branch]
+		return p.maybeMoreCommits(false)
 	}
 	p.commitsFor = branch
 	p.commitsLoading = true
+	return p.fetchCommitPage(branch, 0)
+}
+
+// realCommitCount returns how many commit rows (excluding the working-tree
+// row) are currently loaded.
+func (p *pickerState) realCommitCount() int {
+	n := 0
+	for i := range p.commits {
+		if p.commits[i].kind == refCommit {
+			n++
+		}
+	}
+	return n
+}
+
+// fetchCommitPage starts an async load of the commit page at offset off for
+// branch. A full page means another page may follow.
+func (p *pickerState) fetchCommitPage(branch string, off int) tea.Cmd {
 	p.commitGen++
 	gen := p.commitGen
 	repo := p.repo
-	cmd := func() tea.Msg {
-		var items []refItem
-		for _, c := range repo.ListCommits(branch, 80) {
+	return func() tea.Msg {
+		entries := repo.ListCommitsPage(branch, off, commitPageSize)
+		items := make([]refItem, 0, len(entries))
+		for _, c := range entries {
 			items = append(items, refItem{
 				kind:    refCommit,
 				ref:     git.Ref{Branch: branch, Commit: c.Hash, Short: c.Short},
@@ -255,28 +295,78 @@ func (p *pickerState) loadCommits() tea.Cmd {
 				when:    c.When,
 			})
 		}
-		return commitsLoadedMsg{gen: gen, branch: branch, items: items}
+		return commitsLoadedMsg{gen: gen, branch: branch, off: off, items: items, more: len(items) == commitPageSize}
 	}
+}
+
+// maybeMoreCommits starts the next commit page when force is set (a
+// remembered commit is still being looked up) or the cursor is near the
+// bottom of the loaded rows, and the branch has more history. It returns the
+// load command, if any.
+func (p *pickerState) maybeMoreCommits(force bool) tea.Cmd {
+	if p.commitsLoading || p.loadingMore || p.commitsExhausted || p.branch == "" || p.repo == nil {
+		return nil
+	}
+	if p.commitsFor != p.branch {
+		return nil
+	}
+	nearBottom := len(p.commits) > 0 && p.ccursor >= len(p.commits)-20
+	if !nearBottom && !force && p.wantCommit == "" {
+		return nil
+	}
+	p.loadingMore = true
+	cmd := p.fetchCommitPage(p.branch, p.realCommitCount())
+	p.loadingMoreGen = p.commitGen
 	return cmd
 }
 
-// applyCommits fills the right column from a completed async load.
+func forceBool(v bool) bool { return v }
+
+// applyCommits fills or extends the right column from a completed async load.
 func (p *pickerState) applyCommits(msg commitsLoadedMsg) {
 	if p.commitCache == nil {
 		p.commitCache = map[string][]refItem{}
 	}
-	p.commitCache[msg.branch] = msg.items
+	if p.commitFull == nil {
+		p.commitFull = map[string]bool{}
+	}
 	if msg.gen != p.commitGen || msg.branch != p.commitsFor {
+		// A stale page must not touch the cache; if it was the follow-up
+		// load for the current branch, release its guard so paging can
+		// continue with the newer request.
+		if p.loadingMore && p.loadingMoreGen == msg.gen {
+			p.loadingMore = false
+		}
 		return // superseded by newer movement
 	}
-	p.commits = nil
-	if p.editing == targetHead && msg.branch == p.curBranch {
-		p.commits = append(p.commits, refItem{kind: refWorktree, ref: git.Ref{}})
+	if msg.off == 0 {
+		p.commitCache[msg.branch] = msg.items
+		p.commitFull[msg.branch] = !msg.more
+	} else {
+		p.commitCache[msg.branch] = append(p.commitCache[msg.branch], msg.items...)
+		p.commitFull[msg.branch] = !msg.more
 	}
-	p.commits = append(p.commits, msg.items...)
+	if msg.off == 0 {
+		p.commits = nil
+		if p.editing == targetHead && msg.branch == p.curBranch {
+			p.commits = append(p.commits, refItem{kind: refWorktree, ref: git.Ref{}})
+		}
+		p.commits = append(p.commits, msg.items...)
+		p.ccursor, p.coffset = 0, 0
+	} else if msg.off == p.realCommitCount() {
+		p.commits = append(p.commits, msg.items...)
+	}
 	p.commitsLoading = false
-	p.ccursor, p.coffset = 0, 0
+	p.loadingMore = false
+	p.commitsExhausted = !msg.more
 	p.applyPendingCommit()
+}
+
+// return commitsLoadedMsg and the command to continue paging when needed:
+// applyCommits cannot start an async command itself, so the caller asks for
+// the follow-up page through nextCommitCmd after applying.
+func (p *pickerState) nextCommitCmd() tea.Cmd {
+	return p.maybeMoreCommits(p.wantCommit != "")
 }
 
 // ---------- picker update ----------
@@ -387,6 +477,9 @@ func (m model) pickerMove(k string) (tea.Model, tea.Cmd) {
 			}
 		}
 	}
+	if p.col == 1 {
+		return m, p.maybeMoreCommits(false)
+	}
 	return m, nil
 }
 
@@ -403,7 +496,7 @@ func (m model) pickerGoto(k string) (tea.Model, tea.Cmd) {
 		p.wantCommit = ""
 		return m, p.loadCommits()
 	}
-	return m, nil
+	return m, p.maybeMoreCommits(false)
 }
 
 func (m model) pickerColumn(k string) (tea.Model, tea.Cmd) {

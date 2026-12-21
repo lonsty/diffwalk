@@ -916,6 +916,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case commitsLoadedMsg:
 		if m.cur == pagePicker {
 			m.picker.applyCommits(msg)
+			return m, m.picker.nextCommitCmd()
 		}
 		return m, nil
 
