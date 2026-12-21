@@ -18,7 +18,7 @@ var semverRe = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
 func scriptPath(t *testing.T) string {
 	t.Helper()
-	p, err := filepath.Abs(filepath.Join("..", "..", "claude-plugin", "scripts", "open-diffwalk.sh"))
+	p, err := filepath.Abs(filepath.Join("..", "..", "claude-plugin", "scripts", "toggle-diffwalk.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,6 +100,9 @@ set-option)
   ;;
 select-window|select-pane)
   ;;
+kill-pane)
+  exit 0
+  ;;
 esac
 `)
 	writeExec(t, filepath.Join(pathDir, "zellij"), `#!/bin/sh
@@ -116,6 +119,9 @@ fi
 if [ "$1" = action ] && [ "$2" = focus-pane-id ]; then
   exit 0
 fi
+if [ "$1" = action ] && [ "$2" = close-pane ]; then
+  exit 0
+fi
 exit 1
 `)
 	writeExec(t, filepath.Join(pathDir, "wezterm"), `#!/bin/sh
@@ -125,6 +131,9 @@ if [ "$1" = cli ] && [ "$2" = --no-auto-start ] && [ "$3" = list ]; then
   exit 0
 fi
 if [ "$1" = cli ] && [ "$2" = --no-auto-start ] && [ "$3" = activate-pane ]; then
+  exit 0
+fi
+if [ "$1" = cli ] && [ "$2" = --no-auto-start ] && [ "$3" = kill-pane ]; then
   exit 0
 fi
 if [ "$1" = cli ] && [ "$2" = split-pane ]; then
@@ -148,6 +157,10 @@ if [ "$1" = @ ] && [ "$2" = ls ]; then
   exit 0
 fi
 if [ "$1" = @ ] && [ "$2" = focus-window ]; then
+  if [ -f `+filepath.Join(base, "kitten.focus")+` ]; then exit 0; fi
+  exit 1
+fi
+if [ "$1" = @ ] && [ "$2" = close-window ]; then
   if [ -f `+filepath.Join(base, "kitten.focus")+` ]; then exit 0; fi
   exit 1
 fi
@@ -272,7 +285,7 @@ func TestOpenInExplicitDirectory(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 	}
-	if !strings.Contains(out, "opened diffwalk in pane %9 at "+e.dir) {
+	if !strings.Contains(out, "opened diffwalk pane %9 at "+e.dir) {
 		t.Fatalf("output should report the pane and directory: %q", out)
 	}
 	args := e.tmuxArgList(t)
@@ -371,7 +384,7 @@ func TestOpenFallsBackToAttachedTmuxClient(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 	}
-	if !strings.Contains(out, "opened diffwalk in pane %9 at "+e.dir) {
+	if !strings.Contains(out, "opened diffwalk pane %9 at "+e.dir) {
 		t.Fatalf("output should report the opened pane: %q", out)
 	}
 	args := e.tmuxArgList(t)
@@ -415,21 +428,20 @@ func TestOpenReusesTmuxPaneInSameDirectory(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 	}
-	if !strings.Contains(out, "reused diffwalk pane %1 at "+e.dir) {
-		t.Fatalf("output should report reuse: %q", out)
+	if !strings.Contains(out, "closed diffwalk pane %1 at "+e.dir) {
+		t.Fatalf("output should report close: %q", out)
 	}
 	if _, err := os.Stat(e.tmuxArgs); err == nil {
-		t.Fatal("split-window must not be called when the pane is reused")
+		t.Fatal("split-window must not be called when the pane is toggled closed")
 	}
 	calls := e.tmuxCalls(t)
-	if !strings.Contains(calls, "select-pane -t %1\n") {
-		t.Fatalf("reuse should focus the existing pane: %s", calls)
+	if !strings.Contains(calls, "kill-pane -t %1\n") {
+		t.Fatalf("toggle should close the existing pane: %s", calls)
 	}
-	// In a background session (-t cc is passed to split-window), reuse must
-	// still target only the existing pane id: a second -t wins in tmux and
-	// would focus the session's current pane instead.
-	if strings.Contains(calls, "select-window -t %1 -t cc") || strings.Contains(calls, "select-pane -t %1 -t cc") {
-		t.Fatalf("reuse must not add the session -t after the pane target: %s", calls)
+	// The close targets only the existing pane id: a session -t after the
+	// pane target would let tmux's last -t win.
+	if strings.Contains(calls, "kill-pane -t %1 -t cc") {
+		t.Fatalf("close must not add the session -t after the pane target: %s", calls)
 	}
 }
 
@@ -441,11 +453,11 @@ func TestOpenForceNewSkipsTmuxReuse(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 	}
-	if !strings.Contains(out, "opened diffwalk in pane") {
-		t.Fatalf("DIFFWALK_PLUGIN_NEW should open a new pane: %q", out)
+	if !strings.Contains(out, "closed diffwalk pane") {
+		t.Fatalf("DIFFWALK_PLUGIN_NEW should be ignored and close the pane: %q", out)
 	}
-	if _, err := os.Stat(e.tmuxArgs); err != nil {
-		t.Fatalf("split-window should run with DIFFWALK_PLUGIN_NEW: %v", err)
+	if _, err := os.Stat(e.tmuxArgs); err == nil {
+		t.Fatal("DIFFWALK_PLUGIN_NEW no longer forces a new pane")
 	}
 }
 
@@ -455,7 +467,7 @@ func TestOpenDeadTmuxPaneIsNotReused(t *testing.T) {
 	e.setTmuxPanes(t, "%1|1|"+e.dir+"\n")
 	out, _, code := e.run(t, e.dir)
 	if code != 0 || !strings.Contains(out, "opened diffwalk") {
-		t.Fatalf("a dead pane must not be reused: code=%d out=%q", code, out)
+		t.Fatalf("a dead pane must not be toggled closed: code=%d out=%q", code, out)
 	}
 }
 
@@ -550,24 +562,24 @@ func TestOpenZellijReusesPaneInSameDirectory(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 	}
-	if !strings.Contains(out, "reused diffwalk pane terminal_3 at "+e.dir) {
-		t.Fatalf("output should report reuse: %q", out)
+	if !strings.Contains(out, "closed diffwalk pane terminal_3 at "+e.dir) {
+		t.Fatalf("output should report close: %q", out)
 	}
 	if _, err := os.Stat(e.zellijArgs); err == nil {
-		t.Fatal("new-pane must not run when a matching pane exists")
+		t.Fatal("new-pane must not run when a matching pane is toggled closed")
 	}
 	calls, _ := os.ReadFile(e.zellijCalled)
-	if !strings.Contains(string(calls), "focus-pane-id 3") {
-		t.Fatalf("reuse should focus the existing pane: %s", calls)
+	if !strings.Contains(string(calls), "focus-pane-id 3") || !strings.Contains(string(calls), "close-pane") {
+		t.Fatalf("close should focus and close the existing pane: %s", calls)
 	}
 }
 
-func TestOpenZellijForceNew(t *testing.T) {
+func TestOpenZellijIgnoresForceNewAndCloses(t *testing.T) {
 	e := newPluginEnv(t)
 	e.setZellijPanes(t, `[{"id":3,"pane_cwd":"`+e.dir+`","pane_command":"diffwalk","exited":false}]`)
 	out, _, code := e.run(t, e.dir, "ZELLIJ=0", "DIFFWALK_PLUGIN_NEW=1")
-	if code != 0 || !strings.Contains(out, "opened diffwalk in pane") {
-		t.Fatalf("force new should open a pane: code=%d out=%q", code, out)
+	if code != 0 || !strings.Contains(out, "closed diffwalk pane") {
+		t.Fatalf("DIFFWALK_PLUGIN_NEW should be ignored and close the pane: code=%d out=%q", code, out)
 	}
 }
 
@@ -575,7 +587,7 @@ func TestOpenZellijIgnoresOtherDirectory(t *testing.T) {
 	e := newPluginEnv(t)
 	e.setZellijPanes(t, `[{"id":3,"pane_cwd":"/somewhere/else","pane_command":"diffwalk","exited":false}]`)
 	out, _, code := e.run(t, e.dir, "ZELLIJ=0")
-	if code != 0 || !strings.Contains(out, "opened diffwalk in pane") {
+	if code != 0 || !strings.Contains(out, "opened diffwalk pane") {
 		t.Fatalf("matching only by cmd must not reuse another directory: code=%d out=%q", code, out)
 	}
 }
@@ -602,15 +614,15 @@ func TestOpenWeztermReusesPaneInSameDirectory(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 	}
-	if !strings.Contains(out, "reused diffwalk pane 12 at "+e.dir) {
-		t.Fatalf("output should report reuse: %q", out)
+	if !strings.Contains(out, "closed diffwalk pane 12 at "+e.dir) {
+		t.Fatalf("output should report close: %q", out)
 	}
 	if _, err := os.Stat(e.wezArgs); err == nil {
-		t.Fatal("split-pane must not run when the pane is reused")
+		t.Fatal("split-pane must not run when the pane is toggled closed")
 	}
 	calls, _ := os.ReadFile(e.wezCalled)
-	if !strings.Contains(string(calls), "activate-pane --pane-id 12") {
-		t.Fatalf("reuse should activate the existing pane: %s", calls)
+	if !strings.Contains(string(calls), "kill-pane --pane-id 12") {
+		t.Fatalf("toggle should kill the existing pane: %s", calls)
 	}
 }
 
@@ -651,11 +663,11 @@ func TestOpenKittyReusesExistingWindow(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 	}
-	if !strings.Contains(out, "reused diffwalk pane at "+e.dir) {
-		t.Fatalf("output should report reuse: %q", out)
+	if !strings.Contains(out, "closed diffwalk pane at "+e.dir) {
+		t.Fatalf("output should report close: %q", out)
 	}
 	if _, err := os.Stat(e.kittenArgs); err == nil {
-		t.Fatal("launch must not run when focus-window matched")
+		t.Fatal("launch must not run when the diffwalk window is toggled closed")
 	}
 }
 
@@ -742,8 +754,8 @@ func TestPluginFilesAndManifest(t *testing.T) {
 	for _, name := range []string{
 		".claude-plugin/plugin.json",
 		".claude-plugin/icon.png",
-		"commands/open.md",
-		"scripts/open-diffwalk.sh",
+		"commands/toggle.md",
+		"scripts/toggle-diffwalk.sh",
 		"README.md",
 	} {
 		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
@@ -760,21 +772,24 @@ func TestPluginFilesAndManifest(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, ".claude-plugin", "marketplace.json")); err == nil {
 		t.Fatal("plugin folder must not keep a duplicate marketplace manifest")
 	}
-	cmd, err := os.ReadFile(filepath.Join(root, "commands", "open.md"))
+	if _, err := os.Stat(filepath.Join(root, "commands", "open.md")); err == nil {
+		t.Fatal("plugin must expose a single toggle command, not a separate open command")
+	}
+	cmd, err := os.ReadFile(filepath.Join(root, "commands", "toggle.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := string(cmd)
 	for _, want := range []string{
 		"allowed-tools: Bash(bash *)",
-		"${CLAUDE_PLUGIN_ROOT}/scripts/open-diffwalk.sh",
+		"${CLAUDE_PLUGIN_ROOT}/scripts/toggle-diffwalk.sh",
 	} {
 		if !strings.Contains(text, want) {
-			t.Fatalf("open.md missing %q:\n%s", want, text)
+			t.Fatalf("toggle.md missing %q:\n%s", want, text)
 		}
 	}
 	if strings.Contains(text, "$ARGUMENTS") {
-		t.Fatalf("open.md must not splice $ARGUMENTS into the dynamic shell command:\n%s", text)
+		t.Fatalf("toggle.md must not splice $ARGUMENTS into the dynamic shell command:\n%s", text)
 	}
 	// The plugin version is semantic and shared with the marketplace entry so
 	// `claude plugin update` notices behavior changes.
@@ -790,6 +805,9 @@ func TestPluginFilesAndManifest(t *testing.T) {
 	}
 	if !semverRe.MatchString(pj.Version) {
 		t.Fatalf("plugin version %q is not semantic (MAJOR.MINOR.PATCH)", pj.Version)
+	}
+	if pj.Version != "0.0.1" {
+		t.Fatalf("plugin version = %q, want 0.0.1 before the first release", pj.Version)
 	}
 	var mj struct {
 		Plugins []struct {

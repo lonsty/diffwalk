@@ -779,11 +779,11 @@ future Claude Code releases; when the registry or fields are absent the picker
 simply lists no sessions or reports a readable error, and commenting plus `y`
 export are unaffected.
 
-## Claude Code plugin: open diffwalk beside a session
+## Claude Code plugin: toggle diffwalk beside a session
 
 The `claude-plugin/` directory packages diffwalk as a Claude Code plugin that
-opens diffwalk in a split pane beside the current session, rooted at the
-workspace repository.
+opens or closes diffwalk in a split pane beside the current session, rooted at
+the workspace repository.
 
 Claude Code has no first-party API for embedding an arbitrary TUI in the
 session sidebar. Desktop panes, mods and agent-team split views only render
@@ -821,7 +821,7 @@ claude plugin update diffwalk@diffwalk
 then run `/reload-plugins` (or restart the session). `claude --plugin-dir`
 reads the working copy directly, so it needs no update step.
 
-Then run `/diffwalk:open` inside a Claude Code session. The script picks the
+Then run `/diffwalk:toggle` inside a Claude Code session. The script picks the
 directory in this order: `git rev-parse --show-toplevel` from the current
 directory, `$CLAUDE_PROJECT_DIR`, then `$PWD` (diffwalk opens its repository
 picker outside a git repository). The command takes no user arguments and does
@@ -845,10 +845,10 @@ used for background jobs) do not inherit the user's terminal environment, so
 `TMUX` can be empty even though tmux is running; the script then targets the
 focused attached tmux client's session (or the first attached client).
 
-Re-running `/diffwalk:open` in the same directory reuses the existing plugin
-diffwalk pane (tmux tags panes with `@diffwalk_dir`; zellij and wezterm match
-the pane cwd; kitty matches cwd and title) and reports `reused diffwalk pane`.
-Set `DIFFWALK_PLUGIN_NEW=1` to force a new pane. When no backend is available,
+Re-running `/diffwalk:toggle` in the same directory closes the existing
+plugin diffwalk pane (tmux tags panes with `@diffwalk_dir`; zellij and wezterm
+match the pane cwd/command; kitty matches cwd and title) and reports `closed
+diffwalk pane`. Only plugin-tagged panes are closed. When no backend is available,
 or `diffwalk` is missing, the command prints a copyable
 `cd '<dir>' && diffwalk` / install hint and exits successfully; an explicit
 directory argument that does not exist exits nonzero.

@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
-# Open diffwalk in a side pane beside the current Claude Code session.
+# Toggle diffwalk in a side pane beside the current Claude Code session.
 #
-# Called by the /diffwalk:open plugin command through Claude Code's dynamic
+# Called by the /diffwalk:toggle plugin command through Claude Code's dynamic
 # shell execution. It locates the project directory (explicit argument, git
-# work tree of the current directory, $CLAUDE_PROJECT_DIR, then $PWD), finds
-# the diffwalk binary, and opens it in a split pane on the terminal backend
-# that is actually running the session: tmux, zellij, wezterm or kitty.
+# work tree of the current directory, $CLAUDE_PROJECT_DIR, then $PWD) and
+# toggles a split pane on the terminal backend that is actually running the
+# session: tmux, zellij, wezterm or kitty. When a plugin-opened diffwalk pane
+# already exists for that directory it is closed; otherwise a new pane is
+# opened. Only panes tagged by this plugin are handed to a close command: tmux
+# uses the @diffwalk_dir pane option, zellij and wezterm match the diffwalk
+# command/title in the directory, kitty matches the window title and cwd.
 #
-# Re-running /diffwalk:open in the same directory reuses an existing plugin
-# diffwalk pane instead of stacking duplicates; DIFFWALK_PLUGIN_NEW=1 forces
-# a new pane. No backend is ever auto-started (tmux server, zellij, wezterm
-# mux, kitty remote control): only the backend already hosting the session is
-# used. Without a usable backend the script prints a copyable command and a
-# short hint and exits 0. An explicit directory argument that is not a
-# directory is a user error and exits 1.
+# No backend is ever auto-started (tmux server, zellij, wezterm mux, kitty
+# remote control): only the backend already hosting the session is used.
+# Without a usable backend the script prints a copyable command and a short
+# hint and exits 0. An explicit directory argument that is not a directory is
+# a user error and exits 1.
 
 set -uo pipefail
 
@@ -65,29 +67,31 @@ if ! dir=$(cd "$dir" 2>/dev/null && pwd); then
 fi
 
 # Locate the diffwalk binary: PATH first, then the default go install path.
+# Closing an existing pane does not need the binary, so this runs only when a
+# new pane is about to be opened.
 bin=""
-if command -v diffwalk >/dev/null 2>&1; then
-	bin=$(command -v diffwalk)
-elif [ -x "${HOME:-}/go/bin/diffwalk" ]; then
-	bin="${HOME}/go/bin/diffwalk"
-fi
-if [ -z "$bin" ]; then
-	info "diffwalk is not on PATH; install it with: go install github.com/lonsty/diffwalk/cmd/diffwalk@latest"
-	info "then run diffwalk in $dir"
-	exit 0
-fi
-
-force_new=0
-if [ -n "${DIFFWALK_PLUGIN_NEW:-}" ]; then
-	force_new=1
-fi
+resolveDiffwalk() {
+	if [ -n "$bin" ]; then
+		return 0
+	fi
+	if command -v diffwalk >/dev/null 2>&1; then
+		bin=$(command -v diffwalk)
+	elif [ -x "${HOME:-}/go/bin/diffwalk" ]; then
+		bin="${HOME}/go/bin/diffwalk"
+	fi
+	if [ -z "$bin" ]; then
+		info "diffwalk is not on PATH; install it with: go install github.com/lonsty/diffwalk/cmd/diffwalk@latest"
+		info "then run diffwalk in $dir"
+		exit 0
+	fi
+}
 
 # ---------- tmux ----------
 # tmux is used when TMUX is set, or when a background/daemon Claude Code
 # session (which does not inherit TMUX) is running while tmux has an attached
 # client. The split targets the focused attached client's session (or the
 # first attached one). Panes opened by the plugin carry the @diffwalk_dir
-# user option so a second call in the same directory reuses the pane.
+# user option; a matching live pane is closed instead of opening another.
 tmux_bin=$(command -v tmux 2>/dev/null || true)
 if [ -n "$tmux_bin" ]; then
 	tmux_target=()
@@ -108,18 +112,19 @@ if [ -n "$tmux_bin" ]; then
 		fi
 	fi
 	if [ "$tmux_ready" = 1 ]; then
-		if [ "$force_new" != 1 ]; then
-			existing=$("$tmux_bin" list-panes -a -F '#{pane_id}|#{pane_dead}|#{@diffwalk_dir}' 2>/dev/null |
-				awk -F'|' -v want="$dir" '$2 == 0 && $3 == want {print $1; exit}')
-			if [ -n "$existing" ]; then
-				# Target only the pane id: tmux lets the last -t win, so adding
-				# the attached session's -t here would discard the pane target.
-				"$tmux_bin" select-window -t "$existing" >/dev/null 2>&1 || true
-				"$tmux_bin" select-pane -t "$existing" >/dev/null 2>&1 || true
-				info "reused diffwalk pane $existing at $dir"
+		existing=$("$tmux_bin" list-panes -a -F '#{pane_id}|#{pane_dead}|#{@diffwalk_dir}' 2>/dev/null |
+			awk -F'|' -v want="$dir" '$2 == 0 && $3 == want {print $1; exit}')
+		if [ -n "$existing" ]; then
+			# Target only the pane id: tmux lets the last -t win, so adding
+			# the attached session's -t here would discard the pane target.
+			if ! "$tmux_bin" kill-pane -t "$existing" >/dev/null 2>&1; then
+				info "tmux close failed; close diffwalk pane $existing manually"
 				exit 0
 			fi
+			info "closed diffwalk pane $existing at $dir"
+			exit 0
 		fi
+		resolveDiffwalk
 		quoted_bin=$(shellQuote "$bin")
 		split_args=(-h -d -l "${DIFFWALK_PANE_SIZE:-50%}")
 		if [ "${#tmux_target[@]}" -gt 0 ]; then
@@ -133,7 +138,7 @@ if [ -n "$tmux_bin" ]; then
 		if [ -n "$pane" ]; then
 			"$tmux_bin" set-option -p -t "$pane" @diffwalk_dir "$dir" >/dev/null 2>&1
 		fi
-		info "opened diffwalk in pane ${pane:-new pane} at $dir"
+		info "opened diffwalk pane ${pane:-new pane} at $dir"
 		exit 0
 	fi
 fi
@@ -141,10 +146,9 @@ fi
 # ---------- zellij ----------
 zellij_bin=$(command -v zellij 2>/dev/null || true)
 if [ -n "${ZELLIJ:-}" ] && [ -n "$zellij_bin" ]; then
-	if [ "$force_new" != 1 ]; then
-		panes=$("$zellij_bin" action list-panes --json 2>/dev/null || true)
-		if [ -n "$panes" ]; then
-			existing=$(printf '%s' "$panes" | python3 -c '
+	panes=$("$zellij_bin" action list-panes --json 2>/dev/null || true)
+	if [ -n "$panes" ]; then
+		existing=$(printf '%s' "$panes" | python3 -c '
 import json, sys
 want = sys.argv[1]
 try:
@@ -162,16 +166,21 @@ for p in data if isinstance(data, list) else []:
         print(p.get("id", ""))
         break
 ' "$dir" 2>/dev/null || true)
-			if [ -n "$existing" ]; then
-				"$zellij_bin" action focus-pane-id "$existing" >/dev/null 2>&1 || true
-				info "reused diffwalk pane terminal_$existing at $dir"
+		if [ -n "$existing" ]; then
+			# zellij closes the focused pane, so focus the match first.
+			if ! "$zellij_bin" action focus-pane-id "$existing" >/dev/null 2>&1 ||
+				! "$zellij_bin" action close-pane >/dev/null 2>&1; then
+				info "zellij close failed; close diffwalk pane terminal_$existing manually"
 				exit 0
 			fi
+			info "closed diffwalk pane terminal_$existing at $dir"
+			exit 0
 		fi
 	fi
+	resolveDiffwalk
 	pane=$("$zellij_bin" action new-pane -d right --cwd "$dir" --name diffwalk --no-focus --close-on-exit -- "$bin" 2>/dev/null || true)
 	if [ -n "$pane" ]; then
-		info "opened diffwalk in pane $pane at $dir"
+		info "opened diffwalk pane $pane at $dir"
 		exit 0
 	fi
 	info "zellij split failed; run diffwalk in $dir instead"
@@ -181,12 +190,11 @@ fi
 # ---------- wezterm ----------
 # Only when the session itself is inside a wezterm pane ($WEZTERM_PANE): the
 # CLI never starts a mux server on its own. The pane title "diffwalk:<dir>"
-# is set through OSC 2 before exec so later calls can find and focus it.
+# is set through OSC 2 before exec so later calls can find and close it.
 wez_bin=$(command -v wezterm 2>/dev/null || true)
 if [ -n "${WEZTERM_PANE:-}" ] && [ -n "$wez_bin" ]; then
 	title="diffwalk:$dir"
-	if [ "$force_new" != 1 ]; then
-		existing=$("$wez_bin" cli --no-auto-start list --format json 2>/dev/null | python3 -c '
+	existing=$("$wez_bin" cli --no-auto-start list --format json 2>/dev/null | python3 -c '
 import json, sys
 title = sys.argv[1]
 try:
@@ -200,12 +208,15 @@ for p in data if isinstance(data, list) else []:
         print(p.get("pane_id", ""))
         break
 ' "$title" "$dir" 2>/dev/null || true)
-		if [ -n "$existing" ]; then
-			"$wez_bin" cli --no-auto-start activate-pane --pane-id "$existing" >/dev/null 2>&1 || true
-			info "reused diffwalk pane $existing at $dir"
+	if [ -n "$existing" ]; then
+		if ! "$wez_bin" cli --no-auto-start kill-pane --pane-id "$existing" >/dev/null 2>&1; then
+			info "wezterm close failed; close diffwalk pane $existing manually"
 			exit 0
 		fi
+		info "closed diffwalk pane $existing at $dir"
+		exit 0
 	fi
+	resolveDiffwalk
 	quoted_bin=$(shellQuote "$bin")
 	quoted_title=$(shellQuote "$title")
 	# Set the pane title with OSC 2, then exec diffwalk in the new pane.
@@ -216,7 +227,7 @@ for p in data if isinstance(data, list) else []:
 	percent="${percent%%%}"
 	pane=$("$wez_bin" cli split-pane --right --cwd "$dir" --percent "$percent" -- sh -c "$wrapped" 2>/dev/null || true)
 	if [ -n "$pane" ]; then
-		info "opened diffwalk in pane $pane at $dir"
+		info "opened diffwalk pane $pane at $dir"
 		exit 0
 	fi
 	info "wezterm split failed; run diffwalk in $dir instead"
@@ -226,25 +237,23 @@ fi
 # ---------- kitty ----------
 # Remote control must be enabled (allow_remote_control); when it is not, ls
 # fails and the manual hint below is printed. --keep-focus keeps the Claude
-# Code window focused. focus-window matches an existing diffwalk window in
-# the same cwd and reuses it.
+# Code window focused. close-window matches an existing diffwalk window in
+# the same cwd; when none matches, a new window is launched.
 kitten_bin=$(command -v kitten 2>/dev/null || command -v kitty 2>/dev/null || true)
 if [ -n "${KITTY_LISTEN_ON:-}" ] && [ -n "$kitten_bin" ]; then
 	if "$kitten_bin" @ ls >/dev/null 2>&1; then
 		title="diffwalk:$dir"
-		if [ "$force_new" != 1 ]; then
-			# focus-window exits non-zero when no window matches. The cwd
-			# value is double-quoted in the match expression so spaces
-			# survive.
-			escaped=$(printf '%s' "$dir" | sed -e 's/[][\\.^$*+?(){}|]/\\&/g' -e 's/"/\\"/g')
-			if "$kitten_bin" @ focus-window --match "cwd:\"^${escaped}\$\" and title:^diffwalk:" >/dev/null 2>&1; then
-				info "reused diffwalk pane at $dir"
-				exit 0
-			fi
+		# close-window exits non-zero when no window matches. The cwd value is
+		# double-quoted in the match expression so spaces survive.
+		escaped=$(printf '%s' "$dir" | sed -e 's/[][\\.^$*+?(){}|]/\\&/g' -e 's/"/\\"/g')
+		if "$kitten_bin" @ close-window --match "cwd:\"^${escaped}\$\" and title:^diffwalk:" >/dev/null 2>&1; then
+			info "closed diffwalk pane at $dir"
+			exit 0
 		fi
+		resolveDiffwalk
 		pane=$("$kitten_bin" @ launch --location=vsplit --cwd "$dir" --title "$title" --keep-focus -- "$bin" 2>/dev/null || true)
 		if [ -n "$pane" ]; then
-			info "opened diffwalk in window $pane at $dir"
+			info "opened diffwalk pane $pane at $dir"
 			exit 0
 		fi
 		info "kitty split failed; run diffwalk in $dir instead"

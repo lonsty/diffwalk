@@ -1,18 +1,20 @@
 # diffwalk Claude Code plugin
 
-Open [diffwalk](https://github.com/lonsty/diffwalk) in a split pane beside the
-current Claude Code session, automatically rooted at the repository of the
-project you are working in. Review a change set and leave review comments on
-the left while the agent keeps working on the right.
+Open or close [diffwalk](https://github.com/lonsty/diffwalk) in a split pane
+beside the current Claude Code session, automatically rooted at the repository
+of the project you are working in. Review a change set and leave review
+comments on the left while the agent keeps working on the right.
 
 ## What it provides
 
-- `/diffwalk:open` — a slash command that opens a right-hand split pane in the
-  terminal hosting the session (tmux, zellij, wezterm or kitty), keeping focus
-  in the Claude Code pane, and runs `diffwalk` at the repository root. When the
-  directory is not a git repository, diffwalk opens its repository picker there.
-  The command takes no user arguments; it uses the session's working
-  directory, git root or `$CLAUDE_PROJECT_DIR`.
+- `/diffwalk:toggle` — a slash command that opens a right-hand split pane in
+  the terminal hosting the session (tmux, zellij, wezterm or kitty), keeping
+  focus in the Claude Code pane, and runs `diffwalk` at the repository root.
+  Running it again for the same directory closes the plugin-opened diffwalk
+  pane instead of opening another. Only panes tagged by the plugin are closed.
+  When the directory is not a git repository, diffwalk opens its repository
+  picker there. The command takes no user arguments; it uses the session's
+  working directory, git root or `$CLAUDE_PROJECT_DIR`.
 
 The command runs a bundled script through dynamic shell execution
 (`allowed-tools: Bash(bash *)`), so Claude does not need to make a tool call
@@ -28,8 +30,6 @@ or spend a turn launching the pane.
   `allow_remote_control`). No server or terminal is started automatically.
   Without a backend the command prints a copyable `cd '<dir>' && diffwalk`
   hint and exits successfully.
-- Re-running in the same directory reuses the existing diffwalk pane instead
-  of opening another; set `DIFFWALK_PLUGIN_NEW=1` to force a new pane.
 
 ## Try it locally
 
@@ -60,8 +60,10 @@ claude plugin update diffwalk@diffwalk
 
 and reload plugins in the session (`/reload-plugins`). The plugin cache is
 keyed by `plugin.json`'s version, so the version is bumped whenever the
-command behavior changes (`0.2.0`: multi-backend panes and same-directory
-reuse).
+command behavior changes. The plugin is still pre-release (`0.0.1`, below
+`0.1.0` until a release is cut); `claude plugin update` does not downgrade,
+so an install that already cached a higher version must remove that cache
+directory and update again.
 
 ## How Claude Code handles split panes
 
@@ -77,8 +79,8 @@ TUI is a plugin command that shells out to a terminal multiplexer
 claude-plugin/
 ├── .claude-plugin/plugin.json
 ├── .claude-plugin/icon.png
-├── commands/open.md
-└── scripts/open-diffwalk.sh
+├── commands/toggle.md
+└── scripts/toggle-diffwalk.sh
 ```
 
 The repository-root `.claude-plugin/marketplace.json` lists this plugin with
@@ -86,7 +88,8 @@ The repository-root `.claude-plugin/marketplace.json` lists this plugin with
 
 ## Limits
 
-- One split pane is reused per directory; close the pane when done.
+- One split pane is toggled per directory; `/diffwalk:toggle` closes it when
+  open.
 - `DIFFWALK_PANE_SIZE` overrides the default `50%` split size.
 - Without a supported backend the split is not attempted; the command prints a
   manual hint.
