@@ -159,6 +159,7 @@ var keymap = []keyEntry{
 	{ID: "picker-search", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "search", Long: "fuzzy search branches (type to filter, Enter keeps, Esc clears; Enter again picks)", Usage: true, Ctx: ctxPicker, Bindings: []keyBinding{bindKey(model.pickerSearch, "/")}},
 	{ID: "picker-pick", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "⏎", ReadmeKeys: "`Enter`", HintKey: "⏎", Short: "pick", Long: "pick the branch or commit under the cursor", Usage: true, Ctx: ctxPicker, Bindings: []keyBinding{bindKey(model.pickerPick, "enter")}},
 	{ID: "picker-side", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "s t", ReadmeKeys: "`s` / `t`", HintKey: "s/t", Short: "side", Long: "switch to the other ref", Usage: true, Ctx: ctxPicker, Bindings: []keyBinding{bindKey(model.pickerSide, "s", "t")}},
+	{ID: "picker-reload", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "r", ReadmeKeys: "`r`", HintKey: "r", Short: "reload", Long: "reload branches and the current branch's commits", Usage: true, Ctx: ctxPicker, Bindings: []keyBinding{bindKey(model.pickerReload, "r")}},
 	{ID: "picker-cancel", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "esc", Short: "cancel", Long: "back to the tree (leaves search first)", Usage: true},
 	{ID: "picker-backspace", ReadmeSec: rmPicker, Keys: "backspace", ReadmeKeys: "`Backspace`", Long: "delete the last character of the query", Usage: false},
 

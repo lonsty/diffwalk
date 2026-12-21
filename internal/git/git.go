@@ -592,9 +592,20 @@ type CommitEntry struct {
 	Subject string
 }
 
-// ListCommits returns the newest commits reachable from ref.
-func (r *Repository) ListCommits(ref string, n int) []CommitEntry {
-	out, err := r.Out("log", "-n", strconv.Itoa(n), "--format=%h\t%H\t%cr\t%an\t%s", ref, "--")
+// ListCommitsPage returns up to n commits reachable from ref, skipping the
+// newest skip commits. The picker pages through history by the visible row
+// count so there is no fixed cap; an empty or short slice means the history
+// is exhausted.
+func (r *Repository) ListCommitsPage(ref string, skip, n int) []CommitEntry {
+	if n <= 0 {
+		return nil
+	}
+	args := []string{"log", "-n", strconv.Itoa(n), "--format=%h\t%H\t%cr\t%an\t%s"}
+	if skip > 0 {
+		args = append(args, "--skip="+strconv.Itoa(skip))
+	}
+	args = append(args, ref, "--")
+	out, err := r.Out(args...)
 	if err != nil {
 		return nil
 	}
@@ -609,6 +620,11 @@ func (r *Repository) ListCommits(ref string, n int) []CommitEntry {
 		})
 	}
 	return res
+}
+
+// ListCommits returns the newest n commits reachable from ref.
+func (r *Repository) ListCommits(ref string, n int) []CommitEntry {
+	return r.ListCommitsPage(ref, 0, n)
 }
 
 // ---------- file diff ----------

@@ -596,6 +596,7 @@ on); the branch column stays visible and one click or `Tab` away.
 | `/` | fuzzy search branches (type to filter, Enter keeps, Esc clears; Enter again picks) |
 | `Enter` | pick the branch or commit under the cursor |
 | `s` / `t` | switch to the other ref |
+| `r` | reload branches and the current branch's commits |
 | `Esc` / `q` | back to the tree (leaves search first) |
 | `Backspace` | delete the last character of the query |
 
@@ -651,6 +652,13 @@ branches on the left, the commits of the selected branch on the right.
 - The picker opens focused on the commit column. The wheel scrolls whichever
   column the pointer is over, without moving that column's cursor or the
   keyboard focus.
+- The commit column loads one page at a time, sized to the visible rows
+  (never a fixed cap). Move near the bottom of the loaded list or wheel down
+  to the end and the next page loads, until the history is exhausted.
+  Switching branches, changing the branch filter or pressing `r` resets the
+  commit list to its first page; a taller terminal after a resize loads more
+  rows to fill the column. `r` reloads the branch list and the current
+  branch's commits while keeping the picker open.
 - The value the side currently points at is marked `*`, in whichever column it
   lives — a branch, a commit, or the working-tree row. A side that names only a
   branch points at that branch's tip, so the top commit row carries the mark.

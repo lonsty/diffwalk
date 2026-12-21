@@ -871,6 +871,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		if m.cur == pagePicker && !m.showHelp {
+			if cmd := m.maybeMoreCommits(); cmd != nil {
+				return m, cmd
+			}
+		}
 		if m.showHelp {
 			// Wrapped help rows depend on the width: keep the scroll offset
 			// inside the new help length.
@@ -915,7 +920,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case commitsLoadedMsg:
 		if m.cur == pagePicker {
-			m.picker.applyCommits(msg)
+			if next := m.applyCommits(msg); next != nil {
+				return m, next
+			}
 		}
 		return m, nil
 

@@ -211,7 +211,7 @@ func TestPickerSelectBranchAndReload(t *testing.T) {
 			m.picker.bcursor = i
 		}
 	}
-	m.picker.loadCommits()
+	m.picker.loadCommits(m)
 	m.picker.col = 0
 	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = nm.(model)

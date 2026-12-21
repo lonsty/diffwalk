@@ -91,7 +91,7 @@ func TestPickerTailAndFilterCount(t *testing.T) {
 	m.picker.searching = true
 	m.picker.filter = "mast"
 	m.picker.bcursor, m.picker.boffset = 0, 0
-	m.picker.loadCommits()
+	m.picker.loadCommits(m)
 	m = runCmd(m, nil)
 	plain := stripANSI(m.viewPicker())
 	if !strings.Contains(plain, "matched") && !strings.Contains(plain, "/") && !strings.Contains(plain, "1/") {
@@ -346,7 +346,7 @@ func TestPickerHeaderClippedToLeftColumn(t *testing.T) {
 	m.picker.searching = true
 	m.picker.filter = "feature/branch-long"
 	m.picker.bcursor, m.picker.boffset = 0, 0
-	m.picker.loadCommits()
+	m.picker.loadCommits(m)
 	lines := strings.Split(stripANSI(m.View()), "\n")
 	header := lines[2]
 	leftW, _ := m.pickerColumns()

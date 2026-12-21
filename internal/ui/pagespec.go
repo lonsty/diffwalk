@@ -416,7 +416,7 @@ func init() {
 		},
 		View: func(m model) string { return m.viewPicker() },
 		Status: func(m model) (string, string) {
-			if m.picker.commitsLoading {
+			if m.picker.commitsLoading || m.picker.loadingMore {
 				return "loading commits…", m.theme.Dim
 			}
 			return "", ""
@@ -432,6 +432,7 @@ func init() {
 				m.hintFor("picker-search"),
 				m.hintFor("picker-pick"),
 				m.hintFor("picker-side"),
+				m.hintFor("picker-reload"),
 				m.hintFor("picker-cancel"),
 			)
 		},
@@ -689,6 +690,9 @@ func (m model) handlePickerMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		} else {
 			p.coffset = vp.scroll(p.coffset, len(p.commits), 3)
 		}
+		if !onLeft {
+			return m, m.maybeMoreCommits()
+		}
 	case isPress && msg.Button == tea.MouseButtonLeft:
 		if onLeft {
 			p.col = 0
@@ -709,7 +713,7 @@ func (m model) handlePickerMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 					}
 					return m.finishPick()
 				}
-				return m, p.loadCommits()
+				return m, p.loadCommits(m)
 			}
 		} else {
 			p.col = 1

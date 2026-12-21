@@ -170,7 +170,7 @@ func (m model) applyPickerSearchKey(k string) (tea.Model, tea.Cmd) {
 		p.searching = false
 		p.filter = ""
 		p.bcursor, p.boffset = 0, 0
-		return m, p.loadCommits()
+		return m, p.loadCommits(m)
 	case "enter":
 		// First Enter accepts the query and keeps the filtered list; the
 		// next Enter selects the row under the cursor.
@@ -180,14 +180,14 @@ func (m model) applyPickerSearchKey(k string) (tea.Model, tea.Cmd) {
 		if p.filter != "" {
 			p.filter = dropLastRune(p.filter)
 			p.bcursor, p.boffset = 0, 0
-			return m, p.loadCommits()
+			return m, p.loadCommits(m)
 		}
 		return m, nil
 	}
 	if r, ok := printableInputRune(k); ok {
 		p.filter += string(r)
 		p.bcursor, p.boffset = 0, 0
-		return m, p.loadCommits()
+		return m, p.loadCommits(m)
 	}
 	return m, nil
 }

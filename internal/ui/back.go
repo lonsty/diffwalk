@@ -48,7 +48,7 @@ func (m model) backStep(k string) (tea.Model, tea.Cmd, bool) {
 			m.picker.searching = false
 			m.picker.filter = ""
 			m.picker.bcursor, m.picker.boffset = 0, 0
-			return m, m.picker.loadCommits(), true
+			return m, m.picker.loadCommits(m), true
 		}
 		m.cur = pageTree
 		return m, nil, true

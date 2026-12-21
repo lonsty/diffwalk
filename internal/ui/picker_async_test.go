@@ -26,14 +26,15 @@ func TestPickerCommitCacheAvoidsRepeatGit(t *testing.T) {
 	if m.picker.commitCache[firstBranch] == nil {
 		t.Fatalf("commit cache missing for %q", firstBranch)
 	}
+	if !m.picker.commitExhausted {
+		t.Fatalf("small repo history should be exhausted after one page")
+	}
 	// Move away and back in the branch column: the cached branch must be
-	// filled synchronously with no new fetch started (commitGen unchanged, no
-	// command returned).
+	// filled synchronously with no new fetch started (no command returned).
 	m.picker.col = 0
 	nm, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
 	m = nm.(model)
 	m = runCmd(m, cmd)
-	genBefore := m.picker.genForTest()
 	for m.picker.branch != firstBranch && m.picker.bcursor > 0 {
 		nm, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}})
 		m = nm.(model)
@@ -43,9 +44,6 @@ func TestPickerCommitCacheAvoidsRepeatGit(t *testing.T) {
 	}
 	if m.picker.branch != firstBranch {
 		t.Fatalf("did not return to %q, at %q", firstBranch, m.picker.branch)
-	}
-	if m.picker.genForTest() != genBefore {
-		t.Fatalf("cache hit changed commitGen %d -> %d", genBefore, m.picker.genForTest())
 	}
 	if len(m.picker.commits) == 0 || m.picker.commitsLoading {
 		t.Fatalf("cached branch commits not restored: loading=%v commits=%d", m.picker.commitsLoading, len(m.picker.commits))
