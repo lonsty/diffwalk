@@ -34,13 +34,17 @@ Load the plugin for one session without installing it:
 claude --plugin-dir /path/to/diffwalk/claude-plugin
 ```
 
-Or point Claude Code at the directory via `CLAUDE_CODE_PLUGIN_DIRS`, or add
-`claude-plugin/` as a local marketplace and install `diffwalk@diffwalk`:
+Or install from GitHub through the marketplace at the repository root, or
+point Claude Code at the directory via `CLAUDE_CODE_PLUGIN_DIRS`:
 
 ```bash
-claude plugin marketplace add /path/to/diffwalk/claude-plugin
+claude plugin marketplace add lonsty/diffwalk
 claude plugin install diffwalk@diffwalk
 ```
+
+For a local clone use `claude plugin marketplace add /path/to/diffwalk` (the
+repository root, not this folder). The marketplace manifest lives at
+`.claude-plugin/marketplace.json` in the repository root.
 
 ## How Claude Code handles split panes
 
@@ -55,11 +59,13 @@ TUI is a plugin command that shells out to a terminal multiplexer
 ```
 claude-plugin/
 ├── .claude-plugin/plugin.json
-├── .claude-plugin/marketplace.json
 ├── .claude-plugin/icon.png
 ├── commands/open.md
 └── scripts/open-diffwalk.sh
 ```
+
+The repository-root `.claude-plugin/marketplace.json` lists this plugin with
+`source: "./claude-plugin"`.
 
 ## Limits
 

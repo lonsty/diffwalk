@@ -799,12 +799,17 @@ turn to start the pane.
 claude --plugin-dir /path/to/diffwalk/claude-plugin
 ```
 
-**Or add the plugin directory as a local marketplace:**
+**Or install from GitHub (or a local clone) through the marketplace at the
+repository root:**
 
 ```bash
-claude plugin marketplace add /path/to/diffwalk/claude-plugin
+claude plugin marketplace add lonsty/diffwalk
 claude plugin install diffwalk@diffwalk
 ```
+
+For a local clone, pass the clone's root path to `marketplace add` instead of
+`lonsty/diffwalk`. The marketplace manifest is `.claude-plugin/marketplace.json`
+at the repository root and points at `./claude-plugin`.
 
 Then run `/diffwalk:open` inside a Claude Code session. The script picks the
 directory in this order: an explicit argument (`/diffwalk:open /path/to/repo`),

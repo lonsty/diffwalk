@@ -8,7 +8,7 @@
   "plugins": [
     {
       "name": "diffwalk",
-      "source": "./",
+      "source": "./claude-plugin",
       "description": "Open diffwalk in a split pane beside the current Claude Code session.",
       "category": "development"
     }

@@ -404,7 +404,6 @@ func TestPluginFilesAndManifest(t *testing.T) {
 	root := filepath.Join("..", "..", "claude-plugin")
 	for _, name := range []string{
 		".claude-plugin/plugin.json",
-		".claude-plugin/marketplace.json",
 		".claude-plugin/icon.png",
 		"commands/open.md",
 		"scripts/open-diffwalk.sh",
@@ -413,6 +412,18 @@ func TestPluginFilesAndManifest(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
 			t.Fatalf("plugin file missing: %s", name)
 		}
+	}
+	// The marketplace manifest lives at the repository root so
+	// `claude plugin marketplace add <repo>` works from GitHub.
+	market, err := os.ReadFile(filepath.Join("..", "..", ".claude-plugin", "marketplace.json"))
+	if err != nil {
+		t.Fatalf("root marketplace manifest missing: %v", err)
+	}
+	if !strings.Contains(string(market), `"source": "./claude-plugin"`) {
+		t.Fatalf("root marketplace must point at ./claude-plugin:\n%s", market)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".claude-plugin", "marketplace.json")); err == nil {
+		t.Fatal("plugin folder must not keep a duplicate marketplace manifest")
 	}
 	cmd, err := os.ReadFile(filepath.Join(root, "commands", "open.md"))
 	if err != nil {
