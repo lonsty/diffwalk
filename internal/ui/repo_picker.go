@@ -54,6 +54,12 @@ type repoPickerState struct {
 	gen             int
 	err             string
 	openErr         string // last failure entering a repository
+	// returnAnchor remembers the node the cursor was on before entering a
+	// repository, so returning to the picker can restore that row.
+	returnAnchorRel string
+	returnAnchorDir bool
+	returnAnchorRow int
+	returnAnchorOK  bool
 }
 
 type reposScannedMsg struct {
@@ -291,6 +297,9 @@ func (m model) openRepo(path string) (tea.Model, tea.Cmd) {
 	nm.width, nm.height = m.width, m.height
 	nm.startDir = m.startDir
 	nm.fromPicker = true
+	// Remember the node under the cursor before the filter and rows are
+	// reset, so backToRepoPicker can place the cursor on that row again.
+	m.rps.rememberReturnAnchor()
 	// Entering a repository clears any list filter so returning to the
 	// picker shows the full repository tree again.
 	m.rps.filterMode = false
@@ -302,6 +311,42 @@ func (m model) openRepo(path string) (tea.Model, tea.Cmd) {
 	nm.dispatch = m.dispatch // share the bound status sender across pages
 	nm.offset = 0
 	return nm, nil
+}
+
+func (p *repoPickerState) rememberReturnAnchor() {
+	p.returnAnchorOK = false
+	p.returnAnchorRel = ""
+	p.returnAnchorDir = false
+	p.returnAnchorRow = p.cursor
+	if n := p.currentNode(); n != nil {
+		p.returnAnchorRel = n.Rel
+		p.returnAnchorDir = n.IsDir
+		p.returnAnchorOK = true
+	}
+}
+
+// restoreReturnAnchor places the repo picker cursor back on the node that
+// was under it when the repository was entered, matching by Rel/IsDir so it
+// survives row rebuilds. When the node is gone it falls back to the recorded
+// row index, clamped.
+func (m *model) restoreReturnAnchor() {
+	p := &m.rps
+	if p.returnAnchorOK {
+		for i, r := range p.rows {
+			if r.Node != nil && r.Node.Rel == p.returnAnchorRel && r.Node.IsDir == p.returnAnchorDir {
+				p.cursor = i
+				m.syncRepoViewport()
+				p.returnAnchorOK = false
+				return
+			}
+		}
+		p.cursor = clamp(p.returnAnchorRow, 0, max(0, len(p.rows)-1))
+		m.syncRepoViewport()
+		p.returnAnchorOK = false
+		return
+	}
+	p.cursor = clamp(p.cursor, 0, max(0, len(p.rows)-1))
+	m.syncRepoViewport()
 }
 
 func (m model) backToRepoPicker() (tea.Model, tea.Cmd) {
@@ -323,6 +368,7 @@ func (m model) backToRepoPicker() (tea.Model, tea.Cmd) {
 	m.diffGen++
 	m.picker = pickerState{}
 	m.rps.openErr = ""
+	m.restoreReturnAnchor()
 	return m, nil
 }
 

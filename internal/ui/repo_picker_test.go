@@ -330,3 +330,80 @@ func TestRepoPickerFilteredTitleAndGroupCount(t *testing.T) {
 		t.Fatalf("visibleRepoCount = %d, want 1", got)
 	}
 }
+
+// TestRepoPickerReturnRestoresCursorRow guards that returning from an entered
+// repository places the picker cursor on the row that was selected before
+// entering, not back on the first row.
+func TestRepoPickerReturnRestoresCursorRow(t *testing.T) {
+	m, _ := repoPickerModel(t)
+	// Move to the second repository leaf (not the first row, not a group dir).
+	row := -1
+	seen := 0
+	for i, r := range m.rps.rows {
+		if r.Node.Entry != nil {
+			seen++
+			if seen == 2 {
+				row = i
+				break
+			}
+		}
+	}
+	if row < 0 {
+		t.Fatalf("setup: rows = %v", rowNames(m.rps.rows))
+	}
+	m.rps.cursor = row
+	wantRel := m.rps.rows[row].Node.Rel
+	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = runCmd(nm.(model), cmd)
+	if m.cur != pageTree {
+		t.Fatalf("cur = %v, want pageTree", m.cur)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	if m.cur != pageRepo {
+		t.Fatalf("cur = %v, want pageRepo", m.cur)
+	}
+	if m.rps.cursor < 0 || m.rps.cursor >= len(m.rps.rows) {
+		t.Fatalf("cursor out of range: %d/%d", m.rps.cursor, len(m.rps.rows))
+	}
+	if got := m.rps.rows[m.rps.cursor].Node.Rel; got != wantRel {
+		t.Fatalf("returned cursor row = %q, want %q (cursor=%d)", got, wantRel, m.rps.cursor)
+	}
+}
+
+// TestRepoPickerReturnClampsWhenAnchorGone guards that a remembered node that
+// disappeared before returning does not leave the cursor out of range.
+func TestRepoPickerReturnClampsWhenAnchorGone(t *testing.T) {
+	m, _ := repoPickerModel(t)
+	last := len(m.rps.rows) - 1
+	m.rps.cursor = last
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	// Enter on a repo leaf unless the last row is a dir; use deterministic anchor instead.
+	m = nm.(model)
+	if m.cur != pageTree {
+		for i := len(m.rps.rows) - 1; i >= 0; i-- {
+			if m.rps.rows[i].Node.Entry != nil {
+				m.rps.cursor = i
+				nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+				m = runCmd(nm.(model), cmd)
+				break
+			}
+		}
+	}
+	if m.cur != pageTree {
+		t.Fatalf("setup: cur = %v", m.cur)
+	}
+	// Simulate the remembered node disappearing while inside the repo.
+	m.rps.returnAnchorOK = true
+	m.rps.returnAnchorRel = "gone/vanished"
+	m.rps.returnAnchorDir = false
+	m.rps.returnAnchorRow = 99
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	if m.cur != pageRepo {
+		t.Fatalf("cur = %v, want pageRepo", m.cur)
+	}
+	if m.rps.cursor < 0 || m.rps.cursor >= len(m.rps.rows) {
+		t.Fatalf("cursor not clamped: %d/%d", m.rps.cursor, len(m.rps.rows))
+	}
+}
