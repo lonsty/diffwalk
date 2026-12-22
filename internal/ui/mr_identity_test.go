@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"github.com/lonsty/diffwalk/internal/comment"
 	"github.com/lonsty/diffwalk/internal/git"
 	"github.com/lonsty/diffwalk/internal/store"
@@ -446,5 +448,196 @@ func TestStartupDoesNotReportAlreadyOutdatedComments(t *testing.T) {
 	}
 	if strings.Contains(m2.notice, "outdated") {
 		t.Fatalf("startup must not report already-outdated comments: %q", m2.notice)
+	}
+}
+
+// TestMRPinnedBranchRefsStayOneMR covers the virtual-MR rule: a branch end
+// pinned to a historical commit (as the ref picker produces: Branch plus
+// Commit) still belongs to the branch pair's MR. Commits on the feature
+// branch and the base branch advancing must not change the scope key.
+func TestMRPinnedBranchRefsStayOneMR(t *testing.T) {
+	repo, dir := mrRepo(t)
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	// Advance master once so the base tip is ahead of the commit we pin.
+	if err := os.WriteFile(filepath.Join(dir, "other.txt"), []byte("other master\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("checkout", "-q", "master")
+	run("commit", "-qam", "advance master")
+	baseTip := run("rev-parse", "master")
+	pinnedCommit := run("rev-parse", "master~1")
+	run("checkout", "-q", "feature/x")
+
+	// Open the model with base pinned to master's previous commit, matching
+	// b ‹master@<hash> ⇣1› .. h ‹working tree›.
+	m, err := New(repo, "master", OptionsFromEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.width, m.height = 100, 30
+	m.base = git.Ref{Branch: "master", Commit: pinnedCommit}.Resolved(m.repo)
+	if err := m.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if m.rangeScope != "master...feature/x" {
+		t.Fatalf("pinned base scope = %q, want master...feature/x", m.rangeScope)
+	}
+	if m.base.Commit == "" || m.base.Commit == baseTip {
+		t.Fatalf("test setup: base should be pinned to %s, got %+v", pinnedCommit, m.base)
+	}
+	m.cur = pageDiff
+	m.diffPath = "a.txt"
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.setComment(1, 2, "TWO feature", "note")
+	if _, ok := onlyComment(m, "a.txt"); !ok {
+		t.Fatalf("comment not created: %+v", m.comments)
+	}
+
+	// Commit on the feature branch and advance master; the same branch pair
+	// must keep the same MR scope and still load the comment. a.txt is
+	// untouched by the new commit, so the head-side anchor stays active.
+	run("checkout", "-q", "feature/x")
+	if err := os.WriteFile(filepath.Join(dir, "other.txt"), []byte("other feature\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("commit", "-qam", "feature follow-up")
+	run("checkout", "-q", "master")
+	if err := os.WriteFile(filepath.Join(dir, "other.txt"), []byte("other master 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("commit", "-qam", "advance master again")
+	run("checkout", "-q", "feature/x")
+
+	for _, tc := range []struct {
+		name string
+		base git.Ref
+		head git.Ref
+	}{
+		{"pinned base + working tree", git.Ref{Branch: "master", Commit: pinnedCommit}, git.Ref{}},
+		{"pinned base + branch head", git.Ref{Branch: "master", Commit: pinnedCommit}, git.Ref{Branch: "feature/x"}},
+		{"pinned base + pinned head", git.Ref{Branch: "master", Commit: pinnedCommit}, git.Ref{Branch: "feature/x", Commit: run("rev-parse", "feature/x~1")}},
+		{"branch base + working tree", git.Ref{Branch: "master"}, git.Ref{}},
+	} {
+		m2, err := New(repo, "master", OptionsFromEnv())
+		if err != nil {
+			t.Fatal(err)
+		}
+		m2.base, m2.head = tc.base, tc.head
+		if err := m2.Reload(); err != nil {
+			t.Fatal(err)
+		}
+		if m2.rangeScope != "master...feature/x" {
+			t.Fatalf("%s: scope = %q, want master...feature/x", tc.name, m2.rangeScope)
+		}
+		c, ok := onlyComment(m2, "a.txt")
+		if !ok || c.RootText() != "note" {
+			t.Fatalf("%s: comment not restored: %+v", tc.name, m2.comments)
+		}
+		if tc.head.Commit == "" && m2.isOutdated("a.txt", c.ID) {
+			t.Fatalf("%s: working-tree comment should stay active: %+v", tc.name, m2.outdatedComments)
+		}
+	}
+	// Detached HEAD working tree stays outside the MR with a commit range key.
+	m3, err := New(repo, "master", OptionsFromEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	run("checkout", "-q", "--detach", "feature/x")
+	defer run("checkout", "-q", "feature/x")
+	m3.repo = git.Open(dir)
+	m3.headInfo = git.HeadInfo{}
+	if err := m3.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(m3.rangeScope, "...") || !strings.Contains(m3.rangeScope, "wt@") {
+		t.Fatalf("detached scope = %q, want commit..wt@HEAD range key", m3.rangeScope)
+	}
+	if len(m3.comments) != 0 {
+		t.Fatalf("detached HEAD leaked MR comments: %+v", m3.comments)
+	}
+
+	// Quick pick "last n": base HEAD~n pinned on the current branch, head the
+	// branch itself. It is a commit range within one branch, not a branch-pair
+	// MR, so different n keep separate scopes.
+	run("checkout", "-q", "feature/x")
+	f1 := git.Ref{Branch: "feature/x", Commit: run("rev-parse", "feature/x~1")}.Resolved(repo)
+	f2 := git.Ref{Branch: "feature/x", Commit: run("rev-parse", "feature/x~2")}.Resolved(repo)
+	k1, mr1 := reviewIdentity(repo, git.CompareTwoDot, f1, git.Ref{Branch: "feature/x"}, "feature/x")
+	k2, mr2 := reviewIdentity(repo, git.CompareTwoDot, f2, git.Ref{Branch: "feature/x"}, "feature/x")
+	if mr1 || mr2 || k1 == k2 || !strings.HasPrefix(k1, f1.Commit+"..") {
+		t.Fatalf("last-n scopes = %q/%q mr=%v/%v, want distinct commit ranges", k1, k2, mr1, mr2)
+	}
+}
+
+// TestMRQuickLastNKeepsOwnRangeScope verifies the tree quick pick "last n"
+// (base HEAD~n pinned on the current branch, head the branch tip) is a commit
+// range within one branch and does not collapse into the branch-pair MR, so
+// last 1 and last 3 stay separate scopes while the MR comments remain intact.
+func TestMRQuickLastNKeepsOwnRangeScope(t *testing.T) {
+	repo, dir := mrRepo(t)
+	m := addMRComment(t, repo)
+	if m.rangeScope != "master...feature/x" {
+		t.Fatalf("scope = %q, want master...feature/x", m.rangeScope)
+	}
+	// Build enough history on feature/x for HEAD~2..HEAD.
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if err := os.WriteFile(filepath.Join(dir, "other.txt"), []byte("feature "+itoa(i)+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		run("commit", "-qam", "feature "+itoa(i))
+	}
+	repo = git.Open(dir)
+	m2, err := New(repo, "master", OptionsFromEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2.width, m2.height = 100, 30
+	nm, _ := m2.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
+	m2 = nm.(model)
+	nm, cmd := m2.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m2 = runCmd(nm.(model), cmd)
+	if m2.rangeScope == "" || strings.Contains(m2.rangeScope, "...") || !strings.Contains(m2.rangeScope, "..") {
+		t.Fatalf("last-1 scope = %q, want commit range", m2.rangeScope)
+	}
+	last1 := m2.rangeScope
+	if len(m2.comments) != 0 {
+		t.Fatalf("last-1 range leaked MR comments: %+v", m2.comments)
+	}
+	// Apply n=2 through the same quick-pick input: it must derive its own
+	// range scope, distinct from last 1 and still outside the MR.
+	nm, _ = m2.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
+	m2 = nm.(model)
+	nm, _ = m2.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
+	m2 = nm.(model)
+	nm, cmd = m2.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m2 = runCmd(nm.(model), cmd)
+	if m2.rangeScope == "" || strings.Contains(m2.rangeScope, "...") || m2.rangeScope == last1 {
+		t.Fatalf("last-2 scope = %q, want distinct commit range (last-1 %q)", m2.rangeScope, last1)
+	}
+	if len(m2.comments) != 0 {
+		t.Fatalf("last-2 range leaked MR comments: %+v", m2.comments)
 	}
 }

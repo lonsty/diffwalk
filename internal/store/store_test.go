@@ -399,6 +399,23 @@ func TestReviewIdentityAndBaselineHelpers(t *testing.T) {
 	if base == "" || base == head.Commit {
 		t.Fatalf("two-dot baseline = %q", base)
 	}
+	// A pinned commit on the base branch is still that branch's MR: branch
+	// tips advancing or the picker selecting a historical commit never change
+	// the key.
+	pinned := git.Ref{Branch: "master", Commit: base}
+	key, mr = ReviewIdentity(repo, git.CompareTwoDot, pinned, git.Ref{}, "feature/x")
+	if !mr || key != "master...feature/x" {
+		t.Fatalf("pinned base identity = %q mr=%v", key, mr)
+	}
+	key, mr = ReviewIdentity(repo, git.CompareTwoDot, src, git.Ref{Branch: "feature/x", Commit: head.Commit}, "feature/x")
+	if !mr || key != "master...feature/x" {
+		t.Fatalf("pinned head identity = %q mr=%v", key, mr)
+	}
+	// Detached working tree still uses a commit-based range key.
+	key, mr = ReviewIdentity(repo, git.CompareTwoDot, src, git.Ref{}, "")
+	if mr || !strings.Contains(key, "wt@") {
+		t.Fatalf("detached identity = %q mr=%v, want wt@ range key", key, mr)
+	}
 }
 
 func TestForeignMessageCascadeAndScopes(t *testing.T) {

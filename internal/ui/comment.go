@@ -265,7 +265,7 @@ func (m *model) applyCreate(old, new int, quote, body string) {
 		if m.compare == git.CompareThreeDot {
 			modeStr = "three-dot"
 		}
-		if _, mr := reviewIdentity(m.repo, m.compare, m.base, m.head, m.headInfo.Branch); mr {
+		if _, mr := reviewIdentity(m.repo, m.compare, m.base, m.head, m.headBranchName()); mr {
 			kind = "mr"
 		}
 		created, err := m.store.CreateComment(store.NewComment{

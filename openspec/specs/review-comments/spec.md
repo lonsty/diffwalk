@@ -438,11 +438,15 @@ outdated 评论处理模式的循环列表 MUST 包含当前文件所有 outdate
 - **THEN** 列出回复键与编辑器键位，回复编辑器空内容不追加消息的说明与实际行为一致
 
 ### Requirement: 审阅（MR）身份
-系统 SHALL 为分支对比较建立审阅（MR）身份：当 base 是分支引用且 head 是 working tree（检出分支）或分支引用时，评论与审阅标记按 `(比较模式, base 分支名, head 分支名)` 归为同一个 MR；同一分支对无论通过 working tree 还是该分支 tip 选择，MUST 落到同一个 MR 并共享评论与审阅标记。head 为 detached HEAD 的 working tree、base 为固定历史提交、以及比较两个固定提交时 MUST 使用按解析后 commit 计算的稳定 range key，MUST NOT 与任何 MR 共享评论。two-dot 与 three-dot 模式 MUST 各自拥有独立的 MR 评论集。切换检出的 feature 分支或改变分支对 MUST NOT 显示或导出其他 MR 的评论。
+系统 SHALL 为分支对比较建立审阅（MR）身份：当 base 端带有分支名（无论是否固定到该分支的某个 commit）且 head 是检出分支上的 working tree 或分支引用（无论是否固定到该分支的某个 commit）时，评论与审阅标记按 `(比较模式, base 分支名, head 分支名)` 归为同一个 MR；同一分支对无论通过 working tree、分支 tip 还是该分支上的某个固定 commit 选择，MUST 落到同一个 MR 并共享评论与审阅标记，分支推进（新提交、fetch、rebase）与 base/head 固定 commit 的选择 MUST NOT 改变 MR 键。同一分支内固定到某个 commit 的范围（如快捷项 `HEAD~n..HEAD`）MUST 保持按解析后 commit 计算的 range key；只有 head 是 detached HEAD 的 working tree、base 端无法确定分支名、或同一分支内带固定 commit 的提交范围时 MUST 使用按解析后 commit 计算的稳定 range key，MUST NOT 与任何 MR 共享评论。two-dot 与 three-dot 模式 MUST 各自拥有独立的 MR 评论集。切换检出的 feature 分支或改变分支对 MUST NOT 显示或导出其他 MR 的评论。
 
 #### Scenario: 同一分支对的多入口归为同一 MR
 - **WHEN** 用户先以 base `origin/master`、head working tree（检出 `feature/x`）添加评论，随后改为选择 `origin/master` 与 `feature/x` 分支 tip，再重启重新打开 working tree 目标
 - **THEN** 三个入口加载到同一个 MR 的同一组评论与审阅标记
+
+#### Scenario: base 或 head 固定到分支上的历史提交仍属同一 MR
+- **WHEN** 用户以 `origin/master@5b914ab ⇣1` 固定 base、head 为 `feature/x` 的 working tree 或分支 tip（或固定到该分支上的某个提交），与纯分支对的 `origin/master...feature/x` 是同一分支对
+- **THEN** 所有组合加载同一个 MR 的评论与审阅标记；基线与 head 分支前进（新提交或 fetch）后 scope 键保持不变，评论仍按锚定侧内容重新判定 active/outdated
 
 #### Scenario: 切换 feature 分支隔离评论
 - **WHEN** 用户在 `feature/x` 的 working tree 上添加评论后检出 `feature/y`
@@ -453,8 +457,8 @@ outdated 评论处理模式的循环列表 MUST 包含当前文件所有 outdate
 - **THEN** 当前 MR 不显示也不导出 three-dot 的评论，切回 three-dot 时原评论恢复
 
 #### Scenario: 非分支对比较不共享评论
-- **WHEN** 用户把 base 固定到历史 commit，或 head 是 detached HEAD 的 working tree
-- **THEN** 评论按解析后的 commit 对存储，不与同名的分支 MR 混用
+- **WHEN** head 是 detached HEAD 的 working tree，或 base 端无法确定分支名
+- **THEN** 评论按解析后的 commit 对（working tree 用 `wt@<HEAD>`）存储，不与同名的分支 MR 混用
 
 ### Requirement: MR 基线追踪与前进提示
 系统 SHALL 为每个 MR 记录上次加载时生效的比较基线 commit：two-dot 为 base 解析的 commit，three-dot 为 base 与 head 的 merge-base。重新加载时若基线 commit 发生变化（例如 fetch 或 base 分支前进），MUST 在状态栏给出可见提示，包含旧、新基线短 hash 与被重新校验的评论数量，且 MUST NOT 静默更新记录而不提示。基线未变时 MUST NOT 给出该提示。基线变化时仅锚定侧 blob 发生变化的评论 MUST 被标记为 outdated，锚定侧 blob 未变且引用文本一致的评论 MUST 保持 active。

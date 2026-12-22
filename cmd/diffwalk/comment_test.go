@@ -276,8 +276,8 @@ func TestCommentCLICompareEnvAndTargetAndRefValidation(t *testing.T) {
 		t.Fatalf("bad base: code=%d errs=%q", code, errs)
 	}
 
-	// A commit hash is pinned as a commit ref, not treated as a branch name.
-	// The head stays the working tree, so the key is baseCommit..wt@HEAD.
+	// A commit hash has no branch name, so it is a pinned commit and the
+	// comparison falls back to a range key; the head stays the working tree.
 	commit := strings.TrimSpace(gitOut(t, r.dir, "rev-parse", "HEAD"))
 	code, out, _ = r.run(t, "", "list", "--base", commit)
 	if code != 0 || strings.Contains(out, " ... ") || strings.Contains(out, commit+"...") {
@@ -296,6 +296,37 @@ func TestCommentCLICompareEnvAndTargetAndRefValidation(t *testing.T) {
 	}
 	if code, out, _ = r.run(t, "", "list", "--base", commit, "--head", baseCommit); code != 0 || strings.Contains(out, "wt@") || !strings.Contains(out, commit+".."+baseCommit) {
 		t.Fatalf("commit pair scope must resolve both ends: code=%d out=%q", code, out)
+	}
+
+	// Branch names on both ends form the MR; a commit hash on one end has no
+	// branch identity, so that pair stays a range key.
+	if code, out, _ = r.run(t, "", "list", "--base", "master", "--head", "feature/x", "--json"); code != 0 || !strings.Contains(out, `"scope": "master...feature/x"`) {
+		t.Fatalf("branch pair scope: code=%d out=%q", code, out)
+	}
+
+	// A detached HEAD working tree has no checked-out branch to form an MR
+	// with; its key is a commit range ending in wt@<HEAD>.
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = r.dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	head := strings.TrimSpace(gitOut(t, r.dir, "rev-parse", "HEAD"))
+	run("checkout", "-q", "--detach", head)
+	defer run("checkout", "-q", "feature/x")
+	masterHash := strings.TrimSpace(gitOut(t, r.dir, "rev-parse", "master"))
+	code, out, _ = r.run(t, "", "list")
+	if code != 0 || !strings.Contains(out, "scope: "+masterHash+"..wt@"+head) || strings.Contains(out, "...") {
+		t.Fatalf("detached HEAD scope must be a commit range: code=%d out=%q", code, out)
+	}
+	if strings.Contains(out, id) {
+		t.Fatalf("detached HEAD leaked MR comments: %q", out)
 	}
 }
 

@@ -207,17 +207,40 @@ func TestReviewIdentityMRKeys(t *testing.T) {
 	if threeKey == wtKey || threeKey != "3dot:origin/master...feature/x" {
 		t.Fatalf("three-dot MR key = %q, want prefixed distinct key", threeKey)
 	}
-	pinned := git.Ref{Branch: "origin/master", Commit: "0123456789abcdef0123456789abcdef01234567"}
-	key, mr := reviewIdentity(repo, git.CompareTwoDot, pinned, git.Ref{}, "feature/x")
-	if mr {
-		t.Fatalf("pinned base should use a range key, got MR key %q", key)
+	// A pinned commit on a branch still belongs to that branch's MR: choosing
+	// a historical commit in the picker or a HEAD~n quick pick must not split
+	// the comment set on every commit.
+	pinnedBase := git.Ref{Branch: "origin/master", Commit: "0123456789abcdef0123456789abcdef01234567"}
+	key, mr := reviewIdentity(repo, git.CompareTwoDot, pinnedBase, git.Ref{}, "feature/x")
+	if !mr || key != "origin/master...feature/x" {
+		t.Fatalf("pinned base identity = %q mr=%v, want MR key", key, mr)
 	}
-	if strings.Contains(key, "...") || !strings.HasPrefix(key, pinned.Commit+"..") {
-		t.Fatalf("pinned range key = %q", key)
+	key, mr = reviewIdentity(repo, git.CompareTwoDot, src, git.Ref{Branch: "feature/x", Commit: "1111111111111111111111111111111111111111"}, head)
+	if !mr || key != "origin/master...feature/x" {
+		t.Fatalf("pinned head identity = %q mr=%v, want MR key", key, mr)
 	}
+	key, mr = reviewIdentity(repo, git.CompareTwoDot, pinnedBase, git.Ref{Branch: "feature/x", Commit: "1111111111111111111111111111111111111111"}, head)
+	if !mr || key != "origin/master...feature/x" {
+		t.Fatalf("both pinned identity = %q mr=%v, want MR key", key, mr)
+	}
+	// Only comparisons without a branch on both ends fall back to a range key:
+	// detached working tree, or a commit-only base (CLI --base <hash>).
 	key, mr = reviewIdentity(repo, git.CompareTwoDot, src, git.Ref{}, "")
 	if mr || !strings.HasPrefix(key, "origin/master..") || !strings.Contains(key, "wt@") {
 		t.Fatalf("detached range key = %q mr=%v", key, mr)
+	}
+	pureCommit := git.Ref{Commit: "0123456789abcdef0123456789abcdef01234567"}
+	key, mr = reviewIdentity(repo, git.CompareTwoDot, pureCommit, git.Ref{}, "feature/x")
+	if mr || !strings.HasPrefix(key, pureCommit.Commit+"..") || !strings.Contains(key, "wt@") {
+		t.Fatalf("commit-base range key = %q mr=%v", key, mr)
+	}
+	// Last-n quick picks compare two commits of the same branch (HEAD~n on
+	// the checked-out branch to that branch); a pinned same-branch range must
+	// stay a commit range so different n do not collapse into one MR.
+	lastNBase := git.Ref{Branch: "feature/x", Commit: "2222222222222222222222222222222222222222"}
+	key, mr = reviewIdentity(repo, git.CompareTwoDot, lastNBase, git.Ref{Branch: "feature/x"}, head)
+	if mr || !strings.HasPrefix(key, lastNBase.Commit+"..") {
+		t.Fatalf("same-branch pinned range key = %q mr=%v", key, mr)
 	}
 }
 

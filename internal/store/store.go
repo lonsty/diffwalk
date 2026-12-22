@@ -189,8 +189,9 @@ func ResolvedCommit(repo *git.Repository, ref git.Ref) string {
 	return ref.Branch
 }
 
-// ResolvedHeadKey returns the commit key for the head end: the resolved
-// commit for a ref head, or "wt@<HEAD>" when the head is the working tree.
+// ResolvedHeadKey returns the commit key for the head end of a non-MR
+// comparison: the resolved commit for a ref head, or "wt@<HEAD>" when the
+// head is the working tree.
 func ResolvedHeadKey(repo *git.Repository, head git.Ref) string {
 	if head.Rev() != "" {
 		return ResolvedCommit(repo, head)
@@ -200,19 +201,26 @@ func ResolvedHeadKey(repo *git.Repository, head git.Ref) string {
 }
 
 // ReviewIdentity decides whether a comparison is an MR (a branch pair) and
-// returns its storage key and whether it is an MR.
+// returns its storage key and whether it is an MR. Identity is the branch
+// pair: a pinned commit on a branch still belongs to that branch, so commits,
+// fetches and branch tips advancing never change the key. Only comparisons
+// without a branch on either end (detached working tree, commit-only refs)
+// use a range key.
 func ReviewIdentity(repo *git.Repository, mode git.CompareMode, base, head git.Ref, headBranch string) (key string, mr bool) {
 	prefix := ModePrefix(mode)
-	baseBranch := base.Branch != "" && base.Commit == ""
-	if baseBranch {
+	if base.Branch != "" {
 		feature := ""
 		switch {
-		case head.Branch == "" && head.Commit == "":
-			feature = headBranch
-		case head.Branch != "" && head.Commit == "":
+		case head.Branch != "":
 			feature = head.Branch
+		case head.Commit == "":
+			feature = headBranch
 		}
-		if feature != "" {
+		// A pinned commit on the same branch is a commit range (for example
+		// the last-n quick pick: HEAD~n on the current branch to the branch
+		// tip), not a branch-pair MR; otherwise every n would share one key.
+		sameBranchPinned := feature == base.Branch && (base.Commit != "" || head.Commit != "")
+		if feature != "" && !sameBranchPinned {
 			return prefix + base.Branch + "..." + feature, true
 		}
 	}

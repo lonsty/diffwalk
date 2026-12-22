@@ -370,11 +370,15 @@ resolver and reopens clear it.
 A branch-pair comparison (a branch base against the working tree on a
 checked-out feature branch, or against that branch's tip) is one review (MR):
 its comments and review marks are keyed by `(mode, base branch, feature branch)`,
-so switching between the working tree and the branch tip keeps the same
-comments, and checking out another feature branch isolates them. Comparisons
-that are not a branch pair (pinned base commits, a detached HEAD working
-tree) use a range key over the resolved commits. `two-dot` and `three-dot` keep
-separate comment sets.
+so switching between the working tree, the branch tip and a historical commit
+on either branch keeps the same comments, branch advances (commits, fetches,
+rebases) never change the key, and checking out another feature branch isolates
+them. Pinned commits keep their branch identity, except a commit range inside
+one branch (such as the `HEAD~n` quick pick, or a pinned commit compared with
+the same branch) which keeps its own range key; only comparisons without a
+branch on both ends (a detached HEAD working tree, commit-only refs) use a
+range key over the resolved commits. `two-dot` and `three-dot` keep separate
+comment sets.
 
 Each entry records the resolved comparison baseline at its last load — the
 base commit for `two-dot`, the merge-base for `three-dot`. When the baseline

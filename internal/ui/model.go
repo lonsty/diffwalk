@@ -1356,6 +1356,21 @@ func (m *model) setTreeNodeReviewed(path string, reviewed bool) {
 	}
 }
 
+// headBranchName is the checked-out branch used for working-tree MR
+// identity: the cached HEAD snapshot first, falling back to a live git call
+// when the snapshot has not been taken yet.
+func (m model) headBranchName() string {
+	if m.headInfo.Branch != "" {
+		return m.headInfo.Branch
+	}
+	// A populated snapshot with no branch means detached HEAD; only fall
+	// back to git before the first snapshot (a model built without reload).
+	if m.headInfo.Hash != "" || m.repo == nil {
+		return ""
+	}
+	return m.repo.HeadBranchName()
+}
+
 // rangeKey returns the review identity key for the model's current refs,
 // compare mode and checked-out branch. It is computed live so an in-flight
 // load started before a compare-mode or ref switch is detected as stale even
@@ -1364,11 +1379,7 @@ func (m model) rangeKey() string {
 	if m.repo == nil {
 		return m.rangeScope
 	}
-	headBranch := m.headInfo.Branch
-	if headBranch == "" {
-		headBranch = m.repo.HeadBranchName()
-	}
-	key, _ := reviewIdentity(m.repo, m.compare, m.base, m.head, headBranch)
+	key, _ := reviewIdentity(m.repo, m.compare, m.base, m.head, m.headBranchName())
 	return key
 }
 
@@ -1425,12 +1436,8 @@ func (m *model) persist(refresh ...string) {
 			m.fingerprints[p] = fp
 		}
 	}
-	headBranch := m.headInfo.Branch
-	if headBranch == "" && m.repo != nil {
-		headBranch = m.repo.HeadBranchName()
-	}
 	kind := "range"
-	if _, mr := reviewIdentity(m.repo, m.compare, m.base, m.head, headBranch); mr {
+	if _, mr := reviewIdentity(m.repo, m.compare, m.base, m.head, m.headBranchName()); mr {
 		kind = "mr"
 	}
 	var removed []string
