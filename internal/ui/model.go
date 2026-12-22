@@ -977,6 +977,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case fetchMsg:
 		return m, m.applyFetch(msg)
 
+	case yaziDoneMsg:
+		return m, m.applyYaziDone(msg)
+
 	case diffLoadedMsg:
 		if msg.gen != m.diffGen {
 			return m, nil // superseded by a newer request

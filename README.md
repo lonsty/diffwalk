@@ -51,6 +51,7 @@ Runtime requirements:
 | `git` | every read comes from git | does not run |
 | [`delta`](https://github.com/dandavison/delta) | colours and side-by-side layout | raw unified diff is shown |
 | a Nerd Font | file-type icons | set `DIFFWALK_ICONS=0` |
+| [`yazi`](https://github.com/sxyazi/yazi) | browse all files in the head (`v` key) | `v` shows `安装 yazi 才能浏览全部文件`; everything else still works |
 
 ### Configuration
 
@@ -352,6 +353,13 @@ line numbers). Comments and review marks live in the global SQLite database
 `~/.diffwalk/diffwalk.db` (`$DIFFWALK_HOME` overrides the directory), keyed by
 the repository's git common dir so all worktrees share them.
 
+Press `v` on the tree or diff page to browse every file in the current head
+(not just the changed ones): diffwalk hands the terminal to
+[`yazi`](https://github.com/sxyazi/yazi) rooted at the repository, and returns
+to the same page and state when yazi exits. The default view stays the changed
+files only. Without yazi installed, `v` leaves the page unchanged and shows
+`安装 yazi 才能浏览全部文件` in the status bar.
+
 Press `a` on a line with an active comment to reply to its thread: the reply
 editor is the same inline box as the comment editor (soft wrap, editing keys,
 mouse reporting off, discard confirmation) and appends a message without
@@ -520,6 +528,7 @@ the file to read when a terminal refuses OSC 52.
 | `1`–`2` | tree header quick buttons: baseline to working tree, last n commits |
 | `b` / `h` | choose base / head ref |
 | `c` | switch compare mode (2-dot direct / 3-dot from merge-base) |
+| `v` | browse all files in the current head with yazi |
 | `y` | export open comments to clipboard and .git/diffwalk/comments.md |
 | `Y` | send open comments to a running Claude Code session |
 | `r` | reload change list |
@@ -547,6 +556,7 @@ the file to read when a terminal refuses OSC 52.
 | `z` | fold all comments in the file / unfold all (double-click a commented line or card for one; folded comments leave no extra row and highlight the code line) |
 | `x` | mark the comment under the cursor resolved / reopened |
 | `d` | delete the comment under the cursor (press twice to confirm) |
+| `v` | browse all files in the current head with yazi |
 | `y` | export open comments to clipboard and .git/diffwalk/comments.md |
 | `Y` | send open comments to a running Claude Code session |
 | `c` | switch compare mode and return to the tree |
