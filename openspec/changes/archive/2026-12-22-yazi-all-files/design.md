@@ -7,7 +7,7 @@
 ## Decisions
 
 - **入口键 `v`**：加入 `keymap` 表（`ctxTree` 与 `ctxDiff` 各一条绑定），自动进入帮助页、`--help` 与 README 键位块；不占 `f`（整文件 diff 上下文）、`b`/`h`、`c`、`y`/`Y`、`n`/`N`、`I` 等已有键。两个页面的处理函数共用同一动作：`openYazi`。
-- **启动方式**：`exec.LookPath("yazi")` 先检查；缺失时设置状态栏 notice `安装 yazi 才能浏览全部文件` 并返回 nil 命令。存在时返回 `tea.ExecProcess(exec.Command("yazi", repo.Dir), callback)`；`ExecProcess` 会 `ReleaseTerminal`（退出 alt screen、关闭鼠标上报、恢复输入态）后运行 yazi，再 `RestoreTerminal` 重进 alt screen 并重绘。`cmd.Dir` 设为仓库根目录。
+- **启动方式**：`exec.LookPath("yazi")` 先检查；缺失时设置状态栏 notice `yazi not found · install yazi to browse all files` 并返回 nil 命令。存在时返回 `tea.ExecProcess(exec.Command("yazi", repo.Dir), callback)`；`ExecProcess` 会 `ReleaseTerminal`（退出 alt screen、关闭鼠标上报、恢复输入态）后运行 yazi，再 `RestoreTerminal` 重进 alt screen 并重绘。`cmd.Dir` 设为仓库根目录。
 - **路径与前缀处理**：`exec.Command` 使用 LookPath 得到的可执行路径（显式传入 `exec.Command(path, repo.Dir)`），避免执行期 PATH 变化导致失败。
 - **终端键盘与鼠标协议**：diffwalk 在 `main` 启动时打印 `ui.KeyboardEnable`，退出时打印 `ui.KeyboardDisable`。yazi 用 kitty 协议的 push/pop（`\x1b[>29u` / `\x1b[<1u`）管理自己的键盘标志，退出后 diffwalk 原先 push 的标志仍保留，且不重置 xterm modifyOtherKeys，因此无需重发 `KeyboardEnable`。鼠标模式由 `WithMouseAllMotion()` 的启动选项决定；`RestoreTerminal` 不会重新发送鼠标开启序列（`ReleaseTerminal` 已关闭鼠标上报），callback 返回后补发 `tea.EnableMouseAllMotion()` 以保证点击/滚轮继续可用；tmux `pipe-pane` 抓取原始输出确认返回后出现 `?1003h` 与 `?1006h`。
 - **退出消息**：callback 返回 `yaziDoneMsg{err}`；`Update` 收到后若 `err != nil` 设置状态栏 notice（`yazi failed: <err>`），否则清空 notice 并保持原页面与状态。不修改任何评论/审阅/diff 字段。

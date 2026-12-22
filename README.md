@@ -51,7 +51,7 @@ Runtime requirements:
 | `git` | every read comes from git | does not run |
 | [`delta`](https://github.com/dandavison/delta) | colours and side-by-side layout | raw unified diff is shown |
 | a Nerd Font | file-type icons | set `DIFFWALK_ICONS=0` |
-| [`yazi`](https://github.com/sxyazi/yazi) | browse all files in the head (`v` key) | `v` shows `安装 yazi 才能浏览全部文件`; everything else still works |
+| [`yazi`](https://github.com/sxyazi/yazi) | browse all files in the head (`v` key) | `v` shows `yazi not found · install yazi to browse all files`; everything else still works |
 
 ### Configuration
 
@@ -358,7 +358,7 @@ Press `v` on the tree or diff page to browse every file in the current head
 [`yazi`](https://github.com/sxyazi/yazi) rooted at the repository, and returns
 to the same page and state when yazi exits. The default view stays the changed
 files only. Without yazi installed, `v` leaves the page unchanged and shows
-`安装 yazi 才能浏览全部文件` in the status bar.
+`yazi not found · install yazi to browse all files` in the status bar.
 
 Press `a` on a line with an active comment to reply to its thread: the reply
 editor is the same inline box as the comment editor (soft wrap, editing keys,

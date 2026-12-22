@@ -12,7 +12,7 @@ import (
 var yaziLookPath = exec.LookPath
 
 // yaziMissingNotice is the status-bar text shown when yazi is not installed.
-const yaziMissingNotice = "安装 yazi 才能浏览全部文件"
+const yaziMissingNotice = "yazi not found · install yazi to browse all files"
 
 // yaziDoneMsg reports that an ExecProcess-run yazi exited (err is nil on a
 // clean exit).

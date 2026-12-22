@@ -23,13 +23,13 @@ func TestYaziKeyMissingShowsInstallNotice(t *testing.T) {
 	if cmd != nil {
 		t.Fatalf("missing yazi must not return a command, got %T", cmd)
 	}
-	if tm.notice != "安装 yazi 才能浏览全部文件" {
+	if tm.notice != "yazi not found · install yazi to browse all files" {
 		t.Fatalf("tree notice = %q", tm.notice)
 	}
 	if tm.cur != pageTree || tm.cursor != beforeCursor {
 		t.Fatalf("tree state changed on missing yazi: cur=%v cursor=%d", tm.cur, tm.cursor)
 	}
-	if !strings.Contains(stripANSI(tm.viewTree()), "安装 yazi 才能浏览全部文件") {
+	if !strings.Contains(stripANSI(tm.viewTree()), "yazi not found · install yazi to browse all files") {
 		t.Fatalf("tree footer should show the install notice:\n%s", stripANSI(tm.viewTree()))
 	}
 
@@ -41,7 +41,7 @@ func TestYaziKeyMissingShowsInstallNotice(t *testing.T) {
 	if cmd != nil {
 		t.Fatalf("missing yazi in diff must not return a command, got %T", cmd)
 	}
-	if dm.notice != "安装 yazi 才能浏览全部文件" {
+	if dm.notice != "yazi not found · install yazi to browse all files" {
 		t.Fatalf("diff notice = %q", dm.notice)
 	}
 	if dm.cur != pageDiff || dm.diffCur != 1 {
