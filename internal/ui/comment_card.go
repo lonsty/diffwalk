@@ -286,11 +286,11 @@ func (m model) renderCommentCardRow(d diffDisplay, width int, hovered bool) stri
 		if c.Resolved {
 			who := "resolved"
 			if c.ResolvedBy != "" {
-				who = "resolved · " + c.ResolvedBy
+				who = "resolved · " + sanitizeLabel(c.ResolvedBy)
 			}
 			marker = fg(m.theme.Added, "✓ "+who) + fg(m.theme.Dim, " · "+idPart+loc)
 		} else {
-			author := c.RootAuthor()
+			author := sanitizeLabel(c.RootAuthor())
 			meta := commentIcon(m.opts.Icons) + " " + idPart + loc
 			if author != "" {
 				meta += " · " + author

@@ -355,7 +355,13 @@ the repository's git common dir so all worktrees share them.
 Press `a` on a line with an active comment to reply to its thread: the reply
 editor is the same inline box as the comment editor (soft wrap, editing keys,
 mouse reporting off, discard confirmation) and appends a message without
-replacing the root. An empty reply does not add a message. Cards show the
+replacing the root. Above the empty input it shows the thread read-only: the
+root comment body, then each reply's author/time divider and body (existing
+replies cannot be edited), followed by a `reply` divider and the input. When
+the history overflows the box cap, the oldest rows collapse into a `… N
+earlier lines` marker and the newest rows stay; typing shrinks or hides the
+history so the input keeps at least one visible row. An empty reply does not
+add a message. Cards show the
 comment id, line label, root author (or the resolver after `✓ resolved`) and
 every reply, separated by a dim divider rule that carries the reply author
 and local time (`author · YYYY-MM-DD HH:MM`). Pressing `x` records the current git user as the

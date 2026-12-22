@@ -595,3 +595,415 @@ func TestWrapCommentLinesWordBoundary(t *testing.T) {
 		}
 	}
 }
+
+// TestReplyEditorShowsThreadHistory verifies the reply editor renders the
+// existing root message and replies read-only above the input, separated by a
+// reply divider, while keeping the input empty.
+func TestReplyEditorShowsThreadHistory(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	m := repoCommentModel(t, repo)
+	m.width, m.height = 80, 30
+	m.actor = store.Actor{Name: "eilianxiao", Source: comment.SourceHuman}
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "root text")
+	c, _ := m.commentFor(0, 2)
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.AddReply(c.ID, "agent reply", store.Actor{Name: "Claude", Source: comment.SourceClaude}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	m.rereadComments()
+	m.rebuildDiffDisplay()
+
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	m = nm.(model)
+	if !m.editor.open || m.editor.mode != editorReply {
+		t.Fatalf("reply editor not open: %+v", m.editor)
+	}
+	if m.editor.text() != "" {
+		t.Fatalf("reply input should start empty, got %q", m.editor.text())
+	}
+	out := stripANSI(m.viewDiff())
+	for _, want := range []string{c.ID, "eilianxiao", "root text", "Claude", "agent reply", "─ reply", "new 2"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("reply editor missing %q:\n%s", want, out)
+		}
+	}
+	// Root text appears before the reply, and the reply divider before the
+	// reply body and the input divider.
+	rootAt := strings.Index(out, "root text")
+	replyAt := strings.Index(out, "agent reply")
+	divAt := strings.Index(out, "─ reply ")
+	if rootAt < 0 || replyAt < 0 || divAt < 0 || !(rootAt < replyAt && replyAt < divAt) {
+		t.Fatalf("history order wrong (root=%d reply=%d divider=%d):\n%s", rootAt, replyAt, divAt, out)
+	}
+	// The frame height stays exact.
+	if got := len(strings.Split(m.viewDiff(), "\n")); got != m.height {
+		t.Fatalf("frame height = %d, want %d", got, m.height)
+	}
+	// Saving appends only the new reply; existing messages are untouched.
+	for _, r := range "ack" {
+		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = nm.(model)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	got, _ := m.commentByID("a.txt", c.ID)
+	if len(got.Messages) != 3 {
+		t.Fatalf("messages after reply = %d, want 3: %+v", len(got.Messages), got.Messages)
+	}
+	if got.Messages[0].Body != "root text" || got.Messages[1].Body != "agent reply" || got.Messages[1].Author != "Claude" || got.Messages[2].Body != "ack" {
+		t.Fatalf("existing messages changed: %+v", got.Messages)
+	}
+}
+
+// TestReplyEditorHistoryOmitsEarlierLines verifies an overflowing thread
+// history keeps recent rows, shows an earlier-lines marker, and keeps the
+// input visible.
+func TestReplyEditorHistoryOmitsEarlierLines(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	m := repoCommentModel(t, repo)
+	m.width, m.height = 60, 24 // body 20, box cap min(12, 10) = 10
+	m.actor = store.Actor{Name: "ann", Source: comment.SourceHuman}
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.diffCur = 3
+	var b strings.Builder
+	for i := 0; i < 20; i++ {
+		b.WriteString("root line " + itoa(i) + "\n")
+	}
+	m.setComment(0, 2, "TWO", strings.TrimRight(b.String(), "\n"))
+	c, _ := m.commentFor(0, 2)
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.AddReply(c.ID, "latest reply", store.Actor{Name: "Claude", Source: comment.SourceClaude}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	m.rereadComments()
+	m.rebuildDiffDisplay()
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	m = nm.(model)
+	lay := m.editorBoxLayout()
+	if lay.omitted <= 0 {
+		t.Fatalf("expected omitted history rows, layout=%+v", lay)
+	}
+	if !lay.showDivider || lay.inputRows < 1 {
+		t.Fatalf("expected divider and input rows, layout=%+v", lay)
+	}
+	out := stripANSI(m.viewDiff())
+	if !strings.Contains(out, "… ") || !strings.Contains(out, "earlier line") {
+		t.Fatalf("reply editor missing omitted-lines marker:\n%s", out)
+	}
+	if !strings.Contains(out, "latest reply") || !strings.Contains(out, "─ reply ") {
+		t.Fatalf("reply editor should keep the latest history rows and divider:\n%s", out)
+	}
+	if strings.Contains(out, "root line 0 ") || strings.Contains(out, "root line 0\t") {
+		t.Fatalf("oldest root line should be omitted:\n%s", out)
+	}
+	if !lay.showHistory || len(lay.history) == 0 || lay.history[0].text == "root line 0" {
+		t.Fatalf("omitted history should start after root line 0: first=%q omitted=%d", lay.history[0].text, lay.omitted)
+	}
+	if got := len(lay.history) + lay.omitted; got == 0 {
+		t.Fatalf("history rows missing")
+	}
+	if m.editorHeight() > 12 {
+		t.Fatalf("editor height %d exceeds cap", m.editorHeight())
+	}
+	if got := len(strings.Split(m.viewDiff(), "\n")); got != m.height {
+		t.Fatalf("frame height = %d, want %d", got, m.height)
+	}
+	// Typing several lines shrinks the history but keeps the input visible.
+	for i := 0; i < 4; i++ {
+		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("draft")})
+		m = nm.(model)
+		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter, Alt: true})
+		m = nm.(model)
+	}
+	lay = m.editorBoxLayout()
+	if lay.inputRows < 1 || m.editorHeight() > 12 {
+		t.Fatalf("input growth layout = %+v height=%d", lay, m.editorHeight())
+	}
+	out = stripANSI(m.viewDiff())
+	if !strings.Contains(out, "draft") {
+		t.Fatalf("input text not visible with long history:\n%s", out)
+	}
+	if curAbs, ok := m.editorCursorAbsRow(m.editorHeight()); !ok || curAbs >= m.diffOff+m.diffVisibleRows() {
+		t.Fatalf("editor cursor row %d not visible in [%d,%d)", curAbs, m.diffOff, m.diffOff+m.diffVisibleRows())
+	}
+}
+
+// TestReplyEditorHistoryHidesWhenInputFills verifies the history block hides
+// instead of squeezing the input below one row.
+func TestReplyEditorHistoryHidesWhenInputFills(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	m := repoCommentModel(t, repo)
+	m.width, m.height = 60, 24
+	m.actor = store.Actor{Name: "ann", Source: comment.SourceHuman}
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "root")
+	c, _ := m.commentFor(0, 2)
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.AddReply(c.ID, "reply", store.Actor{Name: "Claude", Source: comment.SourceClaude}, false, false)
+	m.rereadComments()
+	m.rebuildDiffDisplay()
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	m = nm.(model)
+	// Fill the editor cap (10-2 = 8 interior rows) with input lines.
+	for i := 0; i < 9; i++ {
+		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("input")})
+		m = nm.(model)
+		if i < 8 {
+			nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter, Alt: true})
+			m = nm.(model)
+		}
+	}
+	lay := m.editorBoxLayout()
+	if lay.showHistory {
+		t.Fatalf("history should hide when input fills the box, layout=%+v", lay)
+	}
+	if lay.inputRows != lay.height-2 || lay.height > 12 {
+		t.Fatalf("layout = %+v, want input-only within cap", lay)
+	}
+	if got := len(strings.Split(m.viewDiff(), "\n")); got != m.height {
+		t.Fatalf("frame height = %d, want %d", got, m.height)
+	}
+}
+
+// TestReplyEditorHistoryReflowsOnResize verifies the read-only history rows
+// re-wrap for the new width through the real resize path, updating the
+// display editor rows and rendered frame.
+func TestReplyEditorHistoryReflowsOnResize(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	m := repoCommentModel(t, repo)
+	m.width, m.height = 100, 30
+	m.actor = store.Actor{Name: "ann", Source: comment.SourceHuman}
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "a fairly long root comment body that wraps at narrow widths")
+	m.rebuildDiffDisplay()
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	m = nm.(model)
+	wide := len(m.editorBoxLayout().history)
+	nm, cmd := m.Update(tea.WindowSizeMsg{Width: 40, Height: 30})
+	m = nm.(model)
+	if cmd != nil {
+		// Resize schedules a debounced rerender of the diff, which does not
+		// change the editor box itself; drain it so the model is settled.
+		m = runCmd(m, cmd)
+	}
+	m.rebuildDiffDisplay()
+	narrow := len(m.editorBoxLayout().history)
+	if narrow <= wide {
+		t.Fatalf("history rows should re-wrap at narrow width: wide=%d narrow=%d", wide, narrow)
+	}
+	edRows := 0
+	for _, d := range m.diffDisplay {
+		if d.isEditor {
+			edRows++
+		}
+	}
+	if edRows != m.editorHeight() {
+		t.Fatalf("display editor rows = %d, want editorHeight %d", edRows, m.editorHeight())
+	}
+	if got := len(strings.Split(m.viewDiff(), "\n")); got != m.height {
+		t.Fatalf("frame height after resize = %d, want %d", got, m.height)
+	}
+}
+
+// TestReplyEditorResolvedHeaderShowsResolverAndSanitizesAuthors verifies the
+// reply editor header matches the comment card (resolver marker) and flattens
+// control characters in CLI-supplied identities.
+func TestReplyEditorResolvedHeaderShowsResolverAndSanitizesAuthors(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	m := repoCommentModel(t, repo)
+	m.width, m.height = 100, 30
+	m.actor = store.Actor{Name: "evil\nrow", Source: comment.SourceHuman}
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "root")
+	c, _ := m.commentFor(0, 2)
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.SetResolved(c.ID, true, store.Actor{Name: "Claude", Source: comment.SourceClaude}); err != nil {
+		t.Fatal(err)
+	}
+	m.rereadComments()
+	m.rebuildDiffDisplay()
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	m = nm.(model)
+	out := stripANSI(m.viewDiff())
+	if !strings.Contains(out, "✓ resolved · Claude") {
+		t.Fatalf("reply editor header should show resolver:\n%s", out)
+	}
+	if strings.Contains(out, "evil\nrow") || strings.Contains(out, "evil\n row") {
+		t.Fatalf("reply editor header leaked control characters:\n%s", out)
+	}
+	if got := len(strings.Split(m.viewDiff(), "\n")); got != m.height {
+		t.Fatalf("frame height = %d, want %d", got, m.height)
+	}
+}
+
+// TestReplyEditorResizeRebuildsDisplayImmediately verifies WindowSizeMsg
+// refreshes the inline editor's display rows and layout synchronously, without
+// waiting for the debounced diff rerender.
+func TestReplyEditorResizeRebuildsDisplayImmediately(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	m := repoCommentModel(t, repo)
+	m.width, m.height = 100, 30
+	m.actor = store.Actor{Name: "ann", Source: comment.SourceHuman}
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "a fairly long root comment body that wraps at narrow widths")
+	m.rebuildDiffDisplay()
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	m = nm.(model)
+	if !m.editor.open {
+		t.Fatal("reply editor should be open")
+	}
+	wide := m.editorHeight()
+	nm, _ = m.Update(tea.WindowSizeMsg{Width: 30, Height: 30})
+	m = nm.(model)
+	// No debounce drain: the display rows must already match the new layout.
+	if m.editorHeight() <= wide {
+		t.Fatalf("narrow reply editor should grow with wrapped history: wide=%d narrow=%d", wide, m.editorHeight())
+	}
+	edRows := 0
+	for _, d := range m.diffDisplay {
+		if d.isEditor {
+			edRows++
+		}
+	}
+	if edRows != m.editorHeight() {
+		t.Fatalf("display editor rows = %d, want editorHeight %d immediately after resize", edRows, m.editorHeight())
+	}
+	out := stripANSI(m.viewDiff())
+	if got := len(strings.Split(out, "\n")); got != m.height {
+		t.Fatalf("frame height after resize = %d, want %d", got, m.height)
+	}
+	if !strings.Contains(out, "─ reply ") {
+		t.Fatalf("reply divider missing after resize:\n%s", out)
+	}
+}
+
+// TestReplyEditorUnfoldsResolvedThreadAfterSave verifies posting a reply to a
+// resolved thread unfolds its card so the new reply is visible immediately.
+func TestReplyEditorUnfoldsResolvedThreadAfterSave(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	m := repoCommentModel(t, repo)
+	m.width, m.height = 100, 30
+	m.actor = store.Actor{Name: "ann", Source: comment.SourceHuman}
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "root")
+	c, _ := m.commentFor(0, 2)
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.SetResolved(c.ID, true, store.Actor{Name: "Claude", Source: comment.SourceClaude}); err != nil {
+		t.Fatal(err)
+	}
+	m.rereadComments()
+	m.rebuildDiffDisplay()
+	if c, _ = m.commentFor(0, 2); !m.commentFolded(c) {
+		t.Fatal("resolved thread should default to folded")
+	}
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	m = nm.(model)
+	for _, r := range "reply" {
+		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = nm.(model)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	if m.commentFolded(c) {
+		t.Fatal("replying should unfold the resolved thread")
+	}
+	out := stripANSI(m.viewDiff())
+	if !strings.Contains(out, "reply") || !strings.Contains(out, "✓ resolved · Claude") {
+		t.Fatalf("reply should show in the unfolded resolved card:\n%s", out)
+	}
+}
+
+// TestTinyBodyEditorRendersInputOnce verifies the tiny-body editor occupies
+// one display row instead of duplicating the input line across two rows.
+func TestTinyBodyEditorRendersInputOnce(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.width, m.height = 60, 6 // body = 2 rows
+	m.diffCur = 1
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+	m = nm.(model)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("hello")})
+	m = nm.(model)
+	if got := m.editorHeight(); got != 1 {
+		t.Fatalf("tiny body editor height = %d, want 1", got)
+	}
+	edRows := 0
+	for _, d := range m.diffDisplay {
+		if d.isEditor {
+			edRows++
+		}
+	}
+	if edRows != 1 {
+		t.Fatalf("tiny body display editor rows = %d, want 1", edRows)
+	}
+	if got := strings.Count(stripANSI(m.viewDiff()), "hello"); got != 1 {
+		t.Fatalf("tiny body editor rendered input %d times, want 1:\n%s", got, stripANSI(m.viewDiff()))
+	}
+}
+
+// TestReplyEditorResolvedHeaderMatchesCard verifies the resolved reply
+// editor header omits the comment icon, matching the resolved comment card.
+func TestReplyEditorResolvedHeaderMatchesCard(t *testing.T) {
+	repo, _ := newModelRepo(t)
+	m := repoCommentModel(t, repo)
+	m.width, m.height = 100, 30
+	m.actor = store.Actor{Name: "ann", Source: comment.SourceHuman}
+	m.applyDiffLoaded(unifiedLines(), "")
+	m.diffCur = 3
+	m.setComment(0, 2, "TWO", "root")
+	c, _ := m.commentFor(0, 2)
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.SetResolved(c.ID, true, store.Actor{Name: "Claude", Source: comment.SourceClaude}); err != nil {
+		t.Fatal(err)
+	}
+	m.rereadComments()
+	m.rebuildDiffDisplay()
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	m = nm.(model)
+	header := ""
+	for _, ln := range strings.Split(stripANSI(m.viewDiff()), "\n") {
+		if strings.Contains(ln, "╭─") && strings.Contains(ln, "resolved") {
+			header = ln
+			break
+		}
+	}
+	if header == "" {
+		t.Fatalf("resolved reply editor header not found:\n%s", stripANSI(m.viewDiff()))
+	}
+	if strings.Contains(header, commentIcon(m.opts.Icons)) {
+		t.Fatalf("resolved reply editor header should omit the comment icon:\n%s", header)
+	}
+	if !strings.Contains(header, "╭─ ✓ resolved · Claude") {
+		t.Fatalf("resolved reply editor header = %q", header)
+	}
+}

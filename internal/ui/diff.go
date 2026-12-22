@@ -909,6 +909,8 @@ func (m model) viewDiff() string {
 			fg(m.theme.Faint, "f switch whole file / changed hunks"),
 		}, m.width, diffRows)...)
 	} else {
+		var edLay editorBoxLayout
+		edLayDone := false
 		for dispIdx := m.diffOff; dispIdx < end; dispIdx++ {
 			d := m.diffDisplay[dispIdx]
 			line := m.diffLines[d.codeIdx]
@@ -916,7 +918,11 @@ func (m model) viewDiff() string {
 				line = m.highlightLine(line, d.codeIdx)
 			}
 			if d.isEditor {
-				view = append(view, m.renderEditorRow(d, boxW))
+				if !edLayDone {
+					edLay = m.editorBoxLayout()
+					edLayDone = true
+				}
+				view = append(view, m.renderEditorRowLayout(d, boxW, edLay))
 				continue
 			}
 			if d.isPreAttach {

@@ -890,6 +890,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// inside the new help length.
 			m.helpOff = clamp(m.helpOff, 0, max(0, m.helpTotalLines()-m.bodyHeight()))
 		}
+		if m.editor.open && m.diffShowing() {
+			// The inline editor's wrapped input and reply history depend on
+			// the new width and height: refresh its display rows now instead
+			// of waiting for the debounced diff rerender (which never runs
+			// when there is no raw diff to rerender).
+			m.rebuildEditorDisplay()
+		}
 		if m.diffShowing() && (m.diffRaw != "" || m.diffLoading) {
 			// Debounce: coalesce a burst of size changes into one render for
 			// the final size. resizeGen is separate from diffGen so an

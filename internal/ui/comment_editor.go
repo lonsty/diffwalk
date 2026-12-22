@@ -35,6 +35,20 @@ type commentEditor struct {
 	goalCol  int    // preferred screen column for vertical moves (-1 = none)
 	kill     string // last killed text for Ctrl+Y
 
+	// Reply-mode thread snapshot shown read-only above the input: the root
+	// author for the box header, resolved state and resolver for the header
+	// marker, and every message of the thread as captured when the editor
+	// opened.
+	rootAuthor string
+	resolved   bool
+	resolvedBy string
+	history    []Message
+	// histWrap caches the wrapped history rows for one content width so
+	// repeated layout queries during a keystroke or render do not re-wrap the
+	// whole thread snapshot. It is allocated when the reply editor opens and
+	// recomputed whenever the width changes.
+	histWrap *editorHistoryWrap
+
 	// confirmDiscard marks the editor after Esc was pressed on modified text:
 	// a second Esc discards the edit, any other key cancels the confirmation
 	// and is consumed without reaching the editor.
@@ -43,6 +57,14 @@ type commentEditor struct {
 	// a second Ctrl+C quits diffwalk, any other key cancels the confirmation
 	// and keeps editing without reaching the editor.
 	confirmQuit bool
+}
+
+// editorHistoryWrap caches commentCardBodyRows for the reply editor's thread
+// snapshot at one interior width.
+type editorHistoryWrap struct {
+	width int
+	set   bool
+	rows  []cardBodyRow
 }
 
 // editorMode distinguishes the comment editor (create/edit the root message)
@@ -233,10 +255,6 @@ func clipRunesWidth(rs []rune, maxWidth int) []rune {
 		w += rw
 	}
 	return rs
-}
-
-func (e *commentEditor) visualRowCount(width int) int {
-	return len(wrapEditorRows(e.lines, width))
 }
 
 // ensureVisible adjusts the visual scroll offset so the cursor row is inside
@@ -668,30 +686,132 @@ func (e *commentEditor) moveVertical(dir, width int) {
 	e.curCol = colAtDisplay(rs, r.start, r.end, e.goalCol)
 }
 
-// editorHeight is the number of display rows the inline editor box occupies
-// (top border, wrapped input rows, bottom border), growing with the text up
-// to a cap.
-func (m model) editorHeight() int {
-	if !m.editor.open {
-		return 0
-	}
+// editorBoxLayout describes the interior rows of the inline editor box at the
+// current terminal size: in reply mode the read-only thread history (with an
+// optional omit row) above the reply divider and the visible input rows;
+// comment mode has only input rows. Rendering, height, cursor row and scroll
+// all derive from this one calculation.
+type editorBoxLayout struct {
+	height      int           // total box rows (borders included)
+	contentW    int           // interior text width
+	history     []cardBodyRow // visible thread history rows (reply mode)
+	omitted     int           // hidden history rows above history (0 = none)
+	showHistory bool
+	showDivider bool
+	eRows       []editorRow
+	inputRows   int // visible wrapped input rows
+	inputOff    int // first visible wrapped input row
+	curVis      int // wrapped input row holding the cursor
+}
+
+// editorBoxLayout computes the inline editor's row allocation for the current
+// terminal size and editor state. Reply mode keeps at least one input row and
+// gives remaining space (up to the shared height cap) to the thread snapshot,
+// keeping the most recent history rows and showing an omitted-lines marker at
+// the top when the history overflows.
+func (m model) editorBoxLayout() editorBoxLayout {
 	bodyH := m.bodyHeight()
-	if bodyH < 3 {
-		return bodyH
-	}
-	n := m.editor.visualRowCount(m.editorContentWidth())
-	h := n + 2
+	contentW := commentContentWidth(m.commentCardWidth())
 	maxH := min(12, max(3, bodyH/2))
 	if maxH > bodyH {
 		maxH = bodyH
 	}
-	if h < 3 {
-		h = 3
+	e := m.editor
+	eRows := wrapEditorRows(e.lines, contentW)
+	curVis := cursorVisualIndex(eRows, e.curLine, e.curCol)
+	lay := editorBoxLayout{contentW: contentW, eRows: eRows, curVis: curVis}
+	if bodyH < 3 {
+		// Tiny terminal: the box cannot fit borders plus an input row; the
+		// caller renders the current input line without borders. One display
+		// row is enough, so the input line is not duplicated when the body has
+		// two rows.
+		lay.height = 1
+		lay.inputRows = 1
+		return lay
 	}
-	if h > maxH {
-		h = maxH
+	innerMax := maxH - 2
+	inputRows := min(len(eRows), innerMax)
+	if inputRows < 1 {
+		inputRows = 1
 	}
-	return h
+	lay.inputRows = inputRows
+	if e.mode == editorReply && len(e.history) > 0 {
+		var hist []cardBodyRow
+		if e.histWrap != nil {
+			if !e.histWrap.set || e.histWrap.width != contentW {
+				snap := Comment{Author: e.rootAuthor, Resolved: e.resolved, Messages: e.history}
+				e.histWrap.rows = m.commentCardBodyRows(&snap, contentW)
+				e.histWrap.width = contentW
+				e.histWrap.set = true
+			}
+			hist = e.histWrap.rows
+		} else {
+			snap := Comment{Author: e.rootAuthor, Resolved: e.resolved, Messages: e.history}
+			hist = m.commentCardBodyRows(&snap, contentW)
+		}
+		budget := innerMax - inputRows
+		// A visible history block needs one row for the reply divider plus at
+		// least one history row; a truncated history also needs the omit row.
+		if budget >= 2 && len(hist) > 0 {
+			histAvail := budget - 1
+			switch {
+			case len(hist) <= histAvail:
+				lay.history = hist
+				lay.showHistory = true
+			case histAvail >= 2:
+				bodyAvail := histAvail - 1
+				start := len(hist) - bodyAvail
+				lay.history = hist[start:]
+				lay.omitted = start
+				lay.showHistory = true
+			}
+			lay.showDivider = lay.showHistory
+		}
+	}
+	inner := inputRows
+	if lay.showHistory {
+		inner += len(lay.history) + 1 // divider
+		if lay.omitted > 0 {
+			inner++
+		}
+	}
+	lay.height = inner + 2
+	off := e.off
+	if curVis < off {
+		off = curVis
+	}
+	if curVis >= off+inputRows {
+		off = curVis - inputRows + 1
+	}
+	off = clamp(off, 0, max(0, len(eRows)-inputRows))
+	lay.inputOff = off
+	return lay
+}
+
+// historyBlockRows is the number of interior rows above the input in reply
+// mode: the visible history rows, the optional omit row and the reply divider.
+func (l editorBoxLayout) historyBlockRows() int {
+	if !l.showHistory {
+		return 0
+	}
+	n := len(l.history)
+	if l.omitted > 0 {
+		n++
+	}
+	if l.showDivider {
+		n++
+	}
+	return n
+}
+
+// editorHeight is the number of display rows the inline editor box occupies
+// (top border, interior rows, bottom border), growing with the text up to a
+// cap. In reply mode the interior also holds the thread history.
+func (m model) editorHeight() int {
+	if !m.editor.open {
+		return 0
+	}
+	return m.editorBoxLayout().height
 }
 
 // editorCursorAbsRow returns the display row index (within diffDisplay) of
@@ -732,12 +852,9 @@ func (m model) editorCursorAbsRow(edH int) (int, bool) {
 		// Tiny body: the box is a single input row with no borders.
 		return boxTop, true
 	}
-	innerRows := edH - 2
-	rows := wrapEditorRows(m.editor.lines, m.editorContentWidth())
-	curVis := cursorVisualIndex(rows, m.editor.curLine, m.editor.curCol)
-	off := clamp(m.editor.off, 0, max(0, len(rows)-innerRows))
-	rowInBox := clamp(curVis-off, 0, innerRows-1) + 1 // +1 for the top border
-	return boxTop + rowInBox, true
+	lay := m.editorBoxLayout()
+	rowInBox := clamp(lay.curVis-lay.inputOff, 0, lay.inputRows-1) + 1 // +1 for the top border
+	return boxTop + lay.historyBlockRows() + rowInBox, true
 }
 
 // rebuildEditorDisplay refreshes the display list after the inline editor's
@@ -822,9 +939,10 @@ func (m model) commentCardWidth() int {
 	return w
 }
 
-// editorContentWidth is the text width inside the comment editor box.
+// editorContentWidth is the text width inside the comment editor box (same
+// box width the layout, renderer and cursor use).
 func (m model) editorContentWidth() int {
-	return commentContentWidth(m.width)
+	return commentContentWidth(m.commentCardWidth())
 }
 
 // syncEditorScroll keeps the cursor row inside the editor's visible input
@@ -833,11 +951,11 @@ func (m *model) syncEditorScroll() {
 	if !m.editor.open {
 		return
 	}
-	h := m.editorHeight()
-	if h < 3 {
+	lay := m.editorBoxLayout()
+	if lay.height < 3 {
 		return
 	}
-	m.editor.ensureVisible(h-2, m.editorContentWidth())
+	m.editor.ensureVisible(lay.inputRows, lay.contentW)
 }
 
 // openCommentEditor opens the editor for the current diff line. Lines without
@@ -879,8 +997,13 @@ func (m *model) saveEditor() tea.Cmd {
 		m.setComment(m.editor.old, m.editor.new, m.editor.quote, body)
 	}
 	m.editor = commentEditor{}
-	if mode == editorReply {
-		delete(m.foldedComments, foldKey(m.diffPath, replyTo))
+	if mode == editorReply && body != "" {
+		// Resolved threads default to folded; reply explicitly unfolds the
+		// thread so the newly added message is visible right after saving.
+		if m.foldedComments == nil {
+			m.foldedComments = map[string]bool{}
+		}
+		m.foldedComments[foldKey(m.diffPath, replyTo)] = false
 	}
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
@@ -902,17 +1025,24 @@ func (m *model) openReplyEditor() tea.Cmd {
 		return nil
 	}
 	m.resetTransient()
-	m.editor = commentEditor{open: true, mode: editorReply, replyTo: c.ID, path: m.diffPath, old: mt.old, new: mt.new, quote: m.lineQuote(mt)}
+	history := append([]Message(nil), c.Messages...)
+	if len(history) == 0 {
+		history = []Message{{Seq: 1, Author: c.RootAuthor(), Body: c.RootText()}}
+	}
+	m.editor = commentEditor{
+		open: true, mode: editorReply, replyTo: c.ID, path: m.diffPath, old: mt.old, new: mt.new, quote: m.lineQuote(mt),
+		rootAuthor: c.RootAuthor(), resolved: c.Resolved, resolvedBy: c.ResolvedBy, history: history,
+		histWrap: &editorHistoryWrap{},
+	}
 	m.editor.setText("")
 	m.rebuildEditorDisplay()
 	return disableMouseCmd()
 }
 
-// renderEditorRow renders one row of the inline comment editor box below the
-// code line being edited. It shares the rounded box structure, border colour
-// and comment background with the cards; the active input row carries a block
-// cursor in CommentCursorBg/CommentCursorFg.
-func (m model) renderEditorRow(d diffDisplay, width int) string {
+// renderEditorRowLayout renders one row of the inline editor box using a
+// precomputed layout, so viewDiff wraps the thread history once per frame
+// instead of once per box row.
+func (m model) renderEditorRowLayout(d diffDisplay, width int, lay editorBoxLayout) string {
 	e := m.editor
 	if d.cardRows < 3 {
 		// Tiny terminal: the box cannot fit borders plus an input row, so
@@ -928,39 +1058,83 @@ func (m model) renderEditorRow(d diffDisplay, width int) string {
 	case 0:
 		loc := comment.LocationShort(&Comment{Old: e.old, New: e.new})
 		meta := commentIcon(m.opts.Icons) + " " + loc
+		var head string
 		if e.mode == editorReply {
-			meta = commentIcon(m.opts.Icons) + " reply to " + e.replyTo + " · " + loc
+			// Match the comment card header: resolved comments show the green
+			// resolver marker, others the root author in the meta colour.
+			idPart := ""
+			if e.replyTo != "" {
+				idPart = e.replyTo + " · "
+			}
+			if e.resolved {
+				who := "resolved"
+				if e.resolvedBy != "" {
+					who = "resolved · " + sanitizeLabel(e.resolvedBy)
+				}
+				head = fg(m.theme.Added, "✓ "+who) + fg(m.theme.Dim, " · "+idPart+loc)
+			} else {
+				meta = commentIcon(m.opts.Icons) + " " + idPart + loc
+				if author := sanitizeLabel(e.rootAuthor); author != "" {
+					meta += " · " + author
+				}
+				head = fg(m.theme.CommentMeta, meta)
+			}
+		} else {
+			head = fg(m.theme.CommentMeta, meta)
 		}
-		head := fg(m.theme.CommentMeta, meta)
 		return m.commentBoxTop(head, "", width)
 	case d.cardRows - 1:
 		return m.commentBoxBottom(width)
 	default:
-		inputRows := max(1, d.cardRows-2)
-		contentW := commentContentWidth(width)
-		eRows := wrapEditorRows(e.lines, contentW)
-		curVis := cursorVisualIndex(eRows, e.curLine, e.curCol)
-		off := e.off
-		if curVis < off {
-			off = curVis
+		row := d.cardRow - 1
+		if lay.showHistory {
+			hb := lay.historyBlockRows()
+			if row < hb {
+				return m.renderEditorHistoryRow(lay, row, width)
+			}
+			row -= hb
 		}
-		if curVis >= off+inputRows {
-			off = curVis - inputRows + 1
+		idx := lay.inputOff + row
+		if idx >= len(lay.eRows) {
+			return m.editorBoxRow("", lay.contentW, width)
 		}
-		off = clamp(off, 0, max(0, len(eRows)-inputRows))
-		idx := off + d.cardRow - 1
-		if idx >= len(eRows) {
-			return m.editorBoxRow("", contentW, width)
-		}
-		r := eRows[idx]
+		r := lay.eRows[idx]
 		rs := []rune(e.lines[r.line])
 		s := clamp(r.start, 0, len(rs))
 		en := clamp(r.end, s, len(rs))
-		if idx == curVis {
-			return m.editorCursorRow(rs[s:en], e.curCol-s, contentW, width)
+		if idx == lay.curVis {
+			return m.editorCursorRow(rs[s:en], e.curCol-s, lay.contentW, width)
 		}
-		return m.editorBoxRow(string(rs[s:en]), contentW, width)
+		return m.editorBoxRow(string(rs[s:en]), lay.contentW, width)
 	}
+}
+
+// renderEditorHistoryRow renders one interior row of the read-only thread
+// history shown above the reply input: the optional omitted-lines marker, a
+// message divider, or a body row, followed by the `reply` divider separating
+// history from the input.
+func (m model) renderEditorHistoryRow(lay editorBoxLayout, row, width int) string {
+	inner, bg := lay.contentW, m.theme.CommentBg
+	if lay.omitted > 0 {
+		if row == 0 {
+			text := "… " + countNoun(lay.omitted, "earlier line")
+			return m.commentBoxRow(fitWidth(fg(m.theme.Dim, text), inner), inner, width, bg)
+		}
+		row--
+	}
+	if row < len(lay.history) {
+		h := lay.history[row]
+		if h.divider {
+			return m.commentBoxRow(m.renderCardDivider(h.text, inner, m.editor.resolved), inner, width, bg)
+		}
+		color := m.theme.CommentFg
+		if m.editor.resolved {
+			color = m.theme.Dim
+		}
+		return m.commentBoxRow(fitWidth(fg(color, h.text), inner), inner, width, bg)
+	}
+	// The divider between the read-only history and the reply input.
+	return m.commentBoxRow(m.renderCardDivider("reply", inner, m.editor.resolved), inner, width, bg)
 }
 
 // editorBoxRow renders one non-cursor input row inside the editor box: left
