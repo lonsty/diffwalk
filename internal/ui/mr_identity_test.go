@@ -561,8 +561,8 @@ func TestMRPinnedBranchRefsStayOneMR(t *testing.T) {
 	if err := m3.Reload(); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(m3.rangeScope, "...") || !strings.Contains(m3.rangeScope, "wt@") {
-		t.Fatalf("detached scope = %q, want commit..wt@HEAD range key", m3.rangeScope)
+	if strings.Contains(m3.rangeScope, "...") || !strings.HasSuffix(m3.rangeScope, "..WT") {
+		t.Fatalf("detached scope = %q, want commit..WT range key", m3.rangeScope)
 	}
 	if len(m3.comments) != 0 {
 		t.Fatalf("detached HEAD leaked MR comments: %+v", m3.comments)

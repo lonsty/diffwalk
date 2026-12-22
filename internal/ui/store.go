@@ -45,6 +45,11 @@ func reviewIdentity(repo *git.Repository, mode git.CompareMode, base, head git.R
 	return store.ReviewIdentity(repo, mode, base, head, headBranch)
 }
 
+// reviewIsMR classifies the comparison without resolving commits.
+func reviewIsMR(base, head git.Ref, headBranch string) bool {
+	return store.MRFeatureBranch(base, head, headBranch) != ""
+}
+
 // resolvedCommit returns the full commit hash a ref points at.
 func resolvedCommit(repo *git.Repository, ref git.Ref) string {
 	return store.ResolvedCommit(repo, ref)

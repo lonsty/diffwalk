@@ -413,8 +413,8 @@ func TestReviewIdentityAndBaselineHelpers(t *testing.T) {
 	}
 	// Detached working tree still uses a commit-based range key.
 	key, mr = ReviewIdentity(repo, git.CompareTwoDot, src, git.Ref{}, "")
-	if mr || !strings.Contains(key, "wt@") {
-		t.Fatalf("detached identity = %q mr=%v, want wt@ range key", key, mr)
+	if mr || !strings.HasSuffix(key, "..WT") {
+		t.Fatalf("detached identity = %q mr=%v, want ..WT range key", key, mr)
 	}
 }
 

@@ -226,13 +226,19 @@ func TestReviewIdentityMRKeys(t *testing.T) {
 	// Only comparisons without a branch on both ends fall back to a range key:
 	// detached working tree, or a commit-only base (CLI --base <hash>).
 	key, mr = reviewIdentity(repo, git.CompareTwoDot, src, git.Ref{}, "")
-	if mr || !strings.HasPrefix(key, "origin/master..") || !strings.Contains(key, "wt@") {
+	if mr || !strings.HasPrefix(key, "origin/master..") || !strings.HasSuffix(key, "..WT") {
 		t.Fatalf("detached range key = %q mr=%v", key, mr)
 	}
 	pureCommit := git.Ref{Commit: "0123456789abcdef0123456789abcdef01234567"}
 	key, mr = reviewIdentity(repo, git.CompareTwoDot, pureCommit, git.Ref{}, "feature/x")
-	if mr || !strings.HasPrefix(key, pureCommit.Commit+"..") || !strings.Contains(key, "wt@") {
+	if mr || !strings.HasPrefix(key, pureCommit.Commit+"..") || !strings.HasSuffix(key, "..WT") {
 		t.Fatalf("commit-base range key = %q mr=%v", key, mr)
+	}
+	// Two ends naming the same branch are a commit range, not an MR.
+	sameBase := git.Ref{Branch: "feature/x"}
+	key, mr = reviewIdentity(repo, git.CompareTwoDot, sameBase, git.Ref{Branch: "feature/x"}, head)
+	if mr || !strings.Contains(key, "..") || strings.Contains(key, "...") {
+		t.Fatalf("same-branch range key = %q mr=%v", key, mr)
 	}
 	// Last-n quick picks compare two commits of the same branch (HEAD~n on
 	// the checked-out branch to that branch); a pinned same-branch range must

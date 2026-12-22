@@ -109,19 +109,33 @@ Discovery rules:
 ### Choosing what to compare
 
 The base and head are shown as two chips in the top right of every
-single-repository screen: `‹origin/master› .. ‹working tree›`. A branch chip
-names the branch's latest commit. When a side is pinned to a historical commit,
-the chip shows that commit and how far it sits behind the branch's latest
-commit: `‹main@d02eb61 ⇣2›` for the commit two places behind it. A branch chip
-at the branch's latest commit shows just the branch name (`‹main›`), except
-the head side when the working tree is dirty: then it reads
-`‹main@1c13fce›` to distinguish the tip from the uncommitted working tree.
-The separator between the chips is git's range notation: `..` in two-dot mode
-and `...` in three-dot mode; clicking it toggles the compare mode like `c`.
-Both chips are clickable (hover highlights the whole keycap-and-chip span, and
-the separator highlights on hover too), and `b` / `h` open the same pickers on
-the tree page; on the diff page `b` / `h` open the pickers and return to the
-tree after choosing.
+single-repository screen: `b ‹origin/master› ... h ‹feature/x› 󰉋`. What sits
+inside `‹›` is the comment scope identity; what sits outside is only the
+current view or working-tree state:
+
+- `...` marks a **branch-pair MR** (two different branches). The chips read
+  `b ‹origin/master› ... h ‹feature/x›`; when the head is the working tree the
+  checked-out branch is shown with the folder-open glyph `󰉋` (`wt` when
+  `DIFFWALK_ICONS=0`), or `‹detached›` on a detached HEAD. A side pinned to a
+  historical commit keeps the branch identity inside `‹›` and puts the viewed
+  commit outside it: `b ‹origin/master› @5b914ab⇣1 ... h ‹feature/x›`.
+- `..` marks an exact **range**: same-branch comparisons (such as the `HEAD~n`
+  quick pick), commit-to-working-tree comparisons, detached HEAD working trees
+  and commit-only refs. Endpoints are written exactly inside `‹›`, e.g.
+  `b ‹feature/x@F1⇣1› .. h ‹feature/x›`, `b ‹origin/master@M2› .. h ‹feature/x› 󰉋`
+  or `b ‹M1› .. h ‹F2›`.
+
+The separator is identity, not compare mode — `c` (or the title badge) switches
+two-dot and three-dot, and the separator is decorative: it has no hover
+highlight and no click action. The whole base span (keycap, chip, view suffix)
+and head span (keycap, chip, view suffix, working-tree glyph) are clickable and
+open the matching picker; `b` / `h` open the same pickers on the tree page, and
+on the diff page they return to the tree after choosing. Hovering a chip shows
+its role, value, state and the full scope key in the footer middle segment:
+`role value · state · click to open picker · scope <full key>`, with states
+`branch tip`, `working tree`, `pinned N behind tip`, `commit` or
+`commit N behind tip`. On a narrow terminal the chips drop the outside view
+suffix first, then shorten branch names, keeping the working-tree glyph.
 
 The tree page's repository root row repeats the repository-picker status
 summary next to the repository name: the current branch and the `+N` staged,
@@ -150,9 +164,10 @@ pages (diff, ref picker, help) do not show or respond to quick buttons. Buttons
 whose refs do not exist are omitted, duplicate ranges are dropped, and the
 button matching the current range is shown bold white. As the terminal narrows
 the quick buttons drop from right to left, then the whole block disappears, and
-only then is the title clipped; the chips stay visible. The chips read
-`branch@hash ⇣N` for a historical commit, `branch` at a branch's latest commit,
-and `branch@hash` for the head at the tip when the working tree is dirty. The
+only then is the title clipped; the chips stay visible. Applying `²` gives a
+same-branch range (`..`) whose endpoints are written inside `‹›`
+(`b ‹work@hash⇣3› .. h ‹work›`); a `¹` branch-to-working-tree comparison uses
+`...` when the base and checked-out branch differ, otherwise `..`. The
 repository picker has no quick buttons; its header shows the scan summary
 instead.
 
@@ -175,7 +190,7 @@ Pick the mode at startup with `--compare two-dot|three-dot` or the
 The loop is: open a file, read it, go to the next one.
 
 ```
- tree › 7 files · 1 reviewed › [2-dot]                             ¹ master   ² last 1 │ b ‹master› .. h ‹feature/renewal›
+ tree › 7 files · 1 reviewed › [2-dot]                             ¹ master   ² last 1 │ b ‹master› ... h ‹feature/renewal› 󰉋
 ────────────────────────────────────────────────────────────────────────────────────────
  scheduler/
  ├─ cmd/                                                                         1
@@ -245,7 +260,7 @@ edited it), the file turns unreviewed again — the diff page reports
 switching comparison range or mode does not carry marks across.
 
 ```
- diff › M internal/logic/batch_field_mapper.go › changed hunks › [2-dot]               b ‹master› .. h ‹feature/renewal›
+ diff › M internal/logic/batch_field_mapper.go › changed hunks › [2-dot]               b ‹master› ... h ‹feature/renewal›
 ────────────────────────────────────────────────────────────────────────
    1 ⋮  1 │package logic
    2 ⋮  2 │
@@ -367,18 +382,18 @@ every reply, separated by a dim divider rule that carries the reply author
 and local time (`author · YYYY-MM-DD HH:MM`). Pressing `x` records the current git user as the
 resolver and reopens clear it.
 
-A branch-pair comparison (a branch base against the working tree on a
-checked-out feature branch, or against that branch's tip) is one review (MR):
-its comments and review marks are keyed by `(mode, base branch, feature branch)`,
-so switching between the working tree, the branch tip and a historical commit
-on either branch keeps the same comments, branch advances (commits, fetches,
-rebases) never change the key, and checking out another feature branch isolates
-them. Pinned commits keep their branch identity, except a commit range inside
-one branch (such as the `HEAD~n` quick pick, or a pinned commit compared with
-the same branch) which keeps its own range key; only comparisons without a
-branch on both ends (a detached HEAD working tree, commit-only refs) use a
-range key over the resolved commits. `two-dot` and `three-dot` keep separate
-comment sets.
+A branch-pair comparison between **two different branches** (a branch base
+against the working tree on a checked-out feature branch, or against that
+branch's tip) is one review (MR): its comments and review marks are keyed by
+`(mode, base branch, feature branch)`, so switching between the working tree,
+the branch tip and a historical commit on either branch keeps the same
+comments, branch advances (commits, fetches, rebases) never change the key, and
+checking out another feature branch isolates them. Every other comparison uses
+a range key over resolved endpoints: same-branch comparisons (such as the
+`HEAD~n` quick pick, or any comparison inside one branch), commit-only refs and
+detached HEAD working trees. The head end of a range key is `WT` when it is the
+working tree, so committing does not change the key; commit endpoints use their
+resolved hash. `two-dot` and `three-dot` keep separate comment sets.
 
 Each entry records the resolved comparison baseline at its last load — the
 base commit for `two-dot`, the merge-base for `three-dot`. When the baseline
@@ -454,7 +469,8 @@ line anchors, the quoted source line and the comment body:
 
 ```markdown
 # diffwalk review comments
-repo: scheduler | base: master | head: feature/renewal | compare: two-dot | comments: 1
+repo: scheduler | scope: master...feature/renewal | base: master | head: feature/renewal | compare: two-dot | comments: 1
+list with: diffwalk comment list --scope master...feature/renewal
 reply with: diffwalk comment reply <id> --as Claude --message <text> [--resolve]
 resolve with: diffwalk comment resolve <id> --as Claude
 leave open: no command needed; reply without --resolve keeps the thread open
@@ -472,8 +488,10 @@ Fixed in the next commit.
 ```
 
 The export includes every message of each thread with its author, and the
-header hints tell an agent how to reply, resolve or leave a comment open
-through `diffwalk comment`.
+header carries the full scope key for `diffwalk comment list --scope <key>` and
+hints that tell an agent how to reply, resolve or leave a comment open through
+`diffwalk comment`. The clipboard export, the `.git/diffwalk/comments.md` copy
+and the Claude session send all use this same text.
 
 The same text is written to the system clipboard as an OSC 52 escape and saved
 to `.git/diffwalk/comments.md` (inside the git dir, never the work tree). The
@@ -653,7 +671,7 @@ readout stays visible (including the ref picker's focused-column
 branches on the left, the commits of the selected branch on the right.
 
 ```
- refs › base ref                                          b ‹master› .. h ‹feature/renewal›
+ refs › base ref                                          b ‹master› ... h ‹feature/renewal›
  branches                                │  commits  in master
    feature/renewal                       │  * 9bb61c1  Alice Chen  3 weeks ago  initial import
  * master                                │
@@ -693,9 +711,10 @@ branches on the left, the commits of the selected branch on the right.
   search first and then backs out. Tree path filter and diff search follow the
   same text-input rules.
 
-Branch-only chips read `name` (that branch's latest commit); pinned commits
-read `name@hash`, plus ` ⇣N` when the commit is N behind the branch tip, so
-the two ends and their distance from latest are visible at a glance.
+In range chips, a branch at its tip reads `name`; a pinned historical commit
+reads `name@hash`, plus `⇣N` when the commit is N behind the branch tip, and a
+commit-only endpoint reads just the short hash. The header keeps showing only
+the current view suffix outside `‹›` for MR chips.
 
 ## Repository picker
 

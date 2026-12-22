@@ -232,8 +232,8 @@ func TestApplyQuickPickSetsRefsAndReloads(t *testing.T) {
 		t.Fatalf("active entries = %d, want 1", actives)
 	}
 	chips := stripANSI(m.headerChips())
-	if !strings.Contains(chips, "work@") || !strings.Contains(chips, " ⇣3") {
-		t.Fatalf("base chip = %q, want work@hash ⇣3", chips)
+	if !strings.Contains(chips, "b ‹work@") || !strings.Contains(chips, "⇣3›") {
+		t.Fatalf("base chip = %q, want b ‹work@hash⇣3› inside brackets", chips)
 	}
 	if strings.Contains(chips, "⇣0") {
 		t.Fatalf("head chip must not show ⇣0: %q", chips)

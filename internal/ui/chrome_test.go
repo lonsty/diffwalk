@@ -1124,51 +1124,44 @@ func TestTreeCursorFollowsDiffFile(t *testing.T) {
 	}
 }
 
-// TestChipSeparatorHoverAndClickTogglesCompare guards the range separator in
-// the header chips: hovering highlights it and clicking toggles two-dot /
-// three-dot like c, without changing the selected refs.
-func TestChipSeparatorHoverAndClickTogglesCompare(t *testing.T) {
+// TestChipSeparatorIsDecorative guards that the identity separator between
+// the chips (.. for a range, ... for a branch pair) has no hover highlight and
+// no click action: the compare mode only changes through c or the mode badge.
+func TestChipSeparatorIsDecorative(t *testing.T) {
 	_, m := newModelRepo(t)
 	m.width, m.height = 100, 30
-	sepLo, sepHi := m.refChipSepZone()
-	x := (sepLo + sepHi) / 2
+	render := []rune(stripANSI(strings.Split(m.View(), "\n")[0]))
+	sep := m.chipSeparatorText()
+	// Locate the separator between the two chip zones rather than the title's
+	// own › separator.
+	_, srcHi, dstLo, _ := m.refChipZones()
+	sepRun := []rune(sep)
+	sepAt := -1
+	for i := srcHi; i+len(sepRun) <= len(render) && i < dstLo; i++ {
+		if string(render[i:i+len(sepRun)]) == sep {
+			sepAt = i
+			break
+		}
+	}
+	if sepAt < 0 {
+		t.Fatalf("separator %q not found between chips (base hi %d, head lo %d): %q", sep, srcHi, dstLo, string(render))
+	}
+	x := sepAt + len(sepRun)/2
 	nm, _ := m.Update(tea.MouseMsg{Action: tea.MouseActionMotion, Button: tea.MouseButtonNone, X: x, Y: 0})
 	m = nm.(model)
-	if m.hoverChip != 3 {
-		t.Fatalf("hoverChip = %d, want 3 (separator)", m.hoverChip)
+	if m.hoverChip != 0 {
+		t.Fatalf("separator hover should not set hoverChip, got %d at x=%d", m.hoverChip, x)
 	}
-	if !strings.Contains(m.View(), "\x1b[48;5;"+m.theme.HoverBg+"m") {
-		t.Fatalf("hovered separator should use HoverBg")
-	}
-	// Click toggles the compare mode and reloads.
 	before := m.compare
 	nm, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: x, Y: 0})
 	m = runCmd(nm.(model), cmd)
-	if m.compare == before {
-		t.Fatalf("separator click did not toggle compare mode")
+	if m.compare != before || m.cur != pageTree {
+		t.Fatalf("separator click must not toggle compare or leave tree: compare=%v cur=%v", m.compare, m.cur)
 	}
-	if m.cur != pageTree {
-		t.Fatalf("separator click changed page to %v", m.cur)
-	}
-	// Clicking again returns to the original mode; the separator text follows.
-	nm, cmd = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: x, Y: 0})
-	m = runCmd(nm.(model), cmd)
-	if m.compare != before {
-		t.Fatalf("second separator click: compare=%v, want %v", m.compare, before)
-	}
-	// On the ref picker, clicking the separator flips the mode and keeps the
-	// picker open.
-	nm, cmd = m.openPicker(editBase)
-	m = runCmd(nm.(model), cmd)
-	if m.cur != pagePicker {
-		t.Fatalf("picker did not open")
-	}
-	want := otherCompare(m.compare)
-	sepLo, sepHi = m.refChipSepZone()
-	nm, _ = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: (sepLo + sepHi) / 2, Y: 0})
-	m = nm.(model)
-	if m.cur != pagePicker || m.compare != want {
-		t.Fatalf("picker separator click: cur=%v compare=%v, want pagePicker/%v", m.cur, m.compare, want)
+	// The separator follows identity, not compare mode.
+	m.compare = git.CompareThreeDot
+	if got := m.chipSeparatorText(); got != sep {
+		t.Fatalf("separator changed with compare mode: %q -> %q", sep, got)
 	}
 }
 
@@ -1191,17 +1184,6 @@ func TestChipZonesTrackQuickBlockAndClipAtNarrowWidth(t *testing.T) {
 			if lo != idx {
 				t.Fatalf("width %d: base zone lo=%d, rendered base keycap at %d: %q", w, lo, idx, plain)
 			}
-			// The separator zone, when present, must land on dots in the
-			// rendered row and never on the flanking spaces.
-			slo, shi := m.refChipSepZone()
-			if shi > slo {
-				if slo < 0 || shi > len(plainR) || !isDots(string(plainR[slo:shi])) {
-					t.Fatalf("width %d: sep zone [%d,%d) reads %q, want dots", w, slo, shi, string(plainR[slo:shi]))
-				}
-				if slo > 0 && plainR[slo-1] != ' ' {
-					t.Fatalf("width %d: sep zone starts inside non-space: %q", w, string(plainR[slo-1:shi]))
-				}
-			}
 			_ = hi
 			// Head zone must point at the rendered head keycap when visible.
 			hidx := -1
@@ -1213,16 +1195,4 @@ func TestChipZonesTrackQuickBlockAndClipAtNarrowWidth(t *testing.T) {
 			}
 		}
 	}
-}
-
-func isDots(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, r := range s {
-		if r != '.' {
-			return false
-		}
-	}
-	return true
 }

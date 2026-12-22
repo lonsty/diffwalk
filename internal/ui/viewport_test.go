@@ -49,21 +49,20 @@ func TestViewportTreeClickMatchesDrawnRow(t *testing.T) {
 }
 
 // TestChipZonesMatchRenderedColumns guards that the ref-chip click zones are
-// the exact 0-based columns the chips occupy in the rendered title bar.
+// the exact 0-based columns the chips occupy in the rendered title bar. The
+// separator is identity-based (distinct branches "...", same-branch/commit
+// range "..") and does not follow the compare mode.
 func TestChipZonesMatchRenderedColumns(t *testing.T) {
 	for _, compare := range []git.CompareMode{git.CompareTwoDot, git.CompareThreeDot} {
 		m := testModel(0)
 		m.compare = compare
 		m.width = 100
+		m.headInfo = git.HeadInfo{Branch: "add-repo-picker"}
 		m.base = git.Ref{Branch: "origin/master", Short: "8729f0f"}
 		m.head = git.Ref{Branch: "add-repo-picker", Short: "294a197"}
 		header := strings.Split(stripANSI(m.View()), "\n")[0]
-		sep := " .. "
-		if compare == git.CompareThreeDot {
-			sep = " ... "
-		}
-		if !strings.Contains(header, "b ‹origin/master›"+sep+"h ‹add-repo-picker›") {
-			t.Fatalf("compare %v: header missing range separator %q: %q", compare, sep, header)
+		if !strings.Contains(header, "b ‹origin/master› ... h ‹add-repo-picker›") {
+			t.Fatalf("compare %v: header missing identity separator: %q", compare, header)
 		}
 		runes := []rune(header)
 		var opens, closes []int
@@ -87,16 +86,6 @@ func TestChipZonesMatchRenderedColumns(t *testing.T) {
 		}
 		if dlo != opens[1]-2 || dhi != closes[1]+1 {
 			t.Errorf("compare %v: head zone [%d,%d), rendered keycap+chip [%d,%d]", compare, dlo, dhi, opens[1]-2, closes[1]+1)
-		}
-		slo, shi := m.refChipSepZone()
-		sepStart := closes[0] + 2
-		sepEnd := sepStart + vw(strings.TrimSpace(sep))
-		if slo != sepStart || shi != sepEnd || string(runes[slo:shi]) != strings.TrimSpace(sep) {
-			t.Errorf("compare %v: sep zone [%d,%d) rendered %q, want [%d,%d) %q", compare, slo, shi, string(runes[slo:shi]), sepStart, sepEnd, strings.TrimSpace(sep))
-		}
-		// The spaces flanking the dots are outside the separator zone.
-		if slo < 1 || shi >= len(runes) || runes[slo-1] != ' ' || runes[shi] != ' ' {
-			t.Errorf("compare %v: separator zone must exclude the surrounding spaces: %q", compare, string(runes[slo:shi]))
 		}
 	}
 }

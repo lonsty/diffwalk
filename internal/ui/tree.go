@@ -330,6 +330,15 @@ func (m model) treeStatusSegments(st git.RepoStatus) string {
 
 // emptyTreeLines explains why the tree has no rows. "Nothing changed" and
 // "everything changed is filtered out" look the same on screen otherwise.
+// emptyRangeSummary is the plain chip line shown when the tree has no
+// changes; it renders the same keycap + chip text as the header without
+// styling so the empty state stays readable.
+func (m model) emptyRangeSummary() string {
+	bp := m.chipParts(m.base, "base")
+	hp := m.chipParts(m.head, "head")
+	return m.chipSpanStyledPartsPlain(bp, "base") + " " + m.chipSeparatorText() + " " + m.chipSpanStyledPartsPlain(hp, "head")
+}
+
 func (m model) emptyTreeLines() []string {
 	if m.filter != "" && len(m.rows) == 0 {
 		return []string{
@@ -347,7 +356,7 @@ func (m model) emptyTreeLines() []string {
 	if len(m.files) == 0 {
 		return []string{
 			fg(m.theme.Body, "no changes"),
-			fg(m.theme.Dim, m.base.Label()+m.chipSeparator()+m.head.Label()),
+			fg(m.theme.Dim, m.emptyRangeSummary()),
 			fg(m.theme.Faint, "b choose another base · h choose another head · r reload"),
 		}
 	}
@@ -394,23 +403,6 @@ func (m *model) generateIgnoreConfig() {
 	default:
 		m.setNotice("could not write ignore rules: " + err.Error())
 	}
-}
-
-// otherCompare returns the other comparison mode.
-// toggleCompareFromHeader switches the compare mode through a click on the
-// .. / ... separator in the header chips, matching the c key on the tree and
-// diff pages. On the ref picker the mode flips without leaving the picker; the
-// reload that follows picking a ref uses the new mode.
-func (m model) toggleCompareFromHeader() (tea.Model, tea.Cmd) {
-	m.compare = otherCompare(m.compare)
-	if m.cur == pagePicker {
-		return m, nil
-	}
-	if m.cur == pageDiff {
-		m.closeDiff()
-	}
-	m.cursor, m.offset = 0, 0
-	return m, m.reloadCmd()
 }
 
 func otherCompare(mode git.CompareMode) git.CompareMode {

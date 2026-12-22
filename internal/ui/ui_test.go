@@ -145,16 +145,28 @@ func TestScaffoldHasStableHeight(t *testing.T) {
 
 func TestEmptyTreeLinesDistinguishesStates(t *testing.T) {
 	m := testModel(0)
+	m.opts.Icons = false
+	m.headInfo = git.HeadInfo{Branch: "feature/x", Hash: "abc1234", Short: "abc1234"}
 	m.base = git.Ref{Branch: "master"}
 	lines := joinEmpty(m)
-	if !strings.Contains(lines, "no changes") || !strings.Contains(lines, "master .. working tree") {
-		t.Fatalf("no files should say no changes with range separator:\n%s", lines)
+	if !strings.Contains(lines, "no changes") || !strings.Contains(lines, "b ‹master› ... h ‹feature/x› wt") {
+		t.Fatalf("no files should say no changes with MR identity and WT suffix:\n%s", lines)
 	}
 	m.compare = git.CompareThreeDot
-	if lines3 := joinEmpty(m); !strings.Contains(lines3, "master ... working tree") {
-		t.Fatalf("three-dot empty state should use ... separator:\n%s", lines3)
+	if lines3 := joinEmpty(m); !strings.Contains(lines3, "b ‹master› ... h ‹feature/x› wt") {
+		t.Fatalf("three-dot empty state should keep MR identity separator and WT suffix:\n%s", lines3)
 	}
 	m.compare = git.CompareTwoDot
+	m.headInfo = git.HeadInfo{Branch: "master", Hash: "abc1234", Short: "abc1234"}
+	if same := joinEmpty(m); !strings.Contains(same, "b ‹master› .. h ‹master› wt") {
+		t.Fatalf("same-branch empty state should use range separator:\n%s", same)
+	}
+	m.opts.Icons = true
+	m.headInfo = git.HeadInfo{Branch: "feature/x", Hash: "abc1234", Short: "abc1234"}
+	if icon := joinEmpty(m); !strings.Contains(icon, "b ‹master› ... h ‹feature/x› 󰉋") {
+		t.Fatalf("icons-on empty state should show folder icon:\n%s", icon)
+	}
+	m.opts.Icons = false
 
 	m.files = []diff.FileEntry{{Path: "go.sum", LowAttention: true}}
 	lines = joinEmpty(m)
@@ -385,22 +397,27 @@ func TestSearchNoMatch(t *testing.T) {
 func TestRefChipShowsBranchOrRelativePosition(t *testing.T) {
 	m := testModel(0)
 	m.width = 120
+	m.headInfo = git.HeadInfo{Branch: "feature/x", Hash: "1c13fce123", Short: "1c13fce"}
 	cases := []struct {
 		name string
 		base git.Ref
 		head git.Ref
 		want string
 	}{
-		{"branch only", git.Ref{Branch: "origin/main"}, git.Ref{}, "b ‹origin/main› .. h ‹working tree›"},
-		{"branch tip commit", git.Ref{Branch: "main", Commit: "1c13fce123", Short: "1c13fce", AtTip: true}, git.Ref{Branch: "feat", Commit: "9ed9dc8", Short: "9ed9dc8", AtTip: true}, "b ‹main› .. h ‹feat›"},
-		{"behind branch tip", git.Ref{Branch: "main", Commit: "d02eb61", Short: "d02eb61", Behind: 2}, git.Ref{}, "b ‹main@d02eb61 ⇣2› .. h ‹working tree›"},
-		{"commit only", git.Ref{Commit: "abc1234def", Short: "abc1234"}, git.Ref{}, "b ‹abc1234› .. h ‹working tree›"},
-		{"unset base", git.Ref{}, git.Ref{}, "b ‹unset› .. h ‹working tree›"},
+		{"MR branch to working tree", git.Ref{Branch: "origin/main"}, git.Ref{}, "b ‹origin/main› ... h ‹feature/x› 󰉋"},
+		{"MR branch pair", git.Ref{Branch: "main", Commit: "1c13fce123", Short: "1c13fce", AtTip: true}, git.Ref{Branch: "feat", Commit: "9ed9dc8", Short: "9ed9dc8", AtTip: true}, "b ‹main› ... h ‹feat›"},
+		{"range pinned base", git.Ref{Branch: "feature/x", Commit: "d02eb61", Short: "d02eb61", Behind: 2}, git.Ref{}, "b ‹feature/x@d02eb61⇣2› .. h ‹feature/x› 󰉋"},
+		{"range commit only", git.Ref{Commit: "abc1234def", Short: "abc1234"}, git.Ref{}, "b ‹abc1234› .. h ‹feature/x› 󰉋"},
+		{"range unset base", git.Ref{}, git.Ref{}, "b ‹unset› .. h ‹feature/x› 󰉋"},
+		{"detached working tree", git.Ref{Branch: "origin/main"}, git.Ref{}, "b ‹origin/main› .. h ‹detached› 󰉋"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			mm := m
 			mm.base, mm.head = c.base, c.head
+			if c.name == "detached working tree" {
+				mm.headInfo = git.HeadInfo{Hash: "1c13fce123", Short: "1c13fce"}
+			}
 			if got := stripANSI(mm.headerChips()); got != c.want {
 				t.Fatalf("headerChips = %q, want %q", got, c.want)
 			}

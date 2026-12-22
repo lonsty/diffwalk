@@ -76,6 +76,14 @@ func (m model) footerBadge(label string) string {
 // middle segment is clipped so the three never overlap and the line never
 // exceeds the terminal width.
 func (m model) footerLine(badgeLabel, main, tail string) string {
+	return m.footerLineMode(badgeLabel, main, tail, false)
+}
+
+// footerLineMode is footerLine with optional hover clipping: chip hover text
+// puts the full scope key last, so when the middle segment overflows a hover
+// clips its right tail without an ellipsis, while regular hints keep their
+// trailing ellipsis.
+func (m model) footerLineMode(badgeLabel, main, tail string, hover bool) string {
 	w := m.width
 	if w < 1 {
 		return ""
@@ -119,7 +127,11 @@ func (m model) footerLine(badgeLabel, main, tail string) string {
 	if avail < 0 {
 		avail = 0
 	}
-	main = clip(main, avail)
+	if hover {
+		main = trimWidth(main, avail)
+	} else {
+		main = clip(main, avail)
+	}
 	content := badgeSeg + main
 	if tailSeg == "" {
 		return fill(content, w)
@@ -330,15 +342,26 @@ func (m model) scaffold(body string) string {
 		lines[i] = trimWidth(ln, m.width)
 	}
 
+	// Footer middle segment precedence: confirmation prompts and page
+	// status/notices come from statusBarText; only when it is empty does the
+	// chip hover text replace the page hint. Hover text is clipped from the
+	// right (its scope key is the long tail) so narrow terminals lose the
+	// scope text before the badge or the tail.
 	main := hint
+	hoverMode := false
 	if status, statusColor := m.statusBarText(); status != "" {
 		main = fg(statusColor, status)
+	} else if m.hoverChip == 1 || m.hoverChip == 2 {
+		if text := m.chipHoverText(m.hoverChip); text != "" {
+			main = fg(m.theme.Dim, text)
+			hoverMode = true
+		}
 	}
 	badgeLabel := ""
 	if spec.Badge != nil {
 		badgeLabel = spec.Badge(m)
 	}
-	hintLine := m.footerLine(badgeLabel, main, tail)
+	hintLine := m.footerLineMode(badgeLabel, main, tail, hoverMode)
 	return m.renderHeaderWithTitle(title) + "\n" +
 		m.rule() + "\n" +
 		strings.Join(lines, "\n") + "\n" +
@@ -356,13 +379,11 @@ func (m model) refChipZones() (srcLo, srcHi, dstLo, dstHi int) {
 	return z.srcLo, z.srcHi, z.dstLo, z.dstHi
 }
 
-// refChipLayout holds the rendered 0-based column range of each header chip
-// piece: base chip span, range separator, and head chip span. The separator
-// zone covers only the dots; the spaces on either side stay plain and are not
-// clickable.
+// refChipLayout holds the rendered 0-based column ranges of the two clickable
+// header chip pieces: the base span and the head span. The identity
+// separator between them is decorative and has no hit zone.
 type refChipLayout struct {
 	srcLo, srcHi int
-	sepLo, sepHi int
 	dstLo, dstHi int
 }
 
@@ -381,74 +402,265 @@ func (m model) refChipLayout() refChipLayout {
 		chipsStart = 0
 	}
 	avail := max(0, m.width-1)
-	src := m.chipSpan(m.base, "base")
-	srcW := vw(src)
-	sepText := m.chipSeparatorText()
-	sepGap := vw(m.chipSeparator()) - vw(sepText)
-	sepW := vw(sepText)
-	dst := m.chipSpan(m.head, "head")
-	dstW := vw(dst)
-	// Leading space before the dots, as rendered by headerChips.
-	lead := sepGap / 2
-	if vw(m.chipSeparator())-vw(sepText) == 1 {
-		lead = 1
-	}
-	sepStart := chipsStart + srcW + lead
-	sepEnd := sepStart + sepW
-	dstStart := chipsStart + srcW + sepGap + sepW
+	base, sep, head := m.chipRenderedSpans()
+	srcW := vw(base)
+	sepW := vw(sep)
+	dstW := vw(head)
 	clamp := func(v int) int { return max(0, min(v, avail)) }
-	z := refChipLayout{
+	dstStart := chipsStart + srcW + 1 + sepW + 1
+	return refChipLayout{
 		srcLo: clamp(chipsStart),
 		srcHi: clamp(chipsStart + srcW),
-		sepLo: clamp(sepStart),
-		sepHi: clamp(sepEnd),
 		dstLo: clamp(dstStart),
 		dstHi: clamp(dstStart + dstW),
 	}
-	// A piece clipped entirely off the header has no hit zone.
-	if z.sepLo >= z.sepHi {
-		z.sepLo, z.sepHi = 0, 0
-	}
-	return z
 }
 
-// refChipSepZone returns the clickable range of the .. / ... separator between
-// the two chips; an empty range means the separator is clipped off-screen.
-func (m model) refChipSepZone() (lo, hi int) {
-	z := m.refChipLayout()
-	return z.sepLo, z.sepHi
+// isMR reports whether the current comparison is a branch-pair MR. It delegates
+// to the shared branch-name rule without resolving commits, so rendering and
+// hover never spawn git just to classify the range.
+func (m model) isMR() bool {
+	return reviewIsMR(m.base, m.head, m.headBranchName())
 }
 
-// chipSeparatorText is the bare range notation between the chips: git's
-// two-dot (base..head) or three-dot (base...head) comparison.
+// chipSeparatorText is the identity separator between the chips: "..." for a
+// branch-pair MR, ".." for an exact range. It does not follow the compare
+// mode; the mode lives in the title badge and the c key.
 func (m model) chipSeparatorText() string {
-	if m.compare == git.CompareThreeDot {
+	if m.isMR() {
 		return "..."
 	}
 	return ".."
 }
 
-// chipSeparator renders the separator with one plain space on each side so it
-// keeps visual distance from the chips. The spaces stay outside the hover and
-// click zone.
-func (m model) chipSeparator() string {
-	return " " + m.chipSeparatorText() + " "
+// chipPart is one end of a chip as rendered: the identity inside angle
+// brackets, an optional MR view suffix outside them, and the working-tree
+// state suffix on the head.
+type chipPart struct {
+	name    string // identity inside ‹›: branch name, short hash, unset or working-tree label
+	hash    string // identity hash inside ‹› (range endpoints)
+	behind  int    // ⇣N inside ‹› for range endpoints
+	view    bool   // MR pinned commit viewed in this comparison
+	vhash   string // view suffix hash outside ‹› (MR only)
+	vbehind int    // ⇣N in the view suffix
+	wt      bool   // working-tree state suffix (head only)
+	unset   bool   // base not chosen
+}
+
+// chipParts builds the display model for one side. The separator decides MR
+// versus range: a branch-pair MR keeps branch names as identity inside ‹› and
+// expresses a pinned commit as an outside view suffix; a range shows exact
+// endpoints inside ‹›. A working-tree head always carries the WT suffix and
+// prefers the checked-out branch name, falling back to "detached".
+func (m model) chipParts(ref git.Ref, which string) chipPart {
+	mr := m.isMR()
+	workingTree := ref.Branch == "" && ref.Commit == ""
+	atTip := func(r git.Ref) bool {
+		if r.Commit == "" {
+			return true
+		}
+		return r.AtTip || (m.headInfo.Hash != "" && r.Commit == m.headInfo.Hash && r.Branch == m.headInfo.Branch)
+	}
+	if mr {
+		if which == "head" && workingTree {
+			br := m.headBranchName()
+			if br == "" {
+				br = "detached"
+			}
+			return chipPart{name: br, wt: true}
+		}
+		part := chipPart{name: ref.Branch}
+		if ref.Commit != "" && !atTip(ref) {
+			part.view = true
+			part.vhash = refShort(ref)
+			part.vbehind = ref.Behind
+		}
+		return part
+	}
+	// Range: exact endpoints inside ‹›. A commit endpoint (pinned historical
+	// commit, pure hash, or a branch pinned away from its tip) always shows
+	// its short hash so the range identity is explicit; a branch at its tip
+	// shows only the branch name.
+	if workingTree {
+		if which == "base" {
+			return chipPart{name: "unset"}
+		}
+		br := m.headBranchName()
+		if br == "" {
+			br = "detached"
+		}
+		return chipPart{name: br, wt: true}
+	}
+	if ref.Branch == "" {
+		return chipPart{name: refShort(ref)}
+	}
+	part := chipPart{name: ref.Branch}
+	if ref.Commit != "" && !atTip(ref) {
+		part.hash = refShort(ref)
+		part.behind = ref.Behind
+	}
+	return part
+}
+
+// chipInside renders the identity inside the angle brackets.
+func (p chipPart) inside() string {
+	s := p.name
+	if p.hash != "" {
+		s += "@" + p.hash
+	}
+	if p.behind > 0 {
+		s += "⇣" + itoa(p.behind)
+	}
+	return s
+}
+
+// main renders the identity part styled (name body, hash hash-coloured,
+// behind dim), without the brackets or suffixes.
+func (m model) chipInsideStyled(p chipPart) string {
+	out := fg(m.theme.Body, p.name)
+	if p.hash != "" {
+		out += fg(m.theme.Dim, "@") + fg(m.theme.Hash, p.hash)
+	}
+	if p.behind > 0 {
+		out += fg(m.theme.Dim, "⇣"+itoa(p.behind))
+	}
+	return out
+}
+
+// suffix renders the outside ‹› suffixes: the MR view suffix and the WT state.
+func (m model) chipSuffix(p chipPart, icons bool) string {
+	out := ""
+	if p.view {
+		out += " " + fg(m.theme.Dim, "@") + fg(m.theme.Hash, p.vhash)
+		if p.vbehind > 0 {
+			out += fg(m.theme.Dim, "⇣"+itoa(p.vbehind))
+		}
+	}
+	if p.wt {
+		out += " " + fg(m.theme.Dim, wtGlyph(icons))
+	}
+	return out
+}
+
+func (m model) chipSuffixPlain(p chipPart, icons bool) string {
+	out := ""
+	if p.view {
+		out += "@" + p.vhash
+		if p.vbehind > 0 {
+			out += "⇣" + itoa(p.vbehind)
+		}
+	}
+	if p.wt {
+		if out != "" {
+			out += " "
+		}
+		out += wtGlyph(icons)
+	}
+	return out
+}
+
+// shrunk drops one rune from the identity name (adding an ellipsis the first
+// time it is truncated) so the shrink loop always makes progress.
+func (p chipPart) shrunk() chipPart {
+	r := []rune(p.name)
+	if len(r) == 0 {
+		return p
+	}
+	if len(r) == 1 {
+		return p
+	}
+	// Name is already truncated as "<prefix>…"; drop one prefix rune.
+	if r[len(r)-1] == '…' {
+		if len(r) <= 2 {
+			p.name = string(r[:1])
+			return p
+		}
+		p.name = string(r[:len(r)-2]) + "…"
+		return p
+	}
+	p.name = string(r[:len(r)-1]) + "…"
+	return p
+}
+
+// chipRenderedSpans builds the three rendered header chip pieces (base span,
+// separator, head span) with the narrow-terminal fallback: drop the MR view
+// suffixes first, then shorten the longer branch name a rune at a time while
+// keeping the WT suffix. All chip rendering, layout and hit zones go through
+// this one function so the drawn columns and clickable columns never drift.
+func (m model) chipRenderedSpans() (base, sep, head string) {
+	bp := m.chipParts(m.base, "base")
+	hp := m.chipParts(m.head, "head")
+	sepText := m.chipSeparatorText()
+	render := func(b, h chipPart) (string, string, string) {
+		bs := m.chipSpanStyledParts(b, "base")
+		hs := m.chipSpanStyledParts(h, "head")
+		return bs, sepText, hs
+	}
+	base, sep, head = render(bp, hp)
+	budget := m.width - 1
+	if m.width <= 0 || vw(base)+1+vw(sep)+1+vw(head) <= budget {
+		return
+	}
+	// 1. Drop the view suffixes (MR pinned commits).
+	bp.view, bp.vhash, bp.vbehind = false, "", 0
+	hp.view, hp.vhash, hp.vbehind = false, "", 0
+	base, sep, head = render(bp, hp)
+	if vw(base)+1+vw(sep)+1+vw(head) <= budget {
+		return
+	}
+	// 2. Shorten the longer branch name while any name has more than one rune.
+	for m.chipSpansWidth(bp, hp, sepText) > budget {
+		rb, rh := []rune(bp.name), []rune(hp.name)
+		canB, canH := len(rb) > 1, len(rh) > 1
+		if !canB && !canH {
+			break
+		}
+		if canB && (!canH || len(rb) >= len(rh)) {
+			bp = bp.shrunk()
+		} else {
+			hp = hp.shrunk()
+		}
+	}
+	base, sep, head = render(bp, hp)
+	return
+}
+
+// chipSpansWidth measures the three chip pieces without ANSI escapes so the
+// shrink loop and the width tests agree with the rendered spans.
+func (m model) chipSpansWidth(bp, hp chipPart, sep string) int {
+	bs := m.chipSpanStyledPartsPlain(bp, "base")
+	hs := m.chipSpanStyledPartsPlain(hp, "head")
+	return vw(bs) + 1 + vw(sep) + 1 + vw(hs)
 }
 
 // headerChips renders both ends with their shortcut keycaps. When the picker
 // is open, the side being edited is boxed so the click has visible feedback.
 func (m model) headerChips() string {
-	src := m.chipSpanStyled(m.base, "base")
-	sep := fg(m.theme.Dim, m.chipSeparatorText())
-	if m.hoverChip == 3 {
-		sep = bgc(m.theme.HoverBg, sep)
-	}
-	dst := m.chipSpanStyled(m.head, "head")
-	return src + " " + sep + " " + dst
+	base, sep, head := m.chipRenderedSpans()
+	return base + " " + fg(m.theme.Dim, sep) + " " + head
 }
 
-func (m model) chipSpanStyled(ref git.Ref, which string) string {
-	span := m.chipSpan(ref, which)
+func (m model) chipSpanStyledParts(p chipPart, which string) string {
+	span := m.chipSpanParts(p, which)
+	return m.chipSpanHover(span, which)
+}
+
+// chipSpanStyledPartsPlain is the unstyled measurement twin used by the shrink
+// loop; it mirrors chipSpanParts without ANSI escapes for width counting.
+func (m model) chipSpanStyledPartsPlain(p chipPart, which string) string {
+	k := "b"
+	if which == "head" {
+		k = "h"
+	}
+	return k + " ‹" + p.inside() + "›" + func() string {
+		if s := m.chipSuffixPlain(p, m.opts.Icons); s != "" {
+			return " " + s
+		}
+		return ""
+	}()
+}
+
+func (m model) chipSpanHover(span, which string) string {
 	hovered := (which == "base" && m.hoverChip == 1) ||
 		(which == "head" && m.hoverChip == 2)
 	if hovered {
@@ -465,44 +677,6 @@ func (m model) chipSpanStyled(ref git.Ref, which string) string {
 	return bgc(m.theme.SelBg, span)
 }
 
-// refChipParts splits one end of the comparison into what the chip shows:
-// name, hash (empty at the branch tip) and the "⇣N" suffix when a pinned
-// commit is N behind the branch tip. A commit at the branch's latest commit
-// shows just the branch name (a pinned tip follows the branch), except the
-// head side when it is the checked-out branch and the working tree is dirty:
-// then the hash distinguishes the tip from the uncommitted changes.
-func (m model) refChipParts(ref git.Ref, which string) (name, hash string, behind int) {
-	switch {
-	case ref.Branch == "" && ref.Commit == "":
-		if which == "base" {
-			return "unset", "", 0
-		}
-		// the head defaults to the working tree
-		return "working tree", "", 0
-	case ref.Branch == "":
-		return refShort(ref), "", 0
-	case ref.Commit == "":
-		if which == "head" && m.headInfo.Branch != "" && ref.Branch == m.headInfo.Branch &&
-			m.statusOK && !m.status.Clean() {
-			return ref.Branch, m.headInfo.Short, 0
-		}
-		return ref.Branch, "", 0
-	}
-	atTip := ref.AtTip || (m.headInfo.Hash != "" && ref.Commit == m.headInfo.Hash && ref.Branch == m.headInfo.Branch)
-	if atTip {
-		if which == "head" && m.headInfo.Branch != "" && ref.Branch == m.headInfo.Branch &&
-			m.statusOK && !m.status.Clean() {
-			short := refShort(ref)
-			if short == "" {
-				short = m.headInfo.Short
-			}
-			return ref.Branch, short, 0
-		}
-		return ref.Branch, "", 0
-	}
-	return ref.Branch, refShort(ref), ref.Behind
-}
-
 func refShort(ref git.Ref) string {
 	if ref.Short != "" {
 		return ref.Short
@@ -511,23 +685,6 @@ func refShort(ref git.Ref) string {
 		return ref.Commit[:8]
 	}
 	return ref.Commit
-}
-
-// refChip renders one end of the comparison as a clickable-looking chip.
-// Clicking it opens the picker for that side (handled in handleMouse).
-func (m model) refChip(ref git.Ref, which string) string {
-	name, hash, behind := m.refChipParts(ref, which)
-
-	// Neutral body colour for the chip name: the accent stays reserved for
-	// focus/title context instead of being spent on every header chip.
-	out := fg(m.theme.Body, name)
-	if hash != "" {
-		out += fg(m.theme.Dim, "@") + fg(m.theme.Hash, hash)
-	}
-	if behind > 0 {
-		out += fg(m.theme.Dim, " ⇣"+itoa(behind))
-	}
-	return fg(m.theme.Faint, "‹") + underline(out) + fg(m.theme.Faint, "›")
 }
 
 // chipKeycap renders the shortcut keycap shown before a ref chip (b for the
@@ -540,10 +697,60 @@ func (m model) chipKeycap(which string) string {
 	return bold(fg(m.theme.Body, k))
 }
 
-// chipSpan renders keycap + space + chip for one side; both are part of the
-// chip's click and hover zone.
-func (m model) chipSpan(ref git.Ref, which string) string {
-	return m.chipKeycap(which) + " " + m.refChip(ref, which)
+// chipSpanParts renders keycap + space + chip (identity inside brackets, view
+// and WT suffixes outside) for one side; the whole span is the click and
+// hover zone.
+func (m model) chipSpanParts(p chipPart, which string) string {
+	inside := underline(m.chipInsideStyled(p))
+	out := fg(m.theme.Faint, "‹") + inside + fg(m.theme.Faint, "›")
+	out += m.chipSuffix(p, m.opts.Icons)
+	return m.chipKeycap(which) + " " + out
+}
+
+// chipHoverText builds the footer middle segment shown while a chip is
+// hovered: "角色 值 · 状态 · click to open picker · scope <完整键>".
+func (m model) chipHoverText(which int) string {
+	if which != 1 && which != 2 {
+		return ""
+	}
+	role := "base"
+	ref := m.base
+	if which == 2 {
+		role = "head"
+		ref = m.head
+	}
+	p := m.chipParts(ref, role)
+	isMR := m.isMR()
+	value := p.name
+	switch {
+	case p.view:
+		value += "@" + p.vhash
+	case p.hash != "":
+		value += "@" + p.hash
+	}
+	status := "branch tip"
+	switch {
+	case p.wt:
+		status = "working tree"
+	case p.view:
+		status = "pinned " + itoa(p.vbehind) + " behind tip"
+	case !isMR && p.behind > 0:
+		status = "commit " + itoa(p.behind) + " behind tip"
+	case !isMR && (ref.Branch == "" || p.hash != "" || p.name == "unset"):
+		status = "commit"
+	}
+	return role + " " + value + " · " + status + " · click to open picker · scope " + m.displayScope()
+}
+
+// displayScope is the scope key of the loaded change list (and its comments),
+// falling back to the live identity only before the first reload. Using the
+// loaded scope keeps the hover footer and export header consistent with the
+// comments and avoids resolving commits during render.
+func (m model) displayScope() string {
+	if m.rangeScope != "" {
+		return m.rangeScope
+	}
+	return m.rangeKey()
 }
 
 // centerLines centres each line horizontally within width, without adding

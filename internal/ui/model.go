@@ -1357,18 +1357,10 @@ func (m *model) setTreeNodeReviewed(path string, reviewed bool) {
 }
 
 // headBranchName is the checked-out branch used for working-tree MR
-// identity: the cached HEAD snapshot first, falling back to a live git call
-// when the snapshot has not been taken yet.
+// identity. It reads the HEAD snapshot cached by refreshQuickPicks so
+// rendering and hover never spawn git; a detached HEAD has no branch.
 func (m model) headBranchName() string {
-	if m.headInfo.Branch != "" {
-		return m.headInfo.Branch
-	}
-	// A populated snapshot with no branch means detached HEAD; only fall
-	// back to git before the first snapshot (a model built without reload).
-	if m.headInfo.Hash != "" || m.repo == nil {
-		return ""
-	}
-	return m.repo.HeadBranchName()
+	return m.headInfo.Branch
 }
 
 // rangeKey returns the review identity key for the model's current refs,
@@ -1437,7 +1429,7 @@ func (m *model) persist(refresh ...string) {
 		}
 	}
 	kind := "range"
-	if _, mr := reviewIdentity(m.repo, m.compare, m.base, m.head, m.headBranchName()); mr {
+	if reviewIsMR(m.base, m.head, m.headBranchName()) {
 		kind = "mr"
 	}
 	var removed []string

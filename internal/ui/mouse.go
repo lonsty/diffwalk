@@ -35,10 +35,10 @@ func (t *clickTracker) reset() { t.key, t.at = 0, 0 }
 // clickNow returns the current time in unix milliseconds for clickTracker.
 func clickNow() int64 { return time.Now().UnixMilli() }
 
-// hoverChipAt returns 1 for the base chip, 2 for the head chip and 3 for the
-// range separator between them when the pointer is on a title-bar chip piece,
-// 0 otherwise. A page declares whether its right block is ref chips
-// (spec.Chips).
+// hoverChipAt returns 1 for the base chip and 2 for the head chip when the
+// pointer is on a title-bar chip piece, 0 otherwise. The identity separator
+// between the chips is decorative and has no hover zone. A page declares
+// whether its right block is ref chips (spec.Chips).
 func (m model) hoverChipAt(msg tea.MouseMsg) int {
 	if m.repo == nil || msg.Y != 0 || !m.pageSpec().Chips {
 		return 0
@@ -54,8 +54,6 @@ func (m model) hoverChipAt(msg tea.MouseMsg) int {
 	switch {
 	case msg.X >= z.srcLo && msg.X < z.srcHi:
 		return 1
-	case msg.X >= z.sepLo && msg.X < z.sepHi:
-		return 3
 	case msg.X >= z.dstLo && msg.X < z.dstHi:
 		return 2
 	}
@@ -136,10 +134,10 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	// with it the chip columns.
 	isPress := msg.Action == tea.MouseActionPress
 	chips := m.repo != nil && m.pageSpec().Chips
-	var srcLo, srcHi, sepLo, sepHi, dstLo, dstHi int
+	var srcLo, srcHi, dstLo, dstHi int
 	if isPress && chips && msg.Y == 0 {
 		z := m.refChipLayout()
-		srcLo, srcHi, sepLo, sepHi, dstLo, dstHi = z.srcLo, z.srcHi, z.sepLo, z.sepHi, z.dstLo, z.dstHi
+		srcLo, srcHi, dstLo, dstHi = z.srcLo, z.srcHi, z.dstLo, z.dstHi
 	}
 	if isPress {
 		m.resetTransient()
@@ -156,9 +154,6 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if chips && isPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
 		if msg.X >= srcLo && msg.X < srcHi {
 			return m.openPicker(editBase)
-		}
-		if msg.X >= sepLo && msg.X < sepHi {
-			return m.toggleCompareFromHeader()
 		}
 		if msg.X >= dstLo && msg.X < dstHi {
 			return m.openPicker(editHead)

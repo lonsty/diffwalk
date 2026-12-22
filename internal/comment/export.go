@@ -17,7 +17,7 @@ import (
 // thread with its author; resolved comments are skipped. The header includes
 // CLI usage hints so an agent receiving the text knows how to reply, resolve
 // or leave a comment open.
-func Format(repoName string, base, head git.Ref, mode git.CompareMode, comments map[string]map[string]Comment) string {
+func Format(repoName, scope string, base, head git.Ref, mode git.CompareMode, comments map[string]map[string]Comment) string {
 	type item struct {
 		path string
 		c    Comment
@@ -47,8 +47,11 @@ func Format(repoName string, base, head git.Ref, mode git.CompareMode, comments 
 	})
 	var b strings.Builder
 	fmt.Fprintf(&b, "# diffwalk review comments\n")
-	fmt.Fprintf(&b, "repo: %s | base: %s | head: %s | compare: %s | comments: %d\n",
-		repoName, base.Label(), head.Label(), mode, len(items))
+	fmt.Fprintf(&b, "repo: %s | scope: %s | base: %s | head: %s | compare: %s | comments: %d\n",
+		repoName, scope, base.Label(), head.Label(), mode, len(items))
+	if scope != "" {
+		fmt.Fprintf(&b, "list with: diffwalk comment list --scope %s\n", scope)
+	}
 	b.WriteString("reply with: diffwalk comment reply <id> --as Claude --message <text> [--resolve]\n")
 	b.WriteString("resolve with: diffwalk comment resolve <id> --as Claude\n")
 	b.WriteString("leave open: no command needed; reply without --resolve keeps the thread open\n")

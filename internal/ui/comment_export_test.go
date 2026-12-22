@@ -190,11 +190,13 @@ func TestTreeYExportsAndYSends(t *testing.T) {
 	if !strings.Contains(m.notice, "exported 1 comment") {
 		t.Fatalf("tree y notice = %q", m.notice)
 	}
-	// Y from tree opens picker with prevPage=tree.
+	// Y from tree opens picker with prevPage=tree and sends the same export
+	// text (including the scope and list-with lines).
+	var sentBody string
 	m.claudePage.discover = func(string) []claude.Session {
 		return []claude.Session{{PID: 1, SessionID: "a", Name: "b", Socket: "/tmp/a.sock", Token: "h"}}
 	}
-	m.claudePage.send = func(claude.Session, string) error { return nil }
+	m.claudePage.send = func(_ claude.Session, body string) error { sentBody = body; return nil }
 	m.claudePage.alive = func(claude.Session) bool { return true }
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'Y'}})
 	m = nm.(model)
@@ -205,6 +207,10 @@ func TestTreeYExportsAndYSends(t *testing.T) {
 	m = runCmd(nm.(model), cmd)
 	if m.cur != pageTree {
 		t.Fatalf("after send from tree cur = %v, want tree", m.cur)
+	}
+	scope := m.rangeKey()
+	if sentBody == "" || !strings.Contains(sentBody, "scope: "+scope) || !strings.Contains(sentBody, "list with: diffwalk comment list --scope "+scope) {
+		t.Fatalf("sent body missing scope hint (%q):\n%s", scope, sentBody)
 	}
 }
 
@@ -340,5 +346,22 @@ func TestClaudePickerNavigationAndRescan(t *testing.T) {
 	m = runCmd(nm.(model), cmd)
 	if m.cur != pageDiff || !strings.Contains(m.notice, "sent 1 comment") {
 		t.Fatalf("cur=%v notice=%q", m.cur, m.notice)
+	}
+}
+
+// TestExportUsesLoadedScopeDuringPendingReload guards that the export header's
+// scope and list-with command match the comments being exported while an async
+// reload is still pending.
+func TestExportUsesLoadedScopeDuringPendingReload(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.setComment(0, 2, "TWO", "still open")
+	scope := m.displayScope()
+	m.rangeScope = "3dot:master...feature/x" // simulate loaded scope after reload
+	text, ok := m.exportText()
+	if !ok {
+		t.Fatal("open comment should export")
+	}
+	if !strings.Contains(text, "scope: "+m.rangeScope) || !strings.Contains(text, "list with: diffwalk comment list --scope "+m.rangeScope) {
+		t.Fatalf("export scope = %q, want loaded scope %q:\n%s", scope, m.rangeScope, text)
 	}
 }

@@ -414,6 +414,16 @@ func TestExportCommentsClipboardAndCopy(t *testing.T) {
 	if !strings.Contains(string(text), "fix this") || !strings.Contains(string(text), "deleted line note") {
 		t.Fatalf("copy missing comments:\n%s", text)
 	}
+	scope := m.rangeKey()
+	if scope == "" || !strings.Contains(string(text), "scope: "+scope) || !strings.Contains(string(text), "list with: diffwalk comment list --scope "+scope) {
+		t.Fatalf("copy missing scope hint (%q):\n%s", scope, text)
+	}
+	// The clipboard payload is the OSC 52 wrapper around the same text; check
+	// the encoded segment matches the standalone sequence for the copy text.
+	wantSeq := clipboardSequence(string(text))
+	if out != wantSeq {
+		t.Fatalf("clipboard sequence differs from exported text")
+	}
 	if !strings.Contains(m.notice, "exported 2 comments") {
 		t.Fatalf("notice = %q", m.notice)
 	}

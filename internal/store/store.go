@@ -189,44 +189,52 @@ func ResolvedCommit(repo *git.Repository, ref git.Ref) string {
 	return ref.Branch
 }
 
-// ResolvedHeadKey returns the commit key for the head end of a non-MR
-// comparison: the resolved commit for a ref head, or "wt@<HEAD>" when the
-// head is the working tree.
+// ResolvedHeadKey returns the key for the head end of a non-MR comparison:
+// the resolved commit for a ref head, or "WT" when the head is the working
+// tree. WT carries no HEAD hash so commits on the work tree do not change the
+// key.
 func ResolvedHeadKey(repo *git.Repository, head git.Ref) string {
 	if head.Rev() != "" {
 		return ResolvedCommit(repo, head)
 	}
-	headCommit := ResolvedCommit(repo, git.Ref{Branch: "HEAD"})
-	return "wt@" + headCommit
+	return "WT"
 }
 
-// ReviewIdentity decides whether a comparison is an MR (a branch pair) and
-// returns its storage key and whether it is an MR. Identity is the branch
-// pair: a pinned commit on a branch still belongs to that branch, so commits,
-// fetches and branch tips advancing never change the key. Only comparisons
-// without a branch on either end (detached working tree, commit-only refs)
-// use a range key.
+// ReviewIdentity decides whether a comparison is an MR and returns its
+// storage key and whether it is an MR. Identity is a branch pair only when
+// base and head are different branches (head may be the checked-out branch's
+// working tree); a pinned commit on either branch still belongs to that
+// branch, so commits, fetches and branch tips advancing never change the key.
+// Comparisons within one branch (HEAD~n..HEAD quick picks), detached working
+// trees and commit-only refs use a range key.
 func ReviewIdentity(repo *git.Repository, mode git.CompareMode, base, head git.Ref, headBranch string) (key string, mr bool) {
 	prefix := ModePrefix(mode)
-	if base.Branch != "" {
-		feature := ""
-		switch {
-		case head.Branch != "":
-			feature = head.Branch
-		case head.Commit == "":
-			feature = headBranch
-		}
-		// A pinned commit on the same branch is a commit range (for example
-		// the last-n quick pick: HEAD~n on the current branch to the branch
-		// tip), not a branch-pair MR; otherwise every n would share one key.
-		sameBranchPinned := feature == base.Branch && (base.Commit != "" || head.Commit != "")
-		if feature != "" && !sameBranchPinned {
-			return prefix + base.Branch + "..." + feature, true
-		}
+	if feature := MRFeatureBranch(base, head, headBranch); feature != "" {
+		return prefix + base.Branch + "..." + feature, true
 	}
 	baseCommit := ResolvedCommit(repo, base)
 	headKey := ResolvedHeadKey(repo, head)
 	return prefix + baseCommit + ".." + headKey, false
+}
+
+// MRFeatureBranch returns the feature branch when base and head form a
+// branch-pair MR, or "" for a range comparison. It looks only at branch names
+// and never resolves commits, so display code can classify the range without
+// spawning git.
+func MRFeatureBranch(base, head git.Ref, headBranch string) string {
+	if base.Branch == "" {
+		return ""
+	}
+	feature := head.Branch
+	switch {
+	case feature != "":
+	case head.Commit == "":
+		feature = headBranch
+	}
+	if feature == "" || feature == base.Branch {
+		return ""
+	}
+	return feature
 }
 
 // BaselineCommit returns the commit the comparison's baseline is at: the

@@ -283,6 +283,9 @@ const (
 	iconDefault = "" // nf-fa-file
 	iconRepo    = "" // nf-cod-repo
 	iconComment = "󰆉" // nf-md-comment_text_outline; status-zone comment count
+	// iconWorktree marks a head chip that compares the working tree: the
+	// nf-md-folder_open glyph, or the plain "wt" text when icons are off.
+	iconWorktree = "󰉋" // nf-md-folder_open
 )
 
 // commentIcon returns the glyph prefixing a file's comment count: the Nerd
@@ -294,6 +297,15 @@ func commentIcon(useIcons bool) string {
 		return iconComment
 	}
 	return "◆"
+}
+
+// wtGlyph returns the working-tree suffix: the Nerd Font folder-open glyph
+// when icons are on, plain "wt" otherwise.
+func wtGlyph(useIcons bool) string {
+	if useIcons {
+		return iconWorktree
+	}
+	return "wt"
 }
 
 var iconByExt = map[string]string{

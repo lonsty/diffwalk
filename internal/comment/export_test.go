@@ -37,9 +37,10 @@ func TestFormatThreadsAndCLIHints(t *testing.T) {
 				Messages: []Message{rootMsg("ann", "deleted note", t0)}},
 		},
 	}
-	got := Format("svc", git.Ref{Branch: "master"}, git.Ref{}, git.CompareTwoDot, comments)
+	got := Format("svc", "master..WT", git.Ref{Branch: "master"}, git.Ref{}, git.CompareTwoDot, comments)
 	want := `# diffwalk review comments
-repo: svc | base: master | head: working tree | compare: two-dot | comments: 3
+repo: svc | scope: master..WT | base: master | head: working tree | compare: two-dot | comments: 3
+list with: diffwalk comment list --scope master..WT
 reply with: diffwalk comment reply <id> --as Claude --message <text> [--resolve]
 resolve with: diffwalk comment resolve <id> --as Claude
 leave open: no command needed; reply without --resolve keeps the thread open
@@ -79,10 +80,10 @@ done in b.go
 }
 
 func TestFormatThreeDotEmptyAndSkipsResolved(t *testing.T) {
-	if got := Format("svc", git.Ref{Branch: "main"}, git.Ref{Branch: "feat"}, git.CompareThreeDot, map[string]map[string]Comment{}); !strings.Contains(got, "compare: three-dot") || !strings.Contains(got, "comments: 0") {
+	if got := Format("svc", "3dot:main...feat", git.Ref{Branch: "main"}, git.Ref{Branch: "feat"}, git.CompareThreeDot, map[string]map[string]Comment{}); !strings.Contains(got, "compare: three-dot") || !strings.Contains(got, "comments: 0") {
 		t.Fatalf("header wrong:\n%s", got)
 	}
-	got := Format("svc", git.Ref{Branch: "main"}, git.Ref{Branch: "feat"}, git.CompareThreeDot, map[string]map[string]Comment{
+	got := Format("svc", "3dot:main...feat", git.Ref{Branch: "main"}, git.Ref{Branch: "feat"}, git.CompareThreeDot, map[string]map[string]Comment{
 		"a.go": {
 			"caaaaaaa": {ID: "caaaaaaa", New: 1, Resolved: true, Messages: []Message{{Seq: 1, Author: "ann", Body: "done"}}},
 			"caaaaaab": {ID: "caaaaaab", New: 2, Messages: []Message{{Seq: 1, Author: "ann", Body: "open"}}},

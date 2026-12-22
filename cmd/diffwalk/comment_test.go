@@ -277,24 +277,24 @@ func TestCommentCLICompareEnvAndTargetAndRefValidation(t *testing.T) {
 	}
 
 	// A commit hash has no branch name, so it is a pinned commit and the
-	// comparison falls back to a range key; the head stays the working tree.
+	// comparison falls back to a range key; the working-tree head is WT.
 	commit := strings.TrimSpace(gitOut(t, r.dir, "rev-parse", "HEAD"))
 	code, out, _ = r.run(t, "", "list", "--base", commit)
 	if code != 0 || strings.Contains(out, " ... ") || strings.Contains(out, commit+"...") {
 		t.Fatalf("pinned base should produce a range scope: code=%d out=%q", code, out)
 	}
-	if !strings.Contains(out, commit+"..wt@") {
-		t.Fatalf("pinned base scope must use the commit as base: code=%d out=%q", code, out)
+	if !strings.Contains(out, "scope: "+commit+"..WT") {
+		t.Fatalf("pinned base scope must use the commit as base and WT head: code=%d out=%q", code, out)
 	}
 
 	// --head as a commit hash pins the head end to that commit instead of
 	// silently falling back to the working tree.
 	baseCommit := strings.TrimSpace(gitOut(t, r.dir, "rev-parse", "master"))
 	code, out, _ = r.run(t, "", "list", "--base", "master", "--head", baseCommit)
-	if code != 0 || strings.Contains(out, "wt@") || !strings.Contains(out, baseCommit+".."+baseCommit) {
+	if code != 0 || strings.Contains(out, "WT") || !strings.Contains(out, baseCommit+".."+baseCommit) {
 		t.Fatalf("commit head scope must resolve the commit, not the working tree: code=%d out=%q", code, out)
 	}
-	if code, out, _ = r.run(t, "", "list", "--base", commit, "--head", baseCommit); code != 0 || strings.Contains(out, "wt@") || !strings.Contains(out, commit+".."+baseCommit) {
+	if code, out, _ = r.run(t, "", "list", "--base", commit, "--head", baseCommit); code != 0 || strings.Contains(out, "WT") || !strings.Contains(out, commit+".."+baseCommit) {
 		t.Fatalf("commit pair scope must resolve both ends: code=%d out=%q", code, out)
 	}
 
@@ -305,7 +305,7 @@ func TestCommentCLICompareEnvAndTargetAndRefValidation(t *testing.T) {
 	}
 
 	// A detached HEAD working tree has no checked-out branch to form an MR
-	// with; its key is a commit range ending in wt@<HEAD>.
+	// with; its key is a commit range ending in WT.
 	run := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", args...)
@@ -322,7 +322,7 @@ func TestCommentCLICompareEnvAndTargetAndRefValidation(t *testing.T) {
 	defer run("checkout", "-q", "feature/x")
 	masterHash := strings.TrimSpace(gitOut(t, r.dir, "rev-parse", "master"))
 	code, out, _ = r.run(t, "", "list")
-	if code != 0 || !strings.Contains(out, "scope: "+masterHash+"..wt@"+head) || strings.Contains(out, "...") {
+	if code != 0 || !strings.Contains(out, "scope: "+masterHash+"..WT") || strings.Contains(out, "...") {
 		t.Fatalf("detached HEAD scope must be a commit range: code=%d out=%q", code, out)
 	}
 	if strings.Contains(out, id) {
