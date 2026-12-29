@@ -114,7 +114,7 @@ func (m model) commentBoxTop(title, loc string, width int) string {
 		label += fg(m.theme.Dim, "  "+loc)
 	}
 	label += fg(bc, " ")
-	used := vw(stripANSI(label))
+	used := vw(label)
 	rule := max(0, width-used-1)
 	return trimWidth(label+fg(bc, strings.Repeat("─", rule)+"╮"), width)
 }
@@ -139,7 +139,7 @@ func (m model) commentBoxRow(content string, inner, width int, bg string) string
 func (m model) dashedBoxTop(title string, width int) string {
 	bc := m.theme.CommentBorder
 	label := fg(bc, "╭┄ ") + title + fg(bc, " ")
-	used := vw(stripANSI(label))
+	used := vw(label)
 	rule := max(0, width-used-1)
 	return trimWidth(label+fg(bc, strings.Repeat("┄", rule)+"╮"), width)
 }

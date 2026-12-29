@@ -292,7 +292,7 @@ func (m model) fitPageTitle(budget int, segs []pageTitleSeg) string {
 			avail := rem - sepW
 			if vw(seg.text) > avail {
 				truncated := ansi.Truncate(seg.text, avail, "…")
-				if vw(truncated) <= avail && vw(stripANSI(truncated)) >= 4 {
+				if w := vw(truncated); w >= 4 && w <= avail {
 					kept = append(kept, fg(m.theme.Body, truncated))
 				}
 			}
