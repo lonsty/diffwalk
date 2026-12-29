@@ -353,21 +353,36 @@ func statOf(f *diff.FileEntry, th Theme) (string, int) {
 	case statUntracked:
 		return fg(th.Untracked, "?"), 1
 	}
-	var parts []string
+	// Single pre-sized builder instead of a []string and per-segment fg
+	// concatenations: the stat is at most sign+digits, space, sign+digits,
+	// plus two truecolor SGR opens and their resets.
+	var b strings.Builder
+	b.Grow(64)
 	plain := 0
+	writeSeg := func(sign byte, digits, color string) {
+		open := sgrFgOpen(color)
+		if open != "" {
+			b.WriteString(open)
+		}
+		b.WriteByte(sign)
+		b.WriteString(digits)
+		if open != "" {
+			b.WriteString("\033[39m")
+		}
+	}
 	if f.Added > 0 {
-		s := "+" + itoa(f.Added)
-		parts = append(parts, fg(th.Added, s))
-		plain += len(s)
+		digits := itoa(f.Added)
+		writeSeg('+', digits, th.Added)
+		plain += 1 + len(digits)
 	}
 	if f.Deleted > 0 {
-		s := "-" + itoa(f.Deleted)
-		if len(parts) > 0 {
-			parts = append(parts, " ")
+		if b.Len() > 0 {
+			b.WriteByte(' ')
 			plain++
 		}
-		parts = append(parts, fg(th.Deleted, s))
-		plain += len(s)
+		digits := itoa(f.Deleted)
+		writeSeg('-', digits, th.Deleted)
+		plain += 1 + len(digits)
 	}
-	return strings.Join(parts, ""), plain
+	return b.String(), plain
 }
