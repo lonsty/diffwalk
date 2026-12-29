@@ -55,6 +55,21 @@ type pickerState struct {
 	pendingCmd      tea.Cmd                      // set by loadCommits when a fetch must run
 	reloadCursor    int                          // cursor row to restore after a picker reload
 	reloadCursorOK  bool
+	// filterCache caches the visibleBranches result for one filter query so
+	// repeated reads per keypress/render do not re-score and re-sort every
+	// branch. It is a shared pointer because model copies are made by value
+	// in Update/View; a fresh picker gets a fresh cache.
+	filterCache *branchFilterCache
+}
+
+// branchFilterCache holds the last visibleBranches result for one filter
+// query. A query mismatch invalidates it; a fresh picker state (newPicker /
+// pickerReload) allocates a new cache so branch-list reloads never reuse old
+// results.
+type branchFilterCache struct {
+	query string
+	ok    bool
+	items []refItem
 }
 
 // commitCacheEntry holds the pages loaded so far for one branch. exhausted
@@ -89,6 +104,9 @@ func (p *pickerState) visibleBranches() []refItem {
 	if p.filter == "" {
 		return p.branches
 	}
+	if p.filterCache != nil && p.filterCache.ok && p.filterCache.query == p.filter {
+		return p.filterCache.items
+	}
 	type scored struct {
 		it    refItem
 		score int
@@ -104,6 +122,12 @@ func (p *pickerState) visibleBranches() []refItem {
 	for i, h := range hits {
 		out[i] = h.it
 	}
+	if p.filterCache == nil {
+		p.filterCache = &branchFilterCache{}
+	}
+	p.filterCache.items = out
+	p.filterCache.query = p.filter
+	p.filterCache.ok = true
 	return out
 }
 
@@ -157,7 +181,7 @@ func newPicker(m model, side pickTarget) pickerState {
 	// focused so the first arrow/wheel moves commits, not branches. The branch
 	// column stays visible and one click (or Tab) away.
 	pickerInstSeq++
-	p := pickerState{editing: side, repo: m.repo, col: 1, commitCache: map[string]*commitCacheEntry{}, commitInst: pickerInstSeq}
+	p := pickerState{editing: side, repo: m.repo, col: 1, commitCache: map[string]*commitCacheEntry{}, commitInst: pickerInstSeq, filterCache: &branchFilterCache{}}
 
 	cur := ""
 	if m.repo != nil {
