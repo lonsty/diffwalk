@@ -64,6 +64,9 @@ type repoPickerState struct {
 	// lowerCache memoizes the lowercased Rel/Name of each repository leaf for
 	// filter matching. Rebuilt whenever a scan result installs a new tree.
 	lowerCache map[*repoNode]repoLowerFields
+	// totalRepos is the number of repositories in the installed tree, set when
+	// a scan result is installed so title rendering never walks the tree.
+	totalRepos int
 }
 
 type repoLowerFields struct {
@@ -603,6 +606,16 @@ func shortHome(p string) string {
 		}
 	}
 	return filepath.ToSlash(p)
+}
+
+// repoPickerTotal returns the cached repository count of the installed tree,
+// falling back to walking the tree when the cache was never set (models built
+// directly in tests).
+func (m model) repoPickerTotal() int {
+	if m.rps.totalRepos != 0 || len(m.rps.tree) == 0 {
+		return m.rps.totalRepos
+	}
+	return repoCount(m.rps.tree)
 }
 
 func repoCount(nodes []*repoNode) int {

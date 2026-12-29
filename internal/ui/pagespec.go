@@ -480,7 +480,7 @@ func init() {
 	repoPickerPage = pageSpec{
 		Title: segsTitle,
 		TitleSegs: func(m model) []pageTitleSeg {
-			total := repoCount(m.rps.tree)
+			total := m.repoPickerTotal()
 			stats := countNoun(total, "repo")
 			if m.rps.filtering() {
 				stats = fmt.Sprintf("%d/%d repo", m.rps.visibleRepoCount(), total)
