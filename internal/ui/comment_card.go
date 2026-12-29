@@ -317,10 +317,6 @@ func (m model) renderCommentCardRow(d diffDisplay, width int, hovered bool) stri
 	if c == nil {
 		return ""
 	}
-	bg := m.theme.CommentBg
-	if hovered {
-		bg = m.theme.CommentHoverBg
-	}
 	inner := commentContentWidth(width)
 	switch d.cardRow {
 	case 0:
@@ -350,20 +346,34 @@ func (m model) renderCommentCardRow(d diffDisplay, width int, hovered bool) stri
 	case d.cardRows - 1:
 		return m.commentBoxBottom(width)
 	default:
-		rows := m.commentCardBodyRows(c, inner)
-		idx := d.cardRow - 1
-		var row cardBodyRow
-		if idx >= 0 && idx < len(rows) {
-			row = rows[idx]
-		}
-		if row.divider {
-			return m.commentBoxRow(m.renderCardDivider(row.text, inner, c.Resolved), inner, width, bg)
-		}
-		textColor := m.theme.CommentFg
-		if c.Resolved {
-			textColor = m.theme.Dim
-		}
-		body := fitWidth(fg(textColor, row.text), inner)
-		return m.commentBoxRow(body, inner, width, bg)
+		return m.renderCommentCardBodyRow(d, width, hovered, inner, m.commentCardBodyRows(c, inner))
 	}
+}
+
+// renderCommentCardBodyRow renders one interior body/divider row of an inline
+// comment card using an already-fetched row list, so callers rendering several
+// rows of the same card build the body-rows cache key once.
+func (m model) renderCommentCardBodyRow(d diffDisplay, width int, hovered bool, inner int, rows []cardBodyRow) string {
+	c := d.comment
+	if c == nil {
+		return ""
+	}
+	bg := m.theme.CommentBg
+	if hovered {
+		bg = m.theme.CommentHoverBg
+	}
+	idx := d.cardRow - 1
+	var row cardBodyRow
+	if idx >= 0 && idx < len(rows) {
+		row = rows[idx]
+	}
+	if row.divider {
+		return m.commentBoxRow(m.renderCardDivider(row.text, inner, c.Resolved), inner, width, bg)
+	}
+	textColor := m.theme.CommentFg
+	if c.Resolved {
+		textColor = m.theme.Dim
+	}
+	body := fitWidth(fg(textColor, row.text), inner)
+	return m.commentBoxRow(body, inner, width, bg)
 }

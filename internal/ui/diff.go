@@ -1027,6 +1027,13 @@ func (m model) viewDiff() string {
 	} else {
 		var edLay editorBoxLayout
 		edLayDone := false
+		// Cache the body rows for the comment card currently being drawn: its
+		// rows are consecutive display entries, so fetch the wrapped rows once
+		// per card and reuse them for every row instead of rebuilding the
+		// content key and re-querying the cache per row.
+		cardInner := commentContentWidth(boxW)
+		var cardRows []cardBodyRow
+		cardRowsFor := ""
 		for dispIdx := m.diffOff; dispIdx < end; dispIdx++ {
 			d := m.diffDisplay[dispIdx]
 			line := m.diffLines[d.codeIdx]
@@ -1047,6 +1054,15 @@ func (m model) viewDiff() string {
 			}
 			if d.isComment {
 				hovered := m.hoverRow == dispIdx+1
+				if d.cardRow > 0 && d.cardRow < d.cardRows-1 && d.comment != nil {
+					if cardRowsFor != d.comment.ID {
+						cardRows = m.commentCardBodyRows(d.comment, cardInner)
+						cardRowsFor = d.comment.ID
+					}
+					view = append(view, m.renderCommentCardBodyRow(d, boxW, hovered, cardInner, cardRows))
+					continue
+				}
+				cardRowsFor = ""
 				view = append(view, m.renderCommentCardRow(d, boxW, hovered))
 				continue
 			}
