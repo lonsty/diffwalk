@@ -158,7 +158,7 @@ func (m model) viewHelp() string {
 	if m.helpNoMatch() {
 		// A search with no matches is an empty state: centre it in the body
 		// instead of leaving it pinned to the top-left.
-		return m.scaffold(strings.Join(centerBlock(lines, m.width, bodyH), "\n"))
+		return m.scaffoldLines(centerBlock(lines, m.width, bodyH))
 	}
 	maxOff := max(0, len(lines)-bodyH)
 	off := clamp(m.helpOff, 0, maxOff)
@@ -170,7 +170,7 @@ func (m model) viewHelp() string {
 		view = append(view, "")
 	}
 
-	return m.scaffold(strings.Join(view, "\n"))
+	return m.scaffoldLines(view)
 }
 
 // helpNoMatch reports whether the current help search has no matching

@@ -967,7 +967,7 @@ func (m model) viewPicker() string {
 		body = append(body, leftLines[i]+sep+rightLines[i])
 	}
 
-	return m.scaffold(strings.Join(body, "\n"))
+	return m.scaffoldLines(body)
 }
 
 // padColumn pads each emitted column row (including blank padding rows) to

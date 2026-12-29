@@ -204,7 +204,7 @@ func (m model) viewClaudePicker() string {
 		lines = append(lines, "")
 	}
 
-	return m.scaffold(strings.Join(lines, "\n"))
+	return m.scaffoldLines(lines)
 }
 
 func (m model) renderClaudeRow(sess claude.Session, selected, hovered bool, width int) string {

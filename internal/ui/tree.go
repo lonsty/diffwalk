@@ -281,7 +281,7 @@ func (m model) viewTree() string {
 		lines = append(lines, "")
 	}
 
-	return m.scaffold(strings.Join(lines, "\n"))
+	return m.scaffoldLines(lines)
 }
 
 // treeRootLine renders the tree's top line: the repository name, then the

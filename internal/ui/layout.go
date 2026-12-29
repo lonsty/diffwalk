@@ -309,6 +309,12 @@ func (m model) fitPageTitle(budget int, segs []pageTitleSeg) string {
 // line too many would push the lower rule and footer down, which is visible
 // as a jump when switching pages.
 func (m model) scaffold(body string) string {
+	return m.scaffoldLines(strings.Split(body, "\n"))
+}
+
+// scaffoldLines assembles a page frame from its body lines. Pages hand their
+// line slice straight in so a frame does not join and re-split the body.
+func (m model) scaffoldLines(lines []string) string {
 	spec := m.pageSpec()
 	title := ""
 	if spec.Title != nil {
@@ -322,7 +328,24 @@ func (m model) scaffold(body string) string {
 		tail = spec.Tail(m)
 	}
 	bodyH := m.bodyHeight()
-	lines := strings.Split(body, "\n")
+	// A row that embeds a newline (e.g. a multi-line git error message) must
+	// still become separate physical rows, matching the old Join+Split path;
+	// split only when needed so the common newline-free frame stays allocation
+	// free beyond the line slice itself.
+	hasNL := false
+	for _, ln := range lines {
+		if strings.ContainsRune(ln, '\n') {
+			hasNL = true
+			break
+		}
+	}
+	if hasNL {
+		expanded := make([]string, 0, len(lines))
+		for _, ln := range lines {
+			expanded = append(expanded, strings.Split(ln, "\n")...)
+		}
+		lines = expanded
+	}
 	if len(lines) != bodyH {
 		fixed := make([]string, bodyH)
 		for i := range fixed {

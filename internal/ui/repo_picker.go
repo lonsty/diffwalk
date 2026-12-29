@@ -677,7 +677,7 @@ func (m model) viewRepoPicker() string {
 		lines = append(lines, "")
 	}
 
-	return m.scaffold(strings.Join(lines, "\n"))
+	return m.scaffoldLines(lines)
 }
 
 func (m model) renderRepoRow(r repoRow, selected, hovered bool, width int) string {

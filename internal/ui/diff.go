@@ -990,7 +990,7 @@ func (m model) viewDiff() string {
 		for len(view) < bodyH {
 			view = append(view, "")
 		}
-		return m.scaffold(strings.Join(view, "\n"))
+		return m.scaffoldLines(view)
 	}
 	// A new empty file renders as a header-only diff, which delta prints as
 	// nothing at all; treat "no visible line" as empty rather than showing a
@@ -1095,7 +1095,7 @@ func (m model) viewDiff() string {
 		}
 		view = append(view, card...)
 	}
-	return m.scaffold(strings.Join(view, "\n"))
+	return m.scaffoldLines(view)
 }
 
 func matchDisplay(hits []int, idx int) int {
