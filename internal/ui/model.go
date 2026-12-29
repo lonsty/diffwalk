@@ -196,6 +196,7 @@ type commentState struct {
 	foldedComments   map[string]bool               // path::id -> folded (view-only, current file)
 	anchorIndex      map[string][]string           // anchorKey -> comment ids for anchorIndexPath (rebuilt on comment changes)
 	anchorIndexPath  string                        // file the anchorIndex was built for
+	cardWrapCache    *cardWrapCache                // shared comment-card wrap memo (see cardWrapCache)
 	actor            store.Actor                   // identity recorded for human writes in this repository
 	clipOut          io.Writer                     // OSC 52 sink; nil means os.Stdout
 	commentsDir      string                        // optional override for the exported comments.md directory (tests)
@@ -373,7 +374,7 @@ func New(repo *git.Repository, base string, opts Options) (model, error) {
 		base:         git.Ref{Branch: base},
 		compare:      opts.Compare,
 		store:        NewReviewStore(repo),
-		commentState: commentState{actor: store.Actor{Name: repo.UserIdentity(), Source: comment.SourceHuman}},
+		commentState: commentState{actor: store.Actor{Name: repo.UserIdentity(), Source: comment.SourceHuman}, cardWrapCache: &cardWrapCache{}},
 		dispatch:     &statusDispatch{},
 		helpCache:    &helpLineCache{},
 	}

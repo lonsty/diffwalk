@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/lonsty/diffwalk/internal/comment"
@@ -195,12 +196,60 @@ func commentCardMessageLabel(msg Message) string {
 	return author + " · " + msg.CreatedAt.Local().Format("2006-01-02 15:04")
 }
 
-// commentCardBodyRows builds the interior rows of a comment thread card: the
+// cardWrapCache memoizes commentCardBodyRows per (comment content key, inner
+// width) so rendering each visible card row and the height calculation share
+// one wrapping pass. It is a shared pointer because model is copied by value;
+// misses are keyed on a fingerprint of the thread content, so edits/replies/
+// resolve changes invalidate naturally without manual clearing.
+type cardWrapCache struct {
+	entries map[string][]cardBodyRow
+}
+
+// cardContentKey fingerprints the fields commentCardBodyRows output depends on.
+// Length-prefixed fields keep different message splits from colliding on the
+// separator. Resolved/ResolvedBy are part of the key because divider rows carry
+// the resolved styling state.
+func cardContentKey(c *Comment, inner int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d|", inner)
+	msgs := c.Messages
+	if len(msgs) == 0 {
+		msgs = []Message{{Seq: 1, Author: c.RootAuthor(), Body: c.RootText()}}
+	}
+	fmt.Fprintf(&b, "%d|%t|", len(msgs), c.Resolved)
+	for _, msg := range msgs {
+		fmt.Fprintf(&b, "%d|%d:%s|%d:%s|%d|%d:%s|", msg.Seq,
+			len(msg.Author), msg.Author, len(msg.Source), msg.Source,
+			msg.CreatedAt.UnixNano(), len(msg.Body), msg.Body)
+	}
+	return b.String()
+}
+
+// commentCardBodyRows builds the interior rows of a comment thread card,
+// reusing the per-content cache when available. A model without the shared
+// cache (directly constructed in tests) computes uncached.
+func (m model) commentCardBodyRows(c *Comment, inner int) []cardBodyRow {
+	if m.cardWrapCache == nil {
+		return m.commentCardBodyRowsRaw(c, inner)
+	}
+	key := cardContentKey(c, inner)
+	if rows, ok := m.cardWrapCache.entries[key]; ok {
+		return rows
+	}
+	rows := m.commentCardBodyRowsRaw(c, inner)
+	if m.cardWrapCache.entries == nil {
+		m.cardWrapCache.entries = map[string][]cardBodyRow{}
+	}
+	m.cardWrapCache.entries[key] = rows
+	return rows
+}
+
+// commentCardBodyRowsRaw builds the interior rows of a comment thread card: the
 // root message's wrapped body first (its author and location live in the card
 // header), then for every reply a divider carrying its author and time
 // followed by its wrapped body. When the thread has no messages the root
 // author and text are rendered as a single message.
-func (m model) commentCardBodyRows(c *Comment, inner int) []cardBodyRow {
+func (m model) commentCardBodyRowsRaw(c *Comment, inner int) []cardBodyRow {
 	var rows []cardBodyRow
 	msgs := c.Messages
 	if len(msgs) == 0 {
