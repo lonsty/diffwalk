@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
@@ -509,12 +510,14 @@ func simpleWidthRune(r rune) bool {
 	return false
 }
 
-// widthOfASCII is the pure-ASCII fast path for widthOf: when every byte is
-// ASCII (control bytes and our own SGR CSI escapes included), no rune decoding
-// or wide-character tables are needed and the visible column count comes from
-// a byte state machine mirroring the rune loop. ok is false on the first
-// non-ASCII or 0x7f byte so the caller falls back to the rune scan.
-func widthOfASCII(s string) (n int, ok bool) {
+// widthOf is the hot-path width measure used by lineBuilder: one pass over the
+// strings we generate ourselves (ASCII, our own SGR escapes, PUA glyphs). The
+// scan is byte-driven: in text state printable ASCII runs are counted in
+// 8-byte chunks, ASCII bytes take the byte branches, and only high bytes call
+// utf8.DecodeRuneInString for the rune-specific width. CSI/ESC states advance
+// one byte at a time (a CSI terminator is always ASCII 0x40..0x7e).
+func widthOf(s string) int {
+	n := 0
 	const (
 		stText = iota
 		stEsc  // saw ESC
@@ -522,44 +525,55 @@ func widthOfASCII(s string) (n int, ok bool) {
 	)
 	state := stText
 	for i := 0; i < len(s); {
-		// Ordinary printable ASCII runs are counted in 8-byte chunks: when the
-		// next 8 bytes are all in 0x20..0x7e (not ESC, not control, not high-
-		// bit) they are plain single-column text and skip the per-byte state
-		// machine. Chunks are only taken in text state, so escape sequences
-		// stay on the byte loop.
-		if state == stText && i+8 <= len(s) && plainASCII8(s[i:i+8]) {
-			n += 8
-			i += 8
+		if state == stText {
+			if i+8 <= len(s) && plainASCII8(s[i:i+8]) {
+				n += 8
+				i += 8
+				continue
+			}
+			b := s[i]
+			if b < 0x80 {
+				i++
+				switch {
+				case b == 0x1b:
+					state = stEsc
+				case b < 0x20:
+				default:
+					n++
+				}
+				continue
+			}
+			r, size := utf8.DecodeRuneInString(s[i:])
+			i += size
+			switch {
+			case r >= 0xE000 && r <= 0xF8FF:
+				n++
+			case isZeroWidth(r):
+				// Combining marks attach to the previous cell
+				// (ansi.StringWidth counts the grapheme as one), so they add
+				// no column.
+			case isWide(r):
+				n += 2
+			default:
+				n++
+			}
 			continue
 		}
 		b := s[i]
 		i++
-		if b >= 0x80 {
-			return 0, false
-		}
-		switch state {
-		case stEsc:
+		if state == stEsc {
+			// Any byte after ESC moves to the CSI-skip state, which runs to
+			// the first byte in 0x40..0x7e (matching the old rune loop: '[' is
+			// itself 0x5B and is consumed as the state transition byte, not
+			// treated as a terminator).
 			state = stCSI
 			continue
-		case stCSI:
-			if b >= 0x40 && b <= 0x7e {
-				state = stText
-			}
-			continue
 		}
-		switch {
-		case b == 0x1b:
-			state = stEsc
-		case b < 0x20:
-		case b < 0x7f:
-			n++
-		default:
-			// 0x7f falls through to the rune loop (which counts it via the
-			// default branch); bail out so the two paths cannot disagree.
-			return 0, false
+		if b >= 0x40 && b <= 0x7e {
+			state = stText
 		}
 	}
-	return n, true
+	return n
 }
 
 // plainASCII8 reports whether chunk is exactly 8 ordinary printable ASCII
@@ -572,55 +586,6 @@ func plainASCII8(chunk string) bool {
 		(chunk[2]-0x20)&0xff < 0x5f && (chunk[3]-0x20)&0xff < 0x5f &&
 		(chunk[4]-0x20)&0xff < 0x5f && (chunk[5]-0x20)&0xff < 0x5f &&
 		(chunk[6]-0x20)&0xff < 0x5f && (chunk[7]-0x20)&0xff < 0x5f
-}
-
-// widthOf is the hot-path width measure used by lineBuilder: one pass over the
-// strings we generate ourselves (ASCII, our own SGR escapes, PUA glyphs).
-func widthOf(s string) int {
-	if n, ok := widthOfASCII(s); ok {
-		return n
-	}
-	n := 0
-	const (
-		stText = iota
-		stEsc  // saw ESC
-		stCSI  // inside CSI parameters; terminator is 0x40..0x7e
-	)
-	state := stText
-	for _, r := range s {
-		switch state {
-		case stEsc:
-			// "[" opens a CSI parameter list. Anything else (e.g. ESC ])
-			// is a non-CSI sequence we also skip wholesale.
-			state = stCSI
-			continue
-		case stCSI:
-			// The terminator is the first byte in 0x40..0x7e. '[' itself
-			// is 0x5B and would end the scan early if treated as one,
-			// which made "\e[38;5;75m" count its parameters as text.
-			if r >= 0x40 && r <= 0x7e {
-				state = stText
-			}
-			continue
-		}
-		switch {
-		case r == 0x1b:
-			state = stEsc
-		case r < 0x20:
-		case r < 0x7f:
-			n++
-		case r >= 0xE000 && r <= 0xF8FF:
-			n++
-		case isZeroWidth(r):
-			// Combining marks attach to the previous cell (ansi.StringWidth
-			// counts the grapheme as one), so they add no column.
-		case isWide(r):
-			n += 2
-		default:
-			n++
-		}
-	}
-	return n
 }
 
 // isZeroWidth reports combining marks and format characters that occupy no

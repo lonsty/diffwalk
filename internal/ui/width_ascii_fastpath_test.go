@@ -70,28 +70,21 @@ func TestWidthOfMatchesRuneReference(t *testing.T) {
 	}
 }
 
-func TestWidthOfASCIITakesFastPath(t *testing.T) {
+func TestWidthOfCompatCasesMatchReference(t *testing.T) {
 	fast := []string{
 		"", "plain ascii", "a b c", "+57 -11", "file_000042.go",
 		"\033[38;5;75mcoloured\033[39m", "\033[1m\033[22m x \033[2m\033[22m",
 		"\033[38;2;1;2;3mrgb\033[39m", "a\x01b", "\033[0K", "\033",
 	}
 	for _, in := range fast {
-		n, ok := widthOfASCII(in)
-		if !ok {
-			t.Fatalf("widthOfASCII(%q) ok=false, want true (pure ASCII)", in)
-		}
-		if n != refWidthOf(in) || n != widthOf(in) {
-			t.Fatalf("widthOfASCII(%q) = %d, ref=%d widthOf=%d", in, n, refWidthOf(in), widthOf(in))
+		if got, want := widthOf(in), refWidthOf(in); got != want {
+			t.Fatalf("widthOf(%q) = %d, ref=%d", in, got, want)
 		}
 	}
 	slow := []string{
 		"│  ", "├─ ", "✓", "中文", "\uf00d file.go", "e\u0301", "👍", "a\x7fb",
 	}
 	for _, in := range slow {
-		if _, ok := widthOfASCII(in); ok {
-			t.Fatalf("widthOfASCII(%q) ok=true, want false (must fall back)", in)
-		}
 		if got, want := widthOf(in), refWidthOf(in); got != want {
 			t.Fatalf("widthOf(%q) = %d, want %d", in, got, want)
 		}
@@ -108,7 +101,7 @@ func BenchmarkWidthOfASCII(b *testing.B) {
 	}
 }
 
-func BenchmarkWidthOfFallback(b *testing.B) {
+func BenchmarkWidthOfMixedStyled(b *testing.B) {
 	s := "\033[38;5;237m├─ \033[39m\033[38;5;252mpkg/sub/file_000042.go\033[39m"
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
