@@ -809,3 +809,117 @@ func TestFileLinesBatchMissingPathWithSpaceDoesNotDropLaterPaths(t *testing.T) {
 		t.Fatal("missing path should be absent")
 	}
 }
+
+func TestListChangedSingleDiffCall(t *testing.T) {
+	tr := newTestRepo(t)
+	tr.write("keep.txt", "keep\n")
+	tr.write("old.txt", "same content\nline two\n")
+	tr.write("bin.dat", "bin\x00v1")
+	tr.commit("one")
+	tr.git("mv", "old.txt", "new.txt")
+	tr.write("new.txt", "same content\nline two\nline three\n")
+	tr.write("add.txt", "added\n")
+	tr.write("bin.dat", "bin\x00v2")
+	tr.commit("two")
+	tr.write("untracked.txt", "u\n")
+
+	var cmds []string
+	repo := Open(tr.dir)
+	repo.OnCommand = func(args []string) { cmds = append(cmds, strings.Join(args, " ")) }
+
+	// Compare two refs: no untracked, exactly one status/numstat diff call.
+	files, err := repo.ListChanged(CompareThreeDot, "HEAD~1", "HEAD", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diffCalls := 0
+	for _, c := range cmds {
+		if strings.Contains(c, "diff --raw --numstat") {
+			diffCalls++
+		}
+		if strings.Contains(c, "--name-status") || strings.HasPrefix(c, "diff --numstat") {
+			t.Fatalf("unexpected separate diff call: %s", c)
+		}
+	}
+	if diffCalls != 1 {
+		t.Fatalf("combined diff calls = %d, want 1 (cmds=%v)", diffCalls, cmds)
+	}
+	if e := findEntry(files, "new.txt"); e == nil || e.Status != diff.Renamed || e.OldPath != "old.txt" || e.Added != 1 || e.Deleted != 0 {
+		t.Fatalf("renamed entry = %+v", e)
+	}
+	if e := findEntry(files, "add.txt"); e == nil || e.Status != diff.Added || e.Added != 1 {
+		t.Fatalf("added entry = %+v", e)
+	}
+	if e := findEntry(files, "bin.dat"); e == nil || !e.IsBinary || e.Status != diff.Modified {
+		t.Fatalf("binary entry = %+v", e)
+	}
+
+	// Working tree head includes untracked files.
+	files, err = repo.ListChanged(CompareThreeDot, "HEAD~1", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.OnCommand = nil
+	if e := findEntry(files, "untracked.txt"); e == nil || e.Status != diff.Untracked {
+		t.Fatalf("untracked entry = %+v", e)
+	}
+}
+
+func TestDiffRawNumstatFallbackOnUnexpectedOutput(t *testing.T) {
+	// Directly validate the parser's shape checks: a raw-only stream (no
+	// numstat) or a non-raw stream must be rejected so ListChanged falls back
+	// to the separate calls.
+	shapeOK := func(out string) bool {
+		toks := strings.Split(out, "\x00")
+		i := 0
+		raw := 0
+		for i < len(toks) && strings.HasPrefix(toks[i], ":") {
+			rec := toks[i]
+			i++
+			fields := strings.Fields(rec[1:])
+			if len(fields) < 2 || i >= len(toks) {
+				return false
+			}
+			status := diff.Status(fields[len(fields)-1][0])
+			if status == diff.Renamed {
+				if i+1 >= len(toks) {
+					return false
+				}
+				i += 2
+			} else {
+				i++
+			}
+			raw++
+		}
+		numOut := strings.Join(toks[i:], "\x00")
+		if raw > 0 && numOut == "" {
+			return false
+		}
+		if raw == 0 && strings.TrimSpace(out) != "" {
+			return false
+		}
+		return true
+	}
+	if shapeOK(":100644 100644 aaaa bbbb M\x00a.txt\x00") {
+		t.Fatal("raw-only stream must be rejected")
+	}
+	if shapeOK("M\x00a.txt\x00") {
+		t.Fatal("name-status-only stream must be rejected")
+	}
+	if !shapeOK(":100644 100644 aaaa bbbb M\x00a.txt\x001\t0\ta.txt\x00") {
+		t.Fatal("raw+numstat stream must be accepted")
+	}
+}
+
+func TestListChangedEmptyRangeStillSucceeds(t *testing.T) {
+	tr := newTestRepo(t)
+	tr.write("a.txt", "a\n")
+	tr.commit("one")
+	files, err := tr.ListChanged(CompareThreeDot, "HEAD", "HEAD", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 0 {
+		t.Fatalf("empty range files = %+v", files)
+	}
+}

@@ -420,25 +420,37 @@ func (r *Repository) ListChanged(mode CompareMode, base, head string, exclude fu
 		return nil, err
 	}
 
-	// Status letters and rename pairs come from --name-status; line counts
-	// come from --numstat. Both use -M to detect renames and -z so that any
-	// legal path (tabs, newlines, non-ASCII) parses unambiguously.
-	statusOut, err := r.RawOut(append([]string{"diff", "--name-status", "-M", "-z"}, rng...)...)
+	// Status letters/rename pairs and line counts come from one
+	// `git diff --raw --numstat` call (raw records first, then numstat); git
+	// does not emit both formats for --name-status --numstat. -M detects
+	// renames and -z keeps any legal path parseable. If the combined output
+	// cannot be parsed, fall back to two separate calls so the result matches
+	// the previous behavior on unexpected git output.
+	entries, ok, err := r.diffRawNumstat(rng...)
 	if err != nil {
 		return nil, err
 	}
-	numOut, err := r.RawOut(append([]string{"diff", "--numstat", "-M", "-z"}, rng...)...)
-	if err != nil {
-		return nil, err
+	if !ok {
+		statusOut, err := r.RawOut(append([]string{"diff", "--name-status", "-M", "-z"}, rng...)...)
+		if err != nil {
+			return nil, err
+		}
+		numOut, err := r.RawOut(append([]string{"diff", "--numstat", "-M", "-z"}, rng...)...)
+		if err != nil {
+			return nil, err
+		}
+		entries = parseNameStatusZ(statusOut)
+		for path, st := range entries {
+			st.LowAttention = exclude != nil && exclude(path)
+			entries[path] = st
+		}
+		parseNumstatZ(numOut, entries)
+	} else {
+		for path, st := range entries {
+			st.LowAttention = exclude != nil && exclude(path)
+			entries[path] = st
+		}
 	}
-
-	entries := parseNameStatusZ(statusOut)
-	for path, st := range entries {
-		st.LowAttention = exclude != nil && exclude(path)
-		entries[path] = st
-	}
-
-	parseNumstatZ(numOut, entries)
 
 	// Untracked files only belong to the comparison when the head is the
 	// working tree. Diffing two commits has nothing untracked to contribute.
@@ -534,6 +546,73 @@ func parseNumstatZ(out string, entries map[string]diff.FileEntry) {
 		}
 		entries[path] = e
 	}
+}
+
+// diffRawNumstat runs a single `git diff --raw --numstat -M -z` and parses its
+// raw records (status letters, rename pairs) followed by numstat records
+// (added/deleted counts). ok is false when the output does not have the
+// expected raw-then-numstat shape, so the caller can fall back.
+func (r *Repository) diffRawNumstat(revArgs ...string) (map[string]diff.FileEntry, bool, error) {
+	out, err := r.RawOut(append([]string{"diff", "--raw", "--numstat", "-M", "-z"}, revArgs...)...)
+	if err != nil {
+		return nil, false, err
+	}
+	toks := strings.Split(out, "\x00")
+	entries := map[string]diff.FileEntry{}
+	i := 0
+	for i < len(toks) && strings.HasPrefix(toks[i], ":") {
+		rec := toks[i]
+		i++
+		fields := strings.Fields(rec[1:])
+		if len(fields) < 2 {
+			return nil, false, nil
+		}
+		code := fields[len(fields)-1]
+		status := diff.Status(code[0])
+		if i >= len(toks) {
+			return nil, false, nil
+		}
+		switch status {
+		case diff.Renamed:
+			if i+1 >= len(toks) {
+				return nil, false, nil
+			}
+			oldPath, newPath := toks[i], toks[i+1]
+			i += 2
+			entries[newPath] = diff.FileEntry{Path: newPath, OldPath: oldPath, Status: status}
+		default:
+			// A copy record (C) carries two paths like a rename; -M alone
+			// never produces one, but keep the stream in sync if it appears.
+			if code[0] == 'C' {
+				if i+1 >= len(toks) {
+					return nil, false, nil
+				}
+				entries[toks[i+1]] = diff.FileEntry{Path: toks[i+1], Status: diff.Added}
+				i += 2
+				continue
+			}
+			p := toks[i]
+			i++
+			if status != diff.Added && status != diff.Deleted && status != diff.Modified {
+				status = diff.Modified
+			}
+			entries[p] = diff.FileEntry{Path: p, Status: status}
+		}
+	}
+	// The numstat section must follow the raw records. If raw records were
+	// present but no numstat token follows, or no raw record parsed from a
+	// non-empty output, report the shape as unexpected so the caller falls
+	// back rather than silently dropping counts.
+	rawCount := len(entries)
+	numOut := strings.Join(toks[i:], "\x00")
+	parseNumstatZ(numOut, entries)
+	if rawCount > 0 && numOut == "" {
+		return nil, false, nil
+	}
+	if rawCount == 0 && strings.TrimSpace(out) != "" {
+		return nil, false, nil
+	}
+	return entries, true, nil
 }
 
 // ---------- branches and commits ----------
