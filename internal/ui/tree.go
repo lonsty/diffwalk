@@ -658,7 +658,7 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 		// never disagree about whether the slot exists; like the file rows,
 		// the name clips (down to one column) rather than dropping the slot.
 		countLimit, _, _ := treeRowRightEdge(width, b.Width()+2)
-		avail := countLimit - vw(b.String()) - 1 // "/" plus one space before count
+		avail := countLimit - b.displayWidth() - 1 // "/" plus one space before count
 		if labelW > 0 {
 			avail -= labelW + 1
 		}
@@ -734,19 +734,22 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 			// is left. If even a single-char name leaves too little, drop
 			// leading tokens instead so the zone never vanishes whole.
 			// Fit arithmetic uses vw (ansi.StringWidth) so it agrees with clip
-			// and ansi.Truncate on combining graphemes.
-			avail := zoneLimit - vw(b.String()) - vw(zoneFull) - 1
+			// and ansi.Truncate on combining graphemes. displayWidth reuses the
+			// builder's maintained width for simple text and rescans only when
+			// a grapheme sequence made widthOf ambiguous.
+			bw := b.displayWidth()
+			avail := zoneLimit - bw - vw(zoneFull) - 1
 			if avail < vw(name) {
 				name = clip(name, max(1, avail))
 			}
-			tokens = m.fitTokens(tokens, zoneLimit-vw(b.String())-vw(name)-1)
+			tokens = m.fitTokens(tokens, zoneLimit-bw-vw(name)-1)
 		}
 		b.addColored(nameColor, name)
 		if zone := m.joinStatusTokens(tokens); zone != "" {
-			if avail := zoneLimit - vw(b.String()) - 1; avail > 0 && vw(zone) > avail {
-				zone = trimWidth(zone, avail)
-			}
-			if avail := zoneLimit - vw(b.String()) - 1; avail > 0 {
+			if avail := zoneLimit - b.displayWidth() - 1; avail > 0 {
+				if vw(zone) > avail {
+					zone = trimWidth(zone, avail)
+				}
 				b.rightAlign(zone, zoneLimit)
 			}
 		}

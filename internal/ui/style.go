@@ -467,6 +467,19 @@ func vw(s string) int {
 	return n
 }
 
+// unsafeWidthRune reports whether r is outside the whitelist of ranges whose
+// cell width widthOf computes exactly like ansi.StringWidth (grapheme
+// sequences such as combining marks, ZWJ emoji, skin-tone modifiers, keycaps).
+func unsafeWidthRune(r rune) bool {
+	if r == 0x1b {
+		return false // our own SGR escapes are part of the fast path
+	}
+	if r >= 0x20 && r < 0x7f {
+		return false
+	}
+	return !simpleWidthRune(r)
+}
+
 // simpleWidthRune reports whether r is in a whitelist of ranges whose cell
 // width widthOf computes exactly like ansi.StringWidth. Everything outside it
 // takes the grapheme-aware fallback in vw.
@@ -619,11 +632,30 @@ func clip(s string, width int) string {
 type lineBuilder struct {
 	sb strings.Builder
 	w  int
+	// needsVW is set when a rune outside the simple whitelist was added, so
+	// displayWidth must rescan with vw instead of using the widthOf total.
+	needsVW bool
 }
 
 func (l *lineBuilder) add(s string) {
 	l.sb.WriteString(s)
 	l.w += widthOf(s)
+	l.trackWidth(s)
+}
+
+// trackWidth marks the builder for a vw rescan when s contains a rune whose
+// width widthOf may compute differently from ansi.StringWidth (combining
+// marks, ZWJ emoji, modifiers).
+func (l *lineBuilder) trackWidth(s string) {
+	if l.needsVW {
+		return
+	}
+	for _, r := range s {
+		if unsafeWidthRune(r) {
+			l.needsVW = true
+			return
+		}
+	}
 }
 
 // addColored appends plain text s wrapped in c's cached foreground SGR
@@ -640,10 +672,22 @@ func (l *lineBuilder) addColored(c, s string) {
 	l.sb.WriteString(s)
 	l.sb.WriteString("\033[39m")
 	l.w += widthOf(s)
+	l.trackWidth(s)
 }
 
 func (l *lineBuilder) String() string { return l.sb.String() }
 func (l *lineBuilder) Width() int     { return l.w }
+
+// displayWidth returns the width of the built string under vw's grapheme-aware
+// semantics: l.w (the widthOf accumulation) whenever every rune added so far is
+// in the simple whitelist, and a vw rescan when a grapheme sequence (combining
+// marks, ZWJ emoji, modifiers) may make widthOf disagree with ansi.StringWidth.
+func (l *lineBuilder) displayWidth() int {
+	if !l.needsVW {
+		return l.w
+	}
+	return vw(l.sb.String())
+}
 
 func (l *lineBuilder) padTo(target int) {
 	if d := target - l.w; d > 0 {
