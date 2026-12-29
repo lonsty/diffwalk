@@ -64,16 +64,20 @@ func BuildTree(files []FileEntry) []*TreeNode {
 
 	for i := range files {
 		f := files[i]
-		parts := strings.Split(f.Path, "/")
 		cur := root
-		for idx, part := range parts {
-			if idx == len(parts)-1 {
+		rest := f.Path
+		for {
+			slash := strings.IndexByte(rest, '/')
+			if slash < 0 {
 				cur.Children = append(cur.Children, &TreeNode{
-					Name: part, Path: f.Path, File: &files[i],
+					Name: rest, Path: f.Path, File: &files[i],
 				})
-				continue
+				break
 			}
-			dirPath := strings.Join(parts[:idx+1], "/")
+			// name and dirPath are slices of f.Path, so building the tree never
+			// allocates per-segment strings or joined directory paths.
+			name := rest[:slash]
+			dirPath := f.Path[:len(f.Path)-len(rest)+slash]
 			var next *TreeNode
 			for _, c := range cur.Children {
 				if c.IsDir && c.Path == dirPath {
@@ -82,10 +86,11 @@ func BuildTree(files []FileEntry) []*TreeNode {
 				}
 			}
 			if next == nil {
-				next = &TreeNode{Name: part, Path: dirPath, IsDir: true, Expanded: true}
+				next = &TreeNode{Name: name, Path: dirPath, IsDir: true, Expanded: true}
 				cur.Children = append(cur.Children, next)
 			}
 			cur = next
+			rest = rest[slash+1:]
 		}
 	}
 

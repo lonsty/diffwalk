@@ -1,6 +1,7 @@
 package diff
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -75,4 +76,129 @@ func describe(ns []*TreeNode) string {
 		}
 	}
 	return b.String()
+}
+
+// refBuildTree is the old Split/Join implementation kept as the behavioural
+// reference for BuildTree.
+func refBuildTree(files []FileEntry) []*TreeNode {
+	root := &TreeNode{IsDir: true, Expanded: true}
+	for i := range files {
+		f := files[i]
+		parts := strings.Split(f.Path, "/")
+		cur := root
+		for idx, part := range parts {
+			if idx == len(parts)-1 {
+				cur.Children = append(cur.Children, &TreeNode{
+					Name: part, Path: f.Path, File: &files[i],
+				})
+				continue
+			}
+			dirPath := strings.Join(parts[:idx+1], "/")
+			var next *TreeNode
+			for _, c := range cur.Children {
+				if c.IsDir && c.Path == dirPath {
+					next = c
+					break
+				}
+			}
+			if next == nil {
+				next = &TreeNode{Name: part, Path: dirPath, IsDir: true, Expanded: true}
+				cur.Children = append(cur.Children, next)
+			}
+			cur = next
+		}
+	}
+	sortTree(root)
+	return root.Children
+}
+
+func treeSignature(ns []*TreeNode) []string {
+	var out []string
+	var walk func(ns []*TreeNode, depth int)
+	walk = func(ns []*TreeNode, depth int) {
+		for _, n := range ns {
+			kind := "f"
+			if n.IsDir {
+				kind = "d"
+			}
+			line := kind + "|" + n.Name + "|" + n.Path + "|" + strconv.FormatBool(n.Expanded)
+			if n.File == nil {
+				line += "|nofile"
+			} else {
+				line += "|" + n.File.Path + "|" + strconv.Itoa(int(n.File.Status)) + "|" + n.File.OldPath
+			}
+			out = append(out, line)
+			walk(n.Children, depth+1)
+		}
+	}
+	walk(ns, 0)
+	return out
+}
+
+func visibleRowSignature(ns []*TreeNode) []string {
+	var rows []Row
+	VisibleRows(ns, 0, nil, &rows)
+	var out []string
+	for _, r := range rows {
+		line := r.Node.Name + "|" + strconv.Itoa(r.Depth) + "|" + strconv.FormatBool(r.Last)
+		for _, m := range r.More {
+			line += "|" + strconv.FormatBool(m)
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+func TestBuildTreeMatchesReference(t *testing.T) {
+	pathSets := [][]string{
+		{"a.go"},
+		{"pkg/a.go", "pkg/b.go", "pkg/sub/c.go", "other/d.go"},
+		{"a/b/c/d/e.go", "a/b/c/f.go", "a/b/g.go"},
+		{"/leading/x.go", "leading/y.go"},
+		{"double//slash/x.go", "double/slash/y.go"},
+		{"", "a.go"},
+		{"sp ace/file name.go", "sp ace/sub/中 文.go"},
+		{"z.go", "a.go", "m/b.go", "m/a.go", "b.go"},
+	}
+	for _, paths := range pathSets {
+		files := make([]FileEntry, len(paths))
+		for i, p := range paths {
+			files[i] = FileEntry{Path: p, Added: i, Deleted: 0}
+		}
+		got := BuildTree(files)
+		want := refBuildTree(files)
+		gotAnnotF, gotAnnotR := Annotate(got)
+		wantAnnotF, wantAnnotR := Annotate(want)
+		if gotAnnotF != wantAnnotF || gotAnnotR != wantAnnotR {
+			t.Fatalf("Annotate(%v) = (%d,%d), want (%d,%d)", paths, gotAnnotF, gotAnnotR, wantAnnotF, wantAnnotR)
+		}
+		gs, ws := treeSignature(got), treeSignature(want)
+		if strings.Join(gs, "\n") != strings.Join(ws, "\n") {
+			t.Fatalf("tree mismatch for %v:\ngot:\n%s\nwant:\n%s", paths, strings.Join(gs, "\n"), strings.Join(ws, "\n"))
+		}
+		gs, ws = visibleRowSignature(got), visibleRowSignature(want)
+		if strings.Join(gs, "\n") != strings.Join(ws, "\n") {
+			t.Fatalf("VisibleRows mismatch for %v:\ngot:\n%s\nwant:\n%s", paths, strings.Join(gs, "\n"), strings.Join(ws, "\n"))
+		}
+	}
+}
+
+func BenchmarkBuildTree(b *testing.B) {
+	files := make([]FileEntry, 2000)
+	for i := range files {
+		files[i] = FileEntry{Path: "pkg" + strconv.Itoa(i%17) + "/sub" + strconv.Itoa(i%5) + "/file_" + strconv.Itoa(i) + ".go"}
+	}
+	for i := 0; i < b.N; i++ {
+		_ = BuildTree(files)
+	}
+}
+
+func BenchmarkRefBuildTree(b *testing.B) {
+	files := make([]FileEntry, 2000)
+	for i := range files {
+		files[i] = FileEntry{Path: "pkg" + strconv.Itoa(i%17) + "/sub" + strconv.Itoa(i%5) + "/file_" + strconv.Itoa(i) + ".go"}
+	}
+	for i := 0; i < b.N; i++ {
+		_ = refBuildTree(files)
+	}
 }
