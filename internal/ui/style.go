@@ -509,9 +509,54 @@ func simpleWidthRune(r rune) bool {
 	return false
 }
 
+// widthOfASCII is the pure-ASCII fast path for widthOf: when every byte is
+// ASCII (control bytes and our own SGR CSI escapes included), no rune decoding
+// or wide-character tables are needed and the visible column count comes from
+// a byte state machine mirroring the rune loop. ok is false on the first
+// non-ASCII or 0x7f byte so the caller falls back to the rune scan.
+func widthOfASCII(s string) (n int, ok bool) {
+	const (
+		stText = iota
+		stEsc  // saw ESC
+		stCSI  // inside CSI parameters; terminator is 0x40..0x7e
+	)
+	state := stText
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b >= 0x80 {
+			return 0, false
+		}
+		switch state {
+		case stEsc:
+			state = stCSI
+			continue
+		case stCSI:
+			if b >= 0x40 && b <= 0x7e {
+				state = stText
+			}
+			continue
+		}
+		switch {
+		case b == 0x1b:
+			state = stEsc
+		case b < 0x20:
+		case b < 0x7f:
+			n++
+		default:
+			// 0x7f falls through to the rune loop (which counts it via the
+			// default branch); bail out so the two paths cannot disagree.
+			return 0, false
+		}
+	}
+	return n, true
+}
+
 // widthOf is the hot-path width measure used by lineBuilder: one pass over the
 // strings we generate ourselves (ASCII, our own SGR escapes, PUA glyphs).
 func widthOf(s string) int {
+	if n, ok := widthOfASCII(s); ok {
+		return n
+	}
 	n := 0
 	const (
 		stText = iota
