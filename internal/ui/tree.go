@@ -580,7 +580,17 @@ func (m model) joinStatusTokens(tokens []string) string {
 // row still shows the tail of the zone instead of losing it whole. A single
 // token that still does not fit is kept as-is and trimmed by the caller.
 func (m model) fitTokens(tokens []string, avail int) []string {
-	for len(tokens) > 1 && vw(m.joinStatusTokens(tokens)) > avail {
+	if len(tokens) <= 1 {
+		return tokens
+	}
+	sepW := vw(fg(m.theme.Faint, " · "))
+	total := 0
+	for _, t := range tokens {
+		total += vw(t)
+	}
+	total += (len(tokens) - 1) * sepW
+	for len(tokens) > 1 && total > avail {
+		total -= vw(tokens[0]) + sepW
 		tokens = tokens[1:]
 	}
 	return tokens
@@ -721,6 +731,7 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 		// then drop leading status tokens; the diff stat stays last.
 		tokens := m.fileStatusZone(f)
 		zoneFull := m.joinStatusTokens(tokens)
+		zoneFullW := vw(zoneFull)
 		// The bar column exists for every file row at a given width, based on
 		// the row prefix only (never on this row's own tokens) so bars start
 		// at the same column on every row and stay comparable; the name and
@@ -730,6 +741,7 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 		zoneLimit, barW, hasSlot := treeRowRightEdge(width, b.Width())
 		includeBar := hasSlot && zoneFull != ""
 		name := n.Name
+		zone, zoneW := zoneFull, zoneFullW
 		if len(tokens) > 0 {
 			// Reserve room for the full zone first; the name clips into what
 			// is left. If even a single-char name leaves too little, drop
@@ -739,16 +751,20 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 			// builder's maintained width for simple text and rescans only when
 			// a grapheme sequence made widthOf ambiguous.
 			bw := b.displayWidth()
-			avail := zoneLimit - bw - vw(zoneFull) - 1
+			avail := zoneLimit - bw - zoneFullW - 1
 			if avail < vw(name) {
 				name = clip(name, max(1, avail))
 			}
-			tokens = m.fitTokens(tokens, zoneLimit-bw-vw(name)-1)
+			kept := m.fitTokens(tokens, zoneLimit-bw-vw(name)-1)
+			if len(kept) != len(tokens) {
+				zone = m.joinStatusTokens(kept)
+				zoneW = vw(zone)
+			}
 		}
 		b.addColored(nameColor, name)
-		if zone := m.joinStatusTokens(tokens); zone != "" {
+		if zone != "" {
 			if avail := zoneLimit - b.displayWidth() - 1; avail > 0 {
-				if vw(zone) > avail {
+				if zoneW > avail {
 					zone = trimWidth(zone, avail)
 				}
 				b.rightAlign(zone, zoneLimit)
