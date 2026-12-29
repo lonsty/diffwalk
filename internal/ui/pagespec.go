@@ -176,6 +176,9 @@ func init() {
 			} else if !m.showAll && lowAttention > 0 {
 				stats += fmt.Sprintf(" · %d hidden", lowAttention)
 			}
+			if m.revFilter != filterAll {
+				stats += " · " + m.revFilter.label() + " only"
+			}
 			return []pageTitleSeg{{text: "tree"}, {text: stats}, {text: m.modeBadge(m.compareLabel()), raw: true, badge: true}}
 		},
 		Right: func(m model) string { return m.headerChips() },
@@ -235,11 +238,13 @@ func init() {
 			if cur := m.currentNode(); cur != nil && cur.IsDir {
 				space = "fold"
 			}
+			filterDesc := "filter: " + m.revFilter.label()
 			return hintGroup(
 				m.hintFor("tree-move"),
 				m.hintFor("tree-open"),
 				m.hintDescFor("tree-reviewed", space),
 				m.hintDescFor("tree-show-hidden", show),
+				m.hintDescFor("tree-review-filter-state", filterDesc),
 				m.hintFor("tree-compare"),
 				m.hintFor("tree-refs"),
 				m.hintFor("tree-help"),

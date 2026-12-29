@@ -542,6 +542,7 @@ the file to read when a terminal refuses OSC 52.
 | `Shift+↓` / `Shift+↑` | expand all / collapse all |
 | `g` / `G` | first / last row |
 | `a` | include low-attention files |
+| `u` / `U` | filter files by review state: all / unreviewed / reviewed (U cycles backwards) |
 | `/` | filter files by path (type to filter, Enter keeps, Esc clears) |
 | `n` / `N` | jump to the next / previous unreviewed file (wraps) |
 | `I` | generate default ignore config (press twice to confirm; never overwrites an existing one) |

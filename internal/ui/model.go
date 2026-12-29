@@ -77,6 +77,47 @@ type fetchMsg struct {
 	err error
 }
 
+// reviewedFilter selects which files the tree shows by review state.
+type reviewedFilter int
+
+const (
+	filterAll reviewedFilter = iota
+	filterUnreviewed
+	filterReviewed
+)
+
+// next cycles all -> unreviewed -> reviewed -> all; dir -1 reverses.
+func (f reviewedFilter) next(dir int) reviewedFilter {
+	if dir < 0 {
+		switch f {
+		case filterAll:
+			return filterReviewed
+		case filterReviewed:
+			return filterUnreviewed
+		default:
+			return filterAll
+		}
+	}
+	switch f {
+	case filterAll:
+		return filterUnreviewed
+	case filterUnreviewed:
+		return filterReviewed
+	default:
+		return filterAll
+	}
+}
+
+func (f reviewedFilter) label() string {
+	switch f {
+	case filterUnreviewed:
+		return "unreviewed"
+	case filterReviewed:
+		return "reviewed"
+	}
+	return "all"
+}
+
 // changeListState is the change list and refs feature unit: comparison ends
 // and mode, fingerprints/scope, HEAD snapshot, repository status, the quick
 // bar, changed files/tree/rows, tree cursor and scroll, low-attention rules
@@ -102,6 +143,7 @@ type changeListState struct {
 	cursor       int
 	offset       int
 	showAll      bool
+	revFilter    reviewedFilter    // tree filter: all / unreviewed only / reviewed only
 	filterMode   bool              // tree path filter input is active
 	filter       string            // tree path filter query (case-insensitive substring)
 	lowerPaths   map[string]string // path -> lowercase, cached for filter matching
@@ -754,6 +796,16 @@ func (m *model) rebuild() {
 	for _, f := range m.files {
 		if !m.showAll && f.LowAttention {
 			continue
+		}
+		switch m.revFilter {
+		case filterUnreviewed:
+			if f.Reviewed {
+				continue
+			}
+		case filterReviewed:
+			if !f.Reviewed {
+				continue
+			}
 		}
 		lp, ok := m.lowerPaths[f.Path]
 		if !ok {
@@ -1471,8 +1523,16 @@ func (m *model) setTreeNodeReviewed(path string, reviewed bool) {
 	}
 	walk(m.tree)
 	diff.Annotate(m.tree)
+	if i := m.fileIndex(path); i >= 0 {
+		m.files[i].Reviewed = reviewed
+	}
 	if m.diffFile != nil && m.diffFile.Path == path {
 		m.diffFile = m.fileAt(path)
+	}
+	if m.revFilter != filterAll {
+		// The filter decides visibility, so a changed mark must re-select the
+		// visible rows instead of leaving a stale row in the filtered list.
+		m.rebuild()
 	}
 }
 

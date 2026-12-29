@@ -76,6 +76,9 @@ func (m model) treeReviewed(k string) (tea.Model, tea.Cmd) {
 	} else if cur.File != nil {
 		cur.File.Reviewed = !cur.File.Reviewed
 		m.syncReviewed()
+		if m.revFilter != filterAll {
+			m.rebuild()
+		}
 	}
 	return m, nil
 }
@@ -104,6 +107,16 @@ func (m model) treeGoto(k string) (tea.Model, tea.Cmd) {
 
 func (m model) treeLowAttention(k string) (tea.Model, tea.Cmd) {
 	m.showAll = !m.showAll
+	m.rebuild()
+	return m, nil
+}
+
+func (m model) treeReviewedFilter(k string) (tea.Model, tea.Cmd) {
+	dir := 1
+	if k == "U" {
+		dir = -1
+	}
+	m.revFilter = m.revFilter.next(dir)
 	m.rebuild()
 	return m, nil
 }
@@ -225,6 +238,10 @@ func (m *model) jumpUnreviewed(dir int) {
 			m.syncViewport()
 			return
 		}
+	}
+	if m.revFilter == filterReviewed {
+		m.setNotice("no unreviewed files shown · u changes the filter")
+		return
 	}
 	m.setNotice("all files reviewed")
 }
@@ -353,16 +370,36 @@ func (m model) emptyTreeLines() []string {
 		}
 	}
 	hidden := 0
+	visibleIgnoringRev := 0
 	for _, f := range m.files {
 		if f.LowAttention {
 			hidden++
+			if !m.showAll {
+				continue
+			}
 		}
+		visibleIgnoringRev++
 	}
 	if len(m.files) == 0 {
 		return []string{
 			fg(m.theme.Body, "no changes"),
 			fg(m.theme.Dim, m.emptyRangeSummary()),
 			fg(m.theme.Faint, "b choose another base · h choose another head · r reload"),
+		}
+	}
+	// A reviewed filter that hides every otherwise-visible file gets its own
+	// message telling the user how to clear it. When no file survives the
+	// low-attention toggle either, the low-attention explanation is the useful
+	// one instead.
+	if m.revFilter != filterAll && len(m.rows) == 0 && visibleIgnoringRev > 0 {
+		head := "no unreviewed files"
+		if m.revFilter == filterReviewed {
+			head = "no reviewed files"
+		}
+		return []string{
+			fg(m.theme.Body, head),
+			fg(m.theme.Dim, "the tree shows only "+m.revFilter.label()+" files"),
+			fg(m.theme.Faint, "u show all files"),
 		}
 	}
 	head := fmt.Sprintf("only low-attention files changed (%d hidden)", hidden)
@@ -378,6 +415,16 @@ func (m model) counts() (files, reviewed, lowAttention int) {
 		if f.LowAttention {
 			lowAttention++
 			if !m.showAll {
+				continue
+			}
+		}
+		switch m.revFilter {
+		case filterUnreviewed:
+			if f.Reviewed {
+				continue
+			}
+		case filterReviewed:
+			if !f.Reviewed {
 				continue
 			}
 		}
