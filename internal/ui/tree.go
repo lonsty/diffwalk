@@ -634,7 +634,7 @@ func (m model) fileStatusZone(f *diff.FileEntry) []string {
 func (m model) appendStatusTokens(dst []statusToken, f *diff.FileEntry) []statusToken {
 	add := func(text string) { dst = append(dst, makeStatusToken(text)) }
 	if f.Reviewed {
-		add(fg(m.theme.Reviewed, "✓"))
+		dst = append(dst, makeStatusTokenKnown(fg(m.theme.Reviewed, "✓"), 1, true))
 	}
 	if counts := m.fileCommentCounts(f.Path); counts.Total() > 0 {
 		total := counts.Total()
@@ -657,16 +657,17 @@ func (m model) appendStatusTokens(dst []statusToken, f *diff.FileEntry) []status
 		add(label)
 	}
 	if f.LowAttention {
-		add(fg(m.theme.LowAttention, "low"))
+		dst = append(dst, makeStatusTokenKnown(fg(m.theme.LowAttention, "low"), 3, true))
 	}
 	if f.Reviewed || f.LowAttention {
 		// Dimmed rows faint the plain stat directly instead of colouring and
-		// stripping it back out.
+		// stripping it back out. The plain stat is printable ASCII, so its
+		// width is its byte length and it takes the simple width path.
 		if plain, _ := statOfPlain(f); plain != "" {
-			add(faint(plain))
+			dst = append(dst, makeStatusTokenKnown(faint(plain), len(plain), true))
 		}
-	} else if stat, _ := statOf(f, m.theme); stat != "" {
-		add(stat)
+	} else if stat, w := statOf(f, m.theme); stat != "" {
+		dst = append(dst, makeStatusTokenKnown(stat, w, true))
 	}
 	return dst
 }
@@ -686,6 +687,15 @@ func makeStatusToken(text string) statusToken {
 	if !simple {
 		w = vw(text)
 	}
+	return statusToken{text: text, w: w, simple: simple}
+}
+
+// makeStatusTokenKnown builds a token whose visible width w and simple-width
+// status are already known (fixed-vocabulary or plain-ASCII tokens), skipping
+// the width scan. Callers MUST only pass text whose visible runes are in the
+// simple width set and whose width equals w (the theme colour only adds SGR
+// escapes, which contribute no columns).
+func makeStatusTokenKnown(text string, w int, simple bool) statusToken {
 	return statusToken{text: text, w: w, simple: simple}
 }
 

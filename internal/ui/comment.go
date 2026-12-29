@@ -528,7 +528,13 @@ func (m model) rangeCommentCounts() commentCounts {
 // fileCommentCounts classifies the comments on one file. The tree and the diff
 // footer read it so both show the same numbers for that file.
 func (m model) fileCommentCounts(path string) commentCounts {
-	return m.countComments(path, m.comments[path])
+	byFile := m.comments[path]
+	if len(byFile) == 0 {
+		// Count iterates only byFile, so an empty thread is always the zero
+		// count; skip the outdated lookup too.
+		return commentCounts{}
+	}
+	return m.countComments(path, byFile)
 }
 
 // commentCount is the total number of comments in the current comparison range,
