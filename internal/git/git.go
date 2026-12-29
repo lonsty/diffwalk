@@ -396,7 +396,18 @@ type HeadInfo struct {
 // HeadSnapshot reads the HeadInfo in three fixed git calls. A repository
 // without commits yields the zero value (all entries unavailable).
 func (r *Repository) HeadSnapshot() HeadInfo {
-	info := HeadInfo{Branch: r.HeadBranchName()}
+	return r.HeadSnapshotWithBranch("", false)
+}
+
+// HeadSnapshotWithBranch is HeadSnapshot with an already-known checked-out
+// branch name (for example the one a reload just read): when branchKnown is
+// true the rev-parse --abbrev-ref HEAD call is skipped, even when branch is
+// empty (a detached HEAD).
+func (r *Repository) HeadSnapshotWithBranch(branch string, branchKnown bool) HeadInfo {
+	info := HeadInfo{Branch: branch}
+	if !branchKnown {
+		info.Branch = r.HeadBranchName()
+	}
 	if out, err := r.Out("log", "-1", "--format=%H %h", "HEAD", "--"); err == nil && out != "" {
 		if hash, short, ok := strings.Cut(out, " "); ok {
 			info.Hash, info.Short = hash, short
@@ -419,7 +430,18 @@ func (r *Repository) ListChanged(mode CompareMode, base, head string, exclude fu
 	if err != nil {
 		return nil, err
 	}
+	return r.listChangedRange(rng, head, exclude)
+}
 
+// ListChangedRange is ListChanged with an already-resolved diff range (the
+// revision arguments DiffRange would return), so callers that also need the
+// same merge-base or range do not run git again. head is the raw head argument
+// (empty means the working tree contributes untracked files).
+func (r *Repository) ListChangedRange(rng []string, head string, exclude func(string) bool) ([]diff.FileEntry, error) {
+	return r.listChangedRange(rng, head, exclude)
+}
+
+func (r *Repository) listChangedRange(rng []string, head string, exclude func(string) bool) ([]diff.FileEntry, error) {
 	// Status letters/rename pairs and line counts come from one
 	// `git diff --raw --numstat` call (raw records first, then numstat); git
 	// does not emit both formats for --name-status --numstat. -M detects

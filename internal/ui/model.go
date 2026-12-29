@@ -58,6 +58,8 @@ type reloadMsg struct {
 	head         git.Ref
 	scope        string
 	baseCommit   string
+	headBranch   string
+	headBranchOK bool
 	baseBefore   string // recorded baseline before this load; "" when unknown
 	comments     map[string]map[string]Comment
 	outdated     map[string]map[string]bool
@@ -442,16 +444,17 @@ func (m *model) loadIgnore() {
 // the asynchronous reload command, so review-mark carry-over, fingerprinting,
 // comment loading and outdated computation have a single implementation.
 type reloadInput struct {
-	repo       *git.Repository
-	store      *ReviewStore
-	mode       git.CompareMode
-	base       git.Ref
-	head       git.Ref
-	headBranch string // checked-out branch ("" when detached)
-	match      func(string) bool
-	oldScope   string
-	oldFps     map[string]string
-	oldMarked  map[string]bool
+	repo            *git.Repository
+	store           *ReviewStore
+	mode            git.CompareMode
+	base            git.Ref
+	head            git.Ref
+	headBranch      string // checked-out branch ("" when detached)
+	headBranchKnown bool   // headBranch was read (an empty value means detached)
+	match           func(string) bool
+	oldScope        string
+	oldFps          map[string]string
+	oldMarked       map[string]bool
 }
 
 type reloadResult struct {
@@ -460,6 +463,8 @@ type reloadResult struct {
 	head         git.Ref
 	scope        string
 	baseCommit   string
+	headBranch   string
+	headBranchOK bool
 	baseBefore   string // recorded baseline before this load; "" when unknown
 	comments     map[string]map[string]Comment
 	outdated     map[string]map[string]bool
@@ -475,7 +480,27 @@ type reloadResult struct {
 // refs, read the repo status, fingerprint files, carry over or load review
 // marks and comments, and compute outdated comment state.
 func performReload(in reloadInput) reloadResult {
-	files, err := in.repo.ListChanged(in.mode, in.base.Rev(), in.head.Rev(), in.match)
+	// Resolve the comparison range once: three-dot needs the merge-base for
+	// both the change list and the baseline commit, so ask git for it once.
+	var rng []string
+	var mergeBase string
+	var err error
+	if in.mode == git.CompareThreeDot && in.base.Rev() != "" {
+		if mergeBase, err = in.repo.MergeBase(in.base.Rev(), in.head.Rev()); err != nil {
+			return reloadResult{err: err}
+		}
+		if in.head.Rev() == "" {
+			rng = []string{mergeBase}
+		} else {
+			rng = []string{mergeBase, in.head.Rev()}
+		}
+	} else {
+		rng, err = in.repo.DiffRange(in.mode, in.base.Rev(), in.head.Rev())
+		if err != nil {
+			return reloadResult{err: err}
+		}
+	}
+	files, err := in.repo.ListChangedRange(rng, in.head.Rev(), in.match)
 	if err != nil {
 		return reloadResult{err: err}
 	}
@@ -483,7 +508,7 @@ func performReload(in reloadInput) reloadResult {
 	head := in.head.Resolved(in.repo)
 	st := git.StatusSummary(in.repo.Dir)
 	headBranch := in.headBranch
-	if headBranch == "" {
+	if !in.headBranchKnown {
 		headBranch = in.repo.HeadBranchName()
 	}
 	paths := make([]string, 0, len(files))
@@ -491,7 +516,12 @@ func performReload(in reloadInput) reloadResult {
 		paths = append(paths, files[i].Path)
 	}
 	scope, _ := reviewIdentity(in.repo, in.mode, base, head, headBranch)
-	baseCommit := reviewBaselineCommit(in.repo, in.mode, base, head)
+	var baseCommit string
+	if mergeBase != "" {
+		baseCommit = mergeBase
+	} else {
+		baseCommit = reviewBaselineCommit(in.repo, in.mode, base, head)
+	}
 	fps, blobs := fingerprintsAndBlobs(in.repo, baseCommit, head, files)
 	baseBefore := ""
 	if in.store != nil {
@@ -519,7 +549,7 @@ func performReload(in reloadInput) reloadResult {
 	outdated := comment.ComputeOutdated(in.repo, baseCommit, head, files, blobs, comments)
 	return reloadResult{
 		files: files, base: base, head: head, scope: scope,
-		baseCommit: baseCommit, baseBefore: baseBefore,
+		baseCommit: baseCommit, headBranch: headBranch, headBranchOK: true, baseBefore: baseBefore,
 		comments: comments, outdated: outdated, fingerprints: fps, anchorBlobs: blobs,
 		storedMarks: storedMarks,
 		status:      st, statusOK: !st.Err,
@@ -537,14 +567,20 @@ func (m *model) reloadInput() reloadInput {
 		}
 	}
 	headBranch := ""
+	headBranchKnown := false
 	if m.repo != nil {
-		headBranch = m.repo.HeadBranchName()
+		// Read the checked-out branch fresh on every reload: reusing the
+		// previous reload's snapshot would miss an external git checkout. The
+		// result is threaded through performReload into the quick pick refresh
+		// so the branch is still asked of git only once per reload.
+		headBranch, headBranchKnown = m.repo.HeadBranchName(), true
 	}
 	return reloadInput{
 		repo: m.repo, store: m.store, mode: m.compare,
 		base: m.base, head: m.head, headBranch: headBranch,
-		match:    m.ignore.Match,
-		oldScope: m.rangeScope, oldFps: oldFps, oldMarked: oldMarked,
+		headBranchKnown: headBranchKnown,
+		match:           m.ignore.Match,
+		oldScope:        m.rangeScope, oldFps: oldFps, oldMarked: oldMarked,
 	}
 }
 
@@ -600,7 +636,7 @@ func (m *model) applyReloadResult(res reloadResult) {
 		m.store.RecordBase(res.scope, res.baseCommit)
 	}
 	m.rebuild()
-	m.refreshQuickPicks()
+	m.refreshQuickPicksWithBranch(res.headBranch, res.headBranchOK)
 }
 
 // baseMovedNotice renders the baseline-advance notice, combining the existing
@@ -759,8 +795,9 @@ func (m *model) reloadCmd() tea.Cmd {
 		}
 		return reloadMsg{
 			gen: gen, files: res.files, base: res.base, head: res.head,
-			scope: res.scope, baseCommit: res.baseCommit, baseBefore: res.baseBefore,
-			comments: res.comments, outdated: res.outdated,
+			scope: res.scope, baseCommit: res.baseCommit, headBranch: res.headBranch,
+			baseBefore: res.baseBefore,
+			comments:   res.comments, outdated: res.outdated,
 			fingerprints: res.fingerprints, anchorBlobs: res.anchorBlobs,
 			storedMarks: res.storedMarks,
 			status:      res.status, statusOK: res.statusOK,
@@ -1037,8 +1074,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.diffGen++
 		m.applyReloadResult(reloadResult{
 			files: msg.files, base: msg.base, head: msg.head, scope: msg.scope,
-			baseCommit: msg.baseCommit, baseBefore: msg.baseBefore,
-			comments: msg.comments, outdated: msg.outdated,
+			baseCommit: msg.baseCommit, headBranch: msg.headBranch,
+			baseBefore: msg.baseBefore,
+			comments:   msg.comments, outdated: msg.outdated,
 			fingerprints: msg.fingerprints, anchorBlobs: msg.anchorBlobs,
 			storedMarks: msg.storedMarks,
 			status:      msg.status, statusOK: msg.statusOK,

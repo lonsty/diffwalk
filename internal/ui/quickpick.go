@@ -103,6 +103,14 @@ func computeQuickPicksCached(repo *git.Repository, head git.HeadInfo, lastN int,
 		resolved[rev] = v
 		return v
 	}
+	// verify reports whether ref resolves to a commit, sharing canon's cache
+	// so a ref verified here is not parsed again by canon or resolveRef. canon
+	// falls back to the raw name when verification fails, so a value equal to
+	// the ref itself means it did not resolve.
+	verify := func(ref string) bool {
+		v := canon(ref)
+		return v != "" && v != ref
+	}
 	// resolveRef resolves a Ref using the shared rev cache: Commit/Short come
 	// from the cache when already resolved, avoiding repeated rev-parse within
 	// one refresh. Behind/AtTip still use the cached branch tip.
@@ -118,13 +126,18 @@ func computeQuickPicksCached(repo *git.Repository, head git.HeadInfo, lastN int,
 			}
 		}
 		if r.Short == "" && r.Commit != "" {
-			if s, err := repo.Out("rev-parse", "--short", r.Commit); err == nil {
+			if r.Commit == head.Hash && head.Short != "" {
+				r.Short = head.Short
+			} else if s, err := repo.Out("rev-parse", "--short", r.Commit); err == nil {
 				r.Short = s
 			}
 		}
 		if r.Short == "" && r.Branch != "" && r.Commit == "" {
-			if s, err := repo.Out("rev-parse", "--short", r.Branch); err == nil {
+			if short, ok := resolved["short:"+r.Branch]; ok {
+				r.Short = short
+			} else if s, err := repo.Out("rev-parse", "--short", r.Branch); err == nil {
 				r.Short = s
+				resolved["short:"+r.Branch] = s
 			}
 		}
 		if r.Commit != "" && r.Branch != "" {
@@ -176,17 +189,6 @@ func computeQuickPicksCached(repo *git.Repository, head git.HeadInfo, lastN int,
 	// resolutions in the shared cache, so the baseline branch is not verified
 	// a second time by canon/resolveRef.
 	autoBaseCached := func() string {
-		verify := func(ref string) bool {
-			if v, ok := resolved[ref]; ok {
-				return v != ""
-			}
-			v := ""
-			if out, err := repo.Out("rev-parse", "--verify", ref); err == nil && out != "" {
-				v = out
-			}
-			resolved[ref] = v
-			return v != ""
-		}
 		if len(repo.Remotes) > 0 {
 			for _, c := range []string{"origin/main", "origin/master", "origin/HEAD"} {
 				if verify(c) {
@@ -216,18 +218,8 @@ func computeQuickPicksCached(repo *git.Repository, head git.HeadInfo, lastN int,
 		if n < 1 || count <= n {
 			return git.Ref{}, false
 		}
-		s := "HEAD~" + strconv.Itoa(n)
-		v, ok := resolved[s]
-		if !ok {
-			rev, err := repo.Out("rev-parse", "--verify", s)
-			if err != nil || rev == "" {
-				resolved[s] = ""
-				return git.Ref{}, false
-			}
-			resolved[s] = rev
-			v = rev
-		}
-		if v == "" {
+		v := canon("HEAD~" + strconv.Itoa(n))
+		if v == "" || v == "HEAD~"+strconv.Itoa(n) {
 			return git.Ref{}, false
 		}
 		return resolveRef(git.Ref{Branch: cur, Commit: v}), true
@@ -260,12 +252,26 @@ func (m *model) refreshQuickPicks() {
 // callers that just fetched refs can compare their own refs without running
 // rev-parse again for revs already resolved here.
 func (m *model) refreshQuickPicksWithCache() map[string]string {
+	return m.refreshQuickPicksWithBranchAndCache("", false)
+}
+
+// refreshQuickPicksWithBranch refreshes the quick bar reusing an already-known
+// checked-out branch name (skipping the HEAD branch rev-parse call). branchKnown
+// distinguishes a detached HEAD (branch == "", known) from an unknown branch.
+func (m *model) refreshQuickPicksWithBranch(branch string, branchKnown bool) {
+	m.refreshQuickPicksWithBranchAndCache(branch, branchKnown)
+}
+
+// refreshQuickPicksWithBranchAndCache is refreshQuickPicksWithCache with a
+// known branch name: when branchKnown is true HeadSnapshotWithBranch skips its
+// own rev-parse --abbrev-ref HEAD.
+func (m *model) refreshQuickPicksWithBranchAndCache(branch string, branchKnown bool) map[string]string {
 	if m.repo == nil {
 		m.headInfo = git.HeadInfo{}
 		m.quick = nil
 		return nil
 	}
-	m.headInfo = m.repo.HeadSnapshot()
+	m.headInfo = m.repo.HeadSnapshotWithBranch(branch, branchKnown)
 	// Resolve each distinct rev once for this refresh: the base/head ends and
 	// every quick pick's ends share one cache, so a ref already resolved
 	// while building the entries is not asked of git again. The cache lives
