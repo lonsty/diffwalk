@@ -441,19 +441,62 @@ func (d *DB) LoadComments(scope string) map[string]map[string]comment.Comment {
 		_ = err
 		return out
 	}
+	msgs, err := d.messagesForScope(scope)
+	failed := map[string]bool{}
+	if err != nil {
+		_ = err
+		// A batch failure must not drop the threads: degrade to the
+		// per-comment lookup, skipping only threads whose messages fail.
+		msgs = map[string][]comment.Message{}
+		for _, c := range list {
+			got, err := d.messages(c.ID)
+			if err != nil {
+				failed[c.ID] = true
+				continue
+			}
+			msgs[c.ID] = got
+		}
+	}
 	for _, c := range list {
-		msgs, err := d.messages(c.ID)
-		if err != nil {
-			_ = err
+		if failed[c.ID] {
 			continue
 		}
-		c.Messages = msgs
+		c.Messages = msgs[c.ID]
 		if out[c.Path] == nil {
 			out[c.Path] = map[string]comment.Comment{}
 		}
 		out[c.Path][c.ID] = *c
 	}
 	return out
+}
+
+// messagesForScope loads every message of the comments in scope in one query,
+// keyed by comment id with messages in seq order. It replaces the per-comment
+// message lookup so loading a range stays constant-query no matter how many
+// threads it holds.
+func (d *DB) messagesForScope(scope string) (map[string][]comment.Message, error) {
+	rows, err := d.sql.Query(`SELECT m.comment_id, m.seq, m.author, m.source, m.body, m.created_at
+		FROM messages m JOIN comments c ON c.id = m.comment_id
+		WHERE c.repo_key=? AND c.scope_key=?
+		ORDER BY m.comment_id, m.seq`, d.repoKey, scope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]comment.Message{}
+	for rows.Next() {
+		var id string
+		var m comment.Message
+		var src string
+		var at int64
+		if err := rows.Scan(&id, &m.Seq, &m.Author, &src, &m.Body, &at); err != nil {
+			return nil, err
+		}
+		m.Source = comment.Source(src)
+		m.CreatedAt = fromMillis(at)
+		out[id] = append(out[id], m)
+	}
+	return out, rows.Err()
 }
 
 func (d *DB) messages(commentID string) ([]comment.Message, error) {
