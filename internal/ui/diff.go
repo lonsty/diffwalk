@@ -114,13 +114,20 @@ func (m *model) loadCmdModeOpt(path string, opened, computeOutdated bool) tea.Cm
 	files := m.files
 	comments := copyComments(m.comments)
 	scope := m.rangeKey()
+	// Reuse the outdated snapshot the last change-list reload computed for
+	// this same scope when opening a file: opening then neither re-reads
+	// every commented file with git show nor recomputes outdated state. A
+	// refresh load (r / f) still recomputes because it explicitly rechecks
+	// comment state. Without a snapshot (store-less or directly built
+	// models) the fallback computes it here.
+	reuseOutdated := computeOutdated && opened && m.hasLoadedOutdatedSnapshot(scope)
 	return func() tea.Msg {
 		raw, err := repo.FileDiff(mode, base, head, path, oldPath, full)
 		if err != nil {
 			return diffLoadedMsg{path: path, full: full, gen: gen, scope: scope, opened: opened, err: err}
 		}
 		var outdated map[string]map[string]bool
-		if computeOutdated {
+		if computeOutdated && !reuseOutdated {
 			var blobs comment.AnchorBlobs
 			if len(comments) > 0 {
 				commented := make([]diff.FileEntry, 0, len(comments))

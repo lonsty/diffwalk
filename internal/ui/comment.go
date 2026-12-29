@@ -25,6 +25,33 @@ func commentAnchor(old, new int) string { return anchorKey(old, new) }
 // foldKey is the per-view folded-state key for one comment.
 func foldKey(path, id string) string { return path + "::" + id }
 
+// hasLoadedOutdatedSnapshot reports whether the model holds the outdated and
+// anchor-blob snapshot produced by a change-list reload for scope. A diff open
+// within that same range reuses the snapshot instead of recomputing outdated
+// state across every commented file. rangeScope is set by applyReloadResult;
+// models built without a reload (tests) have an empty rangeScope and fall back
+// to on-demand computation.
+//
+// The snapshot only covers comments the reload read from the store: when the
+// store is unavailable, or when session-only comments (never persisted) are
+// merged into memory, the snapshot did not see them and must not be reused.
+func (m model) hasLoadedOutdatedSnapshot(scope string) bool {
+	if scope == "" || m.rangeScope != scope || m.anchorBlobs.Head == nil || m.outdatedComments == nil {
+		return false
+	}
+	if m.store != nil && !m.store.Available() {
+		return false
+	}
+	for _, byFile := range m.comments {
+		for id := range byFile {
+			if !m.loadedIDs[id] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // commentAtAnchor returns the active comment in the current file anchored to
 // old/new, if any. Outdated comments are not attached to visible code lines.
 func (m model) commentFor(old, new int) (Comment, bool) {
