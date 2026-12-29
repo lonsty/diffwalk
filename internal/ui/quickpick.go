@@ -72,6 +72,13 @@ const (
 // refresh; the HEAD questions (branch, hash, short, commit count) are read
 // from it instead of running git again per button.
 func computeQuickPicks(repo *git.Repository, head git.HeadInfo, lastN int) []quickPick {
+	return computeQuickPicksCached(repo, head, lastN, map[string]string{})
+}
+
+// computeQuickPicksCached is computeQuickPicks with a caller-provided rev
+// resolution cache (rev string -> resolved commit) so the caller's active
+// check reuses the resolutions made while building the entries.
+func computeQuickPicksCached(repo *git.Repository, head git.HeadInfo, lastN int, resolved map[string]string) []quickPick {
 	if repo == nil {
 		return nil
 	}
@@ -79,13 +86,73 @@ func computeQuickPicks(repo *git.Repository, head git.HeadInfo, lastN int) []qui
 		lastN = 1
 	}
 	cur := head.Branch
+	// One resolution per rev for the whole call: canon feeds dedup and the
+	// caller's active check (via the shared cache), so the same ref is never
+	// asked of git twice within one refresh.
+	canon := func(rev string) string {
+		if rev == "" {
+			return ""
+		}
+		if v, ok := resolved[rev]; ok {
+			return v
+		}
+		v := rev
+		if out, err := repo.Out("rev-parse", "--verify", rev); err == nil && out != "" {
+			v = out
+		}
+		resolved[rev] = v
+		return v
+	}
+	// resolveRef resolves a Ref using the shared rev cache: Commit/Short come
+	// from the cache when already resolved, avoiding repeated rev-parse within
+	// one refresh. Behind/AtTip still use the cached branch tip.
+	resolveRef := func(r git.Ref) git.Ref {
+		if r.Commit == "" && r.Branch != "" {
+			if v, ok := resolved[r.Branch]; ok && v != r.Branch {
+				r.Commit = v
+			}
+		}
+		if r.Commit != "" {
+			if v, ok := resolved[r.Commit]; ok && v != r.Commit {
+				r.Commit = v
+			}
+		}
+		if r.Short == "" && r.Commit != "" {
+			if s, err := repo.Out("rev-parse", "--short", r.Commit); err == nil {
+				r.Short = s
+			}
+		}
+		if r.Short == "" && r.Branch != "" && r.Commit == "" {
+			if s, err := repo.Out("rev-parse", "--short", r.Branch); err == nil {
+				r.Short = s
+			}
+		}
+		if r.Commit != "" && r.Branch != "" {
+			r.Behind = 0
+			r.AtTip = false
+			if tip := canon(r.Branch); tip == r.Commit && len(tip) >= 7 {
+				r.AtTip = true
+			} else if _, err := repo.Out("merge-base", "--is-ancestor", r.Commit, r.Branch); err == nil {
+				if out, err := repo.Out("rev-list", "--count", r.Commit+".."+r.Branch); err == nil {
+					if n, err := strconv.Atoi(strings.TrimSpace(out)); err == nil {
+						if n > 0 {
+							r.Behind = n
+						} else {
+							r.AtTip = true
+						}
+					}
+				}
+			}
+		}
+		return r
+	}
 	// HEAD is normalised to a branch reference (not pinned to a hash):
 	// a branch-only ref follows the branch tip, and the chip shows the branch
 	// name (or branch@short while the working tree is dirty). Detached HEAD
 	// has no branch and falls back to the pinned commit.
 	headRef := git.Ref{Branch: cur}
 	if head.Hash != "" && cur == "" {
-		headRef = git.Ref{Commit: head.Hash, Short: head.Short}.Resolved(repo)
+		headRef = resolveRef(git.Ref{Commit: head.Hash, Short: head.Short})
 	}
 
 	count := head.Count
@@ -94,15 +161,6 @@ func computeQuickPicks(repo *git.Repository, head git.HeadInfo, lastN int) []qui
 	// entry is unavailable or suppressed by dedup.
 	var out []quickPick
 	seen := map[[2]string]bool{}
-	canon := func(rev string) string {
-		if rev == "" {
-			return ""
-		}
-		if out, err := repo.Out("rev-parse", "--verify", rev); err == nil && out != "" {
-			return out
-		}
-		return rev
-	}
 	add := func(entry quickPick) {
 		key := [2]string{canon(entry.base.Rev()), canon(entry.head.Rev())}
 		if seen[key] {
@@ -114,9 +172,42 @@ func computeQuickPicks(repo *git.Repository, head git.HeadInfo, lastN int) []qui
 		out = append(out, entry)
 	}
 
+	// autoBaseCached mirrors Repository.AutoBase but records its rev-parse
+	// resolutions in the shared cache, so the baseline branch is not verified
+	// a second time by canon/resolveRef.
+	autoBaseCached := func() string {
+		verify := func(ref string) bool {
+			if v, ok := resolved[ref]; ok {
+				return v != ""
+			}
+			v := ""
+			if out, err := repo.Out("rev-parse", "--verify", ref); err == nil && out != "" {
+				v = out
+			}
+			resolved[ref] = v
+			return v != ""
+		}
+		if len(repo.Remotes) > 0 {
+			for _, c := range []string{"origin/main", "origin/master", "origin/HEAD"} {
+				if verify(c) {
+					return c
+				}
+			}
+			if up, err := repo.Out("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"); err == nil && up != "" {
+				return up
+			}
+		}
+		for _, c := range []string{"main", "master"} {
+			if verify(c) {
+				return c
+			}
+		}
+		return ""
+	}
+
 	// Default baseline to the working tree: the range diffwalk starts on.
-	if base := repo.AutoBase(); base != "" {
-		add(quickPick{key: quickBaseline, label: base, base: git.Ref{Branch: base}.Resolved(repo), head: git.Ref{}})
+	if base := autoBaseCached(); base != "" {
+		add(quickPick{key: quickBaseline, label: base, base: resolveRef(git.Ref{Branch: base}), head: git.Ref{}})
 	}
 
 	// HEAD~N pinned to the current branch (empty when detached) so the chip
@@ -125,11 +216,21 @@ func computeQuickPicks(repo *git.Repository, head git.HeadInfo, lastN int) []qui
 		if n < 1 || count <= n {
 			return git.Ref{}, false
 		}
-		rev, err := repo.Out("rev-parse", "--verify", "HEAD~"+strconv.Itoa(n))
-		if err != nil || rev == "" {
+		s := "HEAD~" + strconv.Itoa(n)
+		v, ok := resolved[s]
+		if !ok {
+			rev, err := repo.Out("rev-parse", "--verify", s)
+			if err != nil || rev == "" {
+				resolved[s] = ""
+				return git.Ref{}, false
+			}
+			resolved[s] = rev
+			v = rev
+		}
+		if v == "" {
 			return git.Ref{}, false
 		}
-		return git.Ref{Branch: cur, Commit: rev}.Resolved(repo), true
+		return resolveRef(git.Ref{Branch: cur, Commit: v}), true
 	}
 
 	// The last-n entry is hidden when n does not fit the history (the
@@ -157,12 +258,31 @@ func (m *model) refreshQuickPicks() {
 		return
 	}
 	m.headInfo = m.repo.HeadSnapshot()
-	m.quick = computeQuickPicks(m.repo, m.headInfo, m.lastN)
-	src := m.canonicalRev(m.base.Rev())
-	dst := m.canonicalRev(m.head.Rev())
+	// Resolve each distinct rev once for this refresh: the base/head ends and
+	// every quick pick's ends share one cache, so a ref already resolved
+	// while building the entries is not asked of git again. The cache lives
+	// only for this call.
+	revCache := map[string]string{}
+	rev := func(s string) string {
+		if s == "" || m.repo == nil {
+			return s
+		}
+		if v, ok := revCache[s]; ok {
+			return v
+		}
+		v := s
+		if out, err := m.repo.Out("rev-parse", "--verify", s); err == nil && out != "" {
+			v = out
+		}
+		revCache[s] = v
+		return v
+	}
+	m.quick = computeQuickPicksCached(m.repo, m.headInfo, m.lastN, revCache)
+	src := rev(m.base.Rev())
+	dst := rev(m.head.Rev())
 	for i := range m.quick {
 		q := &m.quick[i]
-		q.active = m.canonicalRev(q.base.Rev()) == src && m.canonicalRev(q.head.Rev()) == dst
+		q.active = rev(q.base.Rev()) == src && rev(q.head.Rev()) == dst
 	}
 }
 
