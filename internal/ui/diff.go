@@ -58,6 +58,7 @@ func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
 	m.diffRaw = ""
 	m.diffLines = nil
 	m.diffPlain = nil
+	m.diffLower = nil
 	m.diffMeta = nil
 	m.diffLineText = nil
 	m.diffHunks = nil
@@ -226,6 +227,7 @@ func (m *model) closeDiff() {
 	m.diffRaw, m.diffLoading, m.diffOpened, m.diffErr = "", false, false, ""
 	m.diffLines = nil
 	m.diffPlain = nil
+	m.diffLower = nil
 	m.diffMeta = nil
 	m.diffLineText = nil
 	m.diffHunks = nil
@@ -252,6 +254,7 @@ func (m *model) applyDiffLoaded(text []string, raw string) {
 	m.diffRaw = raw
 	m.diffLines = text
 	m.diffPlain = plainTexts(text)
+	m.diffLower = lowerRuneLines(m.diffPlain)
 	m.diffMeta = parseDiffMeta(m.diffPlain, m.diffWidth())
 	m.diffLineText = parseRawDiffLineTexts(raw)
 	m.diffHunks = findHunks(text)
@@ -769,13 +772,22 @@ func (m *model) refreshSearch(moveToHit bool) {
 	for k := range m.searchSpans {
 		delete(m.searchSpans, k)
 	}
-	for i, pl := range m.diffPlain {
-		low := strings.ToLower(pl)
-		if !strings.Contains(low, q) {
+	lower := m.diffLower
+	if len(lower) != len(m.diffPlain) {
+		// Models built without applyDiffLoaded (tests) may only set
+		// diffPlain: build the lowercase rune view once here.
+		lower = lowerRuneLines(m.diffPlain)
+	}
+	for i, low := range lower {
+		if len(low) < len(qRunes) {
+			continue
+		}
+		spans := matchSpans(low, qRunes)
+		if len(spans) == 0 {
 			continue
 		}
 		m.searchHits = append(m.searchHits, i)
-		m.searchSpans[i] = matchSpans([]rune(low), qRunes)
+		m.searchSpans[i] = spans
 	}
 	if m.searchIdx >= len(m.searchHits) {
 		m.searchIdx = 0
@@ -783,6 +795,20 @@ func (m *model) refreshSearch(moveToHit bool) {
 	if moveToHit && len(m.searchHits) > 0 {
 		m.scrollToLine(m.searchHits[m.searchIdx])
 	}
+}
+
+// lowerRuneLines returns the lowercased rune slice of each line, computed once
+// on diff load so refreshSearch reuses it instead of lowercasing and slicing
+// every line on each query change.
+func lowerRuneLines(lines []string) [][]rune {
+	if len(lines) == 0 {
+		return nil
+	}
+	out := make([][]rune, len(lines))
+	for i, pl := range lines {
+		out[i] = []rune(strings.ToLower(pl))
+	}
+	return out
 }
 
 // matchSpans returns the rune index ranges [start,end) of every non-overlapping

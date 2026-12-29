@@ -240,6 +240,7 @@ type diffState struct {
 	diffRaw      string
 	diffLines    []string
 	diffPlain    []string
+	diffLower    [][]rune          // lowercase runes of each diffPlain line, built on load for search
 	diffMeta     []diffLineMeta    // parsed line numbers, parallel to diffLines
 	diffLineText map[string]string // anchorKey -> complete original line text from the raw diff
 	diffHunks    []int
@@ -1060,6 +1061,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.diffErr = msg.err.Error()
 			m.diffLines = nil
 			m.diffPlain = nil
+			m.diffLower = nil
 			m.diffMeta = nil
 			m.diffDisplay = nil
 			m.diffCodePos = nil
