@@ -213,8 +213,18 @@ func parseHexColor(c string) (r, g, b int, ok bool) {
 }
 
 // sgrFgOpen returns the SGR foreground sequence for a 256-colour index or a
-// "#rrggbb" true-colour value, or "" when c is neither.
+// "#rrggbb" true-colour value, or "" when c is neither. Built-in theme
+// colours come from the init-filled read-only cache; any other colour is
+// parsed directly so the cache never grows at runtime.
 func sgrFgOpen(c string) string {
+	if open, ok := sgrFgOpenCache[c]; ok {
+		return open
+	}
+	return sgrFgOpenRaw(c)
+}
+
+// sgrFgOpenRaw computes the SGR foreground sequence for c without caching.
+func sgrFgOpenRaw(c string) string {
 	if r, g, b, ok := parseHexColor(c); ok {
 		return "\033[38;2;" + strconv.Itoa(r) + ";" + strconv.Itoa(g) + ";" + strconv.Itoa(b) + "m"
 	}
@@ -239,10 +249,47 @@ func isDecimalColor(c string) bool {
 }
 
 // sgrBgOpenSeq returns the SGR background sequence for a 256-colour index or
-// a "#rrggbb" true-colour value, or "" when c is neither. (sgrBgOpen in
+// a "#rrggbb" true-colour value, or "" when c is neither. Built-in theme
+// colours come from the init-filled read-only cache; any other colour is
+// parsed directly so the cache never grows at runtime. (sgrBgOpen in
 // render.go returns the same sequence; keeping the colour parsing here lets
 // the theme helpers stay independent of row highlighting.)
 func sgrBgOpenSeq(c string) string {
+	if open, ok := sgrBgOpenCache[c]; ok {
+		return open
+	}
+	return sgrBgOpenRaw(c)
+}
+
+// sgrFgOpenCache and sgrBgOpenCache hold the SGR prefixes for every colour of
+// the built-in themes, filled once at init so per-frame fg()/bgc() calls never
+// re-parse the same fixed colour strings. Lookups are read-only; colours not
+// in the cache (custom values) are formatted directly.
+var sgrFgOpenCache, sgrBgOpenCache = buildSGRCaches()
+
+func buildSGRCaches() (fgC, bgC map[string]string) {
+	fgC = map[string]string{}
+	bgC = map[string]string{}
+	add := func(c string) {
+		if _, ok := fgC[c]; ok {
+			return
+		}
+		fgC[c] = sgrFgOpenRaw(c)
+		bgC[c] = sgrBgOpenRaw(c)
+	}
+	for _, th := range themes {
+		for _, c := range themeColors(th) {
+			add(c)
+		}
+	}
+	for _, c := range themeColors(monoTheme) {
+		add(c)
+	}
+	return fgC, bgC
+}
+
+// sgrBgOpenRaw computes the SGR background sequence for c without caching.
+func sgrBgOpenRaw(c string) string {
 	if r, g, b, ok := parseHexColor(c); ok {
 		return "\033[48;2;" + strconv.Itoa(r) + ";" + strconv.Itoa(g) + ";" + strconv.Itoa(b) + "m"
 	}
@@ -250,6 +297,20 @@ func sgrBgOpenSeq(c string) string {
 		return ""
 	}
 	return "\033[48;5;" + c + "m"
+}
+
+// themeColors lists every colour field a theme can pass to fg/bgc.
+func themeColors(th Theme) []string {
+	return []string{
+		th.Accent, th.Dir, th.Body, th.Dim, th.Faint, th.Rule, th.Guide,
+		th.Added, th.Deleted, th.Modified, th.Untracked,
+		th.Reviewed, th.LowAttention,
+		th.CommentBg, th.CommentFg, th.CommentBorder, th.CommentMeta,
+		th.CommentFold, th.CommentLine, th.CommentHoverBg,
+		th.CommentCursorBg, th.CommentCursorFg,
+		th.SelBg, th.HoverBg, th.Chip, th.Hash, th.Search, th.SearchCurrent,
+		th.RepoAhead, th.RepoBehind, th.RepoEmpty, th.RepoDetached,
+	}
 }
 
 func fg(c, s string) string {
@@ -562,6 +623,22 @@ type lineBuilder struct {
 
 func (l *lineBuilder) add(s string) {
 	l.sb.WriteString(s)
+	l.w += widthOf(s)
+}
+
+// addColored appends plain text s wrapped in c's cached foreground SGR
+// prefix. It writes the same bytes as add(fg(c, s)) without building a
+// temporary styled string or re-scanning the SGR escapes for width: the
+// escapes add no columns, so only s is measured.
+func (l *lineBuilder) addColored(c, s string) {
+	open := sgrFgOpen(c)
+	if open == "" {
+		l.add(s)
+		return
+	}
+	l.sb.WriteString(open)
+	l.sb.WriteString(s)
+	l.sb.WriteString("\033[39m")
 	l.w += widthOf(s)
 }
 

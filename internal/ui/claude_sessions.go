@@ -209,7 +209,7 @@ func (m model) viewClaudePicker() string {
 
 func (m model) renderClaudeRow(sess claude.Session, selected, hovered bool, width int) string {
 	var b lineBuilder
-	b.add(fg(m.theme.Accent, " "+sess.DisplayName()))
+	b.addColored(m.theme.Accent, " "+sess.DisplayName())
 	b.add("  ")
 	status := sess.Status
 	if status == "" {
@@ -218,7 +218,7 @@ func (m model) renderClaudeRow(sess claude.Session, selected, hovered bool, widt
 	if !sess.Sendable() {
 		status += " (not sendable)"
 	}
-	b.add(fg(m.theme.Dim, status))
+	b.addColored(m.theme.Dim, status)
 	if sess.CWD != "" {
 		b.add("  " + fg(m.theme.Faint, shortHome(sess.CWD)))
 	}

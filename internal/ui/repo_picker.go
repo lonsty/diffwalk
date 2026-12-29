@@ -684,15 +684,15 @@ func (m model) renderRepoRow(r repoRow, selected, hovered bool, width int) strin
 	var b lineBuilder
 	for i := 0; i < r.Depth; i++ {
 		if r.More[i] {
-			b.add(fg(m.theme.Guide, "│  "))
+			b.addColored(m.theme.Guide, "│  ")
 		} else {
 			b.add("   ")
 		}
 	}
 	if r.Last {
-		b.add(fg(m.theme.Guide, "└─ "))
+		b.addColored(m.theme.Guide, "└─ ")
 	} else {
-		b.add(fg(m.theme.Guide, "├─ "))
+		b.addColored(m.theme.Guide, "├─ ")
 	}
 
 	n := r.Node
@@ -708,7 +708,7 @@ func (m model) renderRepoRow(r repoRow, selected, hovered bool, width int) strin
 				icon = "▾"
 			}
 		}
-		b.add(fg(m.theme.Dir, icon))
+		b.addColored(m.theme.Dir, icon)
 		b.add(" " + bold(fg(m.theme.Dir, n.Name)) + fg(m.theme.Dim, "/"))
 		if n.RepoCnt > 0 {
 			b.rightAlign(fg(m.theme.Guide, itoa(n.RepoCnt)), width-1)
@@ -716,7 +716,7 @@ func (m model) renderRepoRow(r repoRow, selected, hovered bool, width int) strin
 	} else if n.Entry != nil {
 		e := n.Entry
 		st := e.Status
-		b.add(fg(m.theme.Body, repoIcon(m.opts.Icons)))
+		b.addColored(m.theme.Body, repoIcon(m.opts.Icons))
 		b.add(" " + fg(m.theme.Body, n.Name))
 		b.add("  " + m.repoBranchLabel(st))
 		if seg := m.repoStatusSegments(st); seg != "" {

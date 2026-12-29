@@ -593,15 +593,15 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 	// tree rails: depth columns of ancestry, then this row's branch
 	for i := 0; i < r.Depth; i++ {
 		if r.More[i] {
-			b.add(fg(m.theme.Guide, "│  "))
+			b.addColored(m.theme.Guide, "│  ")
 		} else {
 			b.add("   ")
 		}
 	}
 	if r.Last {
-		b.add(fg(m.theme.Guide, "└─ "))
+		b.addColored(m.theme.Guide, "└─ ")
 	} else {
-		b.add(fg(m.theme.Guide, "├─ "))
+		b.addColored(m.theme.Guide, "├─ ")
 	}
 
 	n := r.Node
@@ -622,7 +622,7 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 		if allReviewed {
 			dirColor = m.theme.Reviewed
 		}
-		b.add(fg(dirColor, icon))
+		b.addColored(dirColor, icon)
 		b.add(" ")
 		// Clip a long directory name so the "/" and the right-hand count (or
 		// the row edge) always fit within the terminal width.
@@ -667,11 +667,11 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 			dirName = clip(dirName, max(1, avail))
 		}
 		if allReviewed {
-			b.add(fg(dirColor, dirName))
+			b.addColored(dirColor, dirName)
 		} else {
 			b.add(bold(fg(dirColor, dirName)))
 		}
-		b.add(fg(m.theme.Dim, "/"))
+		b.addColored(m.theme.Dim, "/")
 		// right: total when untouched, reviewed/total while in progress
 		if labelW > 0 {
 			b.rightAlign(label, countLimit)
@@ -688,14 +688,14 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 				nameColor, iconColor = m.theme.Reviewed, m.theme.Reviewed
 			}
 		}
-		b.add(fg(iconColor, m.iconForFile(f.Path)))
+		b.addColored(iconColor, m.iconForFile(f.Path))
 		b.add(" ")
 
 		st := statusOf(f)
 		if dimmed {
-			b.add(fg(iconColor, string(st)+" "))
+			b.addColored(iconColor, string(st)+" ")
 		} else {
-			b.add(fg(statusColor(f, m.theme), string(st)+" "))
+			b.addColored(statusColor(f, m.theme), string(st)+" ")
 		}
 		if !dimmed {
 			switch st {
@@ -739,9 +739,9 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 			if avail < vw(name) {
 				name = clip(name, max(1, avail))
 			}
-			tokens = m.fitTokens(tokens, zoneLimit-vw(b.String())-vw(fg(nameColor, name))-1)
+			tokens = m.fitTokens(tokens, zoneLimit-vw(b.String())-vw(name)-1)
 		}
-		b.add(fg(nameColor, name))
+		b.addColored(nameColor, name)
 		if zone := m.joinStatusTokens(tokens); zone != "" {
 			if avail := zoneLimit - vw(b.String()) - 1; avail > 0 && vw(zone) > avail {
 				zone = trimWidth(zone, avail)
