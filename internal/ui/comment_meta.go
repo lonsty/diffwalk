@@ -43,16 +43,18 @@ func parseDiffMeta(plain []string, width int) []diffLineMeta {
 	if sideBySide {
 		out = parseSideBySideMeta(plain, width)
 	} else {
+		// Parse unified in one pass and remember whether any line matched, so
+		// detecting the format does not parse every line a second time. When
+		// no line parses as unified, fall back to raw unified parsing.
+		out = parseUnifiedMetaLines(plain)
 		hasUnified := false
-		for _, ln := range plain {
-			if _, ok := parseUnifiedMeta(ln); ok {
+		for i := range out {
+			if out[i].commentable {
 				hasUnified = true
 				break
 			}
 		}
-		if hasUnified {
-			out = parseUnifiedMetaLines(plain)
-		} else {
+		if !hasUnified {
 			out = parseRawUnifiedMeta(plain)
 		}
 	}
