@@ -235,23 +235,88 @@ func clamp(v, lo, hi int) int {
 	return v
 }
 
-// statOf returns (coloured stat, visible width).
-func statOf(f *diff.FileEntry, th Theme) (string, int) {
+// statKind is the classification shared by statOf and statOfPlain so their
+// forms cannot drift apart.
+type statKind int
+
+const (
+	statNone statKind = iota
+	statBin
+	statAdded
+	statDeleted
+	statUntracked
+	statCounts
+)
+
+// statKindOf classifies a file's stat without building any text.
+func statKindOf(f *diff.FileEntry) statKind {
 	if f == nil {
-		return "", 0
+		return statNone
 	}
 	if f.IsBinary {
-		return fg(th.Dim, "bin"), 3
+		return statBin
 	}
-	if f.Status == diff.Added {
-		if f.Added == 0 && f.Deleted == 0 {
-			return fg(th.Added, "A"), 1
-		}
+	if f.Status == diff.Added && f.Added == 0 && f.Deleted == 0 {
+		return statAdded
 	}
 	if f.Status == diff.Deleted {
-		return fg(th.Deleted, "D"), 1
+		return statDeleted
 	}
 	if f.Status == diff.Untracked && f.Added == 0 && f.Deleted == 0 {
+		return statUntracked
+	}
+	if f.Added > 0 || f.Deleted > 0 {
+		return statCounts
+	}
+	return statNone
+}
+
+// statOfPlain returns the unstyled stat text for a file and its visible
+// width: "bin", "A", "D", "?", "+N", "-M", or "+N -M" (empty for a file with
+// no stat). It is the plain form statOf wraps in colour, so callers that
+// display it dimmed (reviewed / low-attention) can faint it directly instead
+// of stripping the colour back out.
+func statOfPlain(f *diff.FileEntry) (string, int) {
+	switch statKindOf(f) {
+	case statNone:
+		return "", 0
+	case statBin:
+		return "bin", 3
+	case statAdded:
+		return "A", 1
+	case statDeleted:
+		return "D", 1
+	case statUntracked:
+		return "?", 1
+	}
+	var p strings.Builder
+	if f.Added > 0 {
+		p.WriteByte('+')
+		p.WriteString(itoa(f.Added))
+	}
+	if f.Deleted > 0 {
+		if p.Len() > 0 {
+			p.WriteByte(' ')
+		}
+		p.WriteByte('-')
+		p.WriteString(itoa(f.Deleted))
+	}
+	plain := p.String()
+	return plain, len(plain)
+}
+
+// statOf returns (coloured stat, visible width).
+func statOf(f *diff.FileEntry, th Theme) (string, int) {
+	switch statKindOf(f) {
+	case statNone:
+		return "", 0
+	case statBin:
+		return fg(th.Dim, "bin"), 3
+	case statAdded:
+		return fg(th.Added, "A"), 1
+	case statDeleted:
+		return fg(th.Deleted, "D"), 1
+	case statUntracked:
 		return fg(th.Untracked, "?"), 1
 	}
 	var parts []string
@@ -269,9 +334,6 @@ func statOf(f *diff.FileEntry, th Theme) (string, int) {
 		}
 		parts = append(parts, fg(th.Deleted, s))
 		plain += len(s)
-	}
-	if len(parts) == 0 {
-		return "", 0
 	}
 	return strings.Join(parts, ""), plain
 }

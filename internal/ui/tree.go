@@ -505,18 +505,21 @@ func (m model) diffBar(f *diff.FileEntry, width int) string {
 		}
 	}
 	minus := barLen - plus
-	var b strings.Builder
+	plusText := strings.Repeat("+", plus)
+	minusText := strings.Repeat("-", minus)
+	if f.Reviewed || f.LowAttention {
+		// Reviewed / low-attention rows dim the bar: build the plain text
+		// directly and faint it instead of colouring then stripping.
+		return faint(plusText + minusText)
+	}
+	var bar strings.Builder
 	if plus > 0 {
-		b.WriteString(fg(m.theme.Added, strings.Repeat("+", plus)))
+		bar.WriteString(fg(m.theme.Added, plusText))
 	}
 	if minus > 0 {
-		b.WriteString(fg(m.theme.Deleted, strings.Repeat("-", minus)))
+		bar.WriteString(fg(m.theme.Deleted, minusText))
 	}
-	bar := b.String()
-	if f.Reviewed || f.LowAttention {
-		bar = faint(stripANSI(bar))
-	}
-	return bar
+	return bar.String()
 }
 
 // fileStatusZone returns the unified right-hand status zone for a file row as
@@ -561,10 +564,13 @@ func (m model) fileStatusZone(f *diff.FileEntry) []string {
 	if f.LowAttention {
 		tokens = append(tokens, fg(m.theme.LowAttention, "low"))
 	}
-	if stat, _ := statOf(f, m.theme); stat != "" {
-		if f.Reviewed || f.LowAttention {
-			stat = faint(stripANSI(stat))
+	if f.Reviewed || f.LowAttention {
+		// Dimmed rows faint the plain stat directly instead of colouring and
+		// stripping it back out.
+		if plain, _ := statOfPlain(f); plain != "" {
+			tokens = append(tokens, faint(plain))
 		}
+	} else if stat, _ := statOf(f, m.theme); stat != "" {
 		tokens = append(tokens, stat)
 	}
 	return tokens
