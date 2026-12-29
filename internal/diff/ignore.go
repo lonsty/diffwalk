@@ -20,10 +20,77 @@ type IgnoreRules struct {
 }
 
 type ignoreRule struct {
-	segs     []string
+	segs     []compiledSeg
 	negate   bool
 	dirOnly  bool
 	anchored bool
+}
+
+// segKind is the precompiled match strategy for one pattern segment. Literal
+// and simple star patterns skip path.Match's glob parsing per path segment.
+type segKind uint8
+
+const (
+	segLiteral segKind = iota
+	segPrefixStar
+	segSuffixStar
+	segContainsStar
+	segDoubleStar
+	segGlob
+)
+
+type compiledSeg struct {
+	kind segKind
+	text string // literal text, or the literal part for star patterns
+	raw  string // original segment for segGlob
+}
+
+// compileSeg classifies a pattern segment. Simple forms (literal, a single
+// leading/trailing/both-star wildcard without other metacharacters) get a fast
+// string match equivalent to path.Match; everything else stays segGlob.
+func compileSeg(seg string) compiledSeg {
+	if seg == "**" {
+		return compiledSeg{kind: segDoubleStar, raw: seg}
+	}
+	if strings.ContainsAny(seg, "?[\\") {
+		return compiledSeg{kind: segGlob, raw: seg}
+	}
+	n := strings.Count(seg, "*")
+	switch n {
+	case 0:
+		return compiledSeg{kind: segLiteral, text: seg, raw: seg}
+	case 1:
+		if strings.HasPrefix(seg, "*") {
+			return compiledSeg{kind: segSuffixStar, text: seg[1:], raw: seg}
+		}
+		if strings.HasSuffix(seg, "*") {
+			return compiledSeg{kind: segPrefixStar, text: seg[:len(seg)-1], raw: seg}
+		}
+		return compiledSeg{kind: segGlob, raw: seg}
+	case 2:
+		if strings.HasPrefix(seg, "*") && strings.HasSuffix(seg, "*") {
+			return compiledSeg{kind: segContainsStar, text: seg[1 : len(seg)-1], raw: seg}
+		}
+		return compiledSeg{kind: segGlob, raw: seg}
+	default:
+		return compiledSeg{kind: segGlob, raw: seg}
+	}
+}
+
+func matchSeg(c compiledSeg, s string) bool {
+	switch c.kind {
+	case segLiteral:
+		return s == c.text
+	case segPrefixStar:
+		return strings.HasPrefix(s, c.text)
+	case segSuffixStar:
+		return strings.HasSuffix(s, c.text)
+	case segContainsStar:
+		return strings.Contains(s, c.text)
+	default:
+		m, err := path.Match(c.raw, s)
+		return err == nil && m
+	}
 }
 
 // defaultIgnoreHeader is written at the top of the generated default config so
@@ -100,7 +167,7 @@ func ParseIgnoreRules(text string) *IgnoreRules {
 			if seg == "" {
 				continue
 			}
-			rule.segs = append(rule.segs, seg)
+			rule.segs = append(rule.segs, compileSeg(seg))
 		}
 		if len(rule.segs) == 0 {
 			continue
@@ -138,8 +205,8 @@ func (r ignoreRule) matches(path []string) bool {
 	return false
 }
 
-func (r ignoreRule) matchFrom(pat, p []string) bool {
-	ok, exact := matchSegs(pat, p)
+func (r ignoreRule) matchFrom(pat []compiledSeg, p []string) bool {
+	ok, exact := matchCompiledSegs(pat, p)
 	if !ok {
 		return false
 	}
@@ -149,20 +216,20 @@ func (r ignoreRule) matchFrom(pat, p []string) bool {
 	return true
 }
 
-// matchSegs matches pattern segments against path segments from the start.
-// A pattern that ends before the path does still matches: the remaining path
-// is treated as the contents of a matched directory. exact reports whether the
-// pattern consumed the whole path.
-func matchSegs(pat, p []string) (ok, exact bool) {
+// matchCompiledSegs matches pattern segments against path segments from the
+// start. A pattern that ends before the path does still matches: the remaining
+// path is treated as the contents of a matched directory. exact reports
+// whether the pattern consumed the whole path.
+func matchCompiledSegs(pat []compiledSeg, p []string) (ok, exact bool) {
 	if len(pat) == 0 {
 		return true, len(p) == 0
 	}
-	if pat[0] == "**" {
-		if ok, exact := matchSegs(pat[1:], p); ok {
+	if pat[0].kind == segDoubleStar {
+		if ok, exact := matchCompiledSegs(pat[1:], p); ok {
 			return true, exact
 		}
 		if len(p) > 0 {
-			if ok, exact := matchSegs(pat, p[1:]); ok {
+			if ok, exact := matchCompiledSegs(pat, p[1:]); ok {
 				return true, exact
 			}
 		}
@@ -171,11 +238,10 @@ func matchSegs(pat, p []string) (ok, exact bool) {
 	if len(p) == 0 {
 		return false, false
 	}
-	m, err := path.Match(pat[0], p[0])
-	if err != nil || !m {
+	if !matchSeg(pat[0], p[0]) {
 		return false, false
 	}
-	return matchSegs(pat[1:], p[1:])
+	return matchCompiledSegs(pat[1:], p[1:])
 }
 
 // IgnoreConfigPath returns the global ignore configuration path:
