@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -45,7 +44,7 @@ func plainTexts(lines []string) []string {
 	return out
 }
 
-func itoa(n int) string { return fmt.Sprint(n) }
+func itoa(n int) string { return strconv.Itoa(n) }
 
 // countNoun renders a count with its English noun in the right number:
 // "1 file", "2 files", "0 files". Used for title and notice copy.

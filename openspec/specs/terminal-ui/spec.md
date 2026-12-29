@@ -1347,3 +1347,11 @@ fetch 成功后的 ref 变化判定 SHALL 复用已解析的 commit（如批量�
 #### Scenario: 非 ASCII 串回退一致
 - **WHEN** 输入包含 CJK 字符、PUA 图标、组合字符、emoji 或框线符号
 - **THEN** 回退到原 rune 扫描，宽度与旧实现一致
+
+### Requirement: 整数转字符串走零反射快速路径
+
+界面渲染中的整数转字符串 SHALL 使用 `strconv.Itoa`，MUST NOT 经 `fmt.Sprint` 反射格式化；对任意 int 值输出 MUST 与旧实现一致。
+
+#### Scenario: 整数格式化输出一致
+- **WHEN** 渲染目录计数、文件 diff 统计、comment 计数或状态摘要中的整数
+- **THEN** 输出字符串与 `fmt.Sprint` 完全一致，含 0、负数与最大值边界
