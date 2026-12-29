@@ -743,6 +743,31 @@ func (l *lineBuilder) addColored(c, s string) {
 	}
 }
 
+// addColoredKnown appends plain text s wrapped in c's cached foreground SGR
+// prefix. s MUST consist only of printable ASCII or other simple-width runes
+// (e.g. the fixed status letter and the '+'/'-' bar cells) and w MUST be its
+// exact display width; unlike addColored it skips the width scan and keeps
+// needsVW false. It writes the same bytes as addColored(c, s).
+func (l *lineBuilder) addColoredKnown(c, s string, w int) {
+	if open := sgrFgOpen(c); open != "" {
+		l.sb.WriteString(open)
+		l.sb.WriteString(s)
+		l.sb.WriteString("\033[39m")
+	} else {
+		l.sb.WriteString(s)
+	}
+	l.w += w
+}
+
+// addBoldColored appends bold text s wrapped in c's cached foreground SGR
+// prefix: the same bytes as add(bold(fg(c, s))) without the intermediate
+// styled string.
+func (l *lineBuilder) addBoldColored(c, s string) {
+	l.sb.WriteString("\033[1m")
+	l.addColored(c, s)
+	l.sb.WriteString("\033[22m")
+}
+
 func (l *lineBuilder) String() string { return l.sb.String() }
 func (l *lineBuilder) Width() int     { return l.w }
 

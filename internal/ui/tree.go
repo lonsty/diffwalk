@@ -472,12 +472,35 @@ func treeRowRightEdge(width, prefixW int) (textLimit, barW int, hasSlot bool) {
 // file gets no bar. The scale comes from the cached m.maxChange so the bar
 // never depends on scroll position or the low-attention filter.
 func (m model) diffBar(f *diff.FileEntry, width int) string {
-	if f == nil || f.IsBinary || m.maxChange <= 0 {
+	plus, minus, ok := m.diffBarCounts(f, width)
+	if !ok {
 		return ""
+	}
+	plusText, minusText := diffBarText(&diffBarPlus, plus), diffBarText(&diffBarMinus, minus)
+	if f.Reviewed || f.LowAttention {
+		// Reviewed / low-attention rows dim the bar: build the plain text
+		// directly and faint it instead of colouring then stripping.
+		return faint(plusText + minusText)
+	}
+	var bar strings.Builder
+	if plus > 0 {
+		bar.WriteString(fg(m.theme.Added, plusText))
+	}
+	if minus > 0 {
+		bar.WriteString(fg(m.theme.Deleted, minusText))
+	}
+	return bar.String()
+}
+
+// diffBarCounts returns the bar's plus/minus cell counts and whether the file
+// draws a bar at all.
+func (m model) diffBarCounts(f *diff.FileEntry, width int) (plus, minus int, ok bool) {
+	if f == nil || f.IsBinary || m.maxChange <= 0 {
+		return 0, 0, false
 	}
 	total := f.Added + f.Deleted
 	if total <= 0 {
-		return ""
+		return 0, 0, false
 	}
 	maxW := diffBarWidthFor(width)
 	barLen := int(math.Round(float64(total) / float64(m.maxChange) * float64(maxW)))
@@ -490,7 +513,6 @@ func (m model) diffBar(f *diff.FileEntry, width int) string {
 	// Split barLen into plus/minus proportional to Added/Deleted. When only
 	// one cell is available for a mixed change, show the dominant side so the
 	// bar never inverts direction.
-	var plus int
 	switch {
 	case f.Added == 0:
 		plus = 0
@@ -509,22 +531,74 @@ func (m model) diffBar(f *diff.FileEntry, width int) string {
 			plus = barLen - 1
 		}
 	}
-	minus := barLen - plus
-	plusText := strings.Repeat("+", plus)
-	minusText := strings.Repeat("-", minus)
+	return plus, barLen - plus, true
+}
+
+var diffBarPlus = [...]string{"", "+", "++", "+++", "++++", "+++++", "++++++", "+++++++", "++++++++", "+++++++++", "++++++++++", "+++++++++++", "++++++++++++", "+++++++++++++", "++++++++++++++", "+++++++++++++++", "++++++++++++++++"}
+
+var diffBarMinus = [...]string{"", "-", "--", "---", "----", "-----", "------", "-------", "--------", "---------", "----------", "-----------", "------------", "-------------", "--------------", "---------------", "----------------"}
+
+func diffBarText(table *[diffBarMaxWidth + 1]string, n int) string {
+	if n < 0 {
+		n = 0
+	}
+	if n >= len(table) {
+		n = len(table) - 1
+	}
+	return table[n]
+}
+
+// addDiffBar writes the change bar directly into the row builder and pads the
+// slot to barW columns, avoiding the temporary diffBar string and its second
+// width scan in fill. barW MUST be diffBarWidthFor(width) or wider, so the
+// scaled bar never exceeds the slot.
+func (m model) addDiffBar(l *lineBuilder, f *diff.FileEntry, width, barW int) {
+	plus, minus, ok := m.diffBarCounts(f, width)
+	if !ok {
+		l.padTo(l.Width() + barW)
+		return
+	}
+	barLen := plus + minus
+	plusText, minusText := diffBarText(&diffBarPlus, plus), diffBarText(&diffBarMinus, minus)
 	if f.Reviewed || f.LowAttention {
-		// Reviewed / low-attention rows dim the bar: build the plain text
-		// directly and faint it instead of colouring then stripping.
-		return faint(plusText + minusText)
+		l.sb.WriteString("\033[2m")
+		l.sb.WriteString(plusText)
+		l.sb.WriteString(minusText)
+		l.sb.WriteString("\033[22m")
+		l.w += barLen
+	} else {
+		if plus > 0 {
+			l.addColoredKnown(m.theme.Added, plusText, plus)
+		}
+		if minus > 0 {
+			l.addColoredKnown(m.theme.Deleted, minusText, minus)
+		}
 	}
-	var bar strings.Builder
-	if plus > 0 {
-		bar.WriteString(fg(m.theme.Added, plusText))
+	l.padTo(l.Width() + barW - barLen)
+}
+
+// Status-letter-plus-space strings are fixed and reused so the row prefix
+// does not allocate a new string per rendered row.
+const (
+	statusAddedSpace     = "A "
+	statusDeletedSpace   = "D "
+	statusModifiedSpace  = "M "
+	statusRenamedSpace   = "R "
+	statusUntrackedSpace = "? "
+)
+
+func statusLetterSpace(st byte) string {
+	switch st {
+	case 'A':
+		return statusAddedSpace
+	case 'D':
+		return statusDeletedSpace
+	case 'R':
+		return statusRenamedSpace
+	case '?':
+		return statusUntrackedSpace
 	}
-	if minus > 0 {
-		bar.WriteString(fg(m.theme.Deleted, minusText))
-	}
-	return bar.String()
+	return statusModifiedSpace
 }
 
 // fileStatusZone returns the unified right-hand status zone for a file row as
@@ -803,7 +877,7 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 		if allReviewed {
 			b.addColored(dirColor, dirName)
 		} else {
-			b.add(bold(fg(dirColor, dirName)))
+			b.addBoldColored(dirColor, dirName)
 		}
 		b.addColored(m.theme.Dim, "/")
 		// right: total when untouched, reviewed/total while in progress
@@ -826,10 +900,11 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 		b.add(" ")
 
 		st := statusOf(f)
+		stText := statusLetterSpace(st)
 		if dimmed {
-			b.addColored(iconColor, string(st)+" ")
+			b.addColoredKnown(iconColor, stText, 2)
 		} else {
-			b.addColored(statusColor(f, m.theme), string(st)+" ")
+			b.addColoredKnown(statusColor(f, m.theme), stText, 2)
 		}
 		if !dimmed {
 			switch st {
@@ -883,10 +958,10 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 			zoneFull, zoneFullW := statusZoneJoin(tokens, 0, sep, sepW)
 			bw := b.displayWidth()
 			avail := zoneLimit - bw - zoneFullW - 1
-			nameW := vw(name)
+			nameW := zoneWidthSimple(name)
 			if avail < nameW {
 				name = clip(name, max(1, avail))
-				nameW = vw(name)
+				nameW = zoneWidthSimple(name)
 			}
 			from = fitStatusTokenFrom(tokens, zoneLimit-bw-nameW-1, sepW)
 			if from == 0 {
@@ -907,7 +982,7 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 		}
 		if includeBar {
 			b.padTo(width - 1 - barW)
-			b.add(fill(m.diffBar(f, width), barW))
+			m.addDiffBar(&b, f, width, barW)
 		}
 	}
 
