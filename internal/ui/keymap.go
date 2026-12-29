@@ -417,13 +417,57 @@ func helpMatch(query string, fields ...string) bool {
 	return false
 }
 
+// keyEntrySearchLower holds a keymap entry's lowercased searchable fields
+// (Keys, Long, Short and Notes), precomputed once for the static keymap table
+// so help search filtering never lowercases every field per query.
+type keyEntrySearchLower struct {
+	fields []string
+}
+
+func lowerKeyEntryFields(e keyEntry) keyEntrySearchLower {
+	fields := make([]string, 0, 3+len(e.Notes))
+	fields = append(fields, strings.ToLower(e.Keys), strings.ToLower(e.Long), strings.ToLower(e.Short))
+	for _, n := range e.Notes {
+		fields = append(fields, strings.ToLower(n))
+	}
+	return keyEntrySearchLower{fields: fields}
+}
+
+// keymapSearchLower is keymap's precomputed lowercase search fields, aligned
+// with keymap by index.
+var keymapSearchLower = func() []keyEntrySearchLower {
+	out := make([]keyEntrySearchLower, len(keymap))
+	for i, e := range keymap {
+		out[i] = lowerKeyEntryFields(e)
+	}
+	return out
+}()
+
+// helpEntryMatchesLowered reports whether the precomputed lowercase fields
+// match an already-lowercased query.
+func helpEntryMatchesLowered(i int, lowerQuery string) bool {
+	if i < 0 || i >= len(keymapSearchLower) {
+		return false
+	}
+	for _, f := range keymapSearchLower[i].fields {
+		if strings.Contains(f, lowerQuery) {
+			return true
+		}
+	}
+	return false
+}
+
 // helpEntryMatches reports whether a keymap entry matches the help search:
 // its key names, description, footer short text or notes.
 func helpEntryMatches(e keyEntry, query string) bool {
-	fields := make([]string, 0, 3+len(e.Notes))
-	fields = append(fields, e.Keys, e.Long, e.Short)
-	fields = append(fields, e.Notes...)
-	return helpMatch(query, fields...)
+	lower := lowerKeyEntryFields(e)
+	ql := strings.ToLower(query)
+	for _, f := range lower.fields {
+		if strings.Contains(f, ql) {
+			return true
+		}
+	}
+	return false
 }
 
 // helpKeymapLinesFor renders the help-page keymap rows from the keymap table,
@@ -431,14 +475,15 @@ func helpEntryMatches(e keyEntry, query string) bool {
 // section header is shown only when the section has a matching entry.
 func (m model) helpKeymapLinesFor(query string) []string {
 	q := strings.TrimSpace(query)
+	ql := strings.ToLower(q)
 	var out []string
 	for _, sec := range helpSections {
 		var rows []string
-		for _, e := range keymap {
+		for i, e := range keymap {
 			if e.HelpSec != sec {
 				continue
 			}
-			if q != "" && !helpEntryMatches(e, q) {
+			if q != "" && !helpEntryMatchesLowered(i, ql) {
 				continue
 			}
 			rows = append(rows, m.helpEntryRows(e.Keys, e.Long, e.Notes)...)
