@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -225,5 +226,121 @@ func TestNewlyOutdated(t *testing.T) {
 	}
 	if n := NewlyOutdated(next, next, comments); n != 0 {
 		t.Fatalf("NewlyOutdated repeated = %d, want 0", n)
+	}
+}
+
+func TestComputeOutdatedBatchesFileReads(t *testing.T) {
+	repo, dir := setupRepo(t)
+	// Many files changed on the head side, all with comments anchored.
+	const n = 12
+	for i := 0; i < n; i++ {
+		name := "f" + strconv.Itoa(i) + ".txt"
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("line one\nline two\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	src, dst := git.Ref{Branch: "HEAD"}, git.Ref{}
+	files, err := repo.ListChanged(git.CompareTwoDot, src.Rev(), dst.Rev(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobs := blobsFor(t, repo, src.Rev(), dst.Rev(), files)
+	comments := map[string]map[string]Comment{}
+	for i := 0; i < n; i++ {
+		name := "f" + strconv.Itoa(i) + ".txt"
+		comments[name] = map[string]Comment{
+			"c" + strconv.Itoa(i): {ID: "c" + strconv.Itoa(i), New: 2, Quote: "line two", Messages: []Message{{Seq: 1, Body: "n"}}, Blob: blobs.Head[name]},
+		}
+	}
+	calls := 0
+	repo.OnCommand = func(args []string) { calls++ }
+	out := ComputeOutdated(repo, src.Rev(), dst, files, blobs, comments)
+	repo.OnCommand = nil
+	if len(out) != 0 {
+		t.Fatalf("expected no outdated comments, got %+v", out)
+	}
+	if calls > 2 {
+		t.Fatalf("ComputeOutdated started %d git processes for %d worktree files, want <= 2", calls, n)
+	}
+	// One file's line text changes: only that comment becomes outdated, the
+	// batch path still proves the quote mismatch.
+	if err := os.WriteFile(filepath.Join(dir, "f3.txt"), []byte("line one\nCHANGED\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	blobs2 := blobsFor(t, repo, src.Rev(), dst.Rev(), files)
+	// Blob changed first, so the blob check flags it; adjust the comment blob
+	// to the new blob and make sure the quote mismatch alone flags it too.
+	c := comments["f3.txt"]["c3"]
+	c.Blob = blobs2.Head["f3.txt"]
+	comments["f3.txt"]["c3"] = c
+	out = ComputeOutdated(repo, src.Rev(), dst, files, blobs2, comments)
+	if !out["f3.txt"]["c3"] {
+		t.Fatalf("changed quote should make comment outdated: %+v", out)
+	}
+	if len(out) != 1 {
+		t.Fatalf("only f3 should be outdated: %+v", out)
+	}
+}
+
+func TestComputeOutdatedBatchSemanticsEmptyMissingCRLF(t *testing.T) {
+	repo, dir := setupRepo(t)
+	// Head side (committed) files: crlf, no trailing newline, empty, missing.
+	head := git.Ref{Branch: "HEAD"}
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("crlf.txt", "one\r\ntwo\r\n")
+	write("nonl.txt", "one\ntwo")
+	write("empty.txt", "")
+	run := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("add", "-A")
+	run("commit", "-qm", "two")
+	base, err := repo.Out("rev-parse", "HEAD~1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Anchor against HEAD (base=HEAD~1, head=HEAD) with comments on files
+	// present at HEAD~1 but changed at HEAD.
+	files, err := repo.ListChanged(git.CompareTwoDot, base, head.Rev(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobs := blobsFor(t, repo, base, head.Rev(), files)
+	quotes := map[string]string{
+		"crlf.txt": "two", // CRLF stripped: line 2 is "two"
+		"nonl.txt": "two", // no trailing newline still has line 2
+	}
+	comments := map[string]map[string]Comment{}
+	for path, quote := range quotes {
+		comments[path] = map[string]Comment{path: {ID: path, New: 2, Quote: quote, Messages: []Message{{Seq: 1, Body: "n"}}, Blob: blobs.Head[path]}}
+	}
+	if o := ComputeOutdated(repo, base, head, files, blobs, comments); len(o) != 0 {
+		t.Fatalf("unchanged quotes should stay active: %+v", o)
+	}
+	// Empty file has zero lines: a comment on line 1 is outdated.
+	comments["empty.txt"] = map[string]Comment{
+		"e1": {ID: "e1", New: 1, Quote: "", Messages: []Message{{Seq: 1, Body: "n"}}, Blob: blobs.Head["empty.txt"]},
+	}
+	if o := ComputeOutdated(repo, base, head, files, blobs, comments); !o["empty.txt"]["e1"] {
+		t.Fatalf("comment on empty file should be outdated: %+v", o)
+	}
+	delete(comments, "empty.txt")
+	// Comment on a file no longer in the change set is outdated.
+	comments["gone.txt"] = map[string]Comment{
+		"g1": {ID: "g1", New: 1, Quote: "x", Messages: []Message{{Seq: 1, Body: "n"}}, Blob: "x"},
+	}
+	if o := ComputeOutdated(repo, base, head, files, blobs, comments); !o["gone.txt"]["g1"] {
+		t.Fatalf("comment on out-of-range file should be outdated: %+v", o)
 	}
 }

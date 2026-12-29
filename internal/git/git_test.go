@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -714,5 +715,97 @@ func TestUserIdentityFallbacks(t *testing.T) {
 	t.Setenv("USER", "envuser")
 	if got := tr.UserIdentity(); got != "envuser" {
 		t.Fatalf("env fallback = %q, want envuser", got)
+	}
+}
+
+func TestFileLinesBatchMatchesFileLines(t *testing.T) {
+	tr := newTestRepo(t)
+	tr.write("a.txt", "one\n\ttwo\r\nthree\n")
+	tr.write("b.txt", "single no newline")
+	tr.write("empty.txt", "")
+	tr.write("中文.txt", "第一行\\r\n第二行\n")
+	tr.write("nl\nname.txt", "line with newline in path\n")
+	tr.git("add", "-A")
+	tr.git("commit", "-qm", "one")
+	paths := []string{"a.txt", "b.txt", "empty.txt", "中文.txt", "missing.txt", "nl\nname.txt"}
+	got := tr.FileLinesBatch("HEAD", paths)
+	for _, p := range paths {
+		want, wantOK := tr.FileLines("HEAD", p)
+		lines, ok := got[p]
+		if ok != wantOK {
+			t.Fatalf("path %q: batch ok=%v want %v", p, ok, wantOK)
+		}
+		if !ok {
+			continue
+		}
+		if len(lines) != len(want) {
+			t.Fatalf("path %q: batch=%q want=%q", p, lines, want)
+		}
+		for i := range lines {
+			if lines[i] != want[i] {
+				t.Fatalf("path %q line %d: batch=%q want=%q", p, i, lines[i], want[i])
+			}
+		}
+	}
+	// Worktree rev ("") reads the working tree.
+	tr.write("a.txt", "worktree only\n")
+	got = tr.FileLinesBatch("", []string{"a.txt", "missing.txt", "nl\nname.txt"})
+	if lines := got["a.txt"]; len(lines) != 1 || lines[0] != "worktree only" {
+		t.Fatalf("worktree batch a.txt = %q", lines)
+	}
+	if _, ok := got["missing.txt"]; ok {
+		t.Fatal("worktree missing file should be absent")
+	}
+	if lines := got["nl\nname.txt"]; len(lines) != 1 || lines[0] != "line with newline in path" {
+		t.Fatalf("worktree newline path = %q", lines)
+	}
+}
+
+func TestFileLinesBatchSingleProcessForManyPaths(t *testing.T) {
+	tr := newTestRepo(t)
+	const n = 20
+	paths := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		p := "f" + strconv.Itoa(i) + ".txt"
+		tr.write(p, "line\n")
+		paths = append(paths, p)
+	}
+	tr.git("add", "-A")
+	tr.git("commit", "-qm", "one")
+	calls := 0
+	repo := Open(tr.dir)
+	repo.OnCommand = func(args []string) { calls++ }
+	got := repo.FileLinesBatch("HEAD", paths)
+	if len(got) != n {
+		t.Fatalf("got %d paths, want %d", len(got), n)
+	}
+	if calls != 1 {
+		t.Fatalf("FileLinesBatch started %d git processes, want 1", calls)
+	}
+}
+
+func TestFileLinesBatchMissingPathWithSpaceDoesNotDropLaterPaths(t *testing.T) {
+	tr := newTestRepo(t)
+	tr.write("a.txt", "alpha\n")
+	tr.write("z.txt", "zeta\n")
+	tr.write("has space.txt", "spaced\n")
+	tr.git("add", "-A")
+	tr.git("commit", "-qm", "one")
+	paths := []string{"missing with space.txt", "a.txt", "has space.txt", "missing.txt", "z.txt"}
+	got := tr.FileLinesBatch("HEAD", paths)
+	if lines := got["a.txt"]; len(lines) != 1 || lines[0] != "alpha" {
+		t.Fatalf("a.txt = %q", lines)
+	}
+	if lines := got["has space.txt"]; len(lines) != 1 || lines[0] != "spaced" {
+		t.Fatalf("has space.txt = %q", lines)
+	}
+	if lines := got["z.txt"]; len(lines) != 1 || lines[0] != "zeta" {
+		t.Fatalf("z.txt = %q", lines)
+	}
+	if _, ok := got["missing with space.txt"]; ok {
+		t.Fatal("missing spaced path should be absent")
+	}
+	if _, ok := got["missing.txt"]; ok {
+		t.Fatal("missing path should be absent")
 	}
 }

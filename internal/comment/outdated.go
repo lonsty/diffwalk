@@ -59,13 +59,18 @@ func ComputeOutdated(repo *git.Repository, baseRev string, head git.Ref, files [
 		path string
 	}
 	cache := map[sidePath][]string{}
+	missing := map[sidePath]bool{}
 	readLines := func(rev, path string) ([]string, bool) {
 		k := sidePath{rev, path}
 		if lines, ok := cache[k]; ok {
 			return lines, true
 		}
+		if missing[k] {
+			return nil, false
+		}
 		lines, ok := repo.FileLines(rev, path)
 		if !ok {
+			missing[k] = true
 			return nil, false
 		}
 		cache[k] = lines
@@ -80,6 +85,52 @@ func ComputeOutdated(repo *git.Repository, baseRev string, head git.Ref, files [
 			old = files[i].Path
 		}
 		oldPathOf[files[i].Path] = old
+	}
+	// Prefetch every side file whose line text is needed for quote
+	// verification in one batch per rev, instead of spawning one git process
+	// per anchored file.
+	need := map[string][]string{}
+	seen := map[sidePath]bool{}
+	for path, byFile := range comments {
+		if !inRange[path] {
+			continue
+		}
+		oldPath := oldPathOf[path]
+		if oldPath == "" {
+			oldPath = path
+		}
+		for _, c := range byFile {
+			rev := head.Rev()
+			line, readAt := c.New, path
+			if c.New <= 0 {
+				rev = baseRev
+				line, readAt = c.Old, oldPath
+			}
+			if line <= 0 {
+				continue
+			}
+			curBlob := blobs.BlobFor(c, path, oldPath)
+			if c.Blob == "" || curBlob == "" || c.Blob != curBlob {
+				continue
+			}
+			k := sidePath{rev, readAt}
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			need[rev] = append(need[rev], readAt)
+		}
+	}
+	for rev, paths := range need {
+		got := repo.FileLinesBatch(rev, paths)
+		for _, p := range paths {
+			k := sidePath{rev, p}
+			if lines, ok := got[p]; ok {
+				cache[k] = lines
+			} else {
+				missing[k] = true
+			}
+		}
 	}
 	for path, byFile := range comments {
 		marked := map[string]bool{}

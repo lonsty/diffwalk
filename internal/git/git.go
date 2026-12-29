@@ -724,6 +724,138 @@ func (r *Repository) FileLines(rev, path string) (lines []string, ok bool) {
 	return lines, true
 }
 
+// splitFileLines applies FileLines' line rules to raw file content: a
+// trailing newline does not add a final empty line, each line loses a trailing
+// "\r", and empty content yields no lines.
+func splitFileLines(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	raw = strings.TrimSuffix(raw, "\n")
+	lines := strings.Split(raw, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimSuffix(lines[i], "\r")
+	}
+	return lines
+}
+
+// FileLinesBatch returns the lines of each path at rev, for revs describing
+// committed objects ("" means the working tree). The result maps the requested
+// path to its lines only when the file could be read; paths missing at rev or
+// unreadable are absent from the map. For a non-empty rev all paths are read
+// in one `git cat-file --batch` process, with the same line semantics as
+// FileLines. Paths containing a newline cannot be framed in the batch input
+// and fall back to a per-file FileLines call.
+func (r *Repository) FileLinesBatch(rev string, paths []string) map[string][]string {
+	out := make(map[string][]string, len(paths))
+	if len(paths) == 0 {
+		return out
+	}
+	if rev == "" {
+		for _, p := range paths {
+			if lines, ok := r.FileLines("", p); ok {
+				out[p] = lines
+			}
+		}
+		return out
+	}
+	var batch []string
+	for _, p := range paths {
+		if strings.ContainsAny(p, "\n") {
+			if lines, ok := r.FileLines(rev, p); ok {
+				out[p] = lines
+			}
+			continue
+		}
+		batch = append(batch, p)
+	}
+	if len(batch) == 0 {
+		return out
+	}
+	cmd := r.Cmd("cat-file", "--batch")
+	var stdin strings.Builder
+	for _, p := range batch {
+		stdin.WriteString(rev + ":" + p + "\n")
+	}
+	cmd.Stdin = strings.NewReader(stdin.String())
+	raw, err := cmd.Output()
+	if err != nil {
+		// Fall back to per-file reads when the batch process fails, so the
+		// result matches FileLines for every path that can still be read.
+		for _, p := range batch {
+			if lines, ok := r.FileLines(rev, p); ok {
+				out[p] = lines
+			}
+		}
+		return out
+	}
+	rest := string(raw)
+	for i, p := range batch {
+		nl := strings.IndexByte(rest, '\n')
+		if nl < 0 {
+			// Truncated output: fall back to per-file reads for the rest.
+			for _, q := range batch[i:] {
+				if lines, ok := r.FileLines(rev, q); ok {
+					out[q] = lines
+				}
+			}
+			break
+		}
+		hdr := rest[:nl]
+		rest = rest[nl+1:]
+		// Header is "<oid> <type> <size>" or "<input> missing" (or
+		// "<input> ambiguous"). Only regular blob content is readable.
+		fields := strings.Fields(hdr)
+		if len(fields) != 3 {
+			// "<input> missing"/"ambiguous": no body follows. The input may
+			// itself contain spaces, so both known status markers end the
+			// header; anything else is unexpected output and falls back to
+			// per-file reads for this and every remaining path.
+			last := ""
+			if len(fields) > 0 {
+				last = fields[len(fields)-1]
+			}
+			if last == "missing" || last == "ambiguous" {
+				continue
+			}
+			for _, q := range batch[i:] {
+				if lines, ok := r.FileLines(rev, q); ok {
+					out[q] = lines
+				}
+			}
+			break
+		}
+		size, err := strconv.Atoi(fields[2])
+		if err != nil || size < 0 || size > len(rest) {
+			// Malformed header or short body: stop parsing the stream and
+			// read this and the remaining paths individually so they are
+			// neither silently dropped nor misreported as missing.
+			for _, q := range batch[i:] {
+				if lines, ok := r.FileLines(rev, q); ok {
+					out[q] = lines
+				}
+			}
+			break
+		}
+		body := rest[:size]
+		rest = rest[size:]
+		// cat-file --batch appends one newline after the object body.
+		if strings.HasPrefix(rest, "\n") {
+			rest = rest[1:]
+		}
+		if fields[1] != "blob" {
+			// FileLines' `git show` accepts a directory as a listing; keep
+			// that behavior via the per-file path for non-blob entries.
+			if lines, ok := r.FileLines(rev, p); ok {
+				out[p] = lines
+			}
+			continue
+		}
+		out[p] = splitFileLines(body)
+	}
+	return out
+}
+
 // Fingerprints returns the content identifiers for paths at rev in batch: one
 // process for a ref (ls-tree) or a fixed number for the working tree
 // (hash-object --stdin-paths, plus a per-file call for paths that contain a
