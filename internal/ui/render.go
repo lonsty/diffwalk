@@ -157,34 +157,74 @@ func stripBgParams(params string) (string, bool) {
 	if params == "" {
 		return "", true
 	}
-	fields := strings.Split(params, ";")
-	kept := make([]string, 0, len(fields))
+	// Single forward scan over the ';'-separated fields: each field is a
+	// slice of params (no field-slice allocation, no SplitN) and kept
+	// parameters are written straight to one pre-sized builder. Skipped
+	// background fields are consumed as they are read, never re-scanned.
+	var b strings.Builder
+	b.Grow(len(params))
+	pos, more := 0, true
+	next := func() (field string, ok bool) {
+		if !more {
+			return "", false
+		}
+		start := pos
+		if j := strings.IndexByte(params[start:], ';'); j >= 0 {
+			pos = start + j + 1
+			return params[start : start+j], true
+		}
+		more = false
+		pos = len(params)
+		return params[start:], true
+	}
+	consume := func(n int) {
+		for k := 0; k < n; k++ {
+			if _, ok := next(); !ok {
+				return
+			}
+		}
+	}
+	kind := func(field string) string {
+		if j := strings.IndexByte(field, ':'); j >= 0 {
+			return field[:j]
+		}
+		return field
+	}
+	kept := 0
+	write := func(f string) {
+		if kept > 0 {
+			b.WriteByte(';')
+		}
+		b.WriteString(f)
+		kept++
+	}
 	reset := false
-	for i := 0; i < len(fields); i++ {
-		f := fields[i]
+	for {
+		f, ok := next()
+		if !ok {
+			break
+		}
 		if f == "" {
 			reset = true
 			continue
 		}
 		n, err := strconv.Atoi(f)
 		if err != nil {
-			kept = append(kept, f)
+			write(f)
 			continue
 		}
 		switch n {
 		case 0:
 			reset = true
-			kept = append(kept, "0")
+			write("0")
 		case 48:
 			// 48;2;r;g;b (5 values total) or 48;5;n (3 values total).
-			if i+1 < len(fields) {
-				switch strings.SplitN(fields[i+1], ":", 2)[0] {
+			if f1, ok := next(); ok {
+				switch kind(f1) {
 				case "2":
-					i += 4
+					consume(3)
 				case "5":
-					i += 2
-				default:
-					i++
+					consume(1)
 				}
 			}
 		case 49:
@@ -193,36 +233,30 @@ func stripBgParams(params string) (string, bool) {
 			// Extended foreground / underline colour: keep it together with its
 			// arguments so an RGB triple whose components include 0 is not
 			// mistaken for a reset.
-			kept = append(kept, f)
-			if i+1 < len(fields) {
-				switch strings.SplitN(fields[i+1], ":", 2)[0] {
+			write(f)
+			if f1, ok := next(); ok {
+				write(f1)
+				switch kind(f1) {
 				case "2":
-					end := i + 5
-					if end > len(fields) {
-						end = len(fields)
+					for k := 0; k < 3; k++ {
+						if arg, ok := next(); ok {
+							write(arg)
+						}
 					}
-					kept = append(kept, fields[i+1:end]...)
-					i = end - 1
 				case "5":
-					end := i + 3
-					if end > len(fields) {
-						end = len(fields)
+					if arg, ok := next(); ok {
+						write(arg)
 					}
-					kept = append(kept, fields[i+1:end]...)
-					i = end - 1
-				default:
-					kept = append(kept, fields[i+1])
-					i++
 				}
 			}
 		default:
-			kept = append(kept, f)
+			write(f)
 		}
 	}
-	if len(kept) == 0 {
+	if kept == 0 {
 		return "", reset
 	}
-	return strings.Join(kept, ";"), reset
+	return b.String(), reset
 }
 
 func clamp(v, lo, hi int) int {
