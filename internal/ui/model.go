@@ -146,7 +146,22 @@ type frameState struct {
 	helpSearching  bool   // help overlay's keymap search input is active
 	helpQuery      string // help overlay search query (kept after Enter)
 	helpOff        int
-	helpTotal      int // cached helpLines length for the current render
+	helpTotal      int            // cached helpLines length for the current render
+	helpCache      *helpLineCache // shared across model copies; see helpLineCache
+}
+
+// helpLineCache memoizes the rendered help lines for one (query, width, theme)
+// key so a frame that reads the help body several times (view, hint, tail,
+// scroll) does not re-filter and re-wrap the keymap each time. It is a shared
+// pointer because model is copied by value in Update; invalidation is by key
+// comparison, not manual clearing.
+type helpLineCache struct {
+	valid   bool
+	query   string
+	width   int
+	theme   Theme
+	lines   []string
+	noMatch bool
 }
 
 // inputState is pointer/keyboard transient input state: list click and
@@ -360,6 +375,7 @@ func New(repo *git.Repository, base string, opts Options) (model, error) {
 		store:        NewReviewStore(repo),
 		commentState: commentState{actor: store.Actor{Name: repo.UserIdentity(), Source: comment.SourceHuman}},
 		dispatch:     &statusDispatch{},
+		helpCache:    &helpLineCache{},
 	}
 	m.lastN = 1
 	m.loadIgnore()

@@ -12,15 +12,39 @@ import (
 // name the keys that would not be guessed.
 func (m model) helpLines() []string {
 	q := strings.TrimSpace(m.helpQuery)
-	if q == "" {
-		return append(m.helpKeymapLinesFor(""), m.repoStatusLegend()...)
+	// helpLines has a value receiver (model is copied everywhere), so the
+	// cache is keyed on a shared pointer initialized in New/NewRepoPicker.
+	// Models built directly in tests without the pointer compute uncached.
+	if m.helpCache == nil {
+		lines, _ := m.computeHelpLines(q)
+		return lines
 	}
-	lines := m.helpKeymapLinesFor(q)
+	c := m.helpCache
+	if c.valid && c.query == q && c.width == m.width && c.theme == m.theme {
+		return c.lines
+	}
+	lines, noMatch := m.computeHelpLines(q)
+	c.valid = true
+	c.query = q
+	c.width = m.width
+	c.theme = m.theme
+	c.lines = append(c.lines[:0], lines...)
+	c.noMatch = noMatch
+	return c.lines
+}
+
+// computeHelpLines builds the filtered help body for query q and reports
+// whether it is the no-match explanation.
+func (m model) computeHelpLines(q string) (lines []string, noMatch bool) {
+	if q == "" {
+		return append(m.helpKeymapLinesFor(""), m.repoStatusLegend()...), false
+	}
+	lines = m.helpKeymapLinesFor(q)
 	legend := m.repoStatusLegendFor(q)
 	if len(lines) == 0 && len(legend) == 0 {
-		return m.helpNoMatchLines(q)
+		return m.helpNoMatchLines(q), true
 	}
-	return append(lines, legend...)
+	return append(lines, legend...), false
 }
 
 // helpNoMatchLines is the explanation shown when a help search matches no
@@ -156,7 +180,12 @@ func (m model) helpNoMatch() bool {
 	if q == "" {
 		return false
 	}
-	return len(m.helpKeymapLinesFor(q)) == 0 && len(m.repoStatusLegendFor(q)) == 0
+	if m.helpCache == nil {
+		_, noMatch := m.computeHelpLines(q)
+		return noMatch
+	}
+	m.helpLines() // populate or reuse the cache
+	return m.helpCache.noMatch
 }
 
 func badge(th Theme, s string) string { return fg(th.Dim, "── "+s+" ") }
