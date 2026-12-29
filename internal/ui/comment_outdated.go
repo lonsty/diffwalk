@@ -71,6 +71,7 @@ func (m *model) deleteCommentByID(path, id string) bool {
 	if len(byFile) == 0 {
 		delete(m.comments, path)
 	}
+	m.invalidateAnchorIndex()
 	delete(m.foldedComments, foldKey(path, id))
 	if m.outdatedComments != nil && m.outdatedComments[path] != nil {
 		delete(m.outdatedComments[path], id)
@@ -754,6 +755,7 @@ func (m *model) applyAnchorUpdate(id string, c Comment) {
 		m.comments[m.diffPath] = map[string]Comment{}
 	}
 	m.comments[m.diffPath][id] = c
+	m.invalidateAnchorIndex()
 	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
 		delete(m.outdatedComments[m.diffPath], id)
 		if len(m.outdatedComments[m.diffPath]) == 0 {

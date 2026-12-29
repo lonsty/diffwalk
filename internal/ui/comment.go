@@ -3,6 +3,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -52,14 +53,53 @@ func (m model) hasLoadedOutdatedSnapshot(scope string) bool {
 	return true
 }
 
-// commentAtAnchor returns the active comment in the current file anchored to
+// buildAnchorIndex builds the anchorKey -> comment ids lookup for path from
+// m.comments. It indexes every comment (active or outdated); commentFor skips
+// outdated ids at lookup time so outdated-state changes do not invalidate it.
+func buildAnchorIndex(byFile map[string]Comment) map[string][]string {
+	idx := make(map[string][]string, len(byFile))
+	for id, c := range byFile {
+		key := commentAnchor(c.Old, c.New)
+		idx[key] = append(idx[key], id)
+	}
+	for k := range idx {
+		ids := idx[k]
+		sort.Strings(ids)
+		idx[k] = ids
+	}
+	return idx
+}
+
+// invalidateAnchorIndex drops the cached anchor lookup after any change to
+// m.comments; the next rebuildDiffDisplay or commentFor fallback re-derives it.
+func (m *model) invalidateAnchorIndex() {
+	m.anchorIndex = nil
+	m.anchorIndexPath = ""
+}
+
+// commentFor returns the active comment in the current file anchored to
 // old/new, if any. Outdated comments are not attached to visible code lines.
+// Lookup goes through the per-file anchor index when one is loaded for the
+// current file, giving constant-time lookup per diff line; otherwise (for
+// example a directly built model) it falls back to a linear scan.
 func (m model) commentFor(old, new int) (Comment, bool) {
 	if m.comments == nil || m.diffPath == "" {
 		return Comment{}, false
 	}
 	key := commentAnchor(old, new)
-	for id, c := range m.comments[m.diffPath] {
+	byFile := m.comments[m.diffPath]
+	if len(byFile) == 0 {
+		return Comment{}, false
+	}
+	if m.anchorIndex != nil && m.anchorIndexPath == m.diffPath {
+		for _, id := range m.anchorIndex[key] {
+			if c, ok := byFile[id]; ok && !m.isOutdated(m.diffPath, id) {
+				return c, true
+			}
+		}
+		return Comment{}, false
+	}
+	for id, c := range byFile {
 		if commentAnchor(c.Old, c.New) != key {
 			continue
 		}
@@ -186,6 +226,7 @@ func (m *model) rereadComments() {
 	// comments start active until the next reload rechecks them.
 	m.comments = fresh
 	m.loadedIDs = dbIDs
+	m.invalidateAnchorIndex()
 }
 
 // setComment stores or replaces the root message of the active comment for
@@ -239,6 +280,7 @@ func (m *model) applyDelete(c Comment) {
 		if len(byFile) == 0 {
 			delete(m.comments, m.diffPath)
 		}
+		m.invalidateAnchorIndex()
 	}
 	delete(m.loadedIDs, c.ID)
 	delete(m.foldedComments, foldKey(m.diffPath, c.ID))
@@ -276,6 +318,7 @@ func (m *model) applyEditRoot(prev Comment, body string) {
 		m.comments[m.diffPath] = map[string]Comment{}
 	}
 	m.comments[m.diffPath][prev.ID] = c
+	m.invalidateAnchorIndex()
 	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
 		delete(m.outdatedComments[m.diffPath], prev.ID)
 	}
@@ -321,6 +364,7 @@ func (m *model) applyCreate(old, new int, quote, body string) {
 		m.comments[m.diffPath] = map[string]Comment{}
 	}
 	m.comments[m.diffPath][c.ID] = c
+	m.invalidateAnchorIndex()
 	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
 		delete(m.outdatedComments[m.diffPath], c.ID)
 	}
@@ -370,6 +414,7 @@ func (m *model) addReply(id, body string) (Comment, bool) {
 		m.comments[m.diffPath] = map[string]Comment{}
 	}
 	m.comments[m.diffPath][id] = c
+	m.invalidateAnchorIndex()
 	return c, true
 }
 

@@ -277,6 +277,15 @@ func (m *model) rebuildDiffDisplay() {
 	m.diffDisplay = m.diffDisplay[:0]
 	m.diffCodePos = make([]int, len(m.diffLines))
 	cardW := m.commentCardWidth()
+	// Build the per-file anchor index once per rebuild so each line's
+	// comment lookup is a map hit instead of a scan over the file's comments.
+	if m.comments != nil && m.diffPath != "" {
+		m.anchorIndex = buildAnchorIndex(m.comments[m.diffPath])
+		m.anchorIndexPath = m.diffPath
+	} else {
+		m.anchorIndex = nil
+		m.anchorIndexPath = ""
+	}
 	for i := range m.diffLines {
 		m.diffCodePos[i] = len(m.diffDisplay)
 		row := diffDisplay{codeIdx: i}

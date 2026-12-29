@@ -178,6 +178,8 @@ type commentState struct {
 	loadedIDs        map[string]bool               // comment ids that came from the store or were persisted this session
 	outdatedComments map[string]map[string]bool    // path -> comment id -> derived outdated state
 	foldedComments   map[string]bool               // path::id -> folded (view-only, current file)
+	anchorIndex      map[string][]string           // anchorKey -> comment ids for anchorIndexPath (rebuilt on comment changes)
+	anchorIndexPath  string                        // file the anchorIndex was built for
 	actor            store.Actor                   // identity recorded for human writes in this repository
 	clipOut          io.Writer                     // OSC 52 sink; nil means os.Stdout
 	commentsDir      string                        // optional override for the exported comments.md directory (tests)
@@ -546,6 +548,7 @@ func (m *model) applyReloadResult(res reloadResult) {
 	}
 	m.maxChange = maxChangeOf(res.files)
 	m.listErr = ""
+	m.invalidateAnchorIndex()
 	// Record the baseline for this entry so the next load only reports a move
 	// when the baseline actually advanced.
 	if m.store != nil && res.scope != "" && res.baseCommit != "" {
