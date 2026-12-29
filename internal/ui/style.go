@@ -521,8 +521,19 @@ func widthOfASCII(s string) (n int, ok bool) {
 		stCSI  // inside CSI parameters; terminator is 0x40..0x7e
 	)
 	state := stText
-	for i := 0; i < len(s); i++ {
+	for i := 0; i < len(s); {
+		// Ordinary printable ASCII runs are counted in 8-byte chunks: when the
+		// next 8 bytes are all in 0x20..0x7e (not ESC, not control, not high-
+		// bit) they are plain single-column text and skip the per-byte state
+		// machine. Chunks are only taken in text state, so escape sequences
+		// stay on the byte loop.
+		if state == stText && i+8 <= len(s) && plainASCII8(s[i:i+8]) {
+			n += 8
+			i += 8
+			continue
+		}
 		b := s[i]
+		i++
 		if b >= 0x80 {
 			return 0, false
 		}
@@ -549,6 +560,18 @@ func widthOfASCII(s string) (n int, ok bool) {
 		}
 	}
 	return n, true
+}
+
+// plainASCII8 reports whether chunk is exactly 8 ordinary printable ASCII
+// bytes (0x20..0x7e), each one display column wide and not an escape byte.
+func plainASCII8(chunk string) bool {
+	if len(chunk) < 8 {
+		return false
+	}
+	return (chunk[0]-0x20)&0xff < 0x5f && (chunk[1]-0x20)&0xff < 0x5f &&
+		(chunk[2]-0x20)&0xff < 0x5f && (chunk[3]-0x20)&0xff < 0x5f &&
+		(chunk[4]-0x20)&0xff < 0x5f && (chunk[5]-0x20)&0xff < 0x5f &&
+		(chunk[6]-0x20)&0xff < 0x5f && (chunk[7]-0x20)&0xff < 0x5f
 }
 
 // widthOf is the hot-path width measure used by lineBuilder: one pass over the
