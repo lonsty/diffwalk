@@ -203,6 +203,10 @@ func commentCardMessageLabel(msg Message) string {
 // resolve changes invalidate naturally without manual clearing.
 type cardWrapCache struct {
 	entries map[string][]cardBodyRow
+	// outdated caches the rendered row slices of the outdated-mode bottom
+	// info card and pre-attach preview card keyed on all inputs that affect
+	// them, so height measurement and rendering share one computation.
+	outdated map[string][]string
 }
 
 // cardContentKey fingerprints the fields commentCardBodyRows output depends on.

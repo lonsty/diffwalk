@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -244,29 +245,68 @@ func (m model) preAttachCardLines(width int) []string {
 	if total > 0 && idx >= 0 {
 		pos = " (" + itoa(idx+1) + "/" + itoa(total) + ")"
 	}
+	key := m.outdatedCardCacheKey("pre", &c, inner, width, maxH, pos)
+	if lines, ok := m.cachedOutdatedCard(key); ok {
+		return lines
+	}
 	title := fg(m.theme.CommentMeta, commentIcon(m.opts.Icons)+" pre-attach "+c.ID+pos)
 	if lbl := comment.OutdatedLocationLabel(c); lbl != "" {
 		title += fg(m.theme.Dim, " · "+lbl)
 	}
 	top := m.dashedBoxTop(title, width)
+	var lines []string
 	if maxH == 1 {
-		return []string{top}
+		lines = []string{top}
+	} else {
+		content := m.outdatedCardContent(c, inner)
+		avail := maxH - 2
+		if avail < 0 {
+			avail = 0
+		}
+		if len(content) > avail {
+			content = content[:avail]
+		}
+		lines = make([]string, 0, len(content)+2)
+		lines = append(lines, top)
+		for _, row := range content {
+			lines = append(lines, m.dashedBoxRow(row, inner, width, m.theme.CommentBg))
+		}
+		lines = append(lines, m.dashedBoxBottom(width))
 	}
-	content := m.outdatedCardContent(c, inner)
-	avail := maxH - 2
-	if avail < 0 {
-		avail = 0
-	}
-	if len(content) > avail {
-		content = content[:avail]
-	}
-	lines := make([]string, 0, len(content)+2)
-	lines = append(lines, top)
-	for _, row := range content {
-		lines = append(lines, m.dashedBoxRow(row, inner, width, m.theme.CommentBg))
-	}
-	lines = append(lines, m.dashedBoxBottom(width))
+	m.storeOutdatedCard(key, lines)
 	return lines
+}
+
+// outdatedCardCacheKey fingerprints every input the outdated bottom info card
+// and pre-attach preview card rendering depends on: variant, comment content
+// (messages, resolved state, resolved-by, quote), width/inner/maxH, position
+// label, icon toggle, theme name and comment id.
+func (m model) outdatedCardCacheKey(variant string, c *Comment, inner, width, maxH int, pos string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s|%d|%d|%d|%t|%s|%d|%d|%d:%s|%d:%s|%d:%s|",
+		variant, inner, width, maxH, m.opts.Icons, m.theme.Name,
+		c.Old, c.New, len(c.ID), c.ID, len(pos), pos, len(c.ResolvedBy), c.ResolvedBy)
+	fmt.Fprintf(&b, "%d:%s|", len(c.Quote), c.Quote)
+	b.WriteString(cardContentKey(c, inner))
+	return b.String()
+}
+
+func (m model) cachedOutdatedCard(key string) ([]string, bool) {
+	if m.cardWrapCache == nil {
+		return nil, false
+	}
+	lines, ok := m.cardWrapCache.outdated[key]
+	return lines, ok
+}
+
+func (m model) storeOutdatedCard(key string, lines []string) {
+	if m.cardWrapCache == nil {
+		return
+	}
+	if m.cardWrapCache.outdated == nil {
+		m.cardWrapCache.outdated = map[string][]string{}
+	}
+	m.cardWrapCache.outdated[key] = lines
 }
 
 // quoteBlockLines renders an original code quote as a Markdown blockquote:
@@ -338,6 +378,10 @@ func (m model) reattachInfoCardLines(width int) []string {
 	if total > 0 && idx >= 0 {
 		pos = " (" + itoa(idx+1) + "/" + itoa(total) + ")"
 	}
+	key := m.outdatedCardCacheKey("card", &c, inner, width, maxH, pos)
+	if lines, ok := m.cachedOutdatedCard(key); ok {
+		return lines
+	}
 	var title string
 	loc := comment.LocationShort(&c)
 	if c.Resolved {
@@ -353,23 +397,26 @@ func (m model) reattachInfoCardLines(width int) []string {
 	}
 	_ = loc
 	top := m.commentBoxTop(title, "", width)
+	var lines []string
 	if maxH == 1 {
-		return []string{top}
+		lines = []string{top}
+	} else {
+		content := m.outdatedCardContent(c, inner)
+		avail := maxH - 2
+		if avail < 0 {
+			avail = 0
+		}
+		if len(content) > avail {
+			content = content[:avail]
+		}
+		lines = make([]string, 0, len(content)+2)
+		lines = append(lines, top)
+		for _, row := range content {
+			lines = append(lines, m.commentBoxRow(row, inner, width, m.theme.CommentBg))
+		}
+		lines = append(lines, m.commentBoxBottom(width))
 	}
-	content := m.outdatedCardContent(c, inner)
-	avail := maxH - 2
-	if avail < 0 {
-		avail = 0
-	}
-	if len(content) > avail {
-		content = content[:avail]
-	}
-	lines := make([]string, 0, len(content)+2)
-	lines = append(lines, top)
-	for _, row := range content {
-		lines = append(lines, m.commentBoxRow(row, inner, width, m.theme.CommentBg))
-	}
-	lines = append(lines, m.commentBoxBottom(width))
+	m.storeOutdatedCard(key, lines)
 	return lines
 }
 
