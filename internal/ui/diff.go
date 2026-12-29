@@ -72,6 +72,7 @@ func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
 	m.searchQuery = ""
 	m.searchHits = nil
 	m.searchIdx = 0
+	m.searchSpans = nil
 	// Marking a file reviewed happens once the load confirms its content
 	// fingerprint; see applyDiffFingerprint. A file whose content changed
 	// since it was marked reviewed is invalidated instead of re-marked.
@@ -241,6 +242,7 @@ func (m *model) closeDiff() {
 	m.searchQuery = ""
 	m.searchHits = nil
 	m.searchIdx = 0
+	m.searchSpans = nil
 }
 
 // applyDiffLoaded installs freshly rendered diff lines and rebuilds derived
@@ -521,6 +523,7 @@ func (m model) diffStartSearch(k string) (tea.Model, tea.Cmd) {
 	m.searchQuery = ""
 	m.searchHits = nil
 	m.searchIdx = 0
+	m.searchSpans = nil
 	return m, nil
 }
 
@@ -586,6 +589,7 @@ func (m model) diffReload(k string) (tea.Model, tea.Cmd) {
 	m.searchQuery = ""
 	m.searchHits = nil
 	m.searchIdx = 0
+	m.searchSpans = nil
 	m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
 	m.diffLoading = true
 	return m, m.loadCmd(m.diffPath)
@@ -747,19 +751,31 @@ func (m *model) jumpHunk(dir int) {
 }
 
 // refreshSearch recomputes matches for the current query. If moveToHit is
-// true, the viewport jumps to the current match.
+// true, the viewport jumps to the current match. Match spans are computed
+// here once and cached for highlightLine so rendering never re-scans lines.
 func (m *model) refreshSearch(moveToHit bool) {
 	q := strings.ToLower(m.searchQuery)
 	if q == "" {
 		m.searchHits = nil
 		m.searchIdx = 0
+		m.searchSpans = nil
 		return
 	}
+	qRunes := []rune(q)
 	m.searchHits = m.searchHits[:0]
+	if m.searchSpans == nil {
+		m.searchSpans = make(map[int][][2]int)
+	}
+	for k := range m.searchSpans {
+		delete(m.searchSpans, k)
+	}
 	for i, pl := range m.diffPlain {
-		if strings.Contains(strings.ToLower(pl), q) {
-			m.searchHits = append(m.searchHits, i)
+		low := strings.ToLower(pl)
+		if !strings.Contains(low, q) {
+			continue
 		}
+		m.searchHits = append(m.searchHits, i)
+		m.searchSpans[i] = matchSpans([]rune(low), qRunes)
 	}
 	if m.searchIdx >= len(m.searchHits) {
 		m.searchIdx = 0
@@ -767,6 +783,37 @@ func (m *model) refreshSearch(moveToHit bool) {
 	if moveToHit && len(m.searchHits) > 0 {
 		m.scrollToLine(m.searchHits[m.searchIdx])
 	}
+}
+
+// matchSpans returns the rune index ranges [start,end) of every non-overlapping
+// case-insensitive match of q in low (both already lowercased rune slices).
+func matchSpans(low, q []rune) [][2]int {
+	if len(q) == 0 || len(low) < len(q) {
+		return nil
+	}
+	var spans [][2]int
+	for pos := 0; pos+len(q) <= len(low); {
+		found := -1
+		for i := pos; i+len(q) <= len(low); i++ {
+			ok := true
+			for k := range q {
+				if low[i+k] != q[k] {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				found = i
+				break
+			}
+		}
+		if found < 0 {
+			break
+		}
+		spans = append(spans, [2]int{found, found + len(q)})
+		pos = found + len(q)
+	}
+	return spans
 }
 
 func (m *model) jumpMatch(dir int) {
@@ -991,51 +1038,26 @@ func matchDisplay(hits []int, idx int) int {
 }
 
 // highlightLine wraps every occurrence of the query in line with the search
-// background, using the current match colour for the selected hit.
+// background, using the current match colour for the selected hit. It uses
+// the match spans refreshSearch precomputed for lineIdx; there is no
+// per-frame lowercasing or matching scan.
 func (m model) highlightLine(line string, lineIdx int) string {
-	q := strings.ToLower(m.searchQuery)
-	if q == "" {
+	if m.searchQuery == "" {
 		return line
 	}
-	plain := m.diffPlain[lineIdx]
-	low := strings.ToLower(plain)
-	if !strings.Contains(low, q) {
+	spans := m.searchSpans[lineIdx]
+	if m.searchSpans == nil {
+		// Direct callers (tests, models built without refreshSearch) may set
+		// the query without populated spans: derive them for this line.
+		if lineIdx >= 0 && lineIdx < len(m.diffPlain) {
+			spans = matchSpans([]rune(strings.ToLower(m.diffPlain[lineIdx])), []rune(strings.ToLower(m.searchQuery)))
+		}
+	}
+	if len(spans) == 0 {
 		return line
 	}
-	// Map match positions onto the original ANSI-bearing line by walking it
-	// and counting visible runes, inserting SGR at the right boundaries.
 	isCurrent := len(m.searchHits) > 0 && m.searchIdx < len(m.searchHits) &&
 		m.searchHits[m.searchIdx] == lineIdx
-
-	plainRunes := []rune(plain)
-	lowRunes := []rune(low)
-	qRunes := []rune(q)
-
-	// Build visible-text offsets that are inside a match.
-	inMatch := make([]bool, len(plainRunes))
-	for pos := 0; pos+len(qRunes) <= len(lowRunes); {
-		found := -1
-		for i := pos; i+len(qRunes) <= len(lowRunes); i++ {
-			ok := true
-			for k := range qRunes {
-				if lowRunes[i+k] != qRunes[k] {
-					ok = false
-					break
-				}
-			}
-			if ok {
-				found = i
-				break
-			}
-		}
-		if found < 0 {
-			break
-		}
-		for k := found; k < found+len(qRunes) && k < len(inMatch); k++ {
-			inMatch[k] = true
-		}
-		pos = found + len(qRunes)
-	}
 	color := m.theme.Search
 	if isCurrent {
 		color = m.theme.SearchCurrent
@@ -1047,15 +1069,13 @@ func (m model) highlightLine(line string, lineIdx int) string {
 		return line
 	}
 
+	// Insert SGR at span boundaries while walking the ANSI-bearing line and
+	// counting visible runes.
 	var b strings.Builder
 	vis := 0
 	inEsc := false
+	spanIdx := 0
 	open := false
-	cur := inMatch[0]
-	if cur {
-		b.WriteString(bgOpen)
-		open = true
-	}
 	for _, r := range line {
 		if r == '\033' {
 			inEsc = true
@@ -1069,16 +1089,20 @@ func (m model) highlightLine(line string, lineIdx int) string {
 			}
 			continue
 		}
-		if vis < len(inMatch) && inMatch[vis] != cur {
+		for spanIdx < len(spans) && vis >= spans[spanIdx][1] {
+			spanIdx++
 			if open {
 				b.WriteString("\033[49m")
 				open = false
 			}
-			cur = inMatch[vis]
-			if cur {
-				b.WriteString(bgOpen)
-				open = true
-			}
+		}
+		inMatch := spanIdx < len(spans) && vis >= spans[spanIdx][0] && vis < spans[spanIdx][1]
+		if inMatch && !open {
+			b.WriteString(bgOpen)
+			open = true
+		} else if !inMatch && open {
+			b.WriteString("\033[49m")
+			open = false
 		}
 		b.WriteRune(r)
 		vis++

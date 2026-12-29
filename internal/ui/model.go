@@ -230,6 +230,10 @@ type searchState struct {
 	searchQuery string
 	searchHits  []int // line indices with a match
 	searchIdx   int   // index into searchHits
+	// searchSpans caches the match rune ranges (start,end) for every line
+	// with a hit, computed once by refreshSearch so rendering never re-runs
+	// lowercasing or matching scans per frame.
+	searchSpans map[int][][2]int
 }
 
 type model struct {

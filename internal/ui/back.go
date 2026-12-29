@@ -39,6 +39,7 @@ func (m model) backStep(k string) (tea.Model, tea.Cmd, bool) {
 			m.searchQuery = ""
 			m.searchHits = nil
 			m.searchIdx = 0
+			m.searchSpans = nil
 			return m, nil, true
 		}
 		m.closeDiff()
