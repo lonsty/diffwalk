@@ -470,6 +470,20 @@ func helpEntryMatches(e keyEntry, query string) bool {
 	return false
 }
 
+// keymapSectionIdx indexes keymap entry indices by HelpSec in table order,
+// built once at package init so help filtering walks only one section's
+// entries instead of rescanning the whole table for every section.
+var keymapSectionIdx = func() map[string][]int {
+	out := map[string][]int{}
+	for i, e := range keymap {
+		if e.HelpSec == "" {
+			continue
+		}
+		out[e.HelpSec] = append(out[e.HelpSec], i)
+	}
+	return out
+}()
+
 // helpKeymapLinesFor renders the help-page keymap rows from the keymap table,
 // keeping only entries matching query (all entries when query is empty). A
 // section header is shown only when the section has a matching entry.
@@ -479,10 +493,8 @@ func (m model) helpKeymapLinesFor(query string) []string {
 	var out []string
 	for _, sec := range helpSections {
 		var rows []string
-		for i, e := range keymap {
-			if e.HelpSec != sec {
-				continue
-			}
+		for _, i := range keymapSectionIdx[sec] {
+			e := keymap[i]
 			if q != "" && !helpEntryMatchesLowered(i, ql) {
 				continue
 			}
