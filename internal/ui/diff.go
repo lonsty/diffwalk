@@ -257,7 +257,7 @@ func (m *model) applyDiffLoaded(text []string, raw string) {
 	m.diffLower = lowerRuneLines(m.diffPlain)
 	m.diffMeta = parseDiffMeta(m.diffPlain, m.diffWidth())
 	m.diffLineText = parseRawDiffLineTexts(raw)
-	m.diffHunks = findHunks(text)
+	m.diffHunks = findHunksPlain(m.diffPlain)
 	m.diffCur = m.logicalLine(clamp(m.diffCur, 0, max(0, len(m.diffLines)-1)))
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
@@ -942,12 +942,25 @@ func renderWithDelta(rawDiff string, width int, themeName string, noColor bool) 
 	return text
 }
 
+// findHunksPlain returns the indices of plain (ANSI-stripped) lines that start
+// a hunk: visible text beginning with "@@ " or equal to "@@".
+func findHunksPlain(plain []string) []int {
+	var out []int
+	for i, ln := range plain {
+		if strings.HasPrefix(ln, "@@ ") || ln == "@@" {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
 // findHunks returns the rendered line indices that start a hunk (a line whose
-// visible text begins with "@@ ").
+// visible text begins with "@@ "). It strips ANSI from each line, so load paths
+// that already hold plain text should use findHunksPlain instead.
 func findHunks(lines []string) []int {
 	var out []int
 	for i, ln := range lines {
-		if strings.HasPrefix(stripANSI(ln), "@@ ") || stripANSI(ln) == "@@" {
+		if t := stripANSI(ln); strings.HasPrefix(t, "@@ ") || t == "@@" {
 			out = append(out, i)
 		}
 	}
