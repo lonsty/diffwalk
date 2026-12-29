@@ -385,11 +385,33 @@ func (m model) scaffoldLines(lines []string) string {
 		badgeLabel = spec.Badge(m)
 	}
 	hintLine := m.footerLineMode(badgeLabel, main, tail, hoverMode)
-	return m.renderHeaderWithTitle(title) + "\n" +
-		m.rule() + "\n" +
-		strings.Join(lines, "\n") + "\n" +
-		m.rule() + "\n" +
-		hintLine
+	// Assemble the whole frame into one pre-sized builder instead of joining
+	// the body into an intermediate string and concatenating the segments.
+	header := m.renderHeaderWithTitle(title)
+	rule := m.rule()
+	approx := len(header) + len(rule)*2 + len(hintLine) + bodyH + 3
+	for _, ln := range lines {
+		approx += len(ln)
+	}
+	var b strings.Builder
+	b.Grow(approx)
+	b.WriteString(header)
+	b.WriteByte('\n')
+	b.WriteString(rule)
+	b.WriteByte('\n')
+	for _, ln := range lines {
+		b.WriteString(ln)
+		b.WriteByte('\n')
+	}
+	if len(lines) == 0 {
+		// strings.Join of an empty slice yields "", which the old expression
+		// still terminated with a newline; keep that byte-for-byte.
+		b.WriteByte('\n')
+	}
+	b.WriteString(rule)
+	b.WriteByte('\n')
+	b.WriteString(hintLine)
+	return b.String()
 }
 
 // refChipZones returns the 0-based column ranges occupied by the two ref chips
