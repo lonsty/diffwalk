@@ -102,6 +102,7 @@ type changeListState struct {
 	showAll      bool
 	filterMode   bool              // tree path filter input is active
 	filter       string            // tree path filter query (case-insensitive substring)
+	lowerPaths   map[string]string // path -> lowercase, cached for filter matching
 	ignore       *diff.IgnoreRules // low-attention rules loaded from the global ignore config
 	ignoreErr    string            // last ignore config load error (shown on the tree page)
 	listErr      string            // the change list failed to load; shown on the tree
@@ -659,11 +660,25 @@ func (m *model) rebuild() {
 
 	visible := make([]diff.FileEntry, 0, len(m.files))
 	q := strings.ToLower(m.filter)
+	if len(m.lowerPaths) != len(m.files) {
+		// Rebuild the lowercase-path cache when the change list changed or a
+		// model was built without a load; repeated filter keystrokes then skip
+		// re-lowercasing every path.
+		m.lowerPaths = make(map[string]string, len(m.files))
+		for _, f := range m.files {
+			m.lowerPaths[f.Path] = strings.ToLower(f.Path)
+		}
+	}
 	for _, f := range m.files {
 		if !m.showAll && f.LowAttention {
 			continue
 		}
-		if q != "" && !strings.Contains(strings.ToLower(f.Path), q) {
+		lp, ok := m.lowerPaths[f.Path]
+		if !ok {
+			lp = strings.ToLower(f.Path)
+			m.lowerPaths[f.Path] = lp
+		}
+		if q != "" && !strings.Contains(lp, q) {
 			continue
 		}
 		visible = append(visible, f)
