@@ -315,6 +315,18 @@ func (m model) scaffold(body string) string {
 // scaffoldLines assembles a page frame from its body lines. Pages hand their
 // line slice straight in so a frame does not join and re-split the body.
 func (m model) scaffoldLines(lines []string) string {
+	return m.scaffoldLinesMode(lines, true)
+}
+
+// scaffoldLinesBounded is scaffoldLines for pages that already guarantee
+// every body row fits within the terminal width (the tree): it skips the
+// per-row trimWidth scan. Newline expansion and fixed-height padding still
+// run, so the frame shape is identical to scaffoldLines.
+func (m model) scaffoldLinesBounded(lines []string) string {
+	return m.scaffoldLinesMode(lines, false)
+}
+
+func (m model) scaffoldLinesMode(lines []string, trim bool) string {
 	spec := m.pageSpec()
 	title := ""
 	if spec.Title != nil {
@@ -361,8 +373,10 @@ func (m model) scaffoldLines(lines []string) string {
 	// bytes sent per frame (most noticeably over SSH). Rows that carry a
 	// selection or hover background pad themselves so the highlight spans
 	// the full width.
-	for i, ln := range lines {
-		lines[i] = trimWidth(ln, m.width)
+	if trim {
+		for i, ln := range lines {
+			lines[i] = trimWidth(ln, m.width)
+		}
 	}
 
 	// Footer middle segment precedence: confirmation prompts and page

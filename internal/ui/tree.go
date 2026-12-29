@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/lonsty/diffwalk/internal/diff"
 	"github.com/lonsty/diffwalk/internal/git"
@@ -272,7 +273,11 @@ func (m model) viewTree() string {
 		// The block sits below everything already drawn; give it the rest of
 		// the body so extra prefix lines cannot push the frame out of shape.
 		remaining := max(1, bodyH-len(lines))
-		lines = append(lines, centerBlock(m.emptyTreeLines(), w, remaining)...)
+		block := centerBlock(m.emptyTreeLines(), w, remaining)
+		for i, ln := range block {
+			block[i] = trimWidth(ln, w)
+		}
+		lines = append(lines, block...)
 	}
 	for i := start; i < len(m.rows) && len(lines) < bodyH; i++ {
 		lines = append(lines, m.renderRow(m.rows[i], i == m.cursor, m.hoverRow == i+1, w))
@@ -281,7 +286,7 @@ func (m model) viewTree() string {
 		lines = append(lines, "")
 	}
 
-	return m.scaffoldLines(lines)
+	return m.scaffoldLinesBounded(lines)
 }
 
 // treeRootLine renders the tree's top line: the repository name, then the
@@ -292,7 +297,7 @@ func (m model) viewTree() string {
 func (m model) treeRootLine(w int) string {
 	root := " " + bold(fg(m.theme.Body, m.projectName())) + fg(m.theme.Dim, "/")
 	if !m.statusOK {
-		return fill(root, w)
+		return trimWidth(fill(root, w), w)
 	}
 	root += "  " + m.repoBranchLabel(m.status)
 	if seg := m.treeStatusSegments(m.status); seg != "" {
@@ -907,5 +912,30 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 	}
 
 	line := b.StringPadded(width)
+	// Keep the row within width so the tree page can skip scaffoldLines' trim.
+	// A row with an embedded newline becomes several physical lines, each
+	// trimmed on its own, matching the old per-line scaffold trim. When a
+	// non-simple rune made widthOf ambiguous (b.needsVW), measure and cut
+	// with the grapheme-aware vw/ansi.Truncate instead.
+	switch {
+	case strings.ContainsRune(line, '\n'):
+		parts := strings.Split(line, "\n")
+		for i, p := range parts {
+			if b.needsVW {
+				if vw(p) > width {
+					parts[i] = ansi.Truncate(p, width, "")
+				}
+			} else {
+				parts[i] = trimWidth(p, width)
+			}
+		}
+		line = strings.Join(parts, "\n")
+	case b.Width() > width || (b.needsVW && vw(line) > width):
+		if b.needsVW {
+			line = ansi.Truncate(line, width, "")
+		} else {
+			line = trimWidth(line, width)
+		}
+	}
 	return withHover(line, selected, hovered, m.theme)
 }

@@ -110,7 +110,10 @@ func TestRenderRowStatusTokensMatchReference(t *testing.T) {
 					for _, hovered := range []bool{false, true} {
 						for _, r := range m.rows {
 							got := m.renderRow(r, selected, hovered, width)
-							want := refRenderRowZoneWidth(m, r, selected, hovered, width)
+							if vw(got) > width {
+								t.Fatalf("renderRow overflows width: got %d > %d: %q", vw(got), width, stripANSI(got))
+							}
+							want := trimWidth(refRenderRowZoneWidth(m, r, selected, hovered, width), width)
 							if got != want {
 								t.Fatalf("icons=%v width=%d sel=%v hov=%v row=%q mismatch\ngot:  %q\nwant: %q", icons, width, selected, hovered, r.Node.Path, got, want)
 							}
