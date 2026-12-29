@@ -990,8 +990,14 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 		// would grow past tokBuf onto the heap (still correct, just allocated).
 		var tokBuf [4]statusToken
 		tokens := m.appendStatusTokens(tokBuf[:0], f)
-		sep := fg(m.theme.Faint, " · ")
-		sepW := vw(sep)
+		// The separator string and its width are only needed when the zone
+		// joins two or more tokens; the common single-token row (diff stat
+		// only) never builds or scans it.
+		sep, sepW := "", 0
+		if len(tokens) > 1 {
+			sep = fg(m.theme.Faint, " · ")
+			sepW = 3
+		}
 		// The bar column exists for every file row at a given width, based on
 		// the row prefix only (never on this row's own tokens) so bars start
 		// at the same column on every row and stay comparable; the name and
@@ -1012,7 +1018,10 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 			// and ansi.Truncate on combining graphemes. displayWidth reuses the
 			// builder's maintained width for simple text and rescans only when
 			// a grapheme sequence made widthOf ambiguous.
-			zoneFull, zoneFullW := statusZoneJoin(tokens, 0, sep, sepW)
+			zoneFull, zoneFullW := tokens[0].text, tokens[0].w
+			if len(tokens) > 1 {
+				zoneFull, zoneFullW = statusZoneJoin(tokens, 0, sep, sepW)
+			}
 			bw := b.displayWidth()
 			avail := zoneLimit - bw - zoneFullW - 1
 			nameW := zoneWidthSimple(name)

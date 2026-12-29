@@ -119,3 +119,17 @@ func TestMakeStatusTokenKnownFixedWidthsMatchScan(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusZoneSeparatorWidthFromScanIsThree(t *testing.T) {
+	// renderRow assumes the separator " · " is three simple columns; guard
+	// that assumption for every built-in theme and for custom empty colours.
+	for _, th := range []Theme{themes["dark"], themes["light"], monoTheme, {Faint: ""}, {Faint: "75"}} {
+		sep := fg(th.Faint, " · ")
+		if got := vw(sep); got != 3 {
+			t.Fatalf("separator width for theme %+v = %d, want 3", th, got)
+		}
+		if _, simple := widthOfSimple(sep); !simple {
+			t.Fatalf("separator for theme %+v is not simple-width", th)
+		}
+	}
+}
