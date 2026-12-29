@@ -434,12 +434,12 @@ type refChipLayout struct {
 
 func (m model) refChipLayout() refChipLayout {
 	hl := m.computeHeader(m.headerTitle())
-	rbw := vw(hl.rightBlock)
+	rbw := hl.rightBlockW
 	chipsStart := hl.start
 	if hl.shown > 0 {
 		// The right block also holds the quick buttons and a separator; the
 		// chips sit at its tail.
-		chipsStart = hl.start + vw(hl.rightBlock) - vw(hl.right)
+		chipsStart = hl.start + rbw - vw(hl.right)
 	}
 	if rbw > m.width-1 {
 		// renderHeaderWithTitle clips the right block from the right edge and

@@ -587,10 +587,13 @@ type headerLayout struct {
 	right      string
 	quick      string // rendered quick block ("" when hidden)
 	rightBlock string // quick + separator + right, or just right
-	segs       []quickBarSegment
-	shown      int // how many leading quick buttons fit
-	start      int // 0-based column where the right block begins
-	quickStart int // 0-based column of the first quick button, -1 if none
+	// rightBlockW is vw(rightBlock), cached so renderHeaderWithTitle and the
+	// chip click zones read the same width the layout positioned against.
+	rightBlockW int
+	segs        []quickBarSegment
+	shown       int // how many leading quick buttons fit
+	start       int // 0-based column where the right block begins
+	quickStart  int // 0-based column of the first quick button, -1 if none
 }
 
 // computeHeader lays out the header for the current width and state using the
@@ -642,13 +645,20 @@ func (m model) computeHeaderFor(spec pageSpec, title string) headerLayout {
 		shown++
 	}
 	hl.shown = shown
+	rightBlockW := rw
 	if shown > 0 {
 		hl.quick = m.renderQuickSegs(segs[:shown], actions[:shown])
 		hl.rightBlock = hl.quick + sep + right
+		// Measure the quick block once instead of re-scanning the whole
+		// quick + sep + right string (sep and right widths are already known).
+		// Measuring hl.quick keeps the old whole-block width when a grapheme
+		// spans a segment boundary.
+		rightBlockW = vw(hl.quick) + sepW + rw
 	} else {
 		hl.rightBlock = right
 	}
-	hl.start = m.width - 1 - vw(hl.rightBlock)
+	hl.rightBlockW = rightBlockW
+	hl.start = m.width - 1 - rightBlockW
 	if shown > 0 {
 		hl.quickStart = hl.start
 	}
@@ -677,25 +687,50 @@ func (m model) quickZones() [][2]int {
 // active label is bold white, hover brightens a dim label to white; neither
 // uses a background block or underline.
 func (m model) renderQuickSegs(segs []quickBarSegment, actions []quickAction) string {
+	gap := strings.Repeat(" ", quickGap)
 	var line strings.Builder
+	// Best-effort size: each segment is a keycap plus its label plus styling.
+	size := 0
+	for _, s := range segs {
+		if add := len(s.key) + len(s.label) + 24 + len(gap); add > 0 && size < 1<<20-add {
+			size += add
+		}
+	}
+	line.Grow(size)
+	writeFg := func(open, text string) {
+		if open != "" {
+			line.WriteString(open)
+		}
+		line.WriteString(text)
+		if open != "" {
+			line.WriteString("\033[39m")
+		}
+	}
+	writeBoldFg := func(open, text string) {
+		line.WriteString("\033[1m")
+		writeFg(open, text)
+		line.WriteString("\033[22m")
+	}
 	for i, s := range segs {
 		if i > 0 {
-			line.WriteString(strings.Repeat(" ", quickGap))
+			line.WriteString(gap)
 		}
-		keyStyle := bold(fg(m.theme.Body, s.key))
+		writeBoldFg(sgrFgOpen(m.theme.Body), s.key)
+		line.WriteByte(' ')
 		if s.styledLabel != "" {
-			line.WriteString(keyStyle + " " + s.styledLabel)
+			line.WriteString(s.styledLabel)
 			continue
 		}
-		labelStyle := fg(m.theme.Dim, s.label)
 		active := i < len(actions) && actions[i].Active
 		hovered := i < len(actions) && m.hoverQuick == actions[i].Key
-		if active {
-			labelStyle = bold(fg(m.theme.Body, s.label))
-		} else if hovered {
-			labelStyle = fg(m.theme.Body, s.label)
+		switch {
+		case active:
+			writeBoldFg(sgrFgOpen(m.theme.Body), s.label)
+		case hovered:
+			writeFg(sgrFgOpen(m.theme.Body), s.label)
+		default:
+			writeFg(sgrFgOpen(m.theme.Dim), s.label)
 		}
-		line.WriteString(keyStyle + " " + labelStyle)
 	}
 	return line.String()
 }
@@ -708,7 +743,7 @@ func (m model) renderHeaderWithTitle(title string) string {
 	if w <= 0 {
 		return ""
 	}
-	rbw := vw(hl.rightBlock)
+	rbw := hl.rightBlockW
 	if rbw > w-1 {
 		// The right block alone is wider than the header: clip it to the
 		// header width and drop the title, so the row never wraps and breaks
