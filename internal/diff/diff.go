@@ -113,6 +113,33 @@ func sortTree(n *TreeNode) {
 	}
 }
 
+// PruneTree filters a tree built by BuildTree, keeping only file nodes for
+// which keep returns true. File nodes are returned as-is (shared with the
+// base tree); directory nodes are copied only when they keep at least one
+// descendant, preserving the base order. The result equals BuildTree over the
+// kept files (same names, paths, order, directory nodes), without re-sorting
+// or reallocating file nodes.
+func PruneTree(base []*TreeNode, keep func(*FileEntry) bool) []*TreeNode {
+	var out []*TreeNode
+	for _, n := range base {
+		if !n.IsDir {
+			// BuildTree only makes file nodes with a non-nil File; a synthetic
+			// nil-File node cannot come from BuildTree and is dropped.
+			if n.File != nil && keep(n.File) {
+				out = append(out, n)
+			}
+			continue
+		}
+		children := PruneTree(n.Children, keep)
+		if len(children) == 0 {
+			continue
+		}
+		dir := &TreeNode{Name: n.Name, Path: n.Path, IsDir: true, Expanded: n.Expanded, Children: children}
+		out = append(out, dir)
+	}
+	return out
+}
+
 // Annotate fills Files/Reviewed for every directory in one post-order pass,
 // so View() never has to walk the tree.
 func Annotate(ns []*TreeNode) (files, reviewed int) {

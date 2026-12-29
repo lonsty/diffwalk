@@ -75,7 +75,7 @@ func (m model) treeReviewed(k string) (tea.Model, tea.Cmd) {
 		m.refreshRows()
 	} else if cur.File != nil {
 		cur.File.Reviewed = !cur.File.Reviewed
-		m.syncReviewed()
+		m.syncReviewed(cur.File.Path)
 		if m.revFilter != filterAll {
 			m.rebuild()
 		}

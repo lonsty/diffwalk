@@ -202,3 +202,83 @@ func BenchmarkRefBuildTree(b *testing.B) {
 		_ = refBuildTree(files)
 	}
 }
+
+func TestPruneTreeMatchesBuildTree(t *testing.T) {
+	files := []FileEntry{
+		{Path: "pkg/a/x.go", Status: Modified, Added: 1},
+		{Path: "pkg/a/y.go", Status: Modified, Added: 2},
+		{Path: "pkg/b/z.go", Status: Modified, Added: 3},
+		{Path: "top.go", Status: Modified, Added: 4},
+		{Path: "empty/mid/deep.go", Status: Added, Added: 5},
+	}
+	base := BuildTree(files)
+	for mask := 0; mask < 1<<len(files); mask++ {
+		keep := func(f *FileEntry) bool {
+			if f == nil {
+				return true
+			}
+			for i := range files {
+				if f.Path == files[i].Path {
+					return mask&(1<<i) != 0
+				}
+			}
+			return false
+		}
+		pruned := PruneTree(base, keep)
+		var visible []FileEntry
+		for i, f := range files {
+			if mask&(1<<i) != 0 {
+				visible = append(visible, f)
+			}
+		}
+		want := BuildTree(visible)
+		ps, ws := treeSignature(pruned), treeSignature(want)
+		if strings.Join(ps, "\n") != strings.Join(ws, "\n") {
+			t.Fatalf("mask=%b pruned mismatch:\ngot:\n%s\nwant:\n%s", mask, strings.Join(ps, "\n"), strings.Join(ws, "\n"))
+		}
+		pf, pr := Annotate(pruned)
+		wf, wr := Annotate(want)
+		if pf != wf || pr != wr {
+			t.Fatalf("mask=%b Annotate = (%d,%d), want (%d,%d)", mask, pf, pr, wf, wr)
+		}
+		vp, vw := visibleRowSignature(pruned), visibleRowSignature(want)
+		if strings.Join(vp, "\n") != strings.Join(vw, "\n") {
+			t.Fatalf("mask=%b VisibleRows mismatch", mask)
+		}
+		// Shared file nodes: PruneTree must reuse the base file node pointers.
+		baseByPath := map[*TreeNode]bool{}
+		var markBase func([]*TreeNode)
+		markBase = func(ns []*TreeNode) {
+			for _, n := range ns {
+				baseByPath[n] = true
+				markBase(n.Children)
+			}
+		}
+		markBase(base)
+		var checkShared func([]*TreeNode)
+		checkShared = func(ns []*TreeNode) {
+			for _, n := range ns {
+				if !n.IsDir {
+					if !baseByPath[n] {
+						t.Fatalf("mask=%b file node %q not shared from base tree", mask, n.Path)
+					}
+				} else {
+					checkShared(n.Children)
+				}
+			}
+		}
+		checkShared(pruned)
+	}
+}
+
+func TestPruneTreeSharesFileNodes(t *testing.T) {
+	files := []FileEntry{{Path: "a/x.go"}, {Path: "a/y.go"}}
+	base := BuildTree(files)
+	pruned := PruneTree(base, func(f *FileEntry) bool { return f != nil && f.Path == "a/x.go" })
+	if len(pruned) != 1 || len(pruned[0].Children) != 1 {
+		t.Fatalf("pruned = %+v", pruned)
+	}
+	if pruned[0].Children[0] != base[0].Children[0] {
+		t.Fatal("PruneTree must reuse the base file node pointer")
+	}
+}

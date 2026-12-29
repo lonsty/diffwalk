@@ -148,6 +148,13 @@ type changeListState struct {
 	filter       string            // tree path filter query (case-insensitive substring)
 	lowerPaths   map[string]string // path -> lowercase, cached for filter matching
 	iconCache    map[string]string // path -> icon rendered when icons are on
+	// baseTree is the full (unfiltered) tree skeleton cached across rebuilds;
+	// baseTreeKey is its fingerprint over m.files' paths and baseTreeHead is
+	// the address of m.files[0] when the skeleton was built, so a replaced
+	// file list (reload, test mutation or new backing array) invalidates it.
+	baseTree     []*diff.TreeNode
+	baseTreeKey  uint64
+	baseTreeHead *diff.FileEntry
 	ignore       *diff.IgnoreRules // low-attention rules loaded from the global ignore config
 	ignoreErr    string            // last ignore config load error (shown on the tree page)
 	listErr      string            // the change list failed to load; shown on the tree
@@ -753,6 +760,30 @@ func maxChangeOf(files []diff.FileEntry) int {
 // its annotations. Directory fold state is remembered by path across rebuilds
 // (BuildTree constructs every directory expanded), and directories hidden by
 // the current filter keep their remembered state for when they reappear.
+// filesTreeKey fingerprints the tree-defining part of m.files: the number of
+// files and every path (FNV-1a). Pointer identity of the backing array is
+// checked separately through baseTreeHead.
+func filesTreeKey(files []diff.FileEntry) uint64 {
+	h := uint64(14695981039346656037)
+	mix := func(b byte) {
+		h ^= uint64(b)
+		h *= 1099511628211
+	}
+	for i := range files {
+		p := files[i].Path
+		n := uint64(len(p))
+		for k := 0; k < 8; k++ {
+			mix(byte(n >> (8 * k)))
+		}
+		for j := 0; j < len(p); j++ {
+			mix(p[j])
+		}
+	}
+	mix(byte(len(files)))
+	mix(byte(len(files) >> 8))
+	return h
+}
+
 func (m *model) rebuild() {
 	if m.collapsedDirs == nil {
 		m.collapsedDirs = map[string]bool{}
@@ -773,7 +804,6 @@ func (m *model) rebuild() {
 	}
 	walk(m.tree)
 
-	visible := make([]diff.FileEntry, 0, len(m.files))
 	q := strings.ToLower(m.filter)
 	if len(m.lowerPaths) != len(m.files) {
 		// Rebuild the lowercase-path cache when the change list changed or a
@@ -793,31 +823,46 @@ func (m *model) rebuild() {
 			m.iconCache[f.Path] = iconFor(f.Path, true)
 		}
 	}
-	for _, f := range m.files {
+	key := filesTreeKey(m.files)
+	var head *diff.FileEntry
+	if len(m.files) > 0 {
+		head = &m.files[0]
+	}
+	if (len(m.baseTree) == 0 && len(m.files) > 0) || key != m.baseTreeKey || head != m.baseTreeHead {
+		// The file list itself changed (reload or a test mutating paths):
+		// rebuild the full skeleton once; later filter/toggle rebuilds prune
+		// this skeleton instead of re-allocating every file node.
+		m.baseTree = diff.BuildTree(m.files)
+		m.baseTreeKey = key
+		m.baseTreeHead = head
+	}
+	keep := func(f *diff.FileEntry) bool {
 		if !m.showAll && f.LowAttention {
-			continue
+			return false
 		}
 		switch m.revFilter {
 		case filterUnreviewed:
 			if f.Reviewed {
-				continue
+				return false
 			}
 		case filterReviewed:
 			if !f.Reviewed {
-				continue
+				return false
 			}
 		}
-		lp, ok := m.lowerPaths[f.Path]
-		if !ok {
-			lp = strings.ToLower(f.Path)
-			m.lowerPaths[f.Path] = lp
+		if q != "" {
+			lp, ok := m.lowerPaths[f.Path]
+			if !ok {
+				lp = strings.ToLower(f.Path)
+				m.lowerPaths[f.Path] = lp
+			}
+			if !strings.Contains(lp, q) {
+				return false
+			}
 		}
-		if q != "" && !strings.Contains(lp, q) {
-			continue
-		}
-		visible = append(visible, f)
+		return true
 	}
-	m.tree = diff.BuildTree(visible)
+	m.tree = diff.PruneTree(m.baseTree, keep)
 	walk = func(ns []*diff.TreeNode) {
 		for _, n := range ns {
 			if !n.IsDir {
@@ -1637,12 +1682,21 @@ func (m *model) persist(refresh ...string) {
 // and refreshes the per-directory counters, then persists. Only the files whose
 // mark actually changed get fresh fingerprints; the rest come from the loaded
 // snapshot.
-func (m *model) syncReviewed() {
+func (m *model) syncReviewed(toggled ...string) {
+	// Tree file nodes share their *FileEntry with m.files (PruneTree reuses
+	// the base tree's nodes), so the node's Reviewed change is already visible
+	// in m.files; the explicit toggled path tells persist which fingerprint
+	// must be refreshed. The walk still reconciles any detached nodes (a
+	// model/test that built its tree from copies).
 	idx := map[string]int{}
 	for i := range m.files {
 		idx[m.files[i].Path] = i
 	}
-	var changed []string
+	changed := append([]string(nil), toggled...)
+	seen := map[string]bool{}
+	for _, p := range changed {
+		seen[p] = true
+	}
 	var walk func([]*diff.TreeNode)
 	walk = func(ns []*diff.TreeNode) {
 		for _, n := range ns {
@@ -1653,7 +1707,10 @@ func (m *model) syncReviewed() {
 			if n.File != nil {
 				if i, ok := idx[n.File.Path]; ok && m.files[i].Reviewed != n.File.Reviewed {
 					m.files[i].Reviewed = n.File.Reviewed
-					changed = append(changed, n.File.Path)
+					if !seen[n.File.Path] {
+						seen[n.File.Path] = true
+						changed = append(changed, n.File.Path)
+					}
 				}
 			}
 		}
