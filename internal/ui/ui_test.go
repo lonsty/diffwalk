@@ -24,6 +24,11 @@ func TestFuzzyScore(t *testing.T) {
 		{"out of order", "master", "rtm", false},
 		{"missing rune", "master", "mx", false},
 		{"empty string no query", "", "", true},
+		{"non-ascii chinese", "feature/中文分支", "中文", true},
+		{"non-ascii accents", "feat/café-fix", "café", true},
+		{"non-ascii ordered subsequence", "feature/中文分支", "中支", true},
+		{"non-ascii out of order", "feature/中文分支", "支中", false},
+		{"non-ascii missing rune", "feature/中文分支", "日", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -43,6 +48,18 @@ func TestFuzzyScore(t *testing.T) {
 	spread, _ := fuzzyScore("axbxcx", "abc")
 	if contiguous >= spread {
 		t.Fatalf("contiguous %d vs spread %d; contiguous should be cheaper", contiguous, spread)
+	}
+	// Non-ASCII names rank by rune position the same way: a contiguous early
+	// match beats a spread-out later one.
+	ea, _ := fuzzyScore("中文分支", "中文")
+	eb, _ := fuzzyScore("分支中文", "中文")
+	if ea >= eb {
+		t.Fatalf("early non-ASCII match scored %d, later %d", ea, eb)
+	}
+	ca, _ := fuzzyScore("ab中文cd", "中文")
+	sa, _ := fuzzyScore("a中b文c", "中文")
+	if ca >= sa {
+		t.Fatalf("contiguous non-ASCII %d vs spread %d", ca, sa)
 	}
 }
 

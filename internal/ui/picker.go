@@ -108,25 +108,32 @@ func (p *pickerState) visibleBranches() []refItem {
 }
 
 // fuzzyScore reports whether every rune of query appears in s in order, and
-// returns a cost that prefers earlier and more contiguous matches.
+// returns a cost that prefers earlier and more contiguous matches. Matching
+// and scoring walk rune positions (never byte offsets) so non-ASCII branch
+// names match and rank the same way ASCII names do.
 func fuzzyScore(s, query string) (int, bool) {
-	low := strings.ToLower(s)
-	q := strings.ToLower(query)
+	runes := []rune(strings.ToLower(s))
+	q := []rune(strings.ToLower(query))
 	pos := 0
 	score := 0
 	lastHit := -2
 	for _, qr := range q {
-		idx := strings.IndexRune(low[pos:], qr)
-		if idx < 0 {
+		found := -1
+		for i := pos; i < len(runes); i++ {
+			if runes[i] == qr {
+				found = i
+				break
+			}
+		}
+		if found < 0 {
 			return 0, false
 		}
-		abs := pos + idx
-		score += abs // later matches cost more
-		if abs != lastHit+1 {
+		score += found // later matches cost more
+		if found != lastHit+1 {
 			score += 4 // a gap costs more than an early match
 		}
-		lastHit = abs
-		pos = abs + 1
+		lastHit = found
+		pos = found + 1
 	}
 	return score, true
 }
