@@ -959,10 +959,23 @@ func (m model) viewDiff() string {
 	empty := !m.diffLoading && len(m.diffLines) == 0
 	if !empty && !m.diffLoading {
 		empty = true
-		for _, ln := range m.diffLines {
-			if t := strings.TrimSpace(stripANSI(ln)); t != "" && t != "(no changes)" {
-				empty = false
-				break
+		if len(m.diffPlain) > 0 {
+			// Reuse the ANSI-stripped lines computed once on load instead of
+			// stripping every line on each frame.
+			for _, pl := range m.diffPlain {
+				if t := strings.TrimSpace(pl); t != "" && t != "(no changes)" {
+					empty = false
+					break
+				}
+			}
+		} else {
+			// Models built without applyDiffLoaded (tests) may only set
+			// diffLines: fall back to stripping ANSI here.
+			for _, ln := range m.diffLines {
+				if t := strings.TrimSpace(stripANSI(ln)); t != "" && t != "(no changes)" {
+					empty = false
+					break
+				}
 			}
 		}
 	}
