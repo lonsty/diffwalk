@@ -120,6 +120,23 @@ type changeListState struct {
 	// the tree (filter typing/clearing, low-attention toggle, reload) keeps
 	// them folded; a directory hidden by a filter stays remembered.
 	collapsedDirs map[string]bool
+	// rangeKeyCache memoizes rangeKey() keyed on every input it depends on, so
+	// rendering, hover, comment writes and mark persistence reuse one result
+	// instead of spawning rev-parse per call. It is a shared pointer because
+	// model is copied by value in Update/View; a fresh model gets its own cache.
+	rangeKeyCache *rangeKeyCacheEntry
+}
+
+// rangeKeyCacheEntry holds the last computed range key and the inputs it was
+// derived from. valid is false until the first computation.
+type rangeKeyCacheEntry struct {
+	valid      bool
+	repo       *git.Repository
+	compare    git.CompareMode
+	base       git.Ref
+	head       git.Ref
+	headBranch string
+	key        string
 }
 
 // headerState is the transient header interaction state: the inline edit
@@ -368,15 +385,16 @@ func New(repo *git.Repository, base string, opts Options) (model, error) {
 		opts.Theme = DefaultOptions().Theme
 	}
 	m := model{
-		repo:         repo,
-		opts:         opts,
-		theme:        opts.Theme,
-		base:         git.Ref{Branch: base},
-		compare:      opts.Compare,
-		store:        NewReviewStore(repo),
-		commentState: commentState{actor: store.Actor{Name: repo.UserIdentity(), Source: comment.SourceHuman}, cardWrapCache: &cardWrapCache{}},
-		dispatch:     &statusDispatch{},
-		helpCache:    &helpLineCache{},
+		repo:          repo,
+		opts:          opts,
+		theme:         opts.Theme,
+		base:          git.Ref{Branch: base},
+		compare:       opts.Compare,
+		store:         NewReviewStore(repo),
+		commentState:  commentState{actor: store.Actor{Name: repo.UserIdentity(), Source: comment.SourceHuman}, cardWrapCache: &cardWrapCache{}},
+		dispatch:      &statusDispatch{},
+		helpCache:     &helpLineCache{},
+		rangeKeyCache: &rangeKeyCacheEntry{},
 	}
 	m.lastN = 1
 	m.loadIgnore()
@@ -1414,7 +1432,18 @@ func (m model) rangeKey() string {
 	if m.repo == nil {
 		return m.rangeScope
 	}
-	key, _ := reviewIdentity(m.repo, m.compare, m.base, m.head, m.headBranchName())
+	hb := m.headBranchName()
+	if c := m.rangeKeyCache; c != nil && c.valid && c.repo == m.repo &&
+		c.compare == m.compare && c.base == m.base && c.head == m.head && c.headBranch == hb {
+		return c.key
+	}
+	key, _ := reviewIdentity(m.repo, m.compare, m.base, m.head, hb)
+	if c := m.rangeKeyCache; c != nil {
+		*c = rangeKeyCacheEntry{
+			valid: true, repo: m.repo, compare: m.compare,
+			base: m.base, head: m.head, headBranch: hb, key: key,
+		}
+	}
 	return key
 }
 

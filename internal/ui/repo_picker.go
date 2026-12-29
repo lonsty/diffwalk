@@ -288,7 +288,7 @@ func NewRepoPicker(root string, opts Options) model {
 	if opts.Theme.Name == "" {
 		opts.Theme = DefaultOptions().Theme
 	}
-	m := model{opts: opts, theme: opts.Theme, cur: pageRepo, startDir: root, dispatch: &statusDispatch{}, helpCache: &helpLineCache{}, commentState: commentState{cardWrapCache: &cardWrapCache{}}}
+	m := model{opts: opts, theme: opts.Theme, cur: pageRepo, startDir: root, dispatch: &statusDispatch{}, helpCache: &helpLineCache{}, rangeKeyCache: &rangeKeyCacheEntry{}, commentState: commentState{cardWrapCache: &cardWrapCache{}}}
 	m.rps = repoPickerState{root: root, loading: true}
 	m.loadIgnore()
 	return m
