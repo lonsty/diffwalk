@@ -103,6 +103,7 @@ type changeListState struct {
 	filterMode   bool              // tree path filter input is active
 	filter       string            // tree path filter query (case-insensitive substring)
 	lowerPaths   map[string]string // path -> lowercase, cached for filter matching
+	iconCache    map[string]string // path -> icon rendered when icons are on
 	ignore       *diff.IgnoreRules // low-attention rules loaded from the global ignore config
 	ignoreErr    string            // last ignore config load error (shown on the tree page)
 	listErr      string            // the change list failed to load; shown on the tree
@@ -703,6 +704,15 @@ func (m *model) rebuild() {
 		m.lowerPaths = make(map[string]string, len(m.files))
 		for _, f := range m.files {
 			m.lowerPaths[f.Path] = strings.ToLower(f.Path)
+		}
+	}
+	if len(m.iconCache) != len(m.files) {
+		// Icons depend only on the path (and are only drawn when icons are
+		// enabled), so cache the enabled-state icon and let rendering decide
+		// whether to show it.
+		m.iconCache = make(map[string]string, len(m.files))
+		for _, f := range m.files {
+			m.iconCache[f.Path] = iconFor(f.Path, true)
 		}
 	}
 	for _, f := range m.files {

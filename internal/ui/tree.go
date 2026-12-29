@@ -688,7 +688,7 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 				nameColor, iconColor = m.theme.Reviewed, m.theme.Reviewed
 			}
 		}
-		b.add(fg(iconColor, iconFor(f.Path, m.opts.Icons)))
+		b.add(fg(iconColor, m.iconForFile(f.Path)))
 		b.add(" ")
 
 		st := statusOf(f)

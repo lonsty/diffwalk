@@ -331,6 +331,19 @@ func repoIcon(useIcons bool) string {
 	return iconRepo
 }
 
+// iconForFile returns the file icon for a tree row, reusing the per-path cache
+// built on reload/rebuild and falling back to a direct lookup for models built
+// without one.
+func (m model) iconForFile(path string) string {
+	if !m.opts.Icons {
+		return " "
+	}
+	if ic, ok := m.iconCache[path]; ok {
+		return ic
+	}
+	return iconFor(path, true)
+}
+
 func iconFor(path string, useIcons bool) string {
 	if !useIcons {
 		return " "
