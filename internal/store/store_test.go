@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lonsty/diffwalk/internal/comment"
 	"github.com/lonsty/diffwalk/internal/git"
@@ -566,5 +567,44 @@ func TestSaveMarksSkipsUnchangedRows(t *testing.T) {
 	got = db.LoadMarks("s", files, fps2)
 	if got["b.txt"] || !got["a.txt"] || !got["c.txt"] {
 		t.Fatalf("marks after remove = %v", got)
+	}
+}
+
+func TestRecordBaseSingleUpsertSemantics(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	repo, _ := testRepo(t)
+	db, err := Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// First record creates the scope row with the baseline.
+	db.RecordBase("s", "base1")
+	if got := db.MetaBase("s"); got != "base1" {
+		t.Fatalf("base after first record = %q, want base1", got)
+	}
+	// Same baseline repeated keeps the value and does not advance updated_at.
+	var updated1 int64
+	if err := db.sql.QueryRow(`SELECT updated_at FROM scopes WHERE repo_key=? AND scope_key=?`, db.repoKey, "s").Scan(&updated1); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	db.RecordBase("s", "base1")
+	var updated2 int64
+	if err := db.sql.QueryRow(`SELECT updated_at FROM scopes WHERE repo_key=? AND scope_key=?`, db.repoKey, "s").Scan(&updated2); err != nil {
+		t.Fatal(err)
+	}
+	if updated2 != updated1 {
+		t.Fatalf("unchanged base advanced updated_at: %d -> %d", updated1, updated2)
+	}
+	// A new baseline updates both the value and updated_at.
+	db.RecordBase("s", "base2")
+	if got := db.MetaBase("s"); got != "base2" {
+		t.Fatalf("base after update = %q, want base2", got)
+	}
+	// An empty baseline must not overwrite the existing value.
+	db.RecordBase("s", "")
+	if got := db.MetaBase("s"); got != "base2" {
+		t.Fatalf("empty base overwrote: %q", got)
 	}
 }

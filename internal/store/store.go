@@ -293,14 +293,20 @@ func (d *DB) MetaBase(scope string) string {
 }
 
 // RecordBase stores the resolved baseline commit for a scope when it changed.
+// It is a single idempotent upsert: updated_at only advances when the base
+// commit actually differs, so repeated reloads with the same baseline neither
+// need a prior SELECT nor reorder the scope list.
 func (d *DB) RecordBase(scope, baseCommit string) {
 	if d == nil || d.sql == nil || scope == "" || baseCommit == "" {
 		return
 	}
-	if d.MetaBase(scope) == baseCommit {
-		return
-	}
-	_ = d.ensureScopeDS(scope, "", "", baseCommit)
+	_, _ = d.sql.Exec(
+		`INSERT INTO scopes(repo_key, scope_key, mode, kind, base_commit, updated_at) VALUES(?,?,?,?,?,?)
+		 ON CONFLICT(repo_key, scope_key) DO UPDATE SET
+		   updated_at=CASE WHEN excluded.base_commit<>'' AND excluded.base_commit<>scopes.base_commit
+		     THEN excluded.updated_at ELSE scopes.updated_at END,
+		   base_commit=CASE WHEN excluded.base_commit<>'' THEN excluded.base_commit ELSE scopes.base_commit END`,
+		d.repoKey, scope, "", "", baseCommit, nowMillis())
 }
 
 // LoadMarks returns the paths marked reviewed for scope whose stored
