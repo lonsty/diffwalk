@@ -60,6 +60,14 @@ type repoPickerState struct {
 	returnAnchorDir bool
 	returnAnchorRow int
 	returnAnchorOK  bool
+	// lowerCache memoizes the lowercased Rel/Name of each repository leaf for
+	// filter matching. Rebuilt whenever a scan result installs a new tree.
+	lowerCache map[*repoNode]repoLowerFields
+}
+
+type repoLowerFields struct {
+	rel  string
+	name string
 }
 
 type reposScannedMsg struct {
@@ -131,23 +139,57 @@ func visibleRepoRows(nodes []*repoNode, depth int, more []bool, out *[]repoRow) 
 // filtering reports whether a non-empty filter query is currently applied.
 func (p *repoPickerState) filtering() bool { return strings.TrimSpace(p.filter) != "" }
 
+// rebuildRepoLowerCache refreshes the lowercased Rel/Name memo for every
+// repository leaf in the current tree.
+func (p *repoPickerState) rebuildRepoLowerCache() {
+	cache := make(map[*repoNode]repoLowerFields)
+	var walk func(nodes []*repoNode)
+	walk = func(nodes []*repoNode) {
+		for _, n := range nodes {
+			if n.IsDir {
+				walk(n.Children)
+				continue
+			}
+			if n.Entry == nil {
+				continue
+			}
+			cache[n] = repoLowerFields{
+				rel:  strings.ToLower(n.Entry.Info.Rel),
+				name: strings.ToLower(n.Entry.Info.Name),
+			}
+		}
+	}
+	walk(p.tree)
+	p.lowerCache = cache
+}
+
 // repoMatches reports whether a repository leaf matches the filter query
-// (case-insensitive substring of its name or relative path).
-func repoMatches(n *repoNode, q string) bool {
+// (case-insensitive substring of its name or relative path), reusing the
+// precomputed lowercase fields when available.
+func (p *repoPickerState) repoMatches(n *repoNode, q string) bool {
 	if n.IsDir || n.Entry == nil {
 		return false
 	}
-	return strings.Contains(strings.ToLower(n.Entry.Info.Rel), q) ||
-		strings.Contains(strings.ToLower(n.Entry.Info.Name), q)
+	lf, ok := p.lowerCache[n]
+	if !ok {
+		lf = repoLowerFields{
+			rel:  strings.ToLower(n.Entry.Info.Rel),
+			name: strings.ToLower(n.Entry.Info.Name),
+		}
+		if p.lowerCache != nil {
+			p.lowerCache[n] = lf
+		}
+	}
+	return strings.Contains(lf.rel, q) || strings.Contains(lf.name, q)
 }
 
 // filteredRepoNodes keeps only repositories matching q plus the group
 // directories that lead to them, preserving the original ordering.
-func filteredRepoNodes(nodes []*repoNode, q string) []*repoNode {
+func (p *repoPickerState) filteredRepoNodes(nodes []*repoNode, q string) []*repoNode {
 	var out []*repoNode
 	for _, n := range nodes {
 		if n.IsDir {
-			kids := filteredRepoNodes(n.Children, q)
+			kids := p.filteredRepoNodes(n.Children, q)
 			if len(kids) == 0 {
 				continue
 			}
@@ -157,7 +199,7 @@ func filteredRepoNodes(nodes []*repoNode, q string) []*repoNode {
 			out = append(out, &cp)
 			continue
 		}
-		if repoMatches(n, q) {
+		if p.repoMatches(n, q) {
 			out = append(out, n)
 		}
 	}
@@ -195,7 +237,7 @@ func (p *repoPickerState) refreshRows() {
 	p.rows = p.rows[:0]
 	if q := strings.TrimSpace(p.filter); q != "" {
 		q = strings.ToLower(q)
-		filteredRepoRows(filteredRepoNodes(p.tree, q), 0, nil, &p.rows)
+		filteredRepoRows(p.filteredRepoNodes(p.tree, q), 0, nil, &p.rows)
 	} else {
 		visibleRepoRows(p.tree, 0, nil, &p.rows)
 	}

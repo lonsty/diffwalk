@@ -973,6 +973,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.rps.tree = buildRepoTree(msg.entries)
 		annotateRepos(m.rps.tree)
+		m.rps.rebuildRepoLowerCache()
 		m.rps.refreshRows()
 		return m, nil
 
