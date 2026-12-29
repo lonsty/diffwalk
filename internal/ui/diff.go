@@ -274,6 +274,7 @@ func (m model) lineQuote(mt diffLineMeta) string {
 // rebuildDiffDisplay builds the code rows plus inline comment cards and
 // records each code line's display index.
 func (m *model) rebuildDiffDisplay() {
+	m.diffDisplayRebuilds++
 	m.diffDisplay = m.diffDisplay[:0]
 	m.diffCodePos = make([]int, len(m.diffLines))
 	cardW := m.commentCardWidth()

@@ -859,8 +859,10 @@ func (m model) editorCursorAbsRow(edH int) (int, bool) {
 
 // rebuildEditorDisplay refreshes the display list after the inline editor's
 // content or height changed, then keeps the edited line and cursor visible.
+// Scroll positioning only reads the editor layout (which does not depend on
+// the diff display list), so the display list is rebuilt exactly once per
+// keypress.
 func (m *model) rebuildEditorDisplay() {
-	m.rebuildDiffDisplay()
 	m.syncEditorScroll()
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())

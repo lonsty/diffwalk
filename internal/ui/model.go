@@ -213,12 +213,15 @@ type diffState struct {
 	diffCur      int // current line cursor (code line index)
 	diffDisplay  []diffDisplay
 	diffCodePos  []int // code line index -> display row index
-	diffFull     bool  // whole file vs changed hunks only
-	diffLoading  bool
-	diffErr      string // last diff load failure, shown in the diff body and status bar
-	diffOpened   bool   // the pending diff load was triggered by opening a file
-	diffGen      int    // guards against stale async results
-	resizeGen    int    // coalesces terminal resize events into one deferred re-render
+	// diffDisplayRebuilds counts rebuildDiffDisplay calls; tests use it to
+	// assert the editor rebuilds the display list at most once per keypress.
+	diffDisplayRebuilds int
+	diffFull            bool // whole file vs changed hunks only
+	diffLoading         bool
+	diffErr             string // last diff load failure, shown in the diff body and status bar
+	diffOpened          bool   // the pending diff load was triggered by opening a file
+	diffGen             int    // guards against stale async results
+	resizeGen           int    // coalesces terminal resize events into one deferred re-render
 }
 
 // searchState is the diff page search unit: query, matches and current match.
