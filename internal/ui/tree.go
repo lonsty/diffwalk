@@ -589,6 +589,7 @@ func (m model) fitTokens(tokens []string, avail int) []string {
 // renderRow draws one tree line.
 func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 	var b lineBuilder
+	b.prealloc(width)
 
 	// tree rails: depth columns of ancestry, then this row's branch
 	for i := 0; i < r.Depth; i++ {

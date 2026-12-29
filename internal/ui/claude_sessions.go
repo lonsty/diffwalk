@@ -208,6 +208,7 @@ func (m model) viewClaudePicker() string {
 
 func (m model) renderClaudeRow(sess claude.Session, selected, hovered bool, width int) string {
 	var b lineBuilder
+	b.prealloc(width)
 	b.addColored(m.theme.Accent, " "+sess.DisplayName())
 	b.add("  ")
 	status := sess.Status

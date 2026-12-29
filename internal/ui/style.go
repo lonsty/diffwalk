@@ -705,6 +705,18 @@ type lineBuilder struct {
 	needsVW bool
 }
 
+// prealloc pre-sizes the builder as a best-effort estimate for a row of width
+// columns: two bytes per column covers most SGR escapes around the text, plus
+// a fixed allowance. Rows with many separately colored segments may still grow
+// once mid-row, which is harmless; Grow only reduces reallocations and never
+// affects the output. It is a method (not a value-returning constructor)
+// because a strings.Builder must not be copied after Grow.
+func (l *lineBuilder) prealloc(width int) {
+	if width > 0 {
+		l.sb.Grow(width*2 + 64)
+	}
+}
+
 func (l *lineBuilder) add(s string) {
 	l.sb.WriteString(s)
 	l.w += widthOf(s)

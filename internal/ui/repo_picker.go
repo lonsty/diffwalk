@@ -682,6 +682,7 @@ func (m model) viewRepoPicker() string {
 
 func (m model) renderRepoRow(r repoRow, selected, hovered bool, width int) string {
 	var b lineBuilder
+	b.prealloc(width)
 	for i := 0; i < r.Depth; i++ {
 		if r.More[i] {
 			b.addColored(m.theme.Guide, "│  ")
