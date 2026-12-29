@@ -475,6 +475,8 @@ func simpleWidthRune(r rune) bool {
 	switch {
 	case r >= 0xE000 && r <= 0xF8FF: // Nerd Font private-use glyphs
 		return true
+	case r >= 0xF0000 && r <= 0xFFFFD: // supplementary private use area-A (Nerd Font U+F0189 etc.)
+		return true
 	case r >= 0xA1 && r <= 0xFF && r != 0xAD: // Latin-1 punctuation/symbols (· etc.)
 		return true
 	case r >= 0x2010 && r <= 0x2027: // dashes, quotes, ellipsis
@@ -770,6 +772,29 @@ func (l *lineBuilder) padTo(target int) {
 		l.sb.WriteString(strings.Repeat(" ", d))
 		l.w += d
 	}
+}
+
+// zoneWidthSimple is the status-zone width measure: the shared width scan
+// when every rune is simple (the common case for zone tokens and separators),
+// otherwise the grapheme-aware vw fallback.
+func zoneWidthSimple(s string) int {
+	n, simple := widthOfSimple(s)
+	if simple {
+		return n
+	}
+	return vw(s)
+}
+
+// rightAlignWidth is rightAlign with the suffix width already known, so the
+// caller does not rescan the string.
+func (l *lineBuilder) rightAlignWidth(suffix string, sw, limit int) bool {
+	pad := limit - l.w - sw
+	if pad < 0 {
+		return false
+	}
+	l.padTo(l.w + pad)
+	l.add(suffix)
+	return true
 }
 
 func (l *lineBuilder) rightAlign(suffix string, limit int) bool {

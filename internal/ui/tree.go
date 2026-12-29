@@ -737,7 +737,7 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 		// then drop leading status tokens; the diff stat stays last.
 		tokens := m.fileStatusZone(f)
 		zoneFull := m.joinStatusTokens(tokens)
-		zoneFullW := vw(zoneFull)
+		zoneFullW := zoneWidthSimple(zoneFull)
 		// The bar column exists for every file row at a given width, based on
 		// the row prefix only (never on this row's own tokens) so bars start
 		// at the same column on every row and stay comparable; the name and
@@ -764,7 +764,7 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 			kept := m.fitTokens(tokens, zoneLimit-bw-vw(name)-1)
 			if len(kept) != len(tokens) {
 				zone = m.joinStatusTokens(kept)
-				zoneW = vw(zone)
+				zoneW = zoneWidthSimple(zone)
 			}
 		}
 		b.addColored(nameColor, name)
@@ -772,8 +772,9 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 			if avail := zoneLimit - b.displayWidth() - 1; avail > 0 {
 				if zoneW > avail {
 					zone = trimWidth(zone, avail)
+					zoneW = widthOf(zone)
 				}
-				b.rightAlign(zone, zoneLimit)
+				b.rightAlignWidth(zone, zoneW, zoneLimit)
 			}
 		}
 		if includeBar {
