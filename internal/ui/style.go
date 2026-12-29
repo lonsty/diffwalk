@@ -468,19 +468,6 @@ func vw(s string) int {
 	return n
 }
 
-// unsafeWidthRune reports whether r is outside the whitelist of ranges whose
-// cell width widthOf computes exactly like ansi.StringWidth (grapheme
-// sequences such as combining marks, ZWJ emoji, skin-tone modifiers, keycaps).
-func unsafeWidthRune(r rune) bool {
-	if r == 0x1b {
-		return false // our own SGR escapes are part of the fast path
-	}
-	if r >= 0x20 && r < 0x7f {
-		return false
-	}
-	return !simpleWidthRune(r)
-}
-
 // simpleWidthRune reports whether r is in a whitelist of ranges whose cell
 // width widthOf computes exactly like ansi.StringWidth. Everything outside it
 // takes the grapheme-aware fallback in vw.
@@ -517,7 +504,16 @@ func simpleWidthRune(r rune) bool {
 // utf8.DecodeRuneInString for the rune-specific width. CSI/ESC states advance
 // one byte at a time (a CSI terminator is always ASCII 0x40..0x7e).
 func widthOf(s string) int {
-	n := 0
+	n, _ := widthOfSimple(s)
+	return n
+}
+
+// widthOfSimple is widthOf that also reports whether every rune in s is in
+// the simple-width set (printable ASCII, ESC, or simpleWidthRune) — the same
+// condition the old separate per-rune trackWidth pass checked. One scan yields
+// both the width and that flag.
+func widthOfSimple(s string) (n int, simple bool) {
+	simple = true
 	const (
 		stText = iota
 		stEsc  // saw ESC
@@ -538,13 +534,22 @@ func widthOf(s string) int {
 				case b == 0x1b:
 					state = stEsc
 				case b < 0x20:
-				default:
+					simple = false
+				case b < 0x7f:
 					n++
+				default:
+					// 0x7f is counted by the old rune loop's default branch
+					// (+1) but is outside the simple width whitelist.
+					n++
+					simple = false
 				}
 				continue
 			}
 			r, size := utf8.DecodeRuneInString(s[i:])
 			i += size
+			if !simpleWidthRune(r) {
+				simple = false
+			}
 			switch {
 			case r >= 0xE000 && r <= 0xF8FF:
 				n++
@@ -559,8 +564,30 @@ func widthOf(s string) int {
 			}
 			continue
 		}
+		// Escape states: advance exactly like the old byte machine, but still
+		// decode high bytes and flag control bytes so the simple result
+		// matches the old full-string rune pass (which did not know about
+		// escape state).
 		b := s[i]
+		if b >= 0x80 {
+			r, size := utf8.DecodeRuneInString(s[i:])
+			i += size
+			if !simpleWidthRune(r) {
+				simple = false
+			}
+			if state == stEsc {
+				// The byte machine moves to stCSI right after the byte that
+				// follows ESC. Consuming the whole decoded rune skips only
+				// bytes >= 0x80, none of which can be a 0x40..0x7e CSI
+				// terminator, so the resulting state is the same.
+				state = stCSI
+			}
+			continue
+		}
 		i++
+		if (b < 0x20 && b != 0x1b) || b == 0x7f {
+			simple = false
+		}
 		if state == stEsc {
 			// Any byte after ESC moves to the CSI-skip state, which runs to
 			// the first byte in 0x40..0x7e (matching the old rune loop: '[' is
@@ -573,7 +600,7 @@ func widthOf(s string) int {
 			state = stText
 		}
 	}
-	return n
+	return n, simple
 }
 
 // plainASCII8 reports whether chunk is exactly 8 ordinary printable ASCII
@@ -684,22 +711,13 @@ func (l *lineBuilder) prealloc(width int) {
 
 func (l *lineBuilder) add(s string) {
 	l.sb.WriteString(s)
-	l.w += widthOf(s)
-	l.trackWidth(s)
-}
-
-// trackWidth marks the builder for a vw rescan when s contains a rune whose
-// width widthOf may compute differently from ansi.StringWidth (combining
-// marks, ZWJ emoji, modifiers).
-func (l *lineBuilder) trackWidth(s string) {
-	if l.needsVW {
-		return
-	}
-	for _, r := range s {
-		if unsafeWidthRune(r) {
-			l.needsVW = true
-			return
-		}
+	w, simple := widthOfSimple(s)
+	l.w += w
+	if !simple {
+		// A non-simple rune may make widthOf disagree with ansi.StringWidth
+		// (combining marks, ZWJ emoji, modifiers), so displayWidth must rescan
+		// with vw.
+		l.needsVW = true
 	}
 }
 
@@ -716,8 +734,11 @@ func (l *lineBuilder) addColored(c, s string) {
 	l.sb.WriteString(open)
 	l.sb.WriteString(s)
 	l.sb.WriteString("\033[39m")
-	l.w += widthOf(s)
-	l.trackWidth(s)
+	w, simple := widthOfSimple(s)
+	l.w += w
+	if !simple {
+		l.needsVW = true
+	}
 }
 
 func (l *lineBuilder) String() string { return l.sb.String() }
