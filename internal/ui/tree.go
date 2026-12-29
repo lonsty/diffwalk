@@ -537,9 +537,25 @@ func (m model) diffBar(f *diff.FileEntry, width int) string {
 // comment icon (Nerd Font md-comment_text_outline glyph, ◆ when icons are
 // off) and its number so a wide glyph never overlaps.
 func (m model) fileStatusZone(f *diff.FileEntry) []string {
-	var tokens []string
+	tokens := m.appendStatusTokens(nil, f)
+	if len(tokens) == 0 {
+		return nil
+	}
+	out := make([]string, len(tokens))
+	for i, t := range tokens {
+		out[i] = t.text
+	}
+	return out
+}
+
+// appendStatusTokens appends the status-zone tokens (each with its measured
+// width) to dst. renderRow passes a small stack buffer so the common row does
+// not allocate a token slice; fileStatusZone wraps it for the tests and any
+// caller that wants the plain token strings.
+func (m model) appendStatusTokens(dst []statusToken, f *diff.FileEntry) []statusToken {
+	add := func(text string) { dst = append(dst, makeStatusToken(text)) }
 	if f.Reviewed {
-		tokens = append(tokens, fg(m.theme.Reviewed, "✓"))
+		add(fg(m.theme.Reviewed, "✓"))
 	}
 	if counts := m.fileCommentCounts(f.Path); counts.Total() > 0 {
 		total := counts.Total()
@@ -559,21 +575,117 @@ func (m model) fileStatusZone(f *diff.FileEntry) []string {
 		if counts.Outdated > 0 {
 			label += fg(m.theme.Modified, " !"+itoa(counts.Outdated))
 		}
-		tokens = append(tokens, label)
+		add(label)
 	}
 	if f.LowAttention {
-		tokens = append(tokens, fg(m.theme.LowAttention, "low"))
+		add(fg(m.theme.LowAttention, "low"))
 	}
 	if f.Reviewed || f.LowAttention {
 		// Dimmed rows faint the plain stat directly instead of colouring and
 		// stripping it back out.
 		if plain, _ := statOfPlain(f); plain != "" {
-			tokens = append(tokens, faint(plain))
+			add(faint(plain))
 		}
 	} else if stat, _ := statOf(f, m.theme); stat != "" {
-		tokens = append(tokens, stat)
+		add(stat)
 	}
-	return tokens
+	return dst
+}
+
+// statusToken is one status-zone token with its width measured once at
+// construction time, so joining, fitting and right-aligning the zone never
+// rescan the same text. simple records whether the width came from the
+// widthOf scan (all runes in the simple set) rather than the vw fallback.
+type statusToken struct {
+	text   string
+	w      int
+	simple bool
+}
+
+func makeStatusToken(text string) statusToken {
+	w, simple := widthOfSimple(text)
+	if !simple {
+		w = vw(text)
+	}
+	return statusToken{text: text, w: w, simple: simple}
+}
+
+// statusTokensSimple reports whether every token in tokens takes the simple
+// width path; when true the joined zone width equals the sum of token widths
+// plus separators.
+func statusTokensSimple(tokens []statusToken) bool {
+	for _, t := range tokens {
+		if !t.simple {
+			return false
+		}
+	}
+	return true
+}
+
+// statusZoneJoin joins tokens from index from with sep into one string and
+// returns its width. Simple tokens sum their recorded widths; a non-simple
+// token falls back to vw on the joined string so grapheme boundaries behave
+// exactly like the old join+vw path.
+func statusZoneJoin(tokens []statusToken, from int, sep string, sepW int) (string, int) {
+	if from >= len(tokens) {
+		return "", 0
+	}
+	var sb strings.Builder
+	size := 0
+	for _, t := range tokens[from:] {
+		size += len(t.text)
+	}
+	if n := len(tokens) - from; n > 1 {
+		size += (n - 1) * len(sep)
+	}
+	sb.Grow(size)
+	width := 0
+	for i := from; i < len(tokens); i++ {
+		if i > from {
+			sb.WriteString(sep)
+			width += sepW
+		}
+		sb.WriteString(tokens[i].text)
+		width += tokens[i].w
+	}
+	joined := sb.String()
+	if statusTokensSimple(tokens[from:]) {
+		return joined, width
+	}
+	return joined, vw(joined)
+}
+
+// statusZoneWidth returns the joined width of tokens from index from without
+// building the joined string. Simple tokens sum their recorded widths.
+func statusZoneWidth(tokens []statusToken, from, sepW int) int {
+	n := len(tokens) - from
+	if n <= 0 {
+		return 0
+	}
+	width := (n - 1) * sepW
+	for _, t := range tokens[from:] {
+		width += t.w
+	}
+	return width
+}
+
+// fitStatusTokenFrom returns the index of the first token kept in the trailing
+// subset whose joined width fits in avail columns, applying the same rule as
+// fitTokens using the widths recorded on the tokens.
+func fitStatusTokenFrom(tokens []statusToken, avail, sepW int) int {
+	if len(tokens) <= 1 {
+		return 0
+	}
+	total := (len(tokens) - 1) * sepW
+	for _, t := range tokens {
+		total += t.w
+	}
+	from := 0
+	for len(tokens)-from > 1 && total > avail {
+		total -= tokens[from].w + sepW
+		from++
+	}
+	return from
 }
 
 // joinStatusTokens joins status tokens with the shared dim separator.
@@ -735,9 +847,14 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 		//      right-aligned against the bar column.
 		// Clipping priority: clip the name first, then drop the bar column,
 		// then drop leading status tokens; the diff stat stays last.
-		tokens := m.fileStatusZone(f)
-		zoneFull := m.joinStatusTokens(tokens)
-		zoneFullW := zoneWidthSimple(zoneFull)
+		// Token collection without a slice: the common row has just the diff
+		// stat, so the status zone is built into a small array on the stack.
+		// appendStatusTokens currently emits at most four tokens; a fifth
+		// would grow past tokBuf onto the heap (still correct, just allocated).
+		var tokBuf [4]statusToken
+		tokens := m.appendStatusTokens(tokBuf[:0], f)
+		sep := fg(m.theme.Faint, " · ")
+		sepW := vw(sep)
 		// The bar column exists for every file row at a given width, based on
 		// the row prefix only (never on this row's own tokens) so bars start
 		// at the same column on every row and stay comparable; the name and
@@ -745,9 +862,11 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 		// status tokens does not paint the slot (but the shared geometry above
 		// still counts the slot for alignment).
 		zoneLimit, barW, hasSlot := treeRowRightEdge(width, b.Width())
-		includeBar := hasSlot && zoneFull != ""
+		includeBar := hasSlot && len(tokens) > 0
 		name := n.Name
-		zone, zoneW := zoneFull, zoneFullW
+		from := 0
+		zone := ""
+		zoneW := 0
 		if len(tokens) > 0 {
 			// Reserve room for the full zone first; the name clips into what
 			// is left. If even a single-char name leaves too little, drop
@@ -756,15 +875,19 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 			// and ansi.Truncate on combining graphemes. displayWidth reuses the
 			// builder's maintained width for simple text and rescans only when
 			// a grapheme sequence made widthOf ambiguous.
+			zoneFull, zoneFullW := statusZoneJoin(tokens, 0, sep, sepW)
 			bw := b.displayWidth()
 			avail := zoneLimit - bw - zoneFullW - 1
-			if avail < vw(name) {
+			nameW := vw(name)
+			if avail < nameW {
 				name = clip(name, max(1, avail))
+				nameW = vw(name)
 			}
-			kept := m.fitTokens(tokens, zoneLimit-bw-vw(name)-1)
-			if len(kept) != len(tokens) {
-				zone = m.joinStatusTokens(kept)
-				zoneW = zoneWidthSimple(zone)
+			from = fitStatusTokenFrom(tokens, zoneLimit-bw-nameW-1, sepW)
+			if from == 0 {
+				zone, zoneW = zoneFull, zoneFullW
+			} else {
+				zone, zoneW = statusZoneJoin(tokens, from, sep, sepW)
 			}
 		}
 		b.addColored(nameColor, name)
