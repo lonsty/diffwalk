@@ -362,6 +362,32 @@ func (d *DB) SaveMarks(scope, mode, kind, baseCommit string, reviewed map[string
 			return
 		}
 	}
+	// Read the scope's current marks so only new or fingerprint-changed
+	// reviewed paths are written; re-upserting every reviewed path on each
+	// keypress would rewrite the whole reviewed set each time. If reading the
+	// snapshot fails, fall back to writing every reviewed path (existing stays
+	// empty) instead of aborting the save.
+	existing := map[string]string{}
+	if rows, qerr := tx.Query(`SELECT path, fingerprint FROM marks WHERE repo_key=? AND scope_key=?`, d.repoKey, scope); qerr == nil {
+		complete := true
+		for rows.Next() {
+			var p, fp string
+			if err := rows.Scan(&p, &fp); err != nil {
+				complete = false
+				break
+			}
+			existing[p] = fp
+		}
+		if rows.Err() != nil {
+			complete = false
+		}
+		rows.Close()
+		if !complete {
+			// A partially read snapshot could wrongly claim a path is
+			// unchanged; clear it so every reviewed path is written.
+			existing = map[string]string{}
+		}
+	}
 	stmt, err := tx.Prepare(`INSERT INTO marks(repo_key, scope_key, path, fingerprint) VALUES(?,?,?,?)
 		ON CONFLICT(repo_key, scope_key, path) DO UPDATE SET fingerprint=excluded.fingerprint`)
 	if err != nil {
@@ -371,6 +397,9 @@ func (d *DB) SaveMarks(scope, mode, kind, baseCommit string, reviewed map[string
 	defer stmt.Close()
 	for _, p := range files {
 		if !reviewed[p] {
+			continue
+		}
+		if oldFP, ok := existing[p]; ok && oldFP == fps[p] {
 			continue
 		}
 		if _, err := stmt.Exec(d.repoKey, scope, p, fps[p]); err != nil {

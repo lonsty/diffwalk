@@ -501,3 +501,70 @@ func TestCommentScopeScopedToRepo(t *testing.T) {
 		t.Fatalf("missing CommentScope err = %v", err)
 	}
 }
+
+func TestSaveMarksSkipsUnchangedRows(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	repo, _ := testRepo(t)
+	db, err := Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// A trigger counts actual INSERT/UPDATE writes to marks so an unchanged
+	// repeat save must not touch existing rows.
+	if _, err := db.sql.Exec(`CREATE TABLE marks_writes (n INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.sql.Exec(`INSERT INTO marks_writes(n) VALUES(0)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range []string{"INSERT", "UPDATE"} {
+		if _, err := db.sql.Exec(`CREATE TRIGGER marks_` + strings.ToLower(ev) + ` AFTER ` + ev + ` ON marks BEGIN UPDATE marks_writes SET n = n + 1; END`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writes := func() int {
+		t.Helper()
+		var n int
+		if err := db.sql.QueryRow(`SELECT n FROM marks_writes`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	fps := map[string]string{"a.txt": "fa", "b.txt": "fb", "c.txt": "fc"}
+	files := []string{"a.txt", "b.txt", "c.txt"}
+	reviewed := map[string]bool{"a.txt": true, "b.txt": true}
+	// First save writes both reviewed paths.
+	db.SaveMarks("s", "two-dot", "range", "base", reviewed, nil, files, fps)
+	if got := writes(); got != 2 {
+		t.Fatalf("first save writes = %d, want 2", got)
+	}
+	// Repeating the same set writes nothing.
+	db.SaveMarks("s", "two-dot", "range", "base", reviewed, nil, files, fps)
+	if got := writes(); got != 2 {
+		t.Fatalf("repeat save wrote %d rows, want 0 new writes", got-2)
+	}
+	// Adding a reviewed file writes only the new path.
+	reviewed["c.txt"] = true
+	db.SaveMarks("s", "two-dot", "range", "base", reviewed, nil, files, fps)
+	if got := writes(); got != 3 {
+		t.Fatalf("add save total writes = %d, want 3", got)
+	}
+	// A fingerprint change updates that path.
+	fps2 := map[string]string{"a.txt": "fa2", "b.txt": "fb", "c.txt": "fc"}
+	db.SaveMarks("s", "two-dot", "range", "base", reviewed, nil, files, fps2)
+	if got := writes(); got != 4 {
+		t.Fatalf("fingerprint change total writes = %d, want 4", got)
+	}
+	got := db.LoadMarks("s", files, fps2)
+	if !got["a.txt"] || !got["b.txt"] || !got["c.txt"] {
+		t.Fatalf("marks after saves = %v", got)
+	}
+	// Removing a mark deletes the row; other marks stay.
+	delete(reviewed, "b.txt")
+	db.SaveMarks("s", "two-dot", "range", "base", reviewed, []string{"b.txt"}, files, fps2)
+	got = db.LoadMarks("s", files, fps2)
+	if got["b.txt"] || !got["a.txt"] || !got["c.txt"] {
+		t.Fatalf("marks after remove = %v", got)
+	}
+}
