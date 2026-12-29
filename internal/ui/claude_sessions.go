@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -222,10 +221,7 @@ func (m model) renderClaudeRow(sess claude.Session, selected, hovered bool, widt
 	if sess.CWD != "" {
 		b.add("  " + fg(m.theme.Faint, shortHome(sess.CWD)))
 	}
-	line := b.String()
-	if pad := width - b.Width(); pad > 0 {
-		line += strings.Repeat(" ", pad)
-	}
+	line := b.StringPadded(width)
 	return withHover(line, selected, hovered, m.theme)
 }
 

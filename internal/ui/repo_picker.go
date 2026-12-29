@@ -724,10 +724,7 @@ func (m model) renderRepoRow(r repoRow, selected, hovered bool, width int) strin
 		}
 	}
 
-	line := b.String()
-	if pad := width - b.Width(); pad > 0 {
-		line += strings.Repeat(" ", pad)
-	}
+	line := b.StringPadded(width)
 	return withHover(line, selected, hovered, m.theme)
 }
 

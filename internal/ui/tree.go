@@ -759,9 +759,6 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 		}
 	}
 
-	line := b.String()
-	if pad := width - b.Width(); pad > 0 {
-		line += strings.Repeat(" ", pad)
-	}
+	line := b.StringPadded(width)
 	return withHover(line, selected, hovered, m.theme)
 }

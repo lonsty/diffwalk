@@ -723,6 +723,16 @@ func (l *lineBuilder) addColored(c, s string) {
 func (l *lineBuilder) String() string { return l.sb.String() }
 func (l *lineBuilder) Width() int     { return l.w }
 
+// StringPadded returns the built string padded with spaces to at least width
+// columns (no padding when it already reaches width). Padding is written into
+// the builder before String so the row is allocated once instead of a
+// String()+Repeat concatenation. Call it last: Builder.String ends the
+// builder for further writes.
+func (l *lineBuilder) StringPadded(width int) string {
+	l.padTo(width)
+	return l.sb.String()
+}
+
 // displayWidth returns the width of the built string under vw's grapheme-aware
 // semantics: l.w (the widthOf accumulation) whenever every rune added so far is
 // in the simple whitelist, and a vw rescan when a grapheme sequence (combining
