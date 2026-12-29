@@ -790,11 +790,20 @@ func (m *model) applyFetch(msg fetchMsg) tea.Cmd {
 	}
 	m.fetchErr = ""
 	beforeBase, beforeHead := m.canonicalRev(m.base.Rev()), m.canonicalRev(m.head.Rev())
-	m.refreshQuickPicks()
+	revCache := m.refreshQuickPicksWithCache()
 	if st := git.StatusSummary(m.repo.Dir); !st.Err {
 		m.status, m.statusOK = st, true
 	}
-	if m.canonicalRev(m.base.Rev()) != beforeBase || m.canonicalRev(m.head.Rev()) != beforeHead {
+	afterRev := func(rev string) string {
+		if rev == "" || m.repo == nil {
+			return rev
+		}
+		if v, ok := revCache[rev]; ok {
+			return v
+		}
+		return m.canonicalRev(rev)
+	}
+	if afterRev(m.base.Rev()) != beforeBase || afterRev(m.head.Rev()) != beforeHead {
 		m.setNotice("fetch: refs updated, reloading")
 		return m.reloadCmd()
 	}

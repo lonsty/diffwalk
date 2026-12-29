@@ -252,16 +252,24 @@ func computeQuickPicksCached(repo *git.Repository, head git.HeadInfo, lastN int,
 // snapshot and marks the entry whose resolved refs match the model's current
 // comparison.
 func (m *model) refreshQuickPicks() {
+	m.refreshQuickPicksWithCache()
+}
+
+// refreshQuickPicksWithCache recomputes the quick bar and returns the rev
+// resolution cache used for this refresh (rev string -> resolved commit), so
+// callers that just fetched refs can compare their own refs without running
+// rev-parse again for revs already resolved here.
+func (m *model) refreshQuickPicksWithCache() map[string]string {
 	if m.repo == nil {
 		m.headInfo = git.HeadInfo{}
 		m.quick = nil
-		return
+		return nil
 	}
 	m.headInfo = m.repo.HeadSnapshot()
 	// Resolve each distinct rev once for this refresh: the base/head ends and
 	// every quick pick's ends share one cache, so a ref already resolved
 	// while building the entries is not asked of git again. The cache lives
-	// only for this call.
+	// only for this call unless returned to a caller.
 	revCache := map[string]string{}
 	rev := func(s string) string {
 		if s == "" || m.repo == nil {
@@ -284,6 +292,7 @@ func (m *model) refreshQuickPicks() {
 		q := &m.quick[i]
 		q.active = rev(q.base.Rev()) == src && rev(q.head.Rev()) == dst
 	}
+	return revCache
 }
 
 func (m model) canonicalRev(rev string) string {
