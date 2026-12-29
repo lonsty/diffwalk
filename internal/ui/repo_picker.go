@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -311,10 +312,20 @@ func scanRepos(root string, gen int) tea.Cmd {
 		if err != nil {
 			return reposScannedMsg{gen: gen, err: err}
 		}
-		entries := make([]repoEntry, 0, len(infos))
-		for _, info := range infos {
-			entries = append(entries, repoEntry{Info: info, Status: git.StatusSummary(info.Path)})
+		entries := make([]repoEntry, len(infos))
+		const maxParallel = 8
+		sem := make(chan struct{}, maxParallel)
+		var wg sync.WaitGroup
+		for i, info := range infos {
+			wg.Add(1)
+			sem <- struct{}{}
+			go func(i int, info git.RepoInfo) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				entries[i] = repoEntry{Info: info, Status: git.StatusSummary(info.Path)}
+			}(i, info)
 		}
+		wg.Wait()
 		return reposScannedMsg{gen: gen, entries: entries}
 	}
 }
