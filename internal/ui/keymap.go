@@ -326,11 +326,13 @@ func (m model) hintDescFor(id, desc string) string {
 // (at least this width) so every description starts at the same column.
 const helpKeyCol = 15
 
-// helpKeyWidth returns the help key-column width: the widest key string in the
-// keymap table plus one separator space, never below helpKeyCol, so no key
-// row overflows into its description and every description starts at the same
-// column.
-func helpKeyWidth() int {
+// helpKeyWidthCached is the help key-column width for the static keymap table,
+// computed once at package init so per-row help rendering never rescans it.
+var helpKeyWidthCached = computeHelpKeyWidth()
+
+// computeHelpKeyWidth measures the widest key string in the keymap table plus
+// one separator space, never below helpKeyCol.
+func computeHelpKeyWidth() int {
 	w := helpKeyCol
 	for _, e := range keymap {
 		if e.HelpSec == "" || e.Keys == "" {
@@ -341,6 +343,14 @@ func helpKeyWidth() int {
 		}
 	}
 	return w
+}
+
+// helpKeyWidth returns the cached help key-column width: the widest key string
+// in the keymap table plus one separator space, never below helpKeyCol, so no
+// key row overflows into its description and every description starts at the
+// same column.
+func helpKeyWidth() int {
+	return helpKeyWidthCached
 }
 
 // helpSections is the order the help page lists the keymap sections in.
