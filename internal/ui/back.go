@@ -35,12 +35,7 @@ func (m model) backStep(k string) (tea.Model, tea.Cmd, bool) {
 	switch m.cur {
 	case pageDiff:
 		if m.searchMode || m.searchQuery != "" {
-			m.searchMode = false
-			m.searchQuery = ""
-			m.searchCursor = 0
-			m.searchHits = nil
-			m.searchIdx = 0
-			m.searchSpans = nil
+			m.clearDiffSearch()
 			return m, nil, true
 		}
 		m.closeDiff()

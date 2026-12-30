@@ -372,7 +372,11 @@ func init() {
 				return m.hintGroupItems(hint("editor-save"), hint("editor-newline"), hint("editor-cancel"))
 			}
 			if m.diffSearching() {
-				return m.hintGroupItems(hint("search-type"), hint("search-backspace"), hint("search-keep"), hint("search-clear"))
+				keep := hint("search-keep")
+				if m.searchFallbackAvailable() {
+					keep = hintWithDesc("search-keep", "whole file")
+				}
+				return m.hintGroupItems(hint("search-type"), hint("search-backspace"), keep, hint("search-clear"))
 			}
 			if m.diffOutdatedActive() {
 				if m.pendingConfirm == confirmDeleteComment {
@@ -425,7 +429,15 @@ func init() {
 				if m.searchQuery != "" && len(m.searchHits) == 0 {
 					// No hit: a bare 0/0 reads like a broken counter; name
 					// the state in place without covering the footer hints.
-					b.WriteString("  no match  ")
+					// When the head-side whole file has matches, report them
+					// so Enter's fallback is discoverable.
+					if m.searchFallbackAvailable() {
+						b.WriteString("  no match in diff · ")
+						b.WriteString(countNoun(m.fileHits, "line"))
+						b.WriteString(" in file  ")
+					} else {
+						b.WriteString("  no match  ")
+					}
 				} else {
 					b.WriteString("  ")
 					b.WriteString(itoa(matchDisplay(m.searchHits, m.searchIdx)))

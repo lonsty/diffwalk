@@ -124,15 +124,16 @@ func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
 	m.preAttachOld, m.preAttachNew = 0, 0
 	m.diffLoading = true
 	m.editor = commentEditor{}
-	m.searchMode = false
-	m.searchQuery = ""
-	m.searchCursor = 0
-	m.searchHits = nil
-	m.searchIdx = 0
-	m.searchSpans = nil
+	m.clearDiffSearch()
 	m.jumpOpen = false
 	m.jumpInput = ""
 	m.diffHOff = 0
+	if m.diffFullFallback {
+		// The whole-file view came from a search fallback for the previous
+		// file only; a newly opened file starts in the normal hunks view.
+		m.diffFull = false
+		m.diffFullFallback = false
+	}
 	// Marking a file reviewed happens once the load confirms its content
 	// fingerprint; see applyDiffFingerprint. A file whose content changed
 	// since it was marked reviewed is invalidated instead of re-marked.
@@ -305,17 +306,18 @@ func (m *model) closeDiff() {
 	m.diffMaxW = 0
 	m.diffPath, m.diffOldPath, m.diffFile = "", "", nil
 	m.editor = commentEditor{}
-	m.searchMode = false
-	m.searchQuery = ""
-	m.searchCursor = 0
-	m.searchHits = nil
-	m.searchIdx = 0
-	m.searchSpans = nil
+	m.clearDiffSearch()
+	if m.diffFullFallback {
+		m.diffFull = false
+		m.diffFullFallback = false
+	}
 }
 
 // applyDiffLoaded installs freshly rendered diff lines and rebuilds derived
-// state: metadata, display rows, cursor and viewport.
-func (m *model) applyDiffLoaded(text []string, raw string) {
+// state: metadata, display rows, cursor and viewport. It returns the search
+// refresh command, which may start the head-side whole-file read when the
+// kept query has no match in the diff.
+func (m *model) applyDiffLoaded(text []string, raw string) tea.Cmd {
 	m.diffErr = ""
 	m.diffRaw = raw
 	m.diffLines = text
@@ -329,7 +331,7 @@ func (m *model) applyDiffLoaded(text []string, raw string) {
 	m.diffCur = m.logicalLine(clamp(m.diffCur, 0, max(0, len(m.diffLines)-1)))
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
-	m.refreshSearch(true)
+	return m.refreshSearch(true)
 }
 
 // computeDiffWidthLimit measures the widest rendered plain line for the
@@ -688,12 +690,8 @@ func (m *model) jumpToLine(n int) {
 func (m model) diffStartSearch(k string) (tea.Model, tea.Cmd) {
 	m.jumpOpen = false
 	m.jumpInput = ""
+	m.resetDiffSearch()
 	m.searchMode = true
-	m.searchQuery = ""
-	m.searchCursor = 0
-	m.searchHits = nil
-	m.searchIdx = 0
-	m.searchSpans = nil
 	return m, nil
 }
 
@@ -708,6 +706,7 @@ func (m model) diffHunk(k string) (tea.Model, tea.Cmd) {
 
 func (m model) diffFullKey(k string) (tea.Model, tea.Cmd) {
 	m.diffFull = !m.diffFull
+	m.diffFullFallback = false
 	m.diffOff = 0
 	m.diffCur = 0
 	m.diffHOff = 0
@@ -801,12 +800,7 @@ func (m model) diffReload(k string) (tea.Model, tea.Cmd) {
 	m.reattachID = ""
 	m.hasPreAttach = false
 	m.preAttachOld, m.preAttachNew = 0, 0
-	m.searchMode = false
-	m.searchQuery = ""
-	m.searchCursor = 0
-	m.searchHits = nil
-	m.searchIdx = 0
-	m.searchSpans = nil
+	m.clearDiffSearch()
 	m.jumpOpen = false
 	m.jumpInput = ""
 	m.diffHOff = 0
@@ -973,13 +967,18 @@ func (m *model) jumpHunk(dir int) {
 // refreshSearch recomputes matches for the current query. If moveToHit is
 // true, the viewport jumps to the current match. Match spans are computed
 // here once and cached for highlightLine so rendering never re-scans lines.
-func (m *model) refreshSearch(moveToHit bool) {
+// When the query has no match in the shown diff and the whole-file view is
+// not active, it also maintains the head-side whole-file fallback count:
+// cached lines are rescanned synchronously, otherwise a command that reads
+// the file is returned.
+func (m *model) refreshSearch(moveToHit bool) tea.Cmd {
 	q := strings.ToLower(m.searchQuery)
 	if q == "" {
 		m.searchHits = nil
 		m.searchIdx = 0
 		m.searchSpans = nil
-		return
+		m.clearFileHits()
+		return nil
 	}
 	qRunes := []rune(q)
 	m.searchHits = m.searchHits[:0]
@@ -1012,6 +1011,166 @@ func (m *model) refreshSearch(moveToHit bool) {
 	if moveToHit && len(m.searchHits) > 0 {
 		m.scrollToLine(m.searchHits[m.searchIdx])
 	}
+	return m.refreshFileSearch()
+}
+
+// resetDiffSearch clears the search query, hits and whole-file hit state but
+// keeps the cached head-side file lines (they stay valid for the same file).
+func (m *model) resetDiffSearch() {
+	m.searchMode = false
+	m.searchQuery = ""
+	m.searchCursor = 0
+	m.searchHits = nil
+	m.searchIdx = 0
+	m.searchSpans = nil
+	m.clearFileHits()
+}
+
+// clearDiffSearch clears the search state and invalidates the whole-file line
+// cache: used when leaving, reloading or switching the diff file.
+func (m *model) clearDiffSearch() {
+	m.resetDiffSearch()
+	m.resetFileSearchCache()
+}
+
+// clearFileHits drops the whole-file fallback count and its query marker.
+func (m *model) clearFileHits() {
+	m.fileHits = 0
+	m.fileSearchQ = ""
+	m.fallbackOnReady = false
+}
+
+// performSearchFallback switches the diff page to the whole-file view for the
+// current no-diff-match query and reloads the file so the kept query lands on
+// its first whole-file match.
+func (m *model) performSearchFallback() tea.Cmd {
+	m.diffFull = true
+	m.diffFullFallback = true
+	m.diffOff = 0
+	m.diffCur = 0
+	m.diffHOff = 0
+	m.diffFile = m.fileAt(m.diffPath)
+	m.setNotice("no match in diff · showing whole file")
+	return m.loadCmd(m.diffPath)
+}
+
+// resetFileSearchCache invalidates the cached head-side file lines and any
+// in-flight read (their generation no longer matches).
+func (m *model) resetFileSearchCache() {
+	m.fileSearchKey = ""
+	m.fileSearchLines = nil
+	m.fileSearchLower = nil
+	m.fileSearchReady = false
+	m.fileSearchPending = false
+	m.fileSearchGen++
+	m.clearFileHits()
+}
+
+// fileHeadKey identifies the head-side file read by the search fallback:
+// the head rev (empty means the working tree) and the shown path.
+func (m model) fileHeadKey() string {
+	return m.head.Rev() + "\x00" + m.diffPath
+}
+
+// refreshFileSearch maintains the whole-file fallback count after a diff
+// search refresh. It only applies on the diff page, with a query, no diff
+// match, the changed-hunks view and a diff that actually renders code lines
+// (binary files, pure renames, whitespace-only changes with -w and failed
+// loads produce no hunks, so whole-file matches would not be reachable).
+// Cached lines are recounted synchronously; an uncached file is read
+// asynchronously (one read per key, retried if the read fails).
+func (m *model) refreshFileSearch() tea.Cmd {
+	if !m.fileSearchFallbackEligible() {
+		m.clearFileHits()
+		return nil
+	}
+	key := m.fileHeadKey()
+	if m.fileSearchKey == key {
+		if m.fileSearchReady {
+			m.updateFileSearchHits()
+			return nil
+		}
+		if m.fileSearchPending {
+			// A read for this same file is already in flight; its result
+			// recounts against whatever the query is by then.
+			return nil
+		}
+	} else {
+		m.fileSearchKey = key
+		m.fileSearchLines = nil
+		m.fileSearchLower = nil
+		m.fileSearchReady = false
+	}
+	m.fileSearchPending = true
+	m.fileSearchGen++
+	gen := m.fileSearchGen
+	rev, path := m.head.Rev(), m.diffPath
+	scope := m.rangeKey()
+	repo := m.repo
+	// Stale hits belonged to the previous file/query; clear them until the
+	// read lands and recounts.
+	m.clearFileHits()
+	return func() tea.Msg {
+		lines, ok := repo.FileLines(rev, path)
+		return diffFileSearchMsg{key: key, gen: gen, scope: scope, lines: lines, ok: ok}
+	}
+}
+
+// fileSearchFallbackEligible reports whether the whole-file fallback can be
+// used right now: diff page, non-empty query, no diff match, changed-hunks
+// view, and a diff with rendered code lines to fall back from.
+func (m model) fileSearchFallbackEligible() bool {
+	if m.cur != pageDiff || m.searchQuery == "" || len(m.searchHits) > 0 || m.diffFull ||
+		m.repo == nil || m.diffPath == "" || m.diffErr != "" {
+		return false
+	}
+	if m.diffFile != nil && m.diffFile.IsBinary {
+		return false
+	}
+	return m.diffHasContent && len(m.diffHunks) > 0
+}
+
+// updateFileSearchHits counts the head-side file lines matching the current
+// lowercased query against the precomputed lowercase lines.
+func (m *model) updateFileSearchHits() {
+	q := strings.ToLower(m.searchQuery)
+	if q == "" || !m.fileSearchReady {
+		m.clearFileHits()
+		return
+	}
+	if m.fileSearchQ == q {
+		return
+	}
+	hits := 0
+	for _, low := range m.fileSearchLower {
+		if strings.Contains(low, q) {
+			hits++
+		}
+	}
+	m.fileHits = hits
+	m.fileSearchQ = q
+}
+
+// lowerStrings returns the lowercased copy of each line, built once when the
+// head-side file lines land so per-keystroke recounts never lowercase again.
+func lowerStrings(lines []string) []string {
+	if len(lines) == 0 {
+		return nil
+	}
+	out := make([]string, len(lines))
+	for i, ln := range lines {
+		out[i] = strings.ToLower(ln)
+	}
+	return out
+}
+
+// searchFallbackAvailable reports whether the current query has no match in
+// the shown diff but does have matches in the head-side whole file, so the
+// footer can offer (and Enter can perform) the whole-file fallback.
+func (m model) searchFallbackAvailable() bool {
+	return m.cur == pageDiff && !m.diffFull && m.searchQuery != "" &&
+		len(m.searchHits) == 0 && m.fileHits > 0 &&
+		m.fileSearchQ == strings.ToLower(m.searchQuery)
 }
 
 // lowerRuneLines returns the lowercased rune slice of each line, computed once

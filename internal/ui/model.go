@@ -51,6 +51,17 @@ type diffLoadedMsg struct {
 	err   error
 }
 
+// diffFileSearchMsg carries the head-side full file lines read for the diff
+// search fallback. key identifies the file (head rev + path) and gen the
+// fetch; a result whose gen, key or scope no longer matches is dropped.
+type diffFileSearchMsg struct {
+	key   string
+	gen   int
+	scope string
+	lines []string
+	ok    bool
+}
+
 type reloadMsg struct {
 	gen          int
 	files        []diff.FileEntry
@@ -321,6 +332,7 @@ type diffState struct {
 	// assert the editor rebuilds the display list at most once per keypress.
 	diffDisplayRebuilds int
 	diffFull            bool       // whole file vs changed hunks only
+	diffFullFallback    bool       // whole-file view was entered by the search fallback (not f)
 	layout              diffLayout // diff layout: auto / unified / split
 	diffIgnoreWS        bool       // diff loaded with git -w (ignore whitespace-only changes)
 	diffLoading         bool
@@ -345,6 +357,24 @@ type searchState struct {
 	// with a hit, computed once by refreshSearch so rendering never re-runs
 	// lowercasing or matching scans per frame.
 	searchSpans map[int][][2]int
+	// Head-side full file lines fetched for the no-diff-match fallback.
+	// fileSearchKey identifies the cached file ("rev\x00path"), fileSearchReady
+	// marks its lines as loaded (possibly empty), fileSearchPending marks a read
+	// in flight for fileSearchKey, and fileHits/fileSearchQ cache the match
+	// count for the lowercased query fileSearchQ against fileSearchLower (the
+	// lowercased lines built once when the read lands).
+	fileSearchKey     string
+	fileSearchLines   []string
+	fileSearchLower   []string
+	fileSearchReady   bool
+	fileSearchPending bool
+	fileSearchGen     int
+	fileHits          int
+	fileSearchQ       string
+	// fallbackOnReady remembers an Enter pressed while the whole-file read
+	// was still in flight: when the read lands with matches, the fallback
+	// switch happens then instead of being lost.
+	fallbackOnReady bool
 }
 
 type model struct {
@@ -1269,6 +1299,39 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case fetchMsg:
 		return m, m.applyFetch(msg)
 
+	case diffFileSearchMsg:
+		if msg.gen != m.fileSearchGen || msg.scope != m.rangeKey() || msg.key != m.fileHeadKey() {
+			// Stale or from another file/range: allow a later retry instead
+			// of leaving the key marked pending forever.
+			if msg.gen == m.fileSearchGen {
+				m.fileSearchPending = false
+			}
+			return m, nil
+		}
+		m.fileSearchPending = false
+		if !msg.ok {
+			// A failed read must stay retryable: forget the key and bump the
+			// generation so the next refresh reads again (and any older
+			// result is dropped) instead of caching an empty file.
+			m.fileSearchKey = ""
+			m.fileSearchLines = nil
+			m.fileSearchLower = nil
+			m.fileSearchReady = false
+			m.fileSearchGen++
+			m.clearFileHits()
+			return m, nil
+		}
+		m.fileSearchLines = msg.lines
+		m.fileSearchLower = lowerStrings(msg.lines)
+		m.fileSearchReady = true
+		m.updateFileSearchHits()
+		if m.fallbackOnReady && !m.searchMode && m.searchFallbackAvailable() {
+			m.fallbackOnReady = false
+			return m, m.performSearchFallback()
+		}
+		m.fallbackOnReady = false
+		return m, nil
+
 	case diffLoadedMsg:
 		if msg.gen != m.diffGen {
 			return m, nil // superseded by a newer request
@@ -1295,13 +1358,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.diffErr = ""
-		m.applyDiffLoaded(msg.text, msg.raw)
+		cmd := m.applyDiffLoaded(msg.text, msg.raw)
 		if msg.outdated != nil {
 			m.applyOutdated(msg.outdated)
 		}
 		m.applyDiffFingerprint(msg.path, msg.fingerprint, msg.opened)
 		m.diffOpened = false
-		return m, nil
+		return m, cmd
 
 	case claudeSentMsg:
 		return m.handleClaudeSent(msg)

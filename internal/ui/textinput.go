@@ -399,7 +399,7 @@ func (m *model) setPageLineInput(l lineInput, textChanged bool) tea.Cmd {
 	case inputDiffSearch:
 		m.searchQuery, m.searchCursor = l.text, l.cursor
 		if textChanged {
-			m.refreshSearch(true)
+			return m.refreshSearch(true)
 		}
 	case inputPickerSearch:
 		p := &m.picker
@@ -470,15 +470,23 @@ func (m model) applyTreeFilterKey(k string) (tea.Model, tea.Cmd) {
 func (m model) applyDiffSearchKey(k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case "esc":
-		m.searchMode = false
-		m.searchQuery = ""
-		m.searchCursor = 0
-		m.searchHits = nil
-		m.searchIdx = 0
-		m.searchSpans = nil
+		// Clearing the query keeps the cached whole-file lines for this
+		// file; only leaving/reloading the diff invalidates them.
+		m.resetDiffSearch()
 		return m, nil
 	case "enter":
 		m.searchMode = false // keep the query and highlights
+		if m.searchFallbackAvailable() {
+			// No match in the shown hunk view but the head-side whole file
+			// has matches: switch to the whole-file view and reload so the
+			// kept query lands on its first match.
+			return m, m.performSearchFallback()
+		}
+		if m.fileSearchPending && m.fileSearchFallbackEligible() {
+			// The whole-file read is still in flight: remember the Enter so
+			// the fallback switches as soon as the read lands with matches.
+			m.fallbackOnReady = true
+		}
 		return m, nil
 	}
 	if nm, cmd, ok := m.applyLineEditKey(k); ok {

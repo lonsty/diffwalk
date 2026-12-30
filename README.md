@@ -321,6 +321,24 @@ Press `:` on the diff page to jump to a file line number: type the number
 (new side first, then old side) and press `Enter`; `Esc` cancels and an
 unknown line reports `line N is not in this diff`.
 
+Diff search (`/`) normally scans the lines being shown. When the query has
+no match in the changed hunks (and the file has a hunk-rendered diff — not a
+binary file, a pure rename, a `w` whitespace-only view or a failed load),
+diffwalk also looks at the head-side whole file: the footer then reads
+`/query  no match in diff · N lines in file` and the search input hint offers
+`⏎ whole file`. Pressing `Enter` in that state keeps the query, switches to
+the whole-file view and reloads the file, landing on the first whole-file
+match (the status bar shows `no match in diff · showing whole file`); if the
+read is still in flight, Enter remembers the fallback and switches as soon
+as the read returns matches. That whole-file view is transient: opening
+another file or closing the diff returns to the changed-hunks view (pressing
+`f` manually makes the choice stick). If the whole file has no match either,
+the footer stays at `/query  no match` and `Enter` only keeps the query as
+before. The head-side lines are read once per file and cached (including
+lowercased copies) until the file is reloaded, switched or the diff is
+closed; clearing the query with `Esc` keeps the cache for the same file, and
+a failed read is retried on the next query.
+
 `f` switches between **changed hunks only** (three lines of context) and the
 **whole file**, which shows how an edit sits in its surroundings. Press `s`
 on the diff page to cycle the layout `auto → unified → split → auto`: `auto`
@@ -622,7 +640,7 @@ the file to read when a terminal refuses OSC 52.
 | `Shift+←` | scroll long diff lines left |
 | `Shift+→` | scroll long diff lines right |
 | `[` / `]` | previous / next hunk |
-| `/` | search in diff (type to search, Enter keeps, Esc clears) |
+| `/` | search in diff (type to search, Enter keeps, Esc clears; when the diff has no match, Enter searches the whole file) |
 | `n` / `N` | next / previous search match (no-op without an active search match) |
 | `J` / `K` | next / previous file |
 | `f` | whole file vs changed hunks |
