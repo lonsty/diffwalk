@@ -3161,3 +3161,197 @@ func TestCommentCLITextFilter(t *testing.T) {
 		t.Fatalf("all comments = %d, want 4", n)
 	}
 }
+
+func TestCommentCLIListSort(t *testing.T) {
+	r := newCLIRepo(t)
+	os.MkdirAll(filepath.Join(r.dir, "dir"), 0o755)
+	os.WriteFile(filepath.Join(r.dir, "dir/b.txt"), []byte("one\n"), 0o644)
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = r.dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("add", "-A", "dir/b.txt")
+	runGit("commit", "-qm", "add dir/b")
+	claude := store.Actor{Name: "Claude", Source: comment.SourceClaude}
+	ann := store.Actor{Name: "ann", Source: comment.SourceHuman}
+	// Two comments on a.txt (new 2), one on dir/b.txt (new 1).
+	a1 := r.seedCommentAs(t, ann, "a.txt", "a one")
+	time.Sleep(5 * time.Millisecond)
+	a2 := r.seedCommentAs(t, claude, "a.txt", "a two")
+	time.Sleep(5 * time.Millisecond)
+	b1 := r.seedCommentAs(t, claude, "dir/b.txt", "b one")
+	time.Sleep(15 * time.Millisecond)
+	// Resolve b1 and reply to a2 so their states and update times differ.
+	if code, _, errs := r.run(t, "", "resolve", b1, "--as", "Claude"); code != 0 {
+		t.Fatalf("resolve b1: %d %q", code, errs)
+	}
+	if code, _, errs := r.run(t, "", "reply", a2, "--as", "Claude", "--message", "later"); code != 0 {
+		t.Fatalf("reply a2: %d %q", code, errs)
+	}
+	order := func(args ...string) []string {
+		t.Helper()
+		code, out, errs := r.run(t, "", append([]string{"list", "--json"}, args...)...)
+		if code != 0 {
+			t.Fatalf("list %v: code=%d errs=%q", args, code, errs)
+		}
+		var items []cliComment
+		if err := json.Unmarshal([]byte(out), &items); err != nil {
+			t.Fatalf("list json: %v", err)
+		}
+		ids := make([]string, 0, len(items))
+		for _, it := range items {
+			ids = append(ids, it.ID)
+		}
+		return ids
+	}
+	// Default (path) order: a.txt new2 a1/a2 (created order, same timestamp
+	// step by seed order) then dir/b.txt.
+	pathOrder := order()
+	if len(pathOrder) != 3 || pathOrder[0] != a1 || pathOrder[1] != a2 || pathOrder[2] != b1 {
+		t.Fatalf("default path order = %v, want %v %v %v", pathOrder, a1, a2, b1)
+	}
+	// updated: the untouched a1 is oldest; a2 and b1 were both updated later.
+	upd := order("--sort", "updated")
+	if len(upd) != 3 || upd[0] != a1 {
+		t.Fatalf("updated order = %v", upd)
+	}
+	if !((upd[1] == a2 && upd[2] == b1) || (upd[1] == b1 && upd[2] == a2)) {
+		t.Fatalf("updated order = %v", upd)
+	}
+	// reverse flips the path order.
+	rev := order("--reverse")
+	if len(rev) != 3 || rev[0] != b1 || rev[2] != a1 || rev[1] != a2 {
+		t.Fatalf("reverse order = %v", rev)
+	}
+	// status: open (a1, a2) before resolved (b1).
+	st := order("--sort", "status")
+	if len(st) != 3 || st[0] != a1 || st[1] != a2 || st[2] != b1 {
+		t.Fatalf("status order = %v", st)
+	}
+	stRev := order("--sort", "status", "--reverse")
+	if len(stRev) != 3 || stRev[0] != b1 || stRev[2] != a1 {
+		t.Fatalf("status reverse = %v", stRev)
+	}
+	// line sort: dir/b.txt line1 before a.txt line2.
+	ln := order("--sort", "line")
+	if len(ln) != 3 || ln[0] != b1 {
+		t.Fatalf("line order = %v", ln)
+	}
+	// created sort matches path order for these seeds (same created-at
+	// source); --reverse flips it.
+	cr := order("--sort", "created")
+	if len(cr) != 3 || cr[2] != b1 {
+		t.Fatalf("created order = %v", cr)
+	}
+	// Text output uses the same order as JSON.
+	code, text, _ := r.run(t, "", "list", "--sort", "status", "--reverse")
+	if code != 0 {
+		t.Fatalf("text list: %d", code)
+	}
+	if iB, iA1 := strings.Index(text, b1), strings.Index(text, a1); iB < 0 || iA1 < 0 || iB > iA1 {
+		t.Fatalf("text status reverse order wrong:\n%s", text)
+	}
+	// --sort is trimmed and case-insensitive.
+	if got := order("--sort", " Updated "); len(got) != 3 || got[0] != a1 {
+		t.Fatalf("Updated order = %v", got)
+	}
+	// --sort status needs a derivable scope (outdated state known): an
+	// explicit --scope fails like --status.
+	_, scopesOut, _ := r.run(t, "", "scopes", "--json")
+	var scopes []cliScope
+	if err := json.Unmarshal([]byte(scopesOut), &scopes); err != nil || len(scopes) == 0 {
+		t.Fatalf("scopes json: %v %q", err, scopesOut)
+	}
+	if code, _, errs := r.run(t, "", "list", "--scope", scopes[0].Key, "--sort", "status"); code != 1 || !strings.Contains(errs, "--sort status") || !strings.Contains(errs, "--scope") {
+		t.Fatalf("explicit-scope status sort: code=%d errs=%q", code, errs)
+	}
+	// --count ignores sorting; unknown and empty --sort fail with 2.
+	if code, out, _ := r.run(t, "", "list", "--count", "--sort", "updated"); code != 0 || out != "3 comments\n" {
+		t.Fatalf("count sort: code=%d out=%q", code, out)
+	}
+	for _, args := range [][]string{
+		{"list", "--sort", "bogus"},
+		{"list", "--sort="},
+		{"summary", "--sort", "bogus"},
+		{"summary", "--sort="},
+	} {
+		code, _, errs := r.run(t, "", args...)
+		if code != 2 {
+			t.Fatalf("args %v: code=%d errs=%q want 2", args, code, errs)
+		}
+		if len(args) > 2 && args[0] == "list" && args[2] == "bogus" && (!strings.Contains(errs, "path") || !strings.Contains(errs, "status")) {
+			t.Fatalf("list unknown sort message = %q", errs)
+		}
+	}
+}
+
+func TestCommentCLISummarySort(t *testing.T) {
+	r := newCLIRepo(t)
+	os.MkdirAll(filepath.Join(r.dir, "zdir"), 0o755)
+	os.WriteFile(filepath.Join(r.dir, "zdir/b.txt"), []byte("one\n"), 0o644)
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = r.dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("add", "-A", "zdir/b.txt")
+	runGit("commit", "-qm", "add zdir/b")
+	claude := store.Actor{Name: "Claude", Source: comment.SourceClaude}
+	ann := store.Actor{Name: "ann", Source: comment.SourceHuman}
+	// a.txt has 1 comment, zdir/b.txt has 2; then the a.txt comment is updated
+	// last so "updated" puts a.txt first while "total" puts zdir/b.txt first.
+	a1 := r.seedCommentAs(t, ann, "a.txt", "a one")
+	r.seedCommentAs(t, claude, "zdir/b.txt", "b one")
+	r.seedCommentAs(t, claude, "zdir/b.txt", "b two")
+	time.Sleep(15 * time.Millisecond)
+	if code, _, errs := r.run(t, "", "reply", a1, "--as", "Claude", "--message", "touch"); code != 0 {
+		t.Fatalf("reply: %d %q", code, errs)
+	}
+	pathsOf := func(args ...string) []string {
+		t.Helper()
+		code, out, errs := r.run(t, "", append([]string{"summary", "--json"}, args...)...)
+		if code != 0 {
+			t.Fatalf("summary %v: %d %q", args, code, errs)
+		}
+		var sum cliSummary
+		if err := json.Unmarshal([]byte(out), &sum); err != nil {
+			t.Fatalf("summary json: %v", err)
+		}
+		paths := make([]string, 0, len(sum.Paths))
+		for _, p := range sum.Paths {
+			paths = append(paths, p.Path)
+		}
+		return paths
+	}
+	if got := pathsOf(); len(got) != 2 || got[0] != "a.txt" || got[1] != "zdir/b.txt" {
+		t.Fatalf("default summary paths = %v", got)
+	}
+	if got := pathsOf("--sort", "total"); len(got) != 2 || got[0] != "zdir/b.txt" || got[1] != "a.txt" {
+		t.Fatalf("summary total paths = %v", got)
+	}
+	if got := pathsOf("--sort", "updated"); len(got) != 2 || got[0] != "a.txt" || got[1] != "zdir/b.txt" {
+		t.Fatalf("summary updated paths = %v", got)
+	}
+	// Text output follows the same order.
+	code, out, _ := r.run(t, "", "summary", "--sort", "total")
+	if code != 0 || strings.Index(out, "zdir/b.txt") > strings.Index(out, "a.txt") {
+		t.Fatalf("summary text total order:\n%s", out)
+	}
+	// --sort updated only considers comments left after --status: resolving
+	// a1 hides its late update, so the newest open comment (zdir/b.txt) wins.
+	if code, _, errs := r.run(t, "", "resolve", a1, "--as", "Claude"); code != 0 {
+		t.Fatalf("resolve a1: %d %q", code, errs)
+	}
+	if got := pathsOf("--status", "open", "--sort", "updated"); len(got) != 1 || got[0] != "zdir/b.txt" {
+		t.Fatalf("summary filtered updated paths = %v", got)
+	}
+}

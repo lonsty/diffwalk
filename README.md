@@ -767,10 +767,10 @@ before the picker itself quits). Review marks and comments are stored per reposi
 through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
-diffwalk comment list [--json|--count] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment list [--json|--count] [--sort path|line|created|updated|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json]
-diffwalk comment summary [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment summary [--json] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen]
 diffwalk comment edit <id> --as Claude --message "clarified wording"
@@ -869,6 +869,20 @@ diffwalk comment delete <id> --as Claude
   standard output. Exporting a `--scope` whose outdated state is unknown (a
   scope passed by key rather than derived from the current work tree) warns on
   standard error and skips outdated filtering unless `--status` is given.
+- `list --sort KEY` orders the filtered comments by `path` (default:
+  path → line → created time → id), `line`, `created`, `updated`, or
+  `status` (open < outdated < resolved, then path → line → created → id);
+  `created`/`updated` sort ascending by time with the path order as
+  tie-breaker. `--sort` values are matched case-insensitively after trimming;
+  `--sort status` needs a derivable scope so outdated state is known (an
+  explicit `--scope` exits 1 like `--status`). `list --reverse` flips the
+  final order; text output and the `--json` array always share the same order,
+  `--count` ignores sorting, and an unknown `--sort` value prints the accepted
+  keys and exits 2. `export` keeps the fixed path-grouped Markdown order.
+- `summary --sort KEY` orders the per-path lines by `path` (default),
+  `total` (comment count descending) or `updated` (latest update among the
+  comments included by `--status`/filters, descending), ties broken by path;
+  `--json`'s `paths` array follows the same order and an unknown value exits 2.
 - `list --count` prints only the matching comment count (`0 comments`/`1
   comment`/`N comments`) after the same `--status`/`--path`/`--author`/`--text` filters; it is
   mutually exclusive with `--json` (exit code 2) and never prints the

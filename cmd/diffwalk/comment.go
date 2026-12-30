@@ -19,10 +19,10 @@ import (
 )
 
 const commentUsage = `usage:
-  diffwalk comment list [--json|--count] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment list [--json|--count] [--sort path|line|created|updated|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json]
-  diffwalk comment summary [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment summary [--json] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen]
   diffwalk comment edit <id> --as NAME --message TEXT|-
@@ -68,7 +68,11 @@ input order (--json becomes an array).
 commas work; with resolve/reopen --all it narrows the batch); --text filters
 by thread body (root message or reply, case-insensitive substring, repeatable
 with OR between values, one value per --text flag; also narrows resolve/reopen
---all); --count prints only the number of matching comments. export prints the same
+--all); --count prints only the number of matching comments. list --sort orders
+entries by path (default), line, created, updated or status (open, outdated,
+resolved), and --reverse flips the final order; summary --sort orders its path
+lines by path (default), total or updated (latest comment). export keeps the
+fixed path-grouped Markdown order. export prints the same
 compact Markdown the TUI copies with y; without --status it exports open
 comments (not outdated), --include-resolved also includes resolved threads in
 the default set and Markdown body (with --status it only affects rendering,
@@ -170,6 +174,10 @@ type cliPathCounts struct {
 	Open     int    `json:"open"`
 	Resolved int    `json:"resolved"`
 	Outdated int    `json:"outdated"`
+	// LatestUpdated is the latest UpdatedAt among the status-filtered
+	// comments counted for this path; it feeds --sort updated and is not
+	// part of the JSON output.
+	LatestUpdated time.Time `json:"-"`
 }
 
 type cliSummary struct {
@@ -664,6 +672,16 @@ func (c *commentCLI) statusKnownError(sub string, pf parsedFlags) {
 	fmt.Fprintf(c.stderr, "diffwalk comment %s: --status needs the comment scope to be derived from the current work tree (pass --base/--head so outdated state is known)\n", sub)
 }
 
+// sortStatusKnownError prints the --sort status unknown-outdated-state error:
+// the status ranking needs outdated state to order open < outdated < resolved.
+func (c *commentCLI) sortStatusKnownError(sub string, pf parsedFlags) {
+	if pf.values["scope"] != "" {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: --sort status cannot tell outdated state for an explicit --scope; drop --scope (or pass --base/--head instead so the scope is derived)\n", sub)
+		return
+	}
+	fmt.Fprintf(c.stderr, "diffwalk comment %s: --sort status needs the comment scope to be derived from the current work tree (pass --base/--head so outdated state is known)\n", sub)
+}
+
 // cleanPathFilter normalizes one --path value: surrounding slashes are
 // trimmed, repeated slashes collapsed and "./" prefixes removed, so `dir`,
 // `dir/`, `dir//` and `./dir` all mean the same directory. A filter that
@@ -991,19 +1009,108 @@ type commentEntry struct {
 // sortCommentEntries orders comments by path, line, creation time and id;
 // comment.Format uses the same order for Markdown output.
 func sortCommentEntries(items []commentEntry) {
-	sort.SliceStable(items, func(i, j int) bool {
-		if items[i].path != items[j].path {
-			return items[i].path < items[j].path
+	sortCommentEntriesBy(items, "path", nil, false)
+}
+
+// cliSortKeys are the accepted --sort values for list.
+var cliSortKeys = []string{"path", "line", "created", "updated", "status"}
+
+// cliSortKey validates a --sort value against allowed (an empty value is
+// already rejected by the flag parser); an empty raw value means the default
+// key, allowed[0].
+func cliSortKey(raw string, allowed []string) (string, error) {
+	if raw == "" {
+		return allowed[0], nil
+	}
+	v := strings.ToLower(strings.TrimSpace(raw))
+	for _, k := range allowed {
+		if v == k {
+			return k, nil
 		}
-		li, lj := comment.Line(items[i].c), comment.Line(items[j].c)
-		if li != lj {
-			return li < lj
+	}
+	return "", fmt.Errorf("unknown --sort %q (use %s)", raw, strings.Join(allowed, ", "))
+}
+
+// commentStatusRank orders the three exclusive comment types for --sort status:
+// open, then outdated, then resolved.
+func commentStatusRank(resolved, outdated bool) int {
+	switch {
+	case outdated:
+		return 1
+	case resolved:
+		return 2
+	default:
+		return 0
+	}
+}
+
+// commentPathLess is the default path order (path, line, created time, id)
+// shared as the tie-breaker of every other sort key.
+func commentPathLess(a, b commentEntry) bool {
+	if a.path != b.path {
+		return a.path < b.path
+	}
+	la, lb := comment.Line(a.c), comment.Line(b.c)
+	if la != lb {
+		return la < lb
+	}
+	if !a.c.CreatedAt.Equal(b.c.CreatedAt) {
+		return a.c.CreatedAt.Before(b.c.CreatedAt)
+	}
+	return a.c.ID < b.c.ID
+}
+
+// sortCommentEntriesBy orders comment entries by key, with the path order as
+// tie-breaker everywhere so the result is deterministic. outdated/known feed
+// the status key (outdated ranks before resolved; without a known outdated
+// map only open and resolved are distinguished).
+func sortCommentEntriesBy(items []commentEntry, key string, outdated map[string]map[string]bool, known bool) {
+	less := func(i, j int) bool { return commentPathLess(items[i], items[j]) }
+	switch key {
+	case "line":
+		less = func(i, j int) bool {
+			li, lj := comment.Line(items[i].c), comment.Line(items[j].c)
+			if li != lj {
+				return li < lj
+			}
+			return commentPathLess(items[i], items[j])
 		}
-		if !items[i].c.CreatedAt.Equal(items[j].c.CreatedAt) {
-			return items[i].c.CreatedAt.Before(items[j].c.CreatedAt)
+	case "created":
+		less = func(i, j int) bool {
+			ti, tj := items[i].c.CreatedAt, items[j].c.CreatedAt
+			if !ti.Equal(tj) {
+				return ti.Before(tj)
+			}
+			return commentPathLess(items[i], items[j])
 		}
-		return items[i].c.ID < items[j].c.ID
-	})
+	case "updated":
+		less = func(i, j int) bool {
+			ti, tj := items[i].c.UpdatedAt, items[j].c.UpdatedAt
+			if !ti.Equal(tj) {
+				return ti.Before(tj)
+			}
+			return commentPathLess(items[i], items[j])
+		}
+	case "status":
+		rank := func(it commentEntry) int {
+			return commentStatusRank(it.c.Resolved, known && outdated[it.path][it.c.ID])
+		}
+		less = func(i, j int) bool {
+			ri, rj := rank(items[i]), rank(items[j])
+			if ri != rj {
+				return ri < rj
+			}
+			return commentPathLess(items[i], items[j])
+		}
+	}
+	sort.SliceStable(items, less)
+}
+
+// reverseCommentEntries reverses the order in place (--reverse).
+func reverseCommentEntries(items []commentEntry) {
+	for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
+		items[i], items[j] = items[j], items[i]
+	}
 }
 
 // exportJSON builds the structured export payload (indented JSON with a
@@ -1080,7 +1187,7 @@ func countCommentsIn(comments map[string]map[string]comment.Comment) int {
 }
 
 func (c *commentCLI) cmdList(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare"}, []string{"json", "count"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort"}, []string{"json", "count", "reverse"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
 		return 2
@@ -1108,6 +1215,11 @@ func (c *commentCLI) cmdList(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
 		return 2
 	}
+	sortKey, err := cliSortKey(pf.values["sort"], cliSortKeys)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
+		return 2
+	}
 	if len(pf.pos) > 0 {
 		fmt.Fprintf(c.stderr, "diffwalk comment list: unexpected argument %q\n", pf.pos[0])
 		return 2
@@ -1117,8 +1229,12 @@ func (c *commentCLI) cmdList(args []string) int {
 		return 1
 	}
 	defer db.Close()
-	if len(statusFilter) > 0 && !known {
-		c.statusKnownError("list", pf)
+	if (len(statusFilter) > 0 || sortKey == "status") && !known {
+		if sortKey == "status" && len(statusFilter) == 0 {
+			c.sortStatusKnownError("list", pf)
+		} else {
+			c.statusKnownError("list", pf)
+		}
 		return 1
 	}
 	filterSet := map[string]bool{}
@@ -1126,7 +1242,7 @@ func (c *commentCLI) cmdList(args []string) int {
 		filterSet[st] = true
 	}
 
-	// Flatten and order by path, line, creation time, id.
+	// Flatten and order by the chosen sort key (path default).
 	pathFilters := pf.multi["path"]
 	authorFilters := pf.multi["author"]
 	textFilters := pf.multi["text"]
@@ -1142,7 +1258,10 @@ func (c *commentCLI) cmdList(args []string) int {
 			items = append(items, commentEntry{path: path, c: cm})
 		}
 	}
-	sortCommentEntries(items)
+	sortCommentEntriesBy(items, sortKey, outdated, known)
+	if pf.bools["reverse"] {
+		reverseCommentEntries(items)
+	}
 
 	if pf.bools["json"] {
 		out := make([]cliComment, 0, len(items))
@@ -1239,11 +1358,39 @@ func nonEmpty(s, fallback string) string {
 	return s
 }
 
+// cliSummarySortKeys are the accepted --sort values for summary.
+var cliSummarySortKeys = []string{"path", "total", "updated"}
+
+// sortSummaryPaths orders the summary's per-path counts: path ascending
+// (default), total descending or latest comment update descending, with the
+// path ascending as tie-breaker.
+func sortSummaryPaths(paths []cliPathCounts, key string) {
+	switch key {
+	case "total":
+		sort.SliceStable(paths, func(i, j int) bool {
+			if paths[i].Total != paths[j].Total {
+				return paths[i].Total > paths[j].Total
+			}
+			return paths[i].Path < paths[j].Path
+		})
+	case "updated":
+		sort.SliceStable(paths, func(i, j int) bool {
+			ti, tj := paths[i].LatestUpdated, paths[j].LatestUpdated
+			if !ti.Equal(tj) {
+				return ti.After(tj)
+			}
+			return paths[i].Path < paths[j].Path
+		})
+	default:
+		sort.SliceStable(paths, func(i, j int) bool { return paths[i].Path < paths[j].Path })
+	}
+}
+
 // cmdSummary prints the evaluated scope's three-type counts and per-path
 // counts (optionally narrowed by the same --status/--path/--author/--text
 // filters as list) without modifying anything.
 func (c *commentCLI) cmdSummary(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare"}, []string{"json"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort"}, []string{"json"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
 		return 2
@@ -1263,6 +1410,11 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		return 2
 	}
 	statusFilter, err := cliStatusTypes(pf.multi["status"])
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
+		return 2
+	}
+	sortKey, err := cliSortKey(pf.values["sort"], cliSummarySortKeys)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
 		return 2
@@ -1289,10 +1441,14 @@ func (c *commentCLI) cmdSummary(args []string) int {
 	paths := make([]cliPathCounts, 0, len(comments))
 	for _, path := range sortedCommentPaths(comments) {
 		cnt := comment.Counts{}
+		var latest time.Time
 		for id, cm := range comments[path] {
 			st := commentStatusType(cm.Resolved, known && outdated[path][id])
 			if len(filterSet) > 0 && !filterSet[st] {
 				continue
+			}
+			if cm.UpdatedAt.After(latest) {
+				latest = cm.UpdatedAt
 			}
 			switch st {
 			case "outdated":
@@ -1311,8 +1467,10 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		total.Outdated += cnt.Outdated
 		paths = append(paths, cliPathCounts{
 			Path: path, Total: cnt.Total(), Open: cnt.Open, Resolved: cnt.Resolved, Outdated: cnt.Outdated,
+			LatestUpdated: latest,
 		})
 	}
+	sortSummaryPaths(paths, sortKey)
 	if pf.bools["json"] {
 		out := cliSummary{
 			Repo: repo.ProjectName(), Scope: spec.key,
