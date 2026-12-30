@@ -18,8 +18,8 @@ import (
 )
 
 const commentUsage = `usage:
-  diffwalk comment list [--json] [--status open|resolved|outdated]... [--path PATH]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment export [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment list [--json|--count] [--status open|resolved|outdated]... [--path PATH]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment export [--json] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json]
   diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen]
@@ -36,9 +36,11 @@ it changes no comments, scopes or marks.
 Without --scope, list/export derive the current scope from the work tree the
 same way the TUI does. --status filters list/export to open, resolved or
 outdated comments (repeatable or comma-separated); --path filters to a file or
-directory prefix (repeatable or comma-separated). export prints the same
+directory prefix (repeatable or comma-separated); --count prints only the
+number of matching comments. export prints the same
 compact Markdown the TUI copies with y; without --status it exports open
-comments (not outdated), with --out FILE it writes the text to that file.
+comments (not outdated), with --out FILE it writes the text to that file;
+--json prints a structured object whose text field matches the Markdown.
 `
 
 // commentCLI holds the injectable environment for testing.
@@ -96,6 +98,18 @@ type cliBulkResult struct {
 	Scope  string   `json:"scope"`
 	IDs    []string `json:"ids"`
 	Count  int      `json:"count"`
+}
+
+type cliExportResult struct {
+	Repo     string       `json:"repo"`
+	Scope    string       `json:"scope"`
+	Base     string       `json:"base"`
+	Head     string       `json:"head"`
+	Compare  string       `json:"compare"`
+	Comments []cliComment `json:"comments"`
+	IDs      []string     `json:"ids"`
+	Count    int          `json:"count"`
+	Text     string       `json:"text"`
 }
 
 type cliScope struct {
@@ -612,12 +626,10 @@ func exportSelection(comments map[string]map[string]comment.Comment, outdated ma
 	out := map[string]map[string]comment.Comment{}
 	for path, byID := range comments {
 		for id, cm := range byID {
-			if cm.Resolved {
-				continue
-			}
 			isOutdated := known && outdated[path][id]
 			if len(filter) == 0 {
-				if isOutdated {
+				// Default export is the TUI y set: open comments only.
+				if cm.Resolved || isOutdated {
 					continue
 				}
 			} else if !filter[commentStatusType(cm.Resolved, isOutdated)] {
@@ -633,7 +645,7 @@ func exportSelection(comments map[string]map[string]comment.Comment, outdated ma
 }
 
 func (c *commentCLI) cmdExport(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "out"}, nil, []string{"status", "path"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "out"}, []string{"json"}, []string{"status", "path"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment export: %v\n", err)
 		return 2
@@ -675,16 +687,81 @@ func (c *commentCLI) cmdExport(args []string) int {
 	// resolved class is excluded from the bodies the same way the TUI does.
 	selected := exportSelection(filterCommentsByPath(comments, pf.multi["path"]), outdated, known, filterSet)
 	text := comment.Format(repo.ProjectName(), spec.key, spec.baseRef, spec.head, spec.mode, selected)
+	outText := text
+	if pf.bools["json"] {
+		jsonText, err := exportJSON(repo.ProjectName(), spec, selected, outdated, known, text)
+		if err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk comment export: %v\n", err)
+			return 1
+		}
+		outText = jsonText
+	}
 	if outPath := pf.values["out"]; outPath != "" {
-		if err := writeExportFile(outPath, text); err != nil {
+		if err := writeExportFile(outPath, outText); err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk comment export: %v\n", err)
 			return 1
 		}
 		fmt.Fprintf(c.stdout, "exported %d comment(s) to %s\n", countCommentsIn(selected), outPath)
 		return 0
 	}
-	fmt.Fprint(c.stdout, text)
+	fmt.Fprint(c.stdout, outText)
 	return 0
+}
+
+// commentEntry is one comment with its path, used for the path/line/created/id
+// ordering shared by list and export.
+type commentEntry struct {
+	path string
+	c    comment.Comment
+}
+
+// sortCommentEntries orders comments by path, line, creation time and id;
+// comment.Format uses the same order for Markdown output.
+func sortCommentEntries(items []commentEntry) {
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].path != items[j].path {
+			return items[i].path < items[j].path
+		}
+		li, lj := comment.Line(items[i].c), comment.Line(items[j].c)
+		if li != lj {
+			return li < lj
+		}
+		if !items[i].c.CreatedAt.Equal(items[j].c.CreatedAt) {
+			return items[i].c.CreatedAt.Before(items[j].c.CreatedAt)
+		}
+		return items[i].c.ID < items[j].c.ID
+	})
+}
+
+// exportJSON builds the structured export payload (indented JSON with a
+// trailing newline). Comments are ordered path, line, created time, id,
+// matching comment.Format, and the text field is the Markdown export itself.
+func exportJSON(repoName string, spec scopeSpec, selected map[string]map[string]comment.Comment, outdated map[string]map[string]bool, known bool, text string) (string, error) {
+	var items []commentEntry
+	for path, byID := range selected {
+		for _, cm := range byID {
+			items = append(items, commentEntry{path: path, c: cm})
+		}
+	}
+	sortCommentEntries(items)
+	res := cliExportResult{
+		Repo: repoName, Scope: spec.key, Base: spec.baseRef.Label(), Head: spec.head.Label(),
+		Compare: spec.mode.String(), Comments: make([]cliComment, 0, len(items)), IDs: make([]string, 0, len(items)),
+		Count: len(items), Text: text,
+	}
+	for _, it := range items {
+		cm := it.c
+		cm.Path = it.path
+		res.Comments = append(res.Comments, toCLIComment(cm, spec.key, known && outdated[it.path][cm.ID], !known))
+		res.IDs = append(res.IDs, cm.ID)
+	}
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(res); err != nil {
+		return "", err
+	}
+	return b.String(), nil
 }
 
 // writeExportFile writes text to path atomically: it creates the parent
@@ -730,9 +807,13 @@ func countCommentsIn(comments map[string]map[string]comment.Comment) int {
 }
 
 func (c *commentCLI) cmdList(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare"}, []string{"json"}, []string{"status", "path"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare"}, []string{"json", "count"}, []string{"status", "path"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
+		return 2
+	}
+	if pf.bools["json"] && pf.bools["count"] {
+		fmt.Fprintln(c.stderr, "diffwalk comment list: --json and --count are mutually exclusive")
 		return 2
 	}
 	if pf.bools["__seen_status"] && len(pf.multi["status"]) == 0 {
@@ -767,12 +848,8 @@ func (c *commentCLI) cmdList(args []string) int {
 	}
 
 	// Flatten and order by path, line, creation time, id.
-	type entry struct {
-		path string
-		c    comment.Comment
-	}
 	pathFilters := pf.multi["path"]
-	var items []entry
+	var items []commentEntry
 	for path, byID := range filterCommentsByPath(comments, pathFilters) {
 		for _, cm := range byID {
 			if len(filterSet) > 0 {
@@ -781,22 +858,10 @@ func (c *commentCLI) cmdList(args []string) int {
 					continue
 				}
 			}
-			items = append(items, entry{path: path, c: cm})
+			items = append(items, commentEntry{path: path, c: cm})
 		}
 	}
-	sort.SliceStable(items, func(i, j int) bool {
-		if items[i].path != items[j].path {
-			return items[i].path < items[j].path
-		}
-		li, lj := comment.Line(items[i].c), comment.Line(items[j].c)
-		if li != lj {
-			return li < lj
-		}
-		if !items[i].c.CreatedAt.Equal(items[j].c.CreatedAt) {
-			return items[i].c.CreatedAt.Before(items[j].c.CreatedAt)
-		}
-		return items[i].c.ID < items[j].c.ID
-	})
+	sortCommentEntries(items)
 
 	if pf.bools["json"] {
 		out := make([]cliComment, 0, len(items))
@@ -809,6 +874,14 @@ func (c *commentCLI) cmdList(args []string) int {
 			fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
 			return 1
 		}
+		return 0
+	}
+	if pf.bools["count"] {
+		noun := "comments"
+		if len(items) == 1 {
+			noun = "comment"
+		}
+		fmt.Fprintf(c.stdout, "%d %s\n", len(items), noun)
 		return 0
 	}
 	fmt.Fprintf(c.stdout, "scope: %s\n", spec.key)

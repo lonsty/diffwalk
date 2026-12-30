@@ -761,8 +761,8 @@ before the picker itself quits). Review marks and comments are stored per reposi
 through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
-diffwalk comment list [--json] [--status open|resolved|outdated]... [--path PATH]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment export [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment list [--json|--count] [--status open|resolved|outdated]... [--path PATH]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment export [--json] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json]
 diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen]
@@ -807,6 +807,14 @@ diffwalk comment delete <id> --as Claude
   standard output. Exporting a `--scope` whose outdated state is unknown (a
   scope passed by key rather than derived from the current work tree) warns on
   standard error and skips outdated filtering unless `--status` is given.
+- `list --count` prints only the matching comment count (`0 comments`/`1
+  comment`/`N comments`) after the same `--status`/`--path` filters; it is
+  mutually exclusive with `--json` (exit code 2) and never prints the
+  stored-scopes hint. `export --json` prints a structured object with
+  `repo`/`scope`/`base`/`head`/`compare`/`comments`/`ids`/`count`/`text`,
+  where `comments`/`ids`/`count` are the `--status`/`--path` filtered set
+  (including resolved/outdated entries when that status is asked for) and
+  `text` equals the Markdown export (`--out` then writes the JSON text).
 - When `list` finds no comments in text mode and the repository has stored
   scopes, it adds a `stored scopes: ... · run diffwalk comment scopes` line
   (up to three keys, then `…`) after `no comments` so the valid `--scope`

@@ -1206,3 +1206,122 @@ func TestCommentCLIBulkResolvePathFilter(t *testing.T) {
 		}
 	}
 }
+
+func TestCommentCLIListCount(t *testing.T) {
+	r := newCLIRepo(t)
+	code, out, errs := r.run(t, "", "list", "--count")
+	if code != 0 || strings.TrimSpace(out) != "0 comments" {
+		t.Fatalf("count empty: code=%d out=%q errs=%q", code, out, errs)
+	}
+	id1 := r.seedComment(t, "one")
+	r.seedComment(t, "two")
+	code, out, errs = r.run(t, "", "list", "--count")
+	if code != 0 || strings.TrimSpace(out) != "2 comments" {
+		t.Fatalf("count two: code=%d out=%q errs=%q", code, out, errs)
+	}
+	// Mutually exclusive with --json.
+	code, _, errs = r.run(t, "", "list", "--count", "--json")
+	if code != 2 || !strings.Contains(errs, "mutually exclusive") {
+		t.Fatalf("count+json: code=%d stderr=%q", code, errs)
+	}
+	// 1 comment singular after resolving one and filtering by status.
+	if code, _, _ := r.run(t, "", "resolve", id1, "--as", "Claude"); code != 0 {
+		t.Fatal("resolve failed")
+	}
+	code, out, _ = r.run(t, "", "list", "--count", "--status", "open")
+	if code != 0 || strings.TrimSpace(out) != "1 comment" {
+		t.Fatalf("count open: code=%d out=%q", code, out)
+	}
+	// A path filter with no match still counts 0 and prints no scope hint.
+	code, out, _ = r.run(t, "", "list", "--count", "--path", "missing.go")
+	if code != 0 || strings.TrimSpace(out) != "0 comments" || strings.Contains(out, "stored scopes") {
+		t.Fatalf("count path miss: code=%d out=%q", code, out)
+	}
+}
+
+func TestCommentCLIExportJSON(t *testing.T) {
+	r := newCLIRepo(t)
+	id := r.seedComment(t, "please fix")
+	code, md, errs := r.run(t, "", "export")
+	if code != 0 {
+		t.Fatalf("export md: code=%d stderr=%q", code, errs)
+	}
+	code, out, errs := r.run(t, "", "export", "--json")
+	if code != 0 {
+		t.Fatalf("export json: code=%d stderr=%q", code, errs)
+	}
+	var res cliExportResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("export json invalid: %v\n%s", err, out)
+	}
+	if res.Repo == "" || res.Scope == "" || res.Compare != "two-dot" || res.Count != 1 || len(res.IDs) != 1 || res.IDs[0] != id {
+		t.Fatalf("export json = %+v", res)
+	}
+	if len(res.Comments) != 1 || res.Comments[0].ID != id || res.Comments[0].Path != "a.txt" || len(res.Comments[0].Messages) != 1 {
+		t.Fatalf("export json comments = %+v", res.Comments)
+	}
+	if res.Text != md {
+		t.Fatalf("export json text differs from markdown:\njson: %q\nmd:   %q", res.Text, md)
+	}
+	// Documented keys are present in the raw JSON.
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(out), &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"repo", "scope", "base", "head", "compare", "comments", "ids", "count", "text"} {
+		if _, ok := raw[k]; !ok {
+			t.Fatalf("export json missing key %q: %v", k, raw)
+		}
+	}
+	// --out writes the same JSON atomically.
+	outPath := filepath.Join(t.TempDir(), "out.json")
+	code, confirm, errs := r.run(t, "", "export", "--json", "--out", outPath)
+	if code != 0 || !strings.Contains(confirm, outPath) {
+		t.Fatalf("export json --out: code=%d out=%q stderr=%q", code, confirm, errs)
+	}
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != out {
+		t.Fatalf("out file differs from stdout json")
+	}
+	// Empty selection: count 0 and empty arrays (not null).
+	code, out, _ = r.run(t, "", "export", "--json", "--path", "missing.go")
+	if code != 0 {
+		t.Fatalf("empty export json: code=%d", code)
+	}
+	if strings.Contains(out, `"comments": null`) || strings.Contains(out, `"ids": null`) || !strings.Contains(out, `"count": 0`) {
+		t.Fatalf("empty export json shape: %q", out)
+	}
+	var empty cliExportResult
+	if err := json.Unmarshal([]byte(out), &empty); err != nil || empty.Count != 0 || len(empty.IDs) != 0 || len(empty.Comments) != 0 {
+		t.Fatalf("empty export json = %+v err=%v", empty, err)
+	}
+	// Markdown keeps skipping resolved threads, while --json reports the
+	// status-filtered set (matching list --json --status resolved).
+	if code, _, _ := r.run(t, "", "resolve", id, "--as", "Claude"); code != 0 {
+		t.Fatal("resolve failed")
+	}
+	code, out, _ = r.run(t, "", "export", "--json", "--status", "resolved")
+	if code != 0 {
+		t.Fatalf("resolved export json: code=%d", code)
+	}
+	var resolvedRes cliExportResult
+	if err := json.Unmarshal([]byte(out), &resolvedRes); err != nil || resolvedRes.Count != 1 || len(resolvedRes.IDs) != 1 || resolvedRes.IDs[0] != id {
+		t.Fatalf("resolved export json = %+v err=%v", resolvedRes, err)
+	}
+	// The Markdown text for resolved-only still has no bodies.
+	if strings.Contains(resolvedRes.Text, "### [") {
+		t.Fatalf("resolved markdown text should skip resolved threads: %q", resolvedRes.Text)
+	}
+	// Default JSON export excludes the resolved comment (open set).
+	code, out, _ = r.run(t, "", "export", "--json")
+	if code != 0 {
+		t.Fatalf("default export json: code=%d", code)
+	}
+	var openRes cliExportResult
+	if err := json.Unmarshal([]byte(out), &openRes); err != nil || openRes.Count != 0 {
+		t.Fatalf("default export json after resolve = %+v err=%v", openRes, err)
+	}
+}
