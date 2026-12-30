@@ -314,6 +314,25 @@ func themeColors(th Theme) []string {
 	}
 }
 
+// coloredSmall is fg for short strings (digits): it writes the cached
+// foreground prefix, s and the reset into a stack buffer, producing the same
+// bytes as fg(c, s) without a temporary concatenation.
+func coloredSmall(c, s string) string {
+	var buf [32]byte
+	out := buf[:0]
+	if open := sgrFgOpen(c); open != "" {
+		out = append(out, open...)
+		out = append(out, s...)
+		out = append(out, "\033[39m"...)
+		return string(out)
+	}
+	if len(s) > 32 {
+		return s
+	}
+	out = append(out, s...)
+	return string(out)
+}
+
 func fg(c, s string) string {
 	open := sgrFgOpen(c)
 	if open == "" {

@@ -673,8 +673,12 @@ func (m model) viewRepoPicker() string {
 }
 
 func (m model) renderRepoRow(r repoRow, selected, hovered bool, width int) string {
+	bg := highlightBg(m.theme, selected, hovered)
 	var b lineBuilder
 	b.prealloc(width)
+	if bg != "" {
+		b.highlighted(bg)
+	}
 	for i := 0; i < r.Depth; i++ {
 		if r.More[i] {
 			b.addColored(m.theme.Guide, "│  ")
@@ -715,7 +719,7 @@ func (m model) renderRepoRow(r repoRow, selected, hovered bool, width int) strin
 			// The count is plain ASCII digits, so its display width is its
 			// byte length; rightAlignWidth reuses that instead of rescanning.
 			cnt := itoa(n.RepoCnt)
-			b.rightAlignWidth(fg(m.theme.Guide, cnt), len(cnt), width-1)
+			b.rightAlignWidth(coloredSmall(m.theme.Guide, cnt), len(cnt), width-1)
 		}
 	} else if n.Entry != nil {
 		e := n.Entry
@@ -735,8 +739,7 @@ func (m model) renderRepoRow(r repoRow, selected, hovered bool, width int) strin
 		}
 	}
 
-	line := b.StringPadded(width)
-	return withHover(line, selected, hovered, m.theme)
+	return b.StringPadded(width)
 }
 
 func (m model) repoBranchLabel(st git.RepoStatus) string {

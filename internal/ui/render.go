@@ -60,6 +60,24 @@ func countNoun(n int, singular string) string {
 	return b.String()
 }
 
+// highlightBg returns the highlight background for a selected or hovered
+// row, or "" when the row is plain or the theme cannot represent the colour
+// (NO_COLOR/mono). Shared by the row renderers that build the background
+// inline through lineBuilder.highlighted and by withHover.
+func highlightBg(th Theme, selected, hovered bool) string {
+	bg := ""
+	switch {
+	case selected:
+		bg = th.SelBg
+	case hovered:
+		bg = th.HoverBg
+	}
+	if bg == "" || sgrBgOpen(bg) == "" {
+		return ""
+	}
+	return bg
+}
+
 // withHover applies the two-level selection feedback to a rendered row:
 // the selected row gets the deeper SelBg, a hovered-but-unselected row the
 // lighter HoverBg. Both wrap the full-width row, so the row width never

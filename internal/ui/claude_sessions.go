@@ -310,8 +310,12 @@ func (m model) viewClaudePicker() string {
 }
 
 func (m model) renderClaudeRow(sess claude.Session, selected, hovered bool, width int) string {
+	bg := highlightBg(m.theme, selected, hovered)
 	var b lineBuilder
 	b.prealloc(width)
+	if bg != "" {
+		b.highlighted(bg)
+	}
 	b.addColored(m.theme.Accent, " "+sess.DisplayName())
 	b.add("  ")
 	status := sess.Status
@@ -331,8 +335,7 @@ func (m model) renderClaudeRow(sess claude.Session, selected, hovered bool, widt
 			b.addColored(m.theme.Faint, cwd)
 		}
 	}
-	line := b.StringPadded(width)
-	return withHover(line, selected, hovered, m.theme)
+	return b.StringPadded(width)
 }
 
 // handleClaudeMouse implements click, double-click and wheel on the session

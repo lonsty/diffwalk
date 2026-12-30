@@ -973,21 +973,13 @@ func dirCountLabel(n *diff.TreeNode, th Theme) (string, int) {
 // renderRow draws one tree line. Selected/hovered rows carry their
 // highlight background inline while the line is built (one allocation for
 // the final string instead of building the plain row and rewriting it
-// through applyBg); the rare row that still needs trimming or contains a
-// newline falls back to the plain build + withHover path so the bytes match
-// the old trim-then-highlight order exactly.
+// through applyBg); over-wide or multi-line rows are trimmed in place on the
+// already-highlighted row.
 func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
-	bg := ""
-	switch {
-	case selected:
-		bg = m.theme.SelBg
-	case hovered:
-		bg = m.theme.HoverBg
-	}
-	inline := bg != "" && sgrBgOpen(bg) != ""
+	bg := highlightBg(m.theme, selected, hovered)
 	var b lineBuilder
 	b.prealloc(width)
-	if inline {
+	if bg != "" {
 		b.highlighted(bg)
 	}
 	m.buildRow(&b, r, width)
@@ -995,8 +987,8 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 	needsTrim := strings.ContainsRune(line, '\n') || b.Width() > width || (b.needsVW && vw(line) > width)
 	if needsTrim {
 		// Trim the already-highlighted row in place: the highlight was applied
-		// while building, so no plain rebuild + applyBg rewrite is needed.
-		// (The reference test compares this against trim-plain-then-withHover.)
+		// while building, so no plain rebuild + applyBg rewrite is needed
+		// (TestRenderRowMatchesReference compares against the old order).
 		line = trimTreeRow(line, &b, width)
 	}
 	return line
