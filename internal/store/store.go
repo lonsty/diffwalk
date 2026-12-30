@@ -712,6 +712,7 @@ func (d *DB) inTx(fn func(*sql.Tx) error) error {
 // UpdateRoot replaces the root message body of id (editing the comment) and
 // keeps the resolved state. It returns the updated comment.
 func (d *DB) UpdateRoot(id, body string) (comment.Comment, error) {
+	var out comment.Comment
 	err := d.inTx(func(tx *sql.Tx) error {
 		res, err := tx.Exec(`UPDATE comments SET updated_at=? WHERE repo_key=? AND id=?`, nowMillis(), d.repoKey, id)
 		if err != nil {
@@ -723,12 +724,16 @@ func (d *DB) UpdateRoot(id, body string) (comment.Comment, error) {
 		if _, err = tx.Exec(`UPDATE messages SET body=? WHERE comment_id=? AND seq=1`, body, id); err != nil {
 			return err
 		}
-		return d.touchScopeTx(tx, id)
+		if err := d.touchScopeTx(tx, id); err != nil {
+			return err
+		}
+		out, err = d.getCommentTx(tx, id)
+		return err
 	})
 	if err != nil {
 		return comment.Comment{}, err
 	}
-	return d.GetComment(id)
+	return out, nil
 }
 
 // UpdateAnchor updates the anchor (and optionally path) of id, used when a

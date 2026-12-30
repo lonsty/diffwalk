@@ -20,7 +20,7 @@ const usageHead = `diffwalk — review a change set file by file in the terminal
 
 usage:
   diffwalk [options] [base-ref] [head-ref]
-  diffwalk comment <list|export|scopes|show|reply|resolve|reopen|delete> [options]
+  diffwalk comment <list|export|scopes|show|reply|edit|resolve|reopen|delete> [options]
 
   With no argument the base ref is detected:
   origin/main, origin/master, origin/HEAD, the upstream branch,

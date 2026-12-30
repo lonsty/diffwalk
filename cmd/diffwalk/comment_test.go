@@ -1325,3 +1325,117 @@ func TestCommentCLIExportJSON(t *testing.T) {
 		t.Fatalf("default export json after resolve = %+v err=%v", openRes, err)
 	}
 }
+
+func TestCommentCLIEdit(t *testing.T) {
+	r := newCLIRepo(t)
+	id := r.seedComment(t, "original root")
+	if code, out, errs := r.run(t, "", "reply", id, "--as", "Claude", "--message", "a reply"); code != 0 {
+		t.Fatalf("seed reply: code=%d out=%q errs=%q", code, out, errs)
+	}
+	// Edit replaces the root and keeps id, replies and the open state.
+	code, out, errs := r.run(t, "", "edit", id, "--as", "Claude", "--message", "clarified root")
+	if code != 0 || !strings.Contains(out, "edited "+id) || !strings.Contains(out, "(message 2, open)") {
+		t.Fatalf("edit: code=%d out=%q errs=%q", code, out, errs)
+	}
+	_, out, _ = r.run(t, "", "show", id, "--json")
+	var one cliComment
+	if err := json.Unmarshal([]byte(out), &one); err != nil {
+		t.Fatal(err)
+	}
+	if one.ID != id || one.Path != "a.txt" || one.New != 2 || one.Quote != "TWO" {
+		t.Fatalf("edit changed anchor: %+v", one)
+	}
+	if len(one.Messages) != 2 || one.Messages[0].Body != "clarified root" || one.Messages[1].Body != "a reply" {
+		t.Fatalf("edit messages = %+v", one.Messages)
+	}
+	if one.Messages[0].Author != "ann" || one.Messages[0].Source != "human" {
+		t.Fatalf("edit changed root author: %+v", one.Messages[0])
+	}
+	// A resolved comment keeps its resolved state and reports it.
+	if code, _, _ := r.run(t, "", "resolve", id, "--as", "Claude"); code != 0 {
+		t.Fatal("resolve failed")
+	}
+	code, out, _ = r.run(t, "", "edit", id, "--as", "Claude", "--message", "second pass")
+	if code != 0 || !strings.Contains(out, "(message 2, resolved)") {
+		t.Fatalf("edit resolved: code=%d out=%q", code, out)
+	}
+	code, out, errs = r.run(t, "", "show", id, "--json")
+	if code != 0 {
+		t.Fatalf("show after edit: code=%d errs=%q", code, errs)
+	}
+	if err := json.Unmarshal([]byte(out), &one); err != nil {
+		t.Fatalf("show json after edit: %v", err)
+	}
+	if !one.Resolved || one.ResolvedBy != "Claude" || one.Messages[0].Body != "second pass" || len(one.Messages) != 2 {
+		t.Fatalf("edit after resolve = %+v", one)
+	}
+	// --message - reads stdin and trims surrounding whitespace.
+	code, out, _ = r.run(t, "\n  multi\nline\n\n", "edit", id, "--as", "Claude", "--message", "-")
+	if code != 0 || !strings.Contains(out, "edited "+id) {
+		t.Fatalf("edit stdin: code=%d out=%q", code, out)
+	}
+	code, out, errs = r.run(t, "", "show", id, "--json")
+	if code != 0 {
+		t.Fatalf("show after stdin edit: code=%d errs=%q", code, errs)
+	}
+	if err := json.Unmarshal([]byte(out), &one); err != nil {
+		t.Fatalf("show json after stdin edit: %v", err)
+	}
+	if one.Messages[0].Body != "multi\nline" {
+		t.Fatalf("edit stdin body = %q", one.Messages[0].Body)
+	}
+	// Usage and lookup errors.
+	if code, _, errs := r.run(t, "", "edit", id, "--message", "x"); code != 2 || !strings.Contains(errs, "--as") {
+		t.Fatalf("edit without --as: code=%d errs=%q", code, errs)
+	}
+	if code, _, errs := r.run(t, "", "edit", id, "--as", "Claude"); code != 2 || !strings.Contains(errs, "--message is required") {
+		t.Fatalf("edit without --message: code=%d errs=%q", code, errs)
+	}
+	if code, _, errs := r.run(t, "", "edit", id, "--as", "Claude", "--message", "   "); code != 2 || !strings.Contains(errs, "empty") {
+		t.Fatalf("edit empty message: code=%d errs=%q", code, errs)
+	}
+	if code, _, _ := r.run(t, "", "edit", "--as", "Claude", "--message", "x"); code != 2 {
+		t.Fatalf("edit without id: code=%d", code)
+	}
+	if code, _, _ := r.run(t, "", "edit", id, "extra", "--as", "Claude", "--message", "x"); code != 2 {
+		t.Fatalf("edit extra arg: code=%d", code)
+	}
+	if code, _, errs := r.run(t, "", "edit", "cnotexist", "--as", "Claude", "--message", "x"); code != 1 || !strings.Contains(errs, "not found") {
+		t.Fatalf("edit unknown id: code=%d errs=%q", code, errs)
+	}
+	// Editing counts as scope activity: the edited scope moves back to the
+	// front of the scopes list after another scope was touched later.
+	t.Setenv("DIFFWALK_HOME", r.home)
+	repo, err := discoverIn(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := deriveScope(repo, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherKey := "3dot:" + spec.key
+	if _, err := db.CreateComment(store.NewComment{
+		Scope: otherKey, Mode: "three-dot", Kind: "mr", Base: spec.base,
+		Path: "a.txt", New: 2, Quote: "TWO", Blob: repo.Fingerprint("", "a.txt"), Body: "other",
+	}, store.Actor{Name: "ann", Source: comment.SourceHuman}); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	_, out, _ = r.run(t, "", "scopes")
+	if lines := strings.Split(strings.TrimSpace(out), "\n"); len(lines) != 2 || !strings.HasPrefix(lines[0], otherKey) {
+		t.Fatalf("setup: other scope should be newest: %q", out)
+	}
+	time.Sleep(5 * time.Millisecond)
+	if code, _, errs := r.run(t, "", "edit", id, "--as", "Claude", "--message", "touch activity"); code != 0 {
+		t.Fatalf("edit activity failed: %d %q", code, errs)
+	}
+	_, out, _ = r.run(t, "", "scopes")
+	if lines := strings.Split(strings.TrimSpace(out), "\n"); len(lines) != 2 || !strings.HasPrefix(lines[0], spec.key) {
+		t.Fatalf("edit did not touch the scope activity time: %q", out)
+	}
+}

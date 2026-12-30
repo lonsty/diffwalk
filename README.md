@@ -478,6 +478,7 @@ line anchors, the quoted source line and the comment body:
 repo: scheduler | scope: master...feature/renewal | base: master | head: feature/renewal | compare: two-dot | comments: 1
 list with: diffwalk comment list --scope master...feature/renewal
 reply with: diffwalk comment reply <id> --as Claude --message <text> [--resolve]
+edit with: diffwalk comment edit <id> --as Claude --message <text>
 resolve with: diffwalk comment resolve <id> --as Claude
 leave open: no command needed; reply without --resolve keeps the thread open
 
@@ -495,7 +496,7 @@ Fixed in the next commit.
 
 The export includes every message of each thread with its author, and the
 header carries the full scope key for `diffwalk comment list --scope <key>` and
-hints that tell an agent how to reply, resolve or leave a comment open through
+hints that tell an agent how to reply, edit, resolve or leave a comment open through
 `diffwalk comment`. The clipboard export, the `.git/diffwalk/comments.md` copy
 and the Claude session send all use this same text.
 
@@ -766,6 +767,7 @@ diffwalk comment export [--json] [--out FILE] [--status open|resolved|outdated].
 diffwalk comment scopes [--json]
 diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen]
+diffwalk comment edit <id> --as Claude --message "clarified wording"
 diffwalk comment resolve <id>... [--all] [--path PATH]... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment reopen <id>... [--all] [--path PATH]... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment delete <id> --as Claude
@@ -782,12 +784,16 @@ diffwalk comment delete <id> --as Claude
   `--compare`/`--path`) with exit code 2, and a missing id is named in the
   error. `--json` outputs `{action, scope, ids, count}` (scope is the common
   scope of the ids in explicit-id mode when they all share one).
-- Every write command requires `--as <name>`; the author is that name and the
-  recorded source is `claude`. TUI writes use the git user with source
-  `human`.
+- Every write command requires `--as <name>`; for `reply`, `resolve` and
+  `reopen` that name becomes the message/resolver author with source `claude`,
+  while `edit` keeps the root message's original author and source (it only
+  requires `--as`). TUI writes use the git user with source `human`.
 - `reply` appends a message to the thread (`--message -` reads standard input
   for multi-line replies) and may resolve or reopen in the same transaction;
-  without those flags the comment stays in its current state.
+  without those flags the comment stays in its current state. `edit` replaces
+  the root message in place (same `--message -` stdin form; an empty body
+  exits 2) and keeps the id, anchor, author, every reply and the resolved
+  state; replies themselves cannot be edited — add a `reply` instead.
 - `list` accepts `--status open|resolved|outdated` (repeatable or
   comma-separated) to filter by the same three mutually exclusive types the
   counts use; an unknown value exits with code 2, and filtering requires a

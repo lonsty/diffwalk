@@ -23,6 +23,7 @@ const commentUsage = `usage:
   diffwalk comment scopes [--json]
   diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen]
+  diffwalk comment edit <id> --as NAME --message TEXT|-
   diffwalk comment resolve <id>... [--all] [--path PATH]... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment reopen <id>... [--all] [--path PATH]... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment delete <id> --as NAME
@@ -30,7 +31,9 @@ const commentUsage = `usage:
 All write commands require --as NAME (agents pass e.g. --as Claude).
 resolve/reopen take one or more ids (comma-separated too) atomically, or
 --all [--path PATH]... to act on every open/resolved comment in the scope.
---message - reads the reply body from standard input.
+--message - reads the message body from standard input (reply or edit).
+edit replaces the root message of a comment in place (id, replies and resolved
+state stay); replies cannot be edited, add a reply instead.
 scopes lists stored scope keys for this repository (discover --scope values);
 it changes no comments, scopes or marks.
 Without --scope, list/export derive the current scope from the work tree the
@@ -365,6 +368,8 @@ func (c *commentCLI) run(args []string) int {
 		return c.cmdShow(rest)
 	case "reply":
 		return c.cmdReply(rest)
+	case "edit":
+		return c.cmdEdit(rest)
 	case "resolve":
 		return c.cmdResolve(rest, true)
 	case "reopen":
@@ -1106,6 +1111,56 @@ func (c *commentCLI) failLookup(err error, id string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment: %v\n", err)
 	}
 	return 1
+}
+
+// cmdEdit replaces the root message of a comment in place. The id, anchor,
+// replies and resolved state are kept; replies themselves cannot be edited.
+func (c *commentCLI) cmdEdit(args []string) int {
+	pf, err := parseFlags(args, []string{"as", "message"}, nil)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment edit: %v\n", err)
+		return 2
+	}
+	if len(pf.pos) != 1 {
+		fmt.Fprintf(c.stderr, "diffwalk comment edit: need exactly one comment id\n")
+		return 2
+	}
+	if _, ok := requireActor(c, pf); !ok {
+		return 2
+	}
+	msg, has := pf.values["message"]
+	if !has {
+		fmt.Fprintln(c.stderr, "diffwalk comment edit: --message is required")
+		return 2
+	}
+	if msg == "-" {
+		b, err := io.ReadAll(c.stdin)
+		if err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk comment edit: read stdin: %v\n", err)
+			return 1
+		}
+		msg = string(b)
+	}
+	body := strings.TrimSpace(msg)
+	if body == "" {
+		fmt.Fprintln(c.stderr, "diffwalk comment edit: comment message is empty")
+		return 2
+	}
+	_, db, ok := c.openRepoDB()
+	if !ok {
+		return 1
+	}
+	defer db.Close()
+	cm, err := db.UpdateRoot(pf.pos[0], body)
+	if err != nil {
+		return c.failLookup(err, pf.pos[0])
+	}
+	status := "open"
+	if cm.Resolved {
+		status = "resolved"
+	}
+	fmt.Fprintf(c.stdout, "edited %s (message %d, %s)\n", cm.ID, len(cm.Messages), status)
+	return 0
 }
 
 func (c *commentCLI) cmdReply(args []string) int {

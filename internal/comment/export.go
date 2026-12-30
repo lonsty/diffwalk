@@ -15,8 +15,8 @@ import (
 // each comment. Each entry carries its stable comment id alongside the line
 // anchors (new and/or old), the quoted source line and every message in the
 // thread with its author; resolved comments are skipped. The header includes
-// CLI usage hints so an agent receiving the text knows how to reply, resolve
-// or leave a comment open.
+// CLI usage hints so an agent receiving the text knows how to reply, edit,
+// resolve or leave a comment open.
 func Format(repoName, scope string, base, head git.Ref, mode git.CompareMode, comments map[string]map[string]Comment) string {
 	type item struct {
 		path string
@@ -53,6 +53,7 @@ func Format(repoName, scope string, base, head git.Ref, mode git.CompareMode, co
 		fmt.Fprintf(&b, "list with: diffwalk comment list --scope %s\n", scope)
 	}
 	b.WriteString("reply with: diffwalk comment reply <id> --as Claude --message <text> [--resolve]\n")
+	b.WriteString("edit with: diffwalk comment edit <id> --as Claude --message <text>\n")
 	b.WriteString("resolve with: diffwalk comment resolve <id> --as Claude\n")
 	b.WriteString("leave open: no command needed; reply without --resolve keeps the thread open\n")
 	lastPath := ""
