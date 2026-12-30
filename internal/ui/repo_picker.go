@@ -37,13 +37,14 @@ type repoRow struct {
 }
 
 type repoPickerState struct {
-	root       string
-	tree       []*repoNode
-	rows       []repoRow
-	cursor     int
-	offset     int
-	filterMode bool   // repo filter input is active
-	filter     string // repo filter query (case-insensitive substring of Rel)
+	root         string
+	tree         []*repoNode
+	rows         []repoRow
+	cursor       int
+	offset       int
+	filterMode   bool   // repo filter input is active
+	filter       string // repo filter query (case-insensitive substring of Rel)
+	filterCursor int    // rune cursor in the repo filter input
 	// filterAnchor records the row the cursor was on when the filter input
 	// opened, so clearing the filter restores it.
 	filterAnchorRel string
@@ -360,6 +361,7 @@ func (m model) openRepo(path string) (tea.Model, tea.Cmd) {
 	// picker shows the full repository tree again.
 	m.rps.filterMode = false
 	m.rps.filter = ""
+	m.rps.filterCursor = 0
 	m.rps.filterAnchorOK = false
 	m.rps.refreshRows()
 	m.rps.cursor, m.rps.offset = 0, 0
@@ -558,6 +560,7 @@ func (m model) repoRescan(k string) (tea.Model, tea.Cmd) {
 
 func (m model) repoStartFilter(k string) (tea.Model, tea.Cmd) {
 	m.rps.filterMode = true
+	m.rps.filterCursor = len([]rune(m.rps.filter))
 	m.rps.rememberRepoFilterAnchor()
 	m.rps.cursor, m.rps.offset = 0, 0
 	return m, nil
@@ -604,6 +607,7 @@ func (m *model) restoreRepoFilterAnchor() {
 func (m *model) clearRepoFilter() {
 	m.rps.filterMode = false
 	m.rps.filter = ""
+	m.rps.filterCursor = 0
 	m.rps.refreshRows()
 	m.restoreRepoFilterAnchor()
 }

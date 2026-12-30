@@ -125,6 +125,7 @@ func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
 	m.editor = commentEditor{}
 	m.searchMode = false
 	m.searchQuery = ""
+	m.searchCursor = 0
 	m.searchHits = nil
 	m.searchIdx = 0
 	m.searchSpans = nil
@@ -300,6 +301,7 @@ func (m *model) closeDiff() {
 	m.editor = commentEditor{}
 	m.searchMode = false
 	m.searchQuery = ""
+	m.searchCursor = 0
 	m.searchHits = nil
 	m.searchIdx = 0
 	m.searchSpans = nil
@@ -594,6 +596,7 @@ func (m model) diffFileNav(k string) (tea.Model, tea.Cmd) {
 func (m model) diffStartSearch(k string) (tea.Model, tea.Cmd) {
 	m.searchMode = true
 	m.searchQuery = ""
+	m.searchCursor = 0
 	m.searchHits = nil
 	m.searchIdx = 0
 	m.searchSpans = nil
@@ -703,6 +706,7 @@ func (m model) diffReload(k string) (tea.Model, tea.Cmd) {
 	m.preAttachOld, m.preAttachNew = 0, 0
 	m.searchMode = false
 	m.searchQuery = ""
+	m.searchCursor = 0
 	m.searchHits = nil
 	m.searchIdx = 0
 	m.searchSpans = nil

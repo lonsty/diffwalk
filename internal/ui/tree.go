@@ -223,6 +223,7 @@ func (m model) treeReviewedFilter(k string) (tea.Model, tea.Cmd) {
 
 func (m model) treeStartFilter(k string) (tea.Model, tea.Cmd) {
 	m.filterMode = true
+	m.filterCursor = len([]rune(m.filter))
 	m.rememberFilterAnchor()
 	m.cursor, m.offset = 0, 0
 	return m, nil
@@ -268,6 +269,7 @@ func (m *model) restoreFilterAnchor() {
 func (m *model) clearTreeFilter() {
 	m.filterMode = false
 	m.filter = ""
+	m.filterCursor = 0
 	m.rebuild()
 	m.restoreFilterAnchor()
 }

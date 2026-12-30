@@ -105,6 +105,9 @@ var keymap = []keyEntry{
 	// ---- navigation (shared by every page) ----
 	{ID: "back", HelpSec: secNav, ReadmeSec: rmNav, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "esc", Short: "back", Long: "back one level: clear search/filter, close help, diff to tree, tree to repository list, quit at the top level", Usage: true},
 
+	// ---- shared text-input editing (every filter/search box) ----
+	{ID: "input-edit", HelpSec: secNav, ReadmeSec: rmNav, Keys: "← → home end", ReadmeKeys: "`←` `→` / `Home` `End` / `Ctrl+A` `Ctrl+E`", Long: "while typing in a filter or search box: move inside the text (Home/End, Ctrl+A/Ctrl+E), move by word (Ctrl+←/→, Alt+←/→ or Alt+B/F), Backspace/Delete/Ctrl+D remove a character, Ctrl+W/Alt+Backspace delete the previous word, Alt+Delete deletes the next word, Ctrl+U clears to the line start; Enter keeps the query, Esc clears it", Notes: []string{"  (in the ref picker, Backspace removes the character before the cursor)"}, Usage: true},
+
 	// ---- tree ----
 	{ID: "tree-move", HelpSec: secTree, ReadmeSec: rmTree, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j`", HintKey: "↑↓", Short: "move", Long: "move between rows", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeMove, "up", "k", "down", "j")}},
 	{ID: "tree-open", HelpSec: secTree, ReadmeSec: rmTree, Keys: "⏎ l →", ReadmeKeys: "`Enter` / `l` / `→`", HintKey: "⏎", Short: "open", Long: "open the diff, or expand a directory", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeOpen, "enter", "l", "right")}},
@@ -173,7 +176,7 @@ var keymap = []keyEntry{
 	{ID: "picker-side", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "b h", ReadmeKeys: "`b` / `h`", HintKey: "b/h", Short: "end", Long: "switch between base and head", Usage: true, Ctx: ctxPicker, Bindings: []keyBinding{bindKey(model.pickerEnd, "b", "h")}},
 	{ID: "picker-reload", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "r", ReadmeKeys: "`r`", HintKey: "r", Short: "reload", Long: "reload branches and the current branch's commits", Usage: true, Ctx: ctxPicker, Bindings: []keyBinding{bindKey(model.pickerReload, "r")}},
 	{ID: "picker-cancel", HelpSec: secPicker, ReadmeSec: rmPicker, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "esc", Short: "cancel", Long: "back to the tree (leaves search first)", Usage: true},
-	{ID: "picker-backspace", ReadmeSec: rmPicker, Keys: "backspace", ReadmeKeys: "`Backspace`", Long: "delete the last character of the query", Usage: false},
+	{ID: "picker-backspace", ReadmeSec: rmPicker, Keys: "backspace", ReadmeKeys: "`Backspace`", Long: "delete the character before the cursor (the shared input editing keys in Navigation also work)", Usage: false},
 
 	// ---- diff ----
 	{ID: "diff-move", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j`", HintKey: "↑↓", Short: "move", Long: "move the line cursor", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffMove, "down", "j", "up", "k")}},

@@ -552,6 +552,7 @@ the file to read when a terminal refuses OSC 52.
 | Key | Action |
 |---|---|
 | `Esc` / `q` | back one level: clear search/filter, close help, diff to tree, tree to repository list, quit at the top level |
+| `←` `→` / `Home` `End` / `Ctrl+A` `Ctrl+E` | while typing in a filter or search box: move inside the text (Home/End, Ctrl+A/Ctrl+E), move by word (Ctrl+←/→, Alt+←/→ or Alt+B/F), Backspace/Delete/Ctrl+D remove a character, Ctrl+W/Alt+Backspace delete the previous word, Alt+Delete deletes the next word, Ctrl+U clears to the line start; Enter keeps the query, Esc clears it |
 
 **Repository picker (outside a git repository)**
 
@@ -683,7 +684,7 @@ on); the branch column stays visible and one click or `Tab` away.
 | `b` / `h` | switch between base and head |
 | `r` | reload branches and the current branch's commits |
 | `Esc` / `q` | back to the tree (leaves search first) |
-| `Backspace` | delete the last character of the query |
+| `Backspace` | delete the character before the cursor (the shared input editing keys in Navigation also work) |
 
 **Mouse**
 

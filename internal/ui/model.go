@@ -155,6 +155,7 @@ type changeListState struct {
 	revFilter    reviewedFilter    // tree filter: all / unreviewed / reviewed / commented
 	filterMode   bool              // tree path filter input is active
 	filter       string            // tree path filter query (case-insensitive substring)
+	filterCursor int               // rune cursor in the tree filter input
 	lowerPaths   map[string]string // path -> lowercase, cached for filter matching
 	iconCache    map[string]string // path -> icon rendered when icons are on
 	// baseTree is the full (unfiltered) tree skeleton cached across rebuilds;
@@ -225,6 +226,7 @@ type frameState struct {
 	showHelp       bool
 	helpSearching  bool   // help overlay's keymap search input is active
 	helpQuery      string // help overlay search query (kept after Enter)
+	helpCursor     int    // rune cursor in the help search input
 	helpOff        int
 	helpTotal      int            // cached helpLines length for the current render
 	helpCache      *helpLineCache // shared across model copies; see helpLineCache
@@ -330,10 +332,11 @@ type diffState struct {
 
 // searchState is the diff page search unit: query, matches and current match.
 type searchState struct {
-	searchMode  bool
-	searchQuery string
-	searchHits  []int // line indices with a match
-	searchIdx   int   // index into searchHits
+	searchMode   bool
+	searchQuery  string
+	searchCursor int   // rune cursor in the diff search input
+	searchHits   []int // line indices with a match
+	searchIdx    int   // index into searchHits
 	// searchSpans caches the match rune ranges (start,end) for every line
 	// with a hit, computed once by refreshSearch so rendering never re-runs
 	// lowercasing or matching scans per frame.

@@ -39,6 +39,7 @@ type pickerState struct {
 	coffset         int
 	branch          string // branch whose commits are shown
 	filter          string // applies to the branch column
+	filterCursor    int    // rune cursor in the branch filter input
 	searching       bool   // true while typing a filter
 	curBranch       string // checked-out branch name
 	repo            *git.Repository
@@ -699,6 +700,7 @@ func (m model) pickerSearch(k string) (tea.Model, tea.Cmd) {
 	p.searching = true
 	p.col = 0
 	p.filter = ""
+	p.filterCursor = 0
 	p.bcursor, p.boffset = 0, 0
 	return m, p.loadCommits(m)
 }

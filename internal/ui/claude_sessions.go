@@ -11,13 +11,14 @@ import (
 
 // claudeState is the state of the Claude session picker page.
 type claudeState struct {
-	sessions   []claude.Session
-	cursor     int
-	offset     int
-	sending    bool
-	err        string
-	filterMode bool   // filter input is active
-	filter     string // case-insensitive substring query over name/CWD/session id
+	sessions     []claude.Session
+	cursor       int
+	offset       int
+	sending      bool
+	err          string
+	filterMode   bool   // filter input is active
+	filter       string // case-insensitive substring query over name/CWD/session id
+	filterCursor int    // rune cursor in the filter input
 	// filterAnchorCursor/filterAnchorPID remember the selected session when
 	// the filter was entered so clearing the filter returns to it.
 	filterAnchorCursor int
@@ -86,6 +87,7 @@ func (m model) openClaudePicker() (tea.Model, tea.Cmd) {
 	m.claudePage.err = ""
 	m.claudePage.filterMode = false
 	m.claudePage.filter = ""
+	m.claudePage.filterCursor = 0
 	m.resetTransient()
 	m.listClick.reset()
 	m.cur = pageClaude
@@ -98,6 +100,7 @@ func (m model) closeClaudePicker() (tea.Model, tea.Cmd) {
 	m.listClick.reset()
 	m.claudePage.filterMode = false
 	m.claudePage.filter = ""
+	m.claudePage.filterCursor = 0
 	m.claudePage.filterAnchorOK = false
 	m.claudePage.filterAnchorPID = 0
 	m.cur = m.prevPage
@@ -229,6 +232,7 @@ func (m model) claudeStartFilter(k string) (tea.Model, tea.Cmd) {
 		}
 	}
 	s.filterMode = true
+	s.filterCursor = len([]rune(s.filter))
 	s.cursor, s.offset = 0, 0
 	return m, nil
 }
@@ -240,6 +244,7 @@ func (m *model) clearClaudeFilter() {
 	s := &m.claudePage
 	s.filterMode = false
 	s.filter = ""
+	s.filterCursor = 0
 	if s.filterAnchorOK {
 		vis := m.claudeVisibleSessions()
 		row := clamp(s.filterAnchorCursor, 0, max(0, len(vis)-1))

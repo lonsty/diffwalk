@@ -89,21 +89,255 @@ func printableInputRune(k string) (rune, bool) {
 	return 0, false
 }
 
-// dropLastRune returns s without its last rune.
-func dropLastRune(s string) string {
-	r := []rune(s)
-	if len(r) == 0 {
-		return s
+// lineInput is one single-line text field: the typed text plus a rune-indexed
+// cursor. Every page text input (tree path filter, diff search, ref picker
+// branch search, repository filter, Claude session filter, help keymap
+// search) edits its query through the same rules: printable runes insert at
+// the cursor, arrows/Home/End move, Backspace/Delete/Ctrl+D/W/U delete.
+type lineInput struct {
+	text   string
+	cursor int // rune index in [0, runeLen(text)]
+}
+
+func (l lineInput) runes() []rune { return []rune(l.text) }
+
+func (l lineInput) runeLen() int { return len([]rune(l.text)) }
+
+// set replaces the text and leaves the cursor at the end.
+func (l *lineInput) set(s string) {
+	l.text = s
+	l.cursor = l.runeLen()
+}
+
+func (l *lineInput) clear() {
+	l.text = ""
+	l.cursor = 0
+}
+
+// clamp keeps the cursor inside the current text.
+func (l *lineInput) clamp() {
+	n := l.runeLen()
+	if l.cursor < 0 {
+		l.cursor = 0
+	} else if l.cursor > n {
+		l.cursor = n
 	}
-	return string(r[:len(r)-1])
+}
+
+// insertRunes inserts rs at the cursor and advances the cursor past it.
+func (l *lineInput) insertRunes(rs []rune) bool {
+	if len(rs) == 0 {
+		return false
+	}
+	l.clamp()
+	cur := l.runes()
+	out := make([]rune, 0, len(cur)+len(rs))
+	out = append(out, cur[:l.cursor]...)
+	out = append(out, rs...)
+	out = append(out, cur[l.cursor:]...)
+	l.text = string(out)
+	l.cursor += len(rs)
+	return true
+}
+
+// backspace removes the rune before the cursor. It reports whether the text
+// changed.
+func (l *lineInput) backspace() bool {
+	l.clamp()
+	if l.cursor == 0 {
+		return false
+	}
+	cur := l.runes()
+	cur = append(cur[:l.cursor-1], cur[l.cursor:]...)
+	l.text = string(cur)
+	l.cursor--
+	return true
+}
+
+// deleteForward removes the rune at the cursor.
+func (l *lineInput) deleteForward() bool {
+	l.clamp()
+	cur := l.runes()
+	if l.cursor >= len(cur) {
+		return false
+	}
+	cur = append(cur[:l.cursor], cur[l.cursor+1:]...)
+	l.text = string(cur)
+	return true
+}
+
+// moveLeft/moveRight move the cursor one rune, returning whether it moved.
+func (l *lineInput) moveLeft() bool {
+	if l.cursor <= 0 {
+		return false
+	}
+	l.cursor--
+	return true
+}
+
+func (l *lineInput) moveRight() bool {
+	if l.cursor >= l.runeLen() {
+		return false
+	}
+	l.cursor++
+	return true
+}
+
+func (l *lineInput) moveHome() bool {
+	if l.cursor == 0 {
+		return false
+	}
+	l.cursor = 0
+	return true
+}
+
+func (l *lineInput) moveEnd() bool {
+	n := l.runeLen()
+	if l.cursor == n {
+		return false
+	}
+	l.cursor = n
+	return true
+}
+
+// linePrevWord returns the start of the previous word before cursor in rs.
+func linePrevWord(rs []rune, cursor int) int {
+	i := clamp(cursor, 0, len(rs))
+	for i > 0 && !isWordRune(rs[i-1]) {
+		i--
+	}
+	for i > 0 && isWordRune(rs[i-1]) {
+		i--
+	}
+	return i
+}
+
+// lineNextWord returns the end of the next word after cursor in rs.
+func lineNextWord(rs []rune, cursor int) int {
+	i := clamp(cursor, 0, len(rs))
+	for i < len(rs) && !isWordRune(rs[i]) {
+		i++
+	}
+	for i < len(rs) && isWordRune(rs[i]) {
+		i++
+	}
+	return i
+}
+
+func (l *lineInput) moveWordLeft() bool {
+	rs := l.runes()
+	l.clamp()
+	i := linePrevWord(rs, l.cursor)
+	if i == l.cursor {
+		return false
+	}
+	l.cursor = i
+	return true
+}
+
+func (l *lineInput) moveWordRight() bool {
+	rs := l.runes()
+	l.clamp()
+	i := lineNextWord(rs, l.cursor)
+	if i == l.cursor {
+		return false
+	}
+	l.cursor = i
+	return true
+}
+
+// deleteWordBackward deletes from the start of the previous word to the
+// cursor.
+func (l *lineInput) deleteWordBackward() bool {
+	rs := l.runes()
+	l.clamp()
+	i := linePrevWord(rs, l.cursor)
+	if i == l.cursor {
+		return false
+	}
+	out := append(rs[:i], rs[l.cursor:]...)
+	l.text = string(out)
+	l.cursor = i
+	return true
+}
+
+// deleteToStart deletes from the line start to the cursor.
+func (l *lineInput) deleteToStart() bool {
+	rs := l.runes()
+	l.clamp()
+	if l.cursor == 0 {
+		return false
+	}
+	out := append([]rune(nil), rs[l.cursor:]...)
+	l.text = string(out)
+	l.cursor = 0
+	return true
+}
+
+// deleteWordForward deletes from the cursor to the end of the next word.
+func (l *lineInput) deleteWordForward() bool {
+	rs := l.runes()
+	l.clamp()
+	i := lineNextWord(rs, l.cursor)
+	if i == l.cursor {
+		return false
+	}
+	out := append(rs[:l.cursor], rs[i:]...)
+	l.text = string(out)
+	return true
+}
+
+// editLineInput applies the shared in-line editing keys to l. It returns
+// handled=true when k is an editing key; textChanged reports whether the text
+// itself changed (cursor-only movement returns handled=true, textChanged=false
+// so callers do not re-filter or reload on a mere move).
+func (l *lineInput) editLineInput(k string) (handled, changed bool) {
+	switch k {
+	case "left", "ctrl+b":
+		l.moveLeft()
+		return true, false
+	case "right", "ctrl+f":
+		l.moveRight()
+		return true, false
+	case "home", "ctrl+a":
+		l.moveHome()
+		return true, false
+	case "end", "ctrl+e":
+		l.moveEnd()
+		return true, false
+	case "ctrl+left", "alt+b", "alt+left":
+		l.moveWordLeft()
+		return true, false
+	case "ctrl+right", "alt+f", "alt+right":
+		l.moveWordRight()
+		return true, false
+	case "ctrl+home":
+		l.moveHome()
+		return true, false
+	case "ctrl+end":
+		l.moveEnd()
+		return true, false
+	case "backspace", "ctrl+h":
+		return true, l.backspace()
+	case "delete", "ctrl+d":
+		return true, l.deleteForward()
+	case "ctrl+w", "alt+backspace":
+		return true, l.deleteWordBackward()
+	case "alt+delete":
+		return true, l.deleteWordForward()
+	case "ctrl+u":
+		return true, l.deleteToStart()
+	}
+	return false, false
 }
 
 // applyTextInput handles one key while a page text input is active. All
 // inputs share the same rules: printable Unicode runes (including each rune
-// of a pasted multi-rune message) extend the query, Backspace deletes the
-// last rune, Enter accepts and leaves the input keeping the query/filter, Esc
-// clears the query/filter and leaves the input. Non-printable keys are
-// consumed so page shortcuts never fire while typing.
+// of a pasted multi-rune message) insert at the cursor, the shared editing
+// keys (arrows, Home/End, Ctrl+A/E/B/F/W/U, Alt+B/F, Delete, Ctrl+D) edit
+// the text in place, Enter accepts and leaves the input keeping the
+// query/filter, Esc clears the query/filter and leaves the input.
+// Non-printable keys are consumed so page shortcuts never fire while typing.
 func (m model) applyTextInput(k string) (tea.Model, tea.Cmd) {
 	switch m.textInputKind() {
 	case inputTreeFilter:
@@ -122,6 +356,84 @@ func (m model) applyTextInput(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// pageLineInput returns the active page's text input state for the six
+// query fields (text + cursor), or a zero value when none is active.
+func (m model) activeLineInput() lineInput {
+	switch m.textInputKind() {
+	case inputTreeFilter:
+		return lineInput{text: m.filter, cursor: m.filterCursor}
+	case inputDiffSearch:
+		return lineInput{text: m.searchQuery, cursor: m.searchCursor}
+	case inputPickerSearch:
+		return lineInput{text: m.picker.filter, cursor: m.picker.filterCursor}
+	case inputRepoFilter:
+		return lineInput{text: m.rps.filter, cursor: m.rps.filterCursor}
+	case inputHelpSearch:
+		return lineInput{text: m.helpQuery, cursor: m.helpCursor}
+	case inputClaudeFilter:
+		return lineInput{text: m.claudePage.filter, cursor: m.claudePage.filterCursor}
+	}
+	return lineInput{}
+}
+
+// setPageLineInput writes a lineInput back to its page's state and refreshes
+// whatever the page derives from the query. changed carries whether the text
+// or the cursor moved; callers only refresh when the text changed.
+func (m *model) setPageLineInput(l lineInput, textChanged bool) tea.Cmd {
+	switch m.textInputKind() {
+	case inputTreeFilter:
+		m.filter, m.filterCursor = l.text, l.cursor
+		if textChanged {
+			m.rebuild()
+		}
+	case inputDiffSearch:
+		m.searchQuery, m.searchCursor = l.text, l.cursor
+		if textChanged {
+			m.refreshSearch(true)
+		}
+	case inputPickerSearch:
+		p := &m.picker
+		had := p.filter
+		p.filter, p.filterCursor = l.text, l.cursor
+		if had != l.text {
+			p.bcursor, p.boffset = 0, 0
+			return p.loadCommits(*m)
+		}
+	case inputRepoFilter:
+		p := &m.rps
+		p.filter, p.filterCursor = l.text, l.cursor
+		if textChanged {
+			p.refreshRows()
+		}
+	case inputHelpSearch:
+		m.helpQuery, m.helpCursor = l.text, l.cursor
+		if textChanged {
+			m.helpOff = 0
+		}
+	case inputClaudeFilter:
+		s := &m.claudePage
+		s.filter, s.filterCursor = l.text, l.cursor
+		if textChanged {
+			s.cursor = clamp(s.cursor, 0, max(0, len(m.claudeVisibleSessions())-1))
+			s.offset = 0
+		}
+	}
+	return nil
+}
+
+// applyLineEditKey applies the shared in-line editing keys to the active text
+// input. It returns handled=true when the key was an editing key (consumed,
+// page shortcuts never see it), the updated model and any refresh command.
+func (m model) applyLineEditKey(k string) (tea.Model, tea.Cmd, bool) {
+	li := m.activeLineInput()
+	handled, changed := li.editLineInput(k)
+	if !handled {
+		return m, nil, false
+	}
+	cmd := m.setPageLineInput(li, changed)
+	return m, cmd, true
+}
+
 // applyTreeFilterKey applies a key to the tree path filter input.
 func (m model) applyTreeFilterKey(k string) (tea.Model, tea.Cmd) {
 	switch k {
@@ -131,16 +443,15 @@ func (m model) applyTreeFilterKey(k string) (tea.Model, tea.Cmd) {
 	case "enter":
 		m.filterMode = false
 		return m, nil
-	case "backspace":
-		if m.filter != "" {
-			m.filter = dropLastRune(m.filter)
-			m.rebuild()
-		}
-		return m, nil
+	}
+	if nm, cmd, ok := m.applyLineEditKey(k); ok {
+		return nm, cmd
 	}
 	if r, ok := printableInputRune(k); ok {
-		m.filter += string(r)
-		m.rebuild()
+		li := m.activeLineInput()
+		li.insertRunes([]rune{r})
+		cmd := m.setPageLineInput(li, true)
+		return m, cmd
 	}
 	return m, nil
 }
@@ -151,22 +462,23 @@ func (m model) applyDiffSearchKey(k string) (tea.Model, tea.Cmd) {
 	case "esc":
 		m.searchMode = false
 		m.searchQuery = ""
+		m.searchCursor = 0
 		m.searchHits = nil
 		m.searchIdx = 0
+		m.searchSpans = nil
 		return m, nil
 	case "enter":
 		m.searchMode = false // keep the query and highlights
 		return m, nil
-	case "backspace":
-		if m.searchQuery != "" {
-			m.searchQuery = dropLastRune(m.searchQuery)
-			m.refreshSearch(true)
-		}
-		return m, nil
+	}
+	if nm, cmd, ok := m.applyLineEditKey(k); ok {
+		return nm, cmd
 	}
 	if r, ok := printableInputRune(k); ok {
-		m.searchQuery += string(r)
-		m.refreshSearch(true)
+		li := m.activeLineInput()
+		li.insertRunes([]rune{r})
+		cmd := m.setPageLineInput(li, true)
+		return m, cmd
 	}
 	return m, nil
 }
@@ -178,6 +490,7 @@ func (m model) applyPickerSearchKey(k string) (tea.Model, tea.Cmd) {
 	case "esc":
 		p.searching = false
 		p.filter = ""
+		p.filterCursor = 0
 		p.bcursor, p.boffset = 0, 0
 		return m, p.loadCommits(m)
 	case "enter":
@@ -185,18 +498,15 @@ func (m model) applyPickerSearchKey(k string) (tea.Model, tea.Cmd) {
 		// next Enter selects the row under the cursor.
 		p.searching = false
 		return m, nil
-	case "backspace":
-		if p.filter != "" {
-			p.filter = dropLastRune(p.filter)
-			p.bcursor, p.boffset = 0, 0
-			return m, p.loadCommits(m)
-		}
-		return m, nil
+	}
+	if nm, cmd, ok := m.applyLineEditKey(k); ok {
+		return nm, cmd
 	}
 	if r, ok := printableInputRune(k); ok {
-		p.filter += string(r)
-		p.bcursor, p.boffset = 0, 0
-		return m, p.loadCommits(m)
+		li := m.activeLineInput()
+		li.insertRunes([]rune{r})
+		cmd := m.setPageLineInput(li, true)
+		return m, cmd
 	}
 	return m, nil
 }
@@ -211,16 +521,15 @@ func (m model) applyRepoFilterKey(k string) (tea.Model, tea.Cmd) {
 	case "enter":
 		p.filterMode = false
 		return m, nil
-	case "backspace":
-		if p.filter != "" {
-			p.filter = dropLastRune(p.filter)
-			p.refreshRows()
-		}
-		return m, nil
+	}
+	if nm, cmd, ok := m.applyLineEditKey(k); ok {
+		return nm, cmd
 	}
 	if r, ok := printableInputRune(k); ok {
-		p.filter += string(r)
-		p.refreshRows()
+		li := m.activeLineInput()
+		li.insertRunes([]rune{r})
+		cmd := m.setPageLineInput(li, true)
+		return m, cmd
 	}
 	return m, nil
 }
@@ -232,21 +541,21 @@ func (m model) applyHelpSearchKey(k string) (tea.Model, tea.Cmd) {
 	case "esc":
 		m.helpSearching = false
 		m.helpQuery = ""
+		m.helpCursor = 0
 		m.helpOff = 0
 		return m, nil
 	case "enter":
 		m.helpSearching = false
 		return m, nil
-	case "backspace":
-		if m.helpQuery != "" {
-			m.helpQuery = dropLastRune(m.helpQuery)
-			m.helpOff = 0
-		}
-		return m, nil
+	}
+	if nm, cmd, ok := m.applyLineEditKey(k); ok {
+		return nm, cmd
 	}
 	if r, ok := printableInputRune(k); ok {
-		m.helpQuery += string(r)
-		m.helpOff = 0
+		li := m.activeLineInput()
+		li.insertRunes([]rune{r})
+		cmd := m.setPageLineInput(li, true)
+		return m, cmd
 	}
 	return m, nil
 }
@@ -255,11 +564,6 @@ func (m model) applyHelpSearchKey(k string) (tea.Model, tea.Cmd) {
 // input. Esc clears the query and leaves the input without leaving the page;
 // Enter keeps the query and closes the input.
 func (m model) applyClaudeFilterKey(k string) (tea.Model, tea.Cmd) {
-	clampCursor := func() {
-		s := &m.claudePage
-		s.cursor = clamp(s.cursor, 0, max(0, len(m.claudeVisibleSessions())-1))
-		s.offset = 0
-	}
 	switch k {
 	case "esc":
 		m.clearClaudeFilter()
@@ -267,16 +571,15 @@ func (m model) applyClaudeFilterKey(k string) (tea.Model, tea.Cmd) {
 	case "enter":
 		m.claudePage.filterMode = false
 		return m, nil
-	case "backspace":
-		if m.claudePage.filter != "" {
-			m.claudePage.filter = dropLastRune(m.claudePage.filter)
-			clampCursor()
-		}
-		return m, nil
+	}
+	if nm, cmd, ok := m.applyLineEditKey(k); ok {
+		return nm, cmd
 	}
 	if r, ok := printableInputRune(k); ok {
-		m.claudePage.filter += string(r)
-		clampCursor()
+		li := m.activeLineInput()
+		li.insertRunes([]rune{r})
+		cmd := m.setPageLineInput(li, true)
+		return m, cmd
 	}
 	return m, nil
 }

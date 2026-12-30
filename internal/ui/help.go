@@ -115,6 +115,7 @@ func (m model) updateHelp(k string) (tea.Model, tea.Cmd) {
 	case "/":
 		m.helpSearching = true
 		m.helpQuery = ""
+		m.helpCursor = 0
 		m.helpOff = 0
 	case "esc", "q":
 		if base != "" {
