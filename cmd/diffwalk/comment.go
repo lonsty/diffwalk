@@ -21,6 +21,7 @@ const commentUsage = `usage:
   diffwalk comment list [--json|--count] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment export [--json] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json]
+  diffwalk comment summary [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen]
   diffwalk comment edit <id> --as NAME --message TEXT|-
@@ -36,9 +37,10 @@ resolve/reopen take one or more ids (comma-separated too) atomically, or
 edit replaces the root message of a comment in place (id, replies and resolved
 state stay); replies cannot be edited, add a reply instead.
 scopes lists stored scope keys for this repository (discover --scope values);
-it changes no comments, scopes or marks.
-Without --scope, list/export derive the current scope from the work tree the
-same way the TUI does. --status filters list/export to open, resolved or
+summary prints the scope overall counts (total/open/resolved/outdated) and
+per-path counts; both change no comments, scopes or marks.
+Without --scope, list/export/summary/show derive the current scope from the
+work tree the same way the TUI does. --status filters list/export to open, resolved or
 outdated comments (repeatable or comma-separated); --path filters to a file or
 directory prefix (repeatable or comma-separated); --author filters by root
 message author (case-insensitive, repeatable; one name per --author flag so
@@ -126,6 +128,32 @@ type cliScope struct {
 	Base      string `json:"base"`
 	Comments  int    `json:"comments"`
 	UpdatedAt string `json:"updatedAt"`
+}
+
+type cliCounts struct {
+	Total    int `json:"total"`
+	Open     int `json:"open"`
+	Resolved int `json:"resolved"`
+	Outdated int `json:"outdated"`
+}
+
+type cliPathCounts struct {
+	Path     string `json:"path"`
+	Total    int    `json:"total"`
+	Open     int    `json:"open"`
+	Resolved int    `json:"resolved"`
+	Outdated int    `json:"outdated"`
+}
+
+type cliSummary struct {
+	Repo          string          `json:"repo"`
+	Scope         string          `json:"scope"`
+	Base          string          `json:"base"`
+	Head          string          `json:"head"`
+	Compare       string          `json:"compare"`
+	OutdatedKnown bool            `json:"outdatedKnown"`
+	Counts        cliCounts       `json:"counts"`
+	Paths         []cliPathCounts `json:"paths"`
 }
 
 func timeStr(t *time.Time) string {
@@ -368,6 +396,8 @@ func (c *commentCLI) run(args []string) int {
 		return c.cmdExport(rest)
 	case "scopes":
 		return c.cmdScopes(rest)
+	case "summary":
+		return c.cmdSummary(rest)
 	case "show":
 		return c.cmdShow(rest)
 	case "reply":
@@ -791,6 +821,18 @@ func (c *commentCLI) cmdExport(args []string) int {
 	return 0
 }
 
+// sortedCommentPaths returns the paths that have comments in ascending order.
+func sortedCommentPaths(comments map[string]map[string]comment.Comment) []string {
+	paths := make([]string, 0, len(comments))
+	for p, byID := range comments {
+		if len(byID) > 0 {
+			paths = append(paths, p)
+		}
+	}
+	sort.Strings(paths)
+	return paths
+}
+
 // commentEntry is one comment with its path, used for the path/line/created/id
 // ordering shared by list and export.
 type commentEntry struct {
@@ -1043,6 +1085,73 @@ func nonEmpty(s, fallback string) string {
 		return fallback
 	}
 	return s
+}
+
+// cmdSummary prints the evaluated scope's three-type counts and per-path
+// counts without modifying anything.
+func (c *commentCLI) cmdSummary(args []string) int {
+	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare"}, []string{"json"})
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
+		return 2
+	}
+	if len(pf.pos) > 0 {
+		fmt.Fprintf(c.stderr, "diffwalk comment summary: unexpected argument %q\n", pf.pos[0])
+		return 2
+	}
+	repo, db, spec, comments, outdated, known, ok := c.resolveCommentScope("summary", pf)
+	if !ok {
+		return 1
+	}
+	defer db.Close()
+	var total comment.Counts
+	paths := make([]cliPathCounts, 0, len(comments))
+	for _, path := range sortedCommentPaths(comments) {
+		cnt := comment.Counts{}
+		for id, cm := range comments[path] {
+			switch commentStatusType(cm.Resolved, known && outdated[path][id]) {
+			case "outdated":
+				cnt.Outdated++
+			case "resolved":
+				cnt.Resolved++
+			default:
+				cnt.Open++
+			}
+		}
+		total.Open += cnt.Open
+		total.Resolved += cnt.Resolved
+		total.Outdated += cnt.Outdated
+		paths = append(paths, cliPathCounts{
+			Path: path, Total: cnt.Total(), Open: cnt.Open, Resolved: cnt.Resolved, Outdated: cnt.Outdated,
+		})
+	}
+	if pf.bools["json"] {
+		out := cliSummary{
+			Repo: repo.ProjectName(), Scope: spec.key,
+			Base: spec.baseRef.Label(), Head: spec.head.Label(), Compare: spec.mode.String(),
+			OutdatedKnown: known,
+			Counts:        cliCounts{Total: total.Total(), Open: total.Open, Resolved: total.Resolved, Outdated: total.Outdated},
+			Paths:         paths,
+		}
+		enc := json.NewEncoder(c.stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(out); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	fmt.Fprintf(c.stdout, "scope: %s\n", spec.key)
+	if known {
+		fmt.Fprintf(c.stdout, "total: %d (open %d, resolved %d, outdated %d)\n", total.Total(), total.Open, total.Resolved, total.Outdated)
+	} else {
+		// Outdated state is unknown, so the reported total is open+resolved.
+		fmt.Fprintf(c.stdout, "total: %d (open %d, resolved %d) · outdated unknown\n", total.Open+total.Resolved, total.Open, total.Resolved)
+	}
+	for _, pc := range paths {
+		fmt.Fprintf(c.stdout, "%s  total %d · open %d · resolved %d · outdated %d\n", pc.Path, pc.Total, pc.Open, pc.Resolved, pc.Outdated)
+	}
+	return 0
 }
 
 // cmdScopes lists the scope keys stored for the current repository, newest

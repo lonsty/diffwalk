@@ -1698,3 +1698,192 @@ func TestCommentCLIAuthorFilter(t *testing.T) {
 		t.Fatalf("resolve --all --author=: code=%d errs=%q", code, errs)
 	}
 }
+
+func TestCommentCLISummary(t *testing.T) {
+	r := newCLIRepo(t)
+	// Empty scope: text and JSON.
+	code, out, errs := r.run(t, "", "summary")
+	if code != 0 || !strings.Contains(out, "scope: master...feature/x") || !strings.Contains(out, "total: 0 (open 0, resolved 0, outdated 0)") {
+		t.Fatalf("empty summary: code=%d out=%q errs=%q", code, out, errs)
+	}
+	code, out, errs = r.run(t, "", "summary", "--json")
+	if code != 0 {
+		t.Fatalf("empty summary json: code=%d errs=%q", code, errs)
+	}
+	var sum cliSummary
+	if err := json.Unmarshal([]byte(out), &sum); err != nil {
+		t.Fatalf("summary json invalid: %v\n%s", err, out)
+	}
+	if sum.Scope != "master...feature/x" || sum.Compare != "two-dot" || !sum.OutdatedKnown || sum.Counts != (cliCounts{}) || sum.Paths == nil || len(sum.Paths) != 0 {
+		t.Fatalf("empty summary json = %+v (raw %s)", sum, out)
+	}
+	if !strings.Contains(out, `"paths": []`) {
+		t.Fatalf("empty paths must encode as []: %s", out)
+	}
+
+	// Two files: a.txt has open + resolved, dir/b.txt has one open.
+	os.MkdirAll(filepath.Join(r.dir, "dir"), 0o755)
+	os.WriteFile(filepath.Join(r.dir, "dir/b.txt"), []byte("one\n"), 0o644)
+	cmd := exec.Command("git", "add", "-A", "dir/b.txt")
+	cmd.Dir = r.dir
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	if outb, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v\n%s", err, outb)
+	}
+	cmd = exec.Command("git", "commit", "-qm", "add dir/b")
+	cmd.Dir = r.dir
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	if outb, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v\n%s", err, outb)
+	}
+	anchor := store.Actor{Name: "ann", Source: comment.SourceHuman}
+	t.Setenv("DIFFWALK_HOME", r.home)
+	repo, err := discoverIn(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := deriveScope(repo, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := func(path string, line int, quote, body string) string {
+		t.Helper()
+		c, err := db.CreateComment(store.NewComment{
+			Scope: spec.key, Mode: "two-dot", Kind: spec.kind, Base: spec.base,
+			Path: path, New: line, Quote: quote, Blob: repo.Fingerprint("", path), Body: body,
+		}, anchor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.ID
+	}
+	seed("a.txt", 2, "TWO", "open a")
+	resolvedID := seed("a.txt", 1, "one", "resolved a")
+	if _, err := db.SetResolved(resolvedID, true, anchor); err != nil {
+		t.Fatal(err)
+	}
+	seed("dir/b.txt", 1, "one", "open b")
+	db.Close()
+
+	code, out, errs = r.run(t, "", "summary")
+	if code != 0 {
+		t.Fatalf("summary text: code=%d errs=%q", code, errs)
+	}
+	wantLines := []string{
+		"scope: master...feature/x",
+		"total: 3 (open 2, resolved 1, outdated 0)",
+		"a.txt  total 2 · open 1 · resolved 1 · outdated 0",
+		"dir/b.txt  total 1 · open 1 · resolved 0 · outdated 0",
+	}
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if len(lines) != len(wantLines) {
+		t.Fatalf("summary lines = %q", lines)
+	}
+	for i, w := range wantLines {
+		if lines[i] != w {
+			t.Fatalf("summary line %d = %q, want %q", i, lines[i], w)
+		}
+	}
+	code, out, errs = r.run(t, "", "summary", "--json")
+	if code != 0 {
+		t.Fatalf("summary json: code=%d errs=%q", code, errs)
+	}
+	if err := json.Unmarshal([]byte(out), &sum); err != nil {
+		t.Fatal(err)
+	}
+	if sum.Repo == "" || sum.Base != "master" || sum.Head != "working tree" || !sum.OutdatedKnown {
+		t.Fatalf("summary json header = %+v", sum)
+	}
+	if sum.Counts != (cliCounts{Total: 3, Open: 2, Resolved: 1, Outdated: 0}) {
+		t.Fatalf("summary counts = %+v", sum.Counts)
+	}
+	if len(sum.Paths) != 2 || sum.Paths[0] != (cliPathCounts{Path: "a.txt", Total: 2, Open: 1, Resolved: 1}) || sum.Paths[1] != (cliPathCounts{Path: "dir/b.txt", Total: 1, Open: 1}) {
+		t.Fatalf("summary paths = %+v", sum.Paths)
+	}
+	// Raw JSON keys are all present.
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(out), &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"repo", "scope", "base", "head", "compare", "outdatedKnown", "counts", "paths"} {
+		if _, ok := raw[k]; !ok {
+			t.Fatalf("summary json missing key %q: %v", k, raw)
+		}
+	}
+
+	// Commit an edited a.txt: the head-side blob changes, so both a.txt
+	// comments (open and resolved) become outdated while dir/b.txt stays open.
+	os.WriteFile(filepath.Join(r.dir, "a.txt"), []byte("one\nTWO edited\n"), 0o644)
+	for _, args := range [][]string{{"add", "a.txt"}, {"commit", "-qm", "edit a"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = r.dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if outb, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, outb)
+		}
+	}
+	code, out, errs = r.run(t, "", "summary", "--json")
+	if code != 0 {
+		t.Fatalf("summary after edit: code=%d errs=%q", code, errs)
+	}
+	var sumEdited cliSummary
+	if err := json.Unmarshal([]byte(out), &sumEdited); err != nil {
+		t.Fatalf("summary json after edit: %v\n%s", err, out)
+	}
+	sum = sumEdited
+	if len(sum.Paths) != 2 {
+		t.Fatalf("summary paths after edit = %+v", sum.Paths)
+	}
+	if sum.Counts != (cliCounts{Total: 3, Open: 1, Resolved: 0, Outdated: 2}) {
+		t.Fatalf("summary outdated counts = %+v", sum.Counts)
+	}
+	if sum.Paths[0] != (cliPathCounts{Path: "a.txt", Total: 2, Open: 0, Resolved: 0, Outdated: 2}) {
+		t.Fatalf("summary outdated a.txt = %+v", sum.Paths[0])
+	}
+	// Explicit --scope with unknown outdated state: outdated counts as 0 and
+	// the text/JSON mark it unknown.
+	code, out, errs = r.run(t, "", "summary", "--scope", spec.key)
+	if code != 0 || !strings.Contains(out, "outdated unknown") || !strings.Contains(out, "total: 3 (open 2, resolved 1)") {
+		t.Fatalf("summary unknown outdated text: code=%d out=%q errs=%q", code, out, errs)
+	}
+	code, out, errs = r.run(t, "", "summary", "--scope", spec.key, "--json")
+	if code != 0 {
+		t.Fatalf("summary --scope json: code=%d errs=%q", code, errs)
+	}
+	if err := json.Unmarshal([]byte(out), &sum); err != nil {
+		t.Fatalf("summary --scope json: %v\n%s", err, out)
+	}
+	if sum.OutdatedKnown || sum.Counts != (cliCounts{Total: 3, Open: 2, Resolved: 1, Outdated: 0}) {
+		t.Fatalf("summary unknown outdated json = %+v", sum)
+	}
+
+	// Extra positional argument is a usage error.
+	if code, _, errs := r.run(t, "", "summary", "extra"); code != 2 || !strings.Contains(errs, "unexpected argument") {
+		t.Fatalf("summary extra arg: code=%d errs=%q", code, errs)
+	}
+	// Summary does not modify the database.
+	dbFile := filepath.Join(r.home, "diffwalk.db")
+	before, err := os.ReadFile(dbFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeInfo, _ := os.Stat(dbFile)
+	r.run(t, "", "summary")
+	r.run(t, "", "summary", "--json")
+	r.run(t, "", "summary", "--scope", spec.key, "--json")
+	after, err := os.ReadFile(dbFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterInfo, err := os.Stat(dbFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) || afterInfo.ModTime() != beforeInfo.ModTime() || afterInfo.Size() != beforeInfo.Size() {
+		t.Fatal("summary changed the database file")
+	}
+}

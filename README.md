@@ -765,6 +765,7 @@ through the same SQLite database the TUI uses, while the TUI is running:
 diffwalk comment list [--json|--count] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment export [--json] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json]
+diffwalk comment summary [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen]
 diffwalk comment edit <id> --as Claude --message "clarified wording"
@@ -841,8 +842,16 @@ diffwalk comment delete <id> --as Claude
   resolve, reopen, edit, reattach, delete, mark or baseline changes); like the
   other read commands it changes no comment, scope or mark rows (opening the
   shared database may create and register it on first use).
-- `list` and `show` without `--scope` derive the current MR or range from the
-  work tree exactly like the TUI; `--scope` selects another stored scope key.
+- `summary` prints the scope's overall counts with the same three-type
+  definition (`total` = open + resolved + outdated) and one line per path in
+  sorted order (`path  total N · open X · resolved Y · outdated Z`); `--json`
+  outputs `repo`/`scope`/`base`/`head`/`compare`/`outdatedKnown`/`counts`/
+  `paths` (empty `paths` is `[]`). When outdated state is unknown (an explicit
+  `--scope` not derived from the work tree) outdated counts as 0, the text
+  says `outdated unknown`, and `outdatedKnown` is false. `summary` applies no
+  `--status`/`--path`/`--author` filter and modifies nothing.
+- `list`, `show` and `summary` without `--scope` derive the current MR or range
+  from the work tree exactly like the TUI; `--scope` selects another stored scope key.
   `show` reports the comment's scope and its derived outdated state when the
   comment belongs to the evaluated scope (`outdatedUnknown` in JSON
   otherwise); `list` and `show` never modify the database.
