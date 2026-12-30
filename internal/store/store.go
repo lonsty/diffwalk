@@ -930,6 +930,68 @@ func (d *DB) DeleteComment(id string) error {
 	})
 }
 
+// DeleteCommentsMany removes every comment thread in ids (and its messages)
+// in one transaction. A missing or foreign-repository id returns a
+// *MissingCommentError naming it and rolls the whole batch back, so either
+// all threads are deleted or none are. The deleted comments are read back
+// inside the transaction in input order.
+func (d *DB) DeleteCommentsMany(ids []string) ([]comment.Comment, []string, error) {
+	if len(ids) == 0 {
+		return []comment.Comment{}, []string{}, nil
+	}
+	uniq := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		uniq = append(uniq, id)
+	}
+	out := make([]comment.Comment, 0, len(uniq))
+	scopes := make([]string, 0, len(uniq))
+	err := d.inTx(func(tx *sql.Tx) error {
+		out = out[:0]
+		scopes = scopes[:0]
+		for _, id := range uniq {
+			cm, err := d.getCommentTx(tx, id)
+			if err != nil {
+				if errors.Is(err, ErrCommentNotFound) {
+					return &MissingCommentError{ID: id}
+				}
+				return err
+			}
+			var scope string
+			if err := tx.QueryRow(`SELECT scope_key FROM comments WHERE repo_key=? AND id=?`, d.repoKey, id).Scan(&scope); err != nil {
+				return &MissingCommentError{ID: id}
+			}
+			if err := d.touchScopeTx(tx, id); err != nil {
+				return err
+			}
+			res, err := tx.Exec(`DELETE FROM comments WHERE repo_key=? AND id=?`, d.repoKey, id)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				return &MissingCommentError{ID: id}
+			}
+			// Drop the messages explicitly as well as relying on the
+			// foreign key cascade, so a connection without foreign_keys
+			// enforcement never leaves orphan rows.
+			if _, err := tx.Exec(`DELETE FROM messages WHERE comment_id=?`, id); err != nil {
+				return err
+			}
+			out = append(out, cm)
+			scopes = append(scopes, scope)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, scopes, nil
+}
+
 // ScopeInfo describes one stored scope for the CLI list/diagnostics.
 type ScopeInfo struct {
 	Key        string

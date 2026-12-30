@@ -3355,3 +3355,145 @@ func TestCommentCLISummarySort(t *testing.T) {
 		t.Fatalf("summary filtered updated paths = %v", got)
 	}
 }
+
+func TestCommentCLIBulkDelete(t *testing.T) {
+	r := newCLIRepo(t)
+	os.MkdirAll(filepath.Join(r.dir, "dir"), 0o755)
+	os.WriteFile(filepath.Join(r.dir, "dir/b.txt"), []byte("one\n"), 0o644)
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = r.dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("add", "-A", "dir/b.txt")
+	runGit("commit", "-qm", "add dir/b")
+	claude := store.Actor{Name: "Claude", Source: comment.SourceClaude}
+	ann := store.Actor{Name: "ann", Source: comment.SourceHuman}
+	c1 := r.seedCommentAs(t, ann, "a.txt", "one")
+	c2 := r.seedCommentAs(t, ann, "a.txt", "two")
+	c3 := r.seedCommentAs(t, claude, "dir/b.txt", "three")
+	exists := func(id string) bool {
+		t.Helper()
+		code, _, _ := r.run(t, "", "show", id, "--json")
+		return code == 0
+	}
+	// Multiple ids (space + comma, duplicate dropped) delete atomically.
+	code, out, errs := r.run(t, "", "delete", c1+","+c2, c1, "--as", "Claude")
+	if code != 0 || strings.Count(out, "deleted") != 2 || !strings.Contains(out, c1+" deleted") || !strings.Contains(out, c2+" deleted") {
+		t.Fatalf("multi delete: code=%d out=%q errs=%q", code, out, errs)
+	}
+	if exists(c1) || exists(c2) || !exists(c3) {
+		t.Fatalf("multi delete existence: c1=%v c2=%v c3=%v", exists(c1), exists(c2), exists(c3))
+	}
+	// Missing id rolls the whole batch back and names the id.
+	c4 := r.seedCommentAs(t, ann, "a.txt", "four")
+	code, _, errs = r.run(t, "", "delete", c4, "missing", "--as", "Claude")
+	if code != 1 || !strings.Contains(errs, "missing") || !strings.Contains(errs, "rolls back") {
+		t.Fatalf("missing batch: code=%d errs=%q", code, errs)
+	}
+	if !exists(c4) {
+		t.Fatal("rollback should keep c4")
+	}
+	// --json shape with the shared scope; single id keeps text "deleted".
+	code, out, errs = r.run(t, "", "delete", c4, "--json", "--as", "Claude")
+	if code != 0 {
+		t.Fatalf("json delete: code=%d errs=%q", code, errs)
+	}
+	var res cliBulkResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("delete json: %v\n%s", err, out)
+	}
+	if res.Action != "deleted" || res.Count != 1 || len(res.IDs) != 1 || res.IDs[0] != c4 || res.Scope == "" || res.DryRun {
+		t.Fatalf("delete json = %+v", res)
+	}
+	if exists(c4) {
+		t.Fatal("c4 should be deleted")
+	}
+	// --dry-run (explicit id) previews without deleting.
+	code, out, errs = r.run(t, "", "delete", c3, "--dry-run", "--as", "Claude")
+	if code != 0 || out != c3+" would be deleted by Claude\n" {
+		t.Fatalf("dry-run text: code=%d out=%q errs=%q", code, out, errs)
+	}
+	if !exists(c3) {
+		t.Fatal("dry-run must not delete")
+	}
+	code, out, _ = r.run(t, "", "delete", c3, "--dry-run", "--json", "--as", "Claude")
+	if code != 0 || json.Unmarshal([]byte(out), &res) != nil || !res.DryRun || res.Count != 1 || res.IDs[0] != c3 || res.Action != "deleted" {
+		t.Fatalf("dry-run json: code=%d out=%q", code, out)
+	}
+	// --all with filters: only dir comments by Claude are selected; dry-run
+	// first, then real.
+	code, out, errs = r.run(t, "", "delete", "--all", "--path", "dir", "--author", "Claude", "--dry-run", "--as", "Claude")
+	if code != 0 || out != c3+" would be deleted by Claude\n" {
+		t.Fatalf("dry-run all: code=%d out=%q errs=%q", code, out, errs)
+	}
+	if !exists(c3) {
+		t.Fatal("dry-run --all must not delete")
+	}
+	code, out, errs = r.run(t, "", "delete", "--all", "--path", "dir", "--author", "Claude", "--json", "--as", "Claude")
+	if code != 0 || json.Unmarshal([]byte(out), &res) != nil || res.Count != 1 || res.IDs[0] != c3 || res.Scope == "" || res.Action != "deleted" {
+		t.Fatalf("all delete json: code=%d out=%q errs=%q", code, out, errs)
+	}
+	if exists(c3) {
+		t.Fatal("c3 should be deleted by --all")
+	}
+	// --all with no match prints "no comments" and empty JSON ids; unknown
+	// --status and empty flags exit 2.
+	code, out, _ = r.run(t, "", "delete", "--all", "--as", "Claude")
+	if code != 0 || strings.TrimSpace(out) != "no comments" {
+		t.Fatalf("empty all: code=%d out=%q", code, out)
+	}
+	code, out, _ = r.run(t, "", "delete", "--all", "--json", "--as", "Claude")
+	if code != 0 || json.Unmarshal([]byte(out), &res) != nil || res.Count != 0 || len(res.IDs) != 0 {
+		t.Fatalf("empty all json: code=%d out=%q", code, out)
+	}
+	code, _, errs = r.run(t, "", "delete", "--all", "--status", "bogus", "--as", "Claude")
+	if code != 2 || !strings.Contains(errs, "unknown --status") {
+		t.Fatalf("unknown status: code=%d errs=%q", code, errs)
+	}
+	for _, args := range [][]string{
+		{"delete", "--all", "--status=", "--as", "Claude"},
+		{"delete", "--all", "--path=", "--as", "Claude"},
+		{"delete", "--as", "Claude"},
+		{"delete", "--all", c3, "--as", "Claude"},
+	} {
+		code, _, errs = r.run(t, "", args...)
+		if code == 0 {
+			t.Fatalf("%v accepted: %q", args, errs)
+		}
+	}
+	// Explicit-id mode rejects scope/filter flags with the --all hint.
+	for _, flags := range [][]string{
+		{"--scope=x"}, {"--base=master"}, {"--status", "open"}, {"--path=dir"}, {"--author=ann"}, {"--text=x"},
+	} {
+		args := append([]string{"delete", c3}, flags...)
+		code, _, errs = r.run(t, "", append(args, "--as", "Claude")...)
+		if code != 2 || !strings.Contains(errs, "only applies with --all") {
+			t.Fatalf("explicit + %v: code=%d errs=%q", flags, code, errs)
+		}
+	}
+	// --all with an explicit --scope cannot tell outdated state and fails.
+	_, scopesOut, _ := r.run(t, "", "scopes", "--json")
+	var scopes []cliScope
+	if err := json.Unmarshal([]byte(scopesOut), &scopes); err != nil || len(scopes) == 0 {
+		t.Fatalf("scopes json: %v %q", err, scopesOut)
+	}
+	code, _, errs = r.run(t, "", "delete", "--all", "--scope", scopes[0].Key, "--as", "Claude")
+	if code != 1 || !strings.Contains(errs, "explicit --scope") {
+		t.Fatalf("all explicit scope: code=%d errs=%q", code, errs)
+	}
+	// dry-run --all does not touch scope activity time.
+	time.Sleep(5 * time.Millisecond)
+	_, scopesBefore, _ := r.run(t, "", "scopes")
+	if code, _, errs := r.run(t, "", "delete", "--all", "--dry-run", "--json", "--as", "Claude"); code != 0 {
+		t.Fatalf("dry-run all json: %d %q", code, errs)
+	}
+	_, scopesAfter, _ := r.run(t, "", "scopes")
+	if scopesBefore != scopesAfter {
+		t.Fatalf("dry-run changed scope activity:\nbefore: %q\nafter:  %q", scopesBefore, scopesAfter)
+	}
+}

@@ -275,6 +275,61 @@ func TestMissingCommentAndEmptyReply(t *testing.T) {
 	}
 }
 
+func TestDeleteCommentsManyAtomic(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	repo, _ := testRepo(t)
+	db, _ := Open(repo)
+	defer db.Close()
+	scope := "master...feature/x"
+	mk := func(body string) string {
+		c, err := db.CreateComment(NewComment{Scope: scope, Mode: "two-dot", Kind: "mr", Base: "b",
+			Path: "a.txt", New: 2, Quote: "two", Blob: "blob1", Body: body}, actorHuman())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.AddReply(c.ID, "reply", actorClaude(), false, false); err != nil {
+			t.Fatal(err)
+		}
+		return c.ID
+	}
+	a, b := mk("a"), mk("b")
+	// Missing id rolls the whole batch back and names it.
+	var missing *MissingCommentError
+	if _, _, err := db.DeleteCommentsMany([]string{a, "missing", b}); !errors.As(err, &missing) || missing.ID != "missing" {
+		t.Fatalf("missing id error = %v", err)
+	}
+	for _, id := range []string{a, b} {
+		if _, err := db.GetComment(id); err != nil {
+			t.Fatalf("%s lost after failed batch: %v", id, err)
+		}
+	}
+	cms, scopes, err := db.DeleteCommentsMany([]string{a, b})
+	if err != nil || len(cms) != 2 || len(scopes) != 2 || scopes[0] != scope || scopes[1] != scope {
+		t.Fatalf("DeleteCommentsMany = %+v %v err=%v", cms, scopes, err)
+	}
+	for _, id := range []string{a, b} {
+		if _, err := db.GetComment(id); err != ErrCommentNotFound {
+			t.Fatalf("%s still exists: %v", id, err)
+		}
+	}
+	var n int
+	if err := db.sql.QueryRow(`SELECT COUNT(1) FROM messages`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("orphan messages = %d err=%v", n, err)
+	}
+	// Duplicate ids are collapsed instead of failing the batch.
+	c := mk("c")
+	if got, _, err := db.DeleteCommentsMany([]string{c, c}); err != nil || len(got) != 1 || got[0].ID != c {
+		t.Fatalf("duplicate batch = %+v err=%v", got, err)
+	}
+	if _, err := db.GetComment(c); err != ErrCommentNotFound {
+		t.Fatalf("duplicate delete kept %s: %v", c, err)
+	}
+	// Empty list is a no-op.
+	if out, sc, err := db.DeleteCommentsMany(nil); err != nil || len(out) != 0 || len(sc) != 0 {
+		t.Fatalf("empty batch = %v %v err=%v", out, sc, err)
+	}
+}
+
 func TestDeletedIDNotReused(t *testing.T) {
 	t.Setenv("DIFFWALK_HOME", t.TempDir())
 	repo, _ := testRepo(t)

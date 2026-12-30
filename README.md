@@ -778,7 +778,7 @@ diffwalk comment add --path PATH (--new N | --old N) --as Claude --message "miss
 diffwalk comment move <id> --path PATH (--new N | --old N) --as Claude
 diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
-diffwalk comment delete <id> --as Claude
+diffwalk comment delete <id>... [--all [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 ```
 
 - `resolve` and `reopen` take one or more comment ids (space or comma
@@ -823,6 +823,17 @@ diffwalk comment delete <id> --as Claude
   `moved <id> (<path> new N)` (or `old M`), `--json` prints the same object as
   `show --json`. The path may differ from the comment's file (the thread
   moves to the other file).
+- `delete` takes one or more ids (space or comma separated, duplicates
+  dropped in order) and removes the threads atomically: a missing id rolls the
+  whole batch back with exit code 1 naming it. `delete --all` deletes every
+  comment in the derived scope matching the same `--status`/`--path`/
+  `--author`/`--text` filters as `list` (resolved and outdated included),
+  requires a derivable scope, is mutually exclusive with explicit ids and
+  prints `no comments` when nothing matches; explicit-id mode rejects
+  `--scope`/`--base`/`--head`/`--compare` and the filter flags with exit
+  code 2 (`only applies with --all`). `--dry-run` previews the selection as
+  `<id> would be deleted by <actor>` without deleting; `--json` outputs
+  `{action, scope, ids, count}` with `"dryRun": true` for a preview.
 - `reply` appends a message to the thread (`--message -` reads standard input
   for multi-line replies) and may resolve or reopen in the same transaction;
   without those flags the comment stays in its current state. `edit` replaces

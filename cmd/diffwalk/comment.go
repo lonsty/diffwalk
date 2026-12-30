@@ -30,7 +30,7 @@ const commentUsage = `usage:
   diffwalk comment move <id> --path PATH (--new N | --old N) --as NAME [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
-  diffwalk comment delete <id> --as NAME
+  diffwalk comment delete <id>... [--all [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
 
 All write commands require --as NAME (agents pass e.g. --as Claude).
 Explicitly empty flag values (for example --scope= or --as "") are usage
@@ -53,6 +53,10 @@ with the same --path/--new/--old rules (the path may differ from the
 comment's file), refreshing its quote and blob while keeping its id, messages
 and resolved state; the comment must belong to the derived scope, and a target
 line already carrying another comment is rejected.
+delete takes one or more ids (space or comma separated) atomically, or
+--all [--status ...] [--path ...] [--author ...] [--text ...] to delete every
+matching comment in the derived scope; --dry-run previews without deleting,
+and --json prints {action, scope, ids, count}.
 scopes lists stored scope keys for this repository (discover --scope values);
 summary prints the scope overall counts (total/open/resolved/outdated) and
 per-path counts (optionally narrowed by --status/--path/--author/--text like list);
@@ -2443,28 +2447,205 @@ func (c *commentCLI) writeBulkJSONMode(action, scope string, ids []string, dryRu
 	return 0
 }
 
+// cmdDelete removes one or more comment threads atomically, or every
+// matching comment in the evaluated scope with --all; --dry-run previews the
+// selection without touching the database.
 func (c *commentCLI) cmdDelete(args []string) int {
-	pf, err := parseFlags(args, []string{"as"}, nil)
+	sub := "delete"
+	action := "deleted"
+	pf, err := parseFlagsMulti(args, []string{"as", "scope", "base", "head", "compare"}, []string{"all", "json", "dry-run"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment delete: %v\n", err)
 		return 2
 	}
-	if len(pf.pos) != 1 {
-		fmt.Fprintf(c.stderr, "diffwalk comment delete: need exactly one comment id\n")
+	ids := splitIDArgs(pf.pos)
+	if !pf.bools["all"] {
+		for _, f := range []string{"scope", "base", "head", "compare"} {
+			if _, ok := pf.values[f]; ok {
+				fmt.Fprintf(c.stderr, "diffwalk comment delete: --%s only applies with --all\n", f)
+				return 2
+			}
+		}
+		for _, f := range []string{"status", "path", "author", "text"} {
+			if pf.bools["__seen_"+f] {
+				fmt.Fprintf(c.stderr, "diffwalk comment delete: --%s only applies with --all\n", f)
+				return 2
+			}
+		}
+	}
+	if pf.bools["__seen_status"] && len(pf.multi["status"]) == 0 {
+		fmt.Fprintln(c.stderr, `diffwalk comment delete: --status needs a value (use open, resolved or outdated)`)
 		return 2
 	}
-	if _, ok := requireActor(c, pf); !ok {
+	if pf.bools["__seen_path"] && len(pf.multi["path"]) == 0 {
+		fmt.Fprintln(c.stderr, "diffwalk comment delete: --path needs a value")
 		return 2
 	}
+	if !c.validateAuthorFilters(sub, pf) {
+		return 2
+	}
+	if !c.validateTextFilters(sub, pf) {
+		return 2
+	}
+	statusFilter, err := cliStatusTypes(pf.multi["status"])
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment delete: %v\n", err)
+		return 2
+	}
+	if pf.bools["all"] && len(ids) > 0 {
+		fmt.Fprintln(c.stderr, "diffwalk comment delete: --all and explicit comment ids are mutually exclusive")
+		return 2
+	}
+	if !pf.bools["all"] && len(ids) == 0 {
+		fmt.Fprintln(c.stderr, "diffwalk comment delete: need at least one comment id (or --all)")
+		return 2
+	}
+	actor, ok := requireActor(c, pf)
+	if !ok {
+		return 2
+	}
+	if pf.bools["all"] {
+		return c.cmdDeleteAll(pf, statusFilter, actor)
+	}
+	dryRun := pf.bools["dry-run"]
 	_, db, ok := c.openRepoDB()
 	if !ok {
 		return 1
 	}
 	defer db.Close()
-	if err := db.DeleteComment(pf.pos[0]); err != nil {
-		return c.failLookup(err, pf.pos[0])
+	var cms []comment.Comment
+	commonScope := ""
+	if dryRun {
+		cms = make([]comment.Comment, 0, len(ids))
+		scopes := make([]string, 0, len(ids))
+		for _, id := range ids {
+			cm, err := db.GetComment(id)
+			if err != nil {
+				return c.failLookup(err, id)
+			}
+			cms = append(cms, cm)
+			if sc, err := db.CommentScope(cm.ID); err == nil {
+				scopes = append(scopes, sc)
+			} else {
+				scopes = append(scopes, "")
+			}
+		}
+		commonScope = commonScopeOf(scopes)
+	} else {
+		var scopes []string
+		cms, scopes, err = db.DeleteCommentsMany(ids)
+		if err != nil {
+			var missing *store.MissingCommentError
+			if errors.As(err, &missing) {
+				fmt.Fprintf(c.stderr, "diffwalk comment delete: comment %q not found in this repository (a missing id rolls back the whole batch)\n", missing.ID)
+			} else {
+				fmt.Fprintf(c.stderr, "diffwalk comment delete: %v\n", err)
+			}
+			return 1
+		}
+		commonScope = commonScopeOf(scopes)
 	}
-	fmt.Fprintf(c.stdout, "%s deleted\n", pf.pos[0])
+	if pf.bools["json"] {
+		outIDs := make([]string, 0, len(cms))
+		for _, cm := range cms {
+			outIDs = append(outIDs, cm.ID)
+		}
+		return c.writeBulkJSONMode(action, commonScope, outIDs, dryRun)
+	}
+	for _, cm := range cms {
+		if dryRun {
+			fmt.Fprintf(c.stdout, "%s %s by %s\n", cm.ID, bulkVerb(action, dryRun), actor.Name)
+		} else {
+			fmt.Fprintf(c.stdout, "%s %s\n", cm.ID, action)
+		}
+	}
+	return 0
+}
+
+// commonScopeOf returns the shared scope when every non-empty entry equals
+// the first one, otherwise "".
+func commonScopeOf(scopes []string) string {
+	common := ""
+	for _, sc := range scopes {
+		if sc == "" {
+			continue
+		}
+		if common == "" {
+			common = sc
+			continue
+		}
+		if sc != common {
+			return ""
+		}
+	}
+	return common
+}
+
+// cmdDeleteAll deletes every comment matching the evaluated scope and the
+// --status/--path/--author/--text filters, or previews that selection with
+// --dry-run.
+func (c *commentCLI) cmdDeleteAll(pf parsedFlags, statusFilter []string, actor store.Actor) int {
+	_, db, spec, comments, outdated, known, ok := c.resolveCommentScope("delete", pf)
+	if !ok {
+		return 1
+	}
+	defer db.Close()
+	if !known {
+		if pf.values["scope"] != "" {
+			fmt.Fprintln(c.stderr, "diffwalk comment delete: --all cannot tell outdated state for an explicit --scope; drop --scope or pass --base/--head instead")
+		} else {
+			fmt.Fprintln(c.stderr, "diffwalk comment delete: --all needs the comment scope to be derived from the current work tree (pass --base/--head so outdated state is known)")
+		}
+		return 1
+	}
+	filterSet := map[string]bool{}
+	for _, st := range statusFilter {
+		filterSet[st] = true
+	}
+	comments = filterCommentsByText(filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"]), pf.multi["text"])
+	var ids []string
+	for path, byID := range comments {
+		for id, cm := range byID {
+			if len(filterSet) > 0 {
+				st := commentStatusType(cm.Resolved, known && outdated[path][id])
+				if !filterSet[st] {
+					continue
+				}
+			}
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	dryRun := pf.bools["dry-run"]
+	done := ids
+	if len(ids) == 0 {
+		if pf.bools["json"] {
+			return c.writeBulkJSONMode("deleted", spec.key, ids, dryRun)
+		}
+		fmt.Fprintln(c.stdout, "no comments")
+		return 0
+	}
+	if !dryRun {
+		cms, _, err := db.DeleteCommentsMany(ids)
+		if err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk comment delete: %v\n", err)
+			return 1
+		}
+		done = make([]string, 0, len(cms))
+		for _, cm := range cms {
+			done = append(done, cm.ID)
+		}
+	}
+	if pf.bools["json"] {
+		return c.writeBulkJSONMode("deleted", spec.key, done, dryRun)
+	}
+	for _, id := range done {
+		if dryRun {
+			fmt.Fprintf(c.stdout, "%s %s by %s\n", id, bulkVerb("deleted", true), actor.Name)
+		} else {
+			fmt.Fprintf(c.stdout, "%s deleted\n", id)
+		}
+	}
 	return 0
 }
 
