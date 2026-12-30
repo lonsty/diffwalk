@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"fmt"
 	"sort"
 	"strings"
 
@@ -772,15 +771,136 @@ func (m model) pickerReload(k string) (tea.Model, tea.Cmd) {
 // branchLabel renders a branch name, colouring the remote prefix and the
 // local name separately so "origin/x" reads as a remote branch rather than a
 // strange local one.
-func (m model) branchLabel(name string, current bool) string {
+// pickerBranchRow renders one branch-column row (before column fill/clip and
+// hover background) into a single pre-sized builder, matching the old string
+// concatenation byte for byte.
+func (m model) pickerBranchRow(it refItem, width int) string {
+	var b lineBuilder
+	b.prealloc(width)
+	if it.kind == refWorktree {
+		b.addColored(m.theme.Dim, "  ")
+		b.addColored(m.theme.Accent, "working tree")
+		return b.String()
+	}
+	b.add(" ")
+	switch {
+	case it.ref.Branch == m.currentSideBranch():
+		b.addColored(m.theme.Accent, "* ")
+	case it.head:
+		b.addColored(m.theme.Added, "● ")
+	default:
+		b.addColored(m.theme.Dim, "  ")
+	}
+	m.writeBranchLabel(&b, it.ref.Branch, it.ref.Branch == m.currentSideBranch())
+	return b.String()
+}
+
+// writeBranchLabel writes branchLabel(name, current) into b: a remote prefix
+// is italic faint, the branch name is body or accent.
+func (m model) writeBranchLabel(b *lineBuilder, name string, current bool) {
 	nameColor := m.theme.Body
 	if current {
 		nameColor = m.theme.Accent
 	}
 	if remote, rest, ok := strings.Cut(name, "/"); ok && m.isRemote(remote) {
-		return italic(fg(m.theme.Faint, remote+"/")) + fg(nameColor, rest)
+		b.sb.WriteString("\033[3m")
+		b.addColored(m.theme.Faint, remote+"/")
+		b.sb.WriteString("\033[23m")
+		b.addColored(nameColor, rest)
+		return
 	}
-	return fg(nameColor, name)
+	b.addColored(nameColor, name)
+}
+
+// pickerCommitWorktreeRow renders the working-tree row of the commit column.
+func (m model) pickerCommitWorktreeRow(width int) string {
+	var b lineBuilder
+	b.prealloc(width)
+	b.add(" ")
+	if m.currentSideBranch() == "" && m.currentSideCommit() == "" {
+		b.addColored(m.theme.Accent, "* ")
+	} else {
+		b.addColored(m.theme.Dim, "  ")
+	}
+	b.addColored(m.theme.Accent, "working tree")
+	b.addColored(m.theme.Dim, "  uncommitted changes")
+	return b.String()
+}
+
+// pickerCommitRow renders one commit-column row (before column fill/clip and
+// hover background): gutter · hash · author · time · subject.
+func (m model) pickerCommitRow(it refItem, width int) string {
+	return m.pickerCommitRowFor(it, width, m.effectiveCommit(), m.currentSideBranch())
+}
+
+// pickerCommitRowFor is pickerCommitRow with the side's effective commit and
+// branch already resolved, so rendering a column does not rescan the commit
+// list once per row.
+func (m model) pickerCommitRowFor(it refItem, width int, effCommit, curBranch string) string {
+	// Highlight only the side being edited: the same commit can sit in
+	// another branch's list without being this side's current pick.
+	cur := it.ref.Commit == effCommit && it.ref.Branch == curBranch
+	hashColor := m.theme.Hash
+	var b lineBuilder
+	b.prealloc(width)
+	b.add(" ")
+	if cur {
+		hashColor = m.theme.Accent
+		b.addColored(m.theme.Accent, "* ")
+	} else {
+		b.addColored(m.theme.Dim, "  ")
+	}
+	// Author and time are column-aligned so the subject starts at the same
+	// place on every row.
+	author := fill(clip(it.author, 14), 14)
+	b.addColored(hashColor, it.ref.Short)
+	b.add("  ")
+	b.addColored(m.theme.Dim, author)
+	b.add(" ")
+	b.addColored(m.theme.Faint, fill(it.when, 13))
+	b.add(" ")
+	b.addColored(m.theme.Body, clip(it.subject, max(8, width-44)))
+	return b.String()
+}
+
+// pickerLeftHeader renders the branches column header with search/filter text.
+func (m model) pickerLeftHeader(vis []refItem, width int) string {
+	var b lineBuilder
+	b.prealloc(width)
+	if p := &m.picker; p.col == 0 {
+		b.addColored(m.theme.Accent, " branches")
+	} else {
+		b.addColored(m.theme.Dim, " branches")
+	}
+	if p := &m.picker; p.searching {
+		b.addColored(m.theme.Accent, " /"+p.filter+"_")
+	} else if p.filter != "" {
+		b.addColored(m.theme.Dim, " /"+p.filter)
+	}
+	if m.picker.filter != "" {
+		b.addColored(m.theme.Faint, " "+itoa(len(vis))+"/"+itoa(len(m.picker.branches)))
+	}
+	lc := b.String()
+	if vw(lc) > width {
+		lc = clip(lc, width)
+	}
+	return lc
+}
+
+// pickerRightHeader renders the commits column header with the branch name.
+func (m model) pickerRightHeader(width int) string {
+	var b lineBuilder
+	b.prealloc(width)
+	if m.picker.col == 1 {
+		b.addColored(m.theme.Accent, " commits")
+	} else {
+		b.addColored(m.theme.Dim, " commits")
+	}
+	if m.picker.branch != "" {
+		b.addColored(m.theme.Faint, "  in ")
+		m.writeBranchLabel(&b, m.picker.branch, true)
+	}
+	return b.String()
 }
 
 // currentSideRef is the ref this picker is editing, for highlighting.
@@ -862,21 +982,7 @@ func (m model) viewPicker() string {
 		sel := i == p.bcursor
 		focused := p.col == 0
 
-		// A two-column gutter: "*" for the current value of the side being
-		// edited, "●" for the checked-out branch.
-		var line string
-		switch it.kind {
-		case refWorktree:
-			line = fg(m.theme.Dim, "  ") + fg(m.theme.Accent, "working tree")
-		default:
-			gutter := fg(m.theme.Dim, "  ")
-			if it.ref.Branch == m.currentSideBranch() {
-				gutter = fg(m.theme.Accent, "* ")
-			} else if it.head {
-				gutter = fg(m.theme.Added, "● ")
-			}
-			line = " " + gutter + m.branchLabel(it.ref.Branch, it.ref.Branch == m.currentSideBranch())
-		}
+		line := m.pickerBranchRow(it, leftW)
 		line = fill(clip(line, leftW), leftW)
 		hovered := m.hoverCol == 0 && m.hoverRow == i+1
 		line = withHover(line, sel && focused, hovered, m.theme)
@@ -892,41 +998,24 @@ func (m model) viewPicker() string {
 		// pads rows to the column width.
 		rightLines = append(rightLines, padColumn(centerBlock([]string{fg(m.theme.Dim, "no commits")}, rightW, bodyH), rightW)...)
 	}
+	// Resolve what this side points at once per frame instead of scanning
+	// the commit list inside every rendered row.
+	effCommit := m.effectiveCommit()
+	curBranch := m.currentSideBranch()
 	for i := ctop; i < len(p.commits) && len(rightLines) < bodyH; i++ {
 		it := p.commits[i]
 		sel := i == p.ccursor
 		focused := p.col == 1
 
 		if it.kind == refWorktree {
-			gutter := fg(m.theme.Dim, "  ")
-			if m.currentSideBranch() == "" && m.currentSideCommit() == "" {
-				gutter = fg(m.theme.Accent, "* ")
-			}
-			line := " " + gutter + fg(m.theme.Accent, "working tree") +
-				fg(m.theme.Dim, "  uncommitted changes")
+			line := m.pickerCommitWorktreeRow(rightW)
 			line = fill(clip(line, rightW), rightW)
 			hovered := m.hoverCol == 1 && m.hoverRow == i+1
 			line = withHover(line, sel && focused, hovered, m.theme)
 			rightLines = append(rightLines, line)
 			continue
 		}
-		// Highlight only the side being edited: the same commit can sit in
-		// another branch's list without being this side's current pick.
-		cur := it.ref.Commit == m.effectiveCommit() &&
-			it.ref.Branch == m.currentSideBranch()
-		hashColor := m.theme.Hash
-		gutter := fg(m.theme.Dim, "  ")
-		if cur {
-			hashColor = m.theme.Accent
-			gutter = fg(m.theme.Accent, "* ")
-		}
-		// gutter · hash · author · time · subject. Author and time are
-		// column-aligned so the subject starts at the same place on every row.
-		author := fill(clip(it.author, 14), 14)
-		line := " " + gutter + fg(hashColor, it.ref.Short) + "  " +
-			fg(m.theme.Dim, author) + " " +
-			fg(m.theme.Faint, fill(it.when, 13)) + " " +
-			fg(m.theme.Body, clip(it.subject, max(8, rightW-44)))
+		line := m.pickerCommitRowFor(it, rightW, effCommit, curBranch)
 		line = fill(clip(line, rightW), rightW)
 		hovered := m.hoverCol == 1 && m.hoverRow == i+1
 		line = withHover(line, sel && focused, hovered, m.theme)
@@ -936,29 +1025,8 @@ func (m model) viewPicker() string {
 		rightLines = append(rightLines, strings.Repeat(" ", rightW))
 	}
 
-	// column headers
-	lc := fg(m.theme.Dim, " branches")
-	if p.col == 0 {
-		lc = fg(m.theme.Accent, " branches")
-	}
-	if p.searching {
-		lc += fg(m.theme.Accent, " /"+p.filter+"_")
-	} else if p.filter != "" {
-		lc += fg(m.theme.Dim, " /"+p.filter)
-	}
-	if p.filter != "" {
-		lc += fg(m.theme.Faint, fmt.Sprintf(" %d/%d", len(vis), len(p.branches)))
-	}
-	if vw(lc) > leftW {
-		lc = clip(lc, leftW)
-	}
-	rc := fg(m.theme.Dim, " commits")
-	if p.col == 1 {
-		rc = fg(m.theme.Accent, " commits")
-	}
-	if p.branch != "" {
-		rc += fg(m.theme.Faint, "  in ") + m.branchLabel(p.branch, true)
-	}
+	lc := m.pickerLeftHeader(vis, leftW)
+	rc := m.pickerRightHeader(rightW)
 	sep := fg(m.theme.Guide, " │ ")
 
 	body := make([]string, 0, bodyH)

@@ -341,23 +341,32 @@ func (m model) treeStatusSegments(st git.RepoStatus) string {
 	if st.Empty {
 		return ""
 	}
-	var segs []string
+	var b strings.Builder
+	b.Grow(64)
+	first := true
+	seg := func(color, text string) {
+		if !first {
+			b.WriteByte(' ')
+		}
+		first = false
+		writeFg(&b, color, text)
+	}
 	if st.Staged > 0 {
-		segs = append(segs, fg(m.theme.Added, "+"+itoa(st.Staged)))
+		seg(m.theme.Added, "+"+itoa(st.Staged))
 	}
 	if st.Modified > 0 {
-		segs = append(segs, fg(m.theme.Modified, "!"+itoa(st.Modified)))
+		seg(m.theme.Modified, "!"+itoa(st.Modified))
 	}
 	if st.Untracked > 0 {
-		segs = append(segs, fg(m.theme.Dim, "?"+itoa(st.Untracked)))
+		seg(m.theme.Dim, "?"+itoa(st.Untracked))
 	}
 	if st.Ahead > 0 {
-		segs = append(segs, fg(m.theme.RepoAhead, "⇡"+itoa(st.Ahead)))
+		seg(m.theme.RepoAhead, "⇡"+itoa(st.Ahead))
 	}
 	if st.Behind > 0 {
-		segs = append(segs, fg(m.theme.RepoBehind, "⇣"+itoa(st.Behind)))
+		seg(m.theme.RepoBehind, "⇣"+itoa(st.Behind))
 	}
-	return strings.Join(segs, " ")
+	return b.String()
 }
 
 // emptyTreeLines explains why the tree has no rows. "Nothing changed" and
