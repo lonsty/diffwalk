@@ -687,7 +687,7 @@ func (m model) quickZones() [][2]int {
 // active label is bold white, hover brightens a dim label to white; neither
 // uses a background block or underline.
 func (m model) renderQuickSegs(segs []quickBarSegment, actions []quickAction) string {
-	gap := strings.Repeat(" ", quickGap)
+	gap := spaceString(quickGap)
 	var line strings.Builder
 	// Best-effort size: each segment is a keycap plus its label plus styling.
 	size := 0

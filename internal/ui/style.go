@@ -679,9 +679,57 @@ func isWide(r rune) bool {
 
 func fill(s string, width int) string {
 	if w := vw(s); w < width {
-		return s + strings.Repeat(" ", width-w)
+		return s + spaceString(width-w)
 	}
 	return s
+}
+
+// Shared repeat buffers for space padding and horizontal rules. The strings
+// are immutable and only ever sliced, so common widths allocate nothing;
+// widths beyond the buffer fall back to strings.Repeat.
+const sharedRepeatMax = 512
+
+var (
+	sharedSpaces = strings.Repeat(" ", sharedRepeatMax)
+	sharedRule   = strings.Repeat("─", sharedRepeatMax)
+	sharedDash   = strings.Repeat("┄", sharedRepeatMax)
+)
+
+// Note: the rule/dash buffers hold multi-byte runes, so their slices are
+// indexed by byte length (n * len(rune)).
+
+// spaceString returns n spaces ("" for n <= 0), slicing the shared buffer for
+// common widths so padding does not allocate.
+func spaceString(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if n <= sharedRepeatMax {
+		return sharedSpaces[:n]
+	}
+	return strings.Repeat(" ", n)
+}
+
+// repeatRule returns n "─" runes, slicing the shared buffer when it fits.
+func repeatRule(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if n <= sharedRepeatMax {
+		return sharedRule[:n*len("─")]
+	}
+	return strings.Repeat("─", n)
+}
+
+// repeatDash returns n "┄" runes, slicing the shared buffer when it fits.
+func repeatDash(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if n <= sharedRepeatMax {
+		return sharedDash[:n*len("┄")]
+	}
+	return strings.Repeat("┄", n)
 }
 
 // fitWidth trims or pads s to exactly width columns with a single
@@ -706,7 +754,7 @@ func fitWidthW(s string, width int) (string, int, bool) {
 		tw, tSimple := widthOfSimple(t)
 		return t, tw, simple && tSimple && width > 0
 	}
-	return s + strings.Repeat(" ", width-w), width, simple && width > 0
+	return s + spaceString(width-w), width, simple && width > 0
 }
 
 // trimWidth clips s to at most width columns without padding. Body rows that
@@ -747,12 +795,12 @@ func fillClip(s string, width int) string {
 			tw = vw(t)
 		}
 		if tw < width {
-			return t + strings.Repeat(" ", width-tw)
+			return t + spaceString(width-tw)
 		}
 		return t
 	}
 	if w < width {
-		return s + strings.Repeat(" ", width-w)
+		return s + spaceString(width-w)
 	}
 	return s
 }
@@ -955,7 +1003,7 @@ func (l *lineBuilder) addColoredPadded(c, s string, pad int) {
 		}
 	}
 	if pad > 0 {
-		l.sb.WriteString(strings.Repeat(" ", pad))
+		l.sb.WriteString(spaceString(pad))
 	}
 	if open != "" {
 		l.sb.WriteString("\033[39m")
@@ -1002,7 +1050,7 @@ func (l *lineBuilder) displayWidth() int {
 
 func (l *lineBuilder) padTo(target int) {
 	if d := target - l.w; d > 0 {
-		l.sb.WriteString(strings.Repeat(" ", d))
+		l.sb.WriteString(spaceString(d))
 		l.w += d
 	}
 }

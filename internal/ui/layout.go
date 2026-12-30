@@ -179,7 +179,7 @@ func (m model) footerLineMode(badgeLabel, main, tail string, hover bool) string 
 		b.WriteString(badgeSeg)
 		b.WriteString(main)
 		if pad > 0 {
-			b.WriteString(strings.Repeat(" ", pad))
+			b.WriteString(spaceString(pad))
 		}
 		return b.String()
 	}
@@ -192,13 +192,13 @@ func (m model) footerLineMode(badgeLabel, main, tail string, hover bool) string 
 	b.WriteString(badgeSeg)
 	b.WriteString(main)
 	if n := pad + tailSpace; n > 0 {
-		b.WriteString(strings.Repeat(" ", n))
+		b.WriteString(spaceString(n))
 	}
 	b.WriteString(tailSeg)
 	return b.String()
 }
 
-func (m model) rule() string { return fg(m.theme.Rule, strings.Repeat("─", m.width)) }
+func (m model) rule() string { return fg(m.theme.Rule, repeatRule(m.width)) }
 
 // writeFg writes fg(c, s) into b without building an intermediate string: the
 // cached colour prefix, s and the foreground reset, or just s when the colour
@@ -1161,7 +1161,7 @@ func centerLines(lines []string, width int) []string {
 	out := make([]string, 0, len(lines))
 	for _, ln := range lines {
 		pad := max(0, (width-widthOf(ln))/2)
-		out = append(out, strings.Repeat(" ", pad)+ln)
+		out = append(out, spaceString(pad)+ln)
 	}
 	return out
 }

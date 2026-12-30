@@ -116,12 +116,12 @@ func (m model) commentBoxTop(title, loc string, width int) string {
 	label += fg(bc, " ")
 	used := vw(label)
 	rule := max(0, width-used-1)
-	return trimWidth(label+fg(bc, strings.Repeat("─", rule)+"╮"), width)
+	return trimWidth(label+fg(bc, repeatRule(rule)+"╮"), width)
 }
 
 // commentBoxBottom renders the rounded bottom border of a card/editor box.
 func (m model) commentBoxBottom(width int) string {
-	rule := strings.Repeat("─", max(0, width-2))
+	rule := repeatRule(max(0, width-2))
 	return trimWidth(fg(m.theme.CommentBorder, "╰"+rule+"╯"), width)
 }
 
@@ -141,12 +141,12 @@ func (m model) dashedBoxTop(title string, width int) string {
 	label := fg(bc, "╭┄ ") + title + fg(bc, " ")
 	used := vw(label)
 	rule := max(0, width-used-1)
-	return trimWidth(label+fg(bc, strings.Repeat("┄", rule)+"╮"), width)
+	return trimWidth(label+fg(bc, repeatDash(rule)+"╮"), width)
 }
 
 // dashedBoxBottom renders the dashed bottom border of the pre-attach card.
 func (m model) dashedBoxBottom(width int) string {
-	rule := strings.Repeat("┄", max(0, width-2))
+	rule := repeatDash(max(0, width-2))
 	return trimWidth(fg(m.theme.CommentBorder, "╰"+rule+"╯"), width)
 }
 
@@ -292,7 +292,7 @@ func (m model) renderCardDivider(label string, inner int, resolved bool) string 
 	if rest < 1 {
 		rest = 1
 	}
-	rule := strings.Repeat("─", rest)
+	rule := repeatRule(rest)
 	labelColor := m.theme.CommentMeta
 	if resolved {
 		labelColor = m.theme.Dim

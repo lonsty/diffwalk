@@ -409,7 +409,7 @@ func (m model) helpEntryRows(k, d string, notes []string) []string {
 // done against the remaining width so the prefixed row never exceeds w.
 func (m model) helpWrappedRows(k, text string, w int) []string {
 	lead := len(text) - len(strings.TrimLeft(text, " "))
-	prefix := strings.Repeat(" ", lead)
+	prefix := spaceString(lead)
 	lines := wrapTextLines(strings.TrimLeft(text, " "), max(1, w-lead))
 	rows := make([]string, 0, len(lines))
 	for i, ln := range lines {

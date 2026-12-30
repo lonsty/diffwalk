@@ -934,7 +934,7 @@ func (m model) effectiveCommit() string {
 
 // pickerColumns splits the screen: branches narrow, commits wide. On a very
 // narrow terminal the left column shrinks so the right column never goes
-// negative (strings.Repeat on a negative width would panic).
+// negative (column rows are padded and measured with width-2 separators).
 func (m model) pickerColumns() (leftW, rightW int) {
 	total := m.width
 	leftW = total * 2 / 5
@@ -989,7 +989,7 @@ func (m model) viewPicker() string {
 		leftLines = append(leftLines, line)
 	}
 	for len(leftLines) < bodyH {
-		leftLines = append(leftLines, strings.Repeat(" ", leftW))
+		leftLines = append(leftLines, spaceString(leftW))
 	}
 
 	rightLines := make([]string, 0, bodyH)
@@ -1022,7 +1022,7 @@ func (m model) viewPicker() string {
 		rightLines = append(rightLines, line)
 	}
 	for len(rightLines) < bodyH {
-		rightLines = append(rightLines, strings.Repeat(" ", rightW))
+		rightLines = append(rightLines, spaceString(rightW))
 	}
 
 	lc := m.pickerLeftHeader(vis, leftW)

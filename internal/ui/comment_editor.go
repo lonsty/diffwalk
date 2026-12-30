@@ -1190,7 +1190,7 @@ func (m model) editorCursorRow(rs []rune, cursorCol, inner, width int) string {
 		painted++
 	}
 	if pad := inner - painted; pad > 0 {
-		b.WriteString(strings.Repeat(" ", pad))
+		b.WriteString(spaceString(pad))
 	}
 	b.WriteByte(' ')
 	b.WriteString("\033[49m")
