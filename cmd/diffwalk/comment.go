@@ -19,25 +19,25 @@ import (
 )
 
 const commentUsage = `usage:
-  diffwalk comment list [--json|--count] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment list [--json|--count] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json]
-  diffwalk comment summary [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment summary [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen]
   diffwalk comment edit <id> --as NAME --message TEXT|-
   diffwalk comment add --path PATH (--new N | --old N) --as NAME --message TEXT|- [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment move <id> --path PATH (--new N | --old N) --as NAME [--json] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
-  diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
+  diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
+  diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment delete <id> --as NAME
 
 All write commands require --as NAME (agents pass e.g. --as Claude).
 Explicitly empty flag values (for example --scope= or --as "") are usage
 errors (exit code 2).
 resolve/reopen take one or more ids (comma-separated too) atomically, or
---all [--path PATH]... [--author NAME]... to act on every open/resolved comment in the scope
-(--path and --author apply only with --all). --dry-run previews the batch
+--all [--path PATH]... [--author NAME]... [--text SUBSTR]... to act on every open/resolved comment in the scope
+(--path, --author and --text apply only with --all). --dry-run previews the batch
 (prints would-be changes) without modifying the database.
 --message - reads the message body from standard input (reply or edit).
 edit replaces the root message of a comment in place (id, replies and resolved
@@ -55,7 +55,7 @@ and resolved state; the comment must belong to the derived scope, and a target
 line already carrying another comment is rejected.
 scopes lists stored scope keys for this repository (discover --scope values);
 summary prints the scope overall counts (total/open/resolved/outdated) and
-per-path counts (optionally narrowed by --status/--path/--author like list);
+per-path counts (optionally narrowed by --status/--path/--author/--text like list);
 both change no comments, scopes or marks.
 Without --scope, list/export/summary/show derive the current scope from the
 work tree the same way the TUI does. show accepts one or more comment ids
@@ -65,8 +65,10 @@ input order (--json becomes an array).
 (repeatable or comma-separated); --path filters to a file or directory prefix
 (repeatable or comma-separated); --author filters by root message author
 (case-insensitive, repeatable; one name per --author flag so names containing
-commas work; with resolve/reopen --all it narrows the batch); --count prints
-only the number of matching comments. export prints the same
+commas work; with resolve/reopen --all it narrows the batch); --text filters
+by thread body (root message or reply, case-insensitive substring, repeatable
+with OR between values, one value per --text flag; also narrows resolve/reopen
+--all); --count prints only the number of matching comments. export prints the same
 compact Markdown the TUI copies with y; without --status it exports open
 comments (not outdated), --include-resolved also includes resolved threads in
 the default set and Markdown body (with --status it only affects rendering,
@@ -459,6 +461,8 @@ func parseFlags(args []string, valueFlags, boolFlags []string) (parsedFlags, err
 
 // parseFlagsMulti is parseFlags with a set of repeatable value flags: each
 // occurrence (including comma-separated values) is collected into multi.
+// The text-like multi flags "author" and "text" are the exceptions: each
+// flag is one whole value (author trimmed, text verbatim, no comma split).
 func parseFlagsMulti(args []string, valueFlags, boolFlags, multiFlags []string) (parsedFlags, error) {
 	isValue := map[string]bool{}
 	for _, f := range valueFlags {
@@ -479,6 +483,14 @@ func parseFlagsMulti(args []string, valueFlags, boolFlags, multiFlags []string) 
 			// --author flag is one whole name (trimmed, not split); a blank
 			// value stays as "" so callers can reject it as missing a value.
 			p.multi[key] = append(p.multi[key], strings.TrimSpace(val))
+			p.bools["__seen_"+key] = true
+			return
+		}
+		if key == "text" {
+			// --text substrings may contain commas or significant leading or
+			// trailing spaces, so each flag is one whole value kept verbatim
+			// (not split, not trimmed); blankness is checked by the caller.
+			p.multi[key] = append(p.multi[key], val)
 			p.bools["__seen_"+key] = true
 			return
 		}
@@ -778,6 +790,75 @@ func filterCommentsByAuthor(comments map[string]map[string]comment.Comment, filt
 	return out
 }
 
+// hasTextFilter reports whether filters holds at least one substring that is
+// not entirely whitespace (the same predicate filterCommentsByText uses to
+// decide whether filtering actually occurred).
+func hasTextFilter(filters []string) bool {
+	for _, t := range filters {
+		if strings.TrimSpace(t) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// validateTextFilters validates the parsed --text flags: when the flag was
+// supplied, at least one non-blank substring is required (a blank value is
+// the same usage error as --path=).
+func (c *commentCLI) validateTextFilters(sub string, pf parsedFlags) bool {
+	if !pf.bools["__seen_text"] || hasTextFilter(pf.multi["text"]) {
+		return true
+	}
+	fmt.Fprintf(c.stderr, "diffwalk comment %s: --text needs a value\n", sub)
+	return false
+}
+
+// commentTextMatches reports whether any message body of c (root or reply)
+// contains any --text filter as a case-insensitive substring. lowers holds
+// the already-lowercased filters; blank entries never match.
+func commentTextMatches(c comment.Comment, lowers []string) bool {
+	for _, m := range c.Messages {
+		body := strings.ToLower(m.Body)
+		for _, q := range lowers {
+			if q != "" && strings.Contains(body, q) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// filterCommentsByText keeps only comments whose thread body matches any
+// --text filter (OR across filters).
+func filterCommentsByText(comments map[string]map[string]comment.Comment, filters []string) map[string]map[string]comment.Comment {
+	if len(filters) == 0 {
+		return comments
+	}
+	lowers := make([]string, 0, len(filters))
+	for _, f := range filters {
+		if strings.TrimSpace(f) == "" {
+			continue
+		}
+		lowers = append(lowers, strings.ToLower(f))
+	}
+	if len(lowers) == 0 {
+		return comments
+	}
+	out := map[string]map[string]comment.Comment{}
+	for path, byID := range comments {
+		for id, cm := range byID {
+			if !commentTextMatches(cm, lowers) {
+				continue
+			}
+			if out[path] == nil {
+				out[path] = map[string]comment.Comment{}
+			}
+			out[path][id] = cm
+		}
+	}
+	return out
+}
+
 // exportSelection returns the comments the export text should include. With
 // no status filter it matches the TUI y export: open (unresolved, not
 // outdated) comments, plus resolved ones when includeResolved is set. With
@@ -809,7 +890,7 @@ func exportSelection(comments map[string]map[string]comment.Comment, outdated ma
 }
 
 func (c *commentCLI) cmdExport(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "out"}, []string{"json", "include-resolved"}, []string{"status", "path", "author"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "out"}, []string{"json", "include-resolved"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment export: %v\n", err)
 		return 2
@@ -823,6 +904,9 @@ func (c *commentCLI) cmdExport(args []string) int {
 		return 2
 	}
 	if !c.validateAuthorFilters("export", pf) {
+		return 2
+	}
+	if !c.validateTextFilters("export", pf) {
 		return 2
 	}
 	statusFilter, err := cliStatusTypes(pf.multi["status"])
@@ -854,7 +938,8 @@ func (c *commentCLI) cmdExport(args []string) int {
 	// --include-resolved is set, so a resolved-only Markdown export without
 	// the flag has a header and no bodies.
 	includeResolved := pf.bools["include-resolved"]
-	selected := exportSelection(filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"]), outdated, known, filterSet, includeResolved)
+	filtered := filterCommentsByText(filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"]), pf.multi["text"])
+	selected := exportSelection(filtered, outdated, known, filterSet, includeResolved)
 	text, rendered := comment.FormatWithOptionsCount(repo.ProjectName(), spec.key, spec.baseRef, spec.head, spec.mode, selected, comment.FormatOptions{IncludeResolved: includeResolved})
 	if !includeResolved && rendered == 0 && len(filterSet) == 1 && filterSet["resolved"] && countCommentsIn(selected) > 0 {
 		if pf.bools["json"] {
@@ -995,7 +1080,7 @@ func countCommentsIn(comments map[string]map[string]comment.Comment) int {
 }
 
 func (c *commentCLI) cmdList(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare"}, []string{"json", "count"}, []string{"status", "path", "author"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare"}, []string{"json", "count"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
 		return 2
@@ -1013,6 +1098,9 @@ func (c *commentCLI) cmdList(args []string) int {
 		return 2
 	}
 	if !c.validateAuthorFilters("list", pf) {
+		return 2
+	}
+	if !c.validateTextFilters("list", pf) {
 		return 2
 	}
 	statusFilter, err := cliStatusTypes(pf.multi["status"])
@@ -1041,8 +1129,9 @@ func (c *commentCLI) cmdList(args []string) int {
 	// Flatten and order by path, line, creation time, id.
 	pathFilters := pf.multi["path"]
 	authorFilters := pf.multi["author"]
+	textFilters := pf.multi["text"]
 	var items []commentEntry
-	for path, byID := range filterCommentsByPath(filterCommentsByAuthor(comments, authorFilters), pathFilters) {
+	for path, byID := range filterCommentsByText(filterCommentsByPath(filterCommentsByAuthor(comments, authorFilters), pathFilters), textFilters) {
 		for _, cm := range byID {
 			if len(filterSet) > 0 {
 				st := commentStatusType(cm.Resolved, known && outdated[path][cm.ID])
@@ -1081,7 +1170,7 @@ func (c *commentCLI) cmdList(args []string) int {
 		fmt.Fprintln(c.stdout, "no comments")
 		// Only suggest other scopes when the scope itself has nothing; a
 		// filtered-out non-empty scope is not helped by re-listing it.
-		if len(statusFilter) == 0 && len(pathFilters) == 0 && len(authorFilters) == 0 && len(comments) == 0 {
+		if len(statusFilter) == 0 && len(pathFilters) == 0 && len(authorFilters) == 0 && !hasTextFilter(textFilters) && len(comments) == 0 {
 			var keys []string
 			total := 0
 			for _, si := range db.ListScopes() {
@@ -1151,10 +1240,10 @@ func nonEmpty(s, fallback string) string {
 }
 
 // cmdSummary prints the evaluated scope's three-type counts and per-path
-// counts (optionally narrowed by the same --status/--path/--author filters
-// as list) without modifying anything.
+// counts (optionally narrowed by the same --status/--path/--author/--text
+// filters as list) without modifying anything.
 func (c *commentCLI) cmdSummary(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare"}, []string{"json"}, []string{"status", "path", "author"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare"}, []string{"json"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
 		return 2
@@ -1168,6 +1257,9 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		return 2
 	}
 	if !c.validateAuthorFilters("summary", pf) {
+		return 2
+	}
+	if !c.validateTextFilters("summary", pf) {
 		return 2
 	}
 	statusFilter, err := cliStatusTypes(pf.multi["status"])
@@ -1192,7 +1284,7 @@ func (c *commentCLI) cmdSummary(args []string) int {
 	for _, st := range statusFilter {
 		filterSet[st] = true
 	}
-	comments = filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"])
+	comments = filterCommentsByText(filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"]), pf.multi["text"])
 	var total comment.Counts
 	paths := make([]cliPathCounts, 0, len(comments))
 	for _, path := range sortedCommentPaths(comments) {
@@ -1994,7 +2086,7 @@ func (c *commentCLI) cmdResolve(args []string, resolved bool) int {
 		sub = "reopen"
 		action = "reopened"
 	}
-	pf, err := parseFlagsMulti(args, []string{"as", "scope", "base", "head", "compare"}, []string{"all", "json", "dry-run"}, []string{"path", "author"})
+	pf, err := parseFlagsMulti(args, []string{"as", "scope", "base", "head", "compare"}, []string{"all", "json", "dry-run"}, []string{"path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
 		return 2
@@ -2017,12 +2109,19 @@ func (c *commentCLI) cmdResolve(args []string, resolved bool) int {
 			fmt.Fprintf(c.stderr, "diffwalk comment %s: --author only applies with --all\n", sub)
 			return 2
 		}
+		if pf.bools["__seen_text"] {
+			fmt.Fprintf(c.stderr, "diffwalk comment %s: --text only applies with --all\n", sub)
+			return 2
+		}
 	}
 	if pf.bools["__seen_path"] && len(pf.multi["path"]) == 0 {
 		fmt.Fprintf(c.stderr, "diffwalk comment %s: --path needs a value\n", sub)
 		return 2
 	}
 	if !c.validateAuthorFilters(sub, pf) {
+		return 2
+	}
+	if !c.validateTextFilters(sub, pf) {
 		return 2
 	}
 	if pf.bools["all"] && len(ids) > 0 {
@@ -2122,7 +2221,7 @@ func (c *commentCLI) cmdResolveAll(sub, action string, pf parsedFlags, resolved 
 		}
 		return 1
 	}
-	comments = filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"])
+	comments = filterCommentsByText(filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"]), pf.multi["text"])
 	var ids []string
 	for path, byID := range comments {
 		for id, cm := range byID {

@@ -766,17 +766,17 @@ before the picker itself quits). Review marks and comments are stored per reposi
 through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
-diffwalk comment list [--json|--count] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment list [--json|--count] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json]
-diffwalk comment summary [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment summary [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen]
 diffwalk comment edit <id> --as Claude --message "clarified wording"
 diffwalk comment add --path PATH (--new N | --old N) --as Claude --message "missing error check"
 diffwalk comment move <id> --path PATH (--new N | --old N) --as Claude
-diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
-diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
+diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
+diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment delete <id> --as Claude
 ```
 
@@ -785,10 +785,10 @@ diffwalk comment delete <id> --as Claude
   the whole batch and exits 1. `--all` resolves every open comment (or
   reopens every resolved non-outdated comment) in the evaluated scope, needs
   a derivable scope so outdated state is known, is mutually exclusive with
-  explicit ids, accepts the same `--path` and `--author` filters as
+  explicit ids, accepts the same `--path`, `--author` and `--text` filters as
   `list`/`export`, and prints `no open comments` / `no resolved comments`
   when nothing matches. Explicit-id mode rejects scope flags (`--scope`/
-  `--base`/`--head`/`--compare`/`--path`/`--author`) with exit code 2, and a
+  `--base`/`--head`/`--compare`/`--path`/`--author`/`--text`) with exit code 2, and a
   missing id is named in the error. `--json` outputs `{action, scope, ids, count}` (scope is the common
   scope of the ids in explicit-id mode when they all share one). `--dry-run`
   previews the same selection without writing anything: text says
@@ -843,7 +843,15 @@ diffwalk comment delete <id> --as Claude
   `--author Claude`); `--author=` or an all-blank value exits with code 2,
   explicit-id `resolve`/`reopen` reject it with code 2, filtered-out empty
   results omit the stored-scopes hint, and it combines with `--status` and
-  `--path` (all must match).
+  `--path` (all must match). `list`, `export`, `summary` and `resolve`/
+  `reopen --all` also accept repeatable `--text SUBSTR` flags (one whole value
+  per flag kept verbatim — commas and leading/trailing spaces are
+  significant; multiple values match with OR) that keep threads
+  whose root message or any reply contains SUBSTR (case-insensitive
+  substring); it combines with the other filters (AND), `--text=` or an
+  all-blank value exits with code 2, explicit-id `resolve`/`reopen` reject it
+  with code 2, and filtered-out empty `list` output omits the stored-scopes
+  hint.
 - `export` prints the same compact Markdown the TUI copies with `y` (scope
   header with `list`/`reply`/`resolve` hints, comments grouped by path and
   line, all thread messages); without `--status` it exports the open (not
@@ -861,11 +869,11 @@ diffwalk comment delete <id> --as Claude
   scope passed by key rather than derived from the current work tree) warns on
   standard error and skips outdated filtering unless `--status` is given.
 - `list --count` prints only the matching comment count (`0 comments`/`1
-  comment`/`N comments`) after the same `--status`/`--path`/`--author` filters; it is
+  comment`/`N comments`) after the same `--status`/`--path`/`--author`/`--text` filters; it is
   mutually exclusive with `--json` (exit code 2) and never prints the
   stored-scopes hint. `export --json` prints a structured object with
   `repo`/`scope`/`base`/`head`/`compare`/`comments`/`ids`/`count`/`text`,
-  where `comments`/`ids`/`count` are the `--status`/`--path`/`--author` filtered set
+  where `comments`/`ids`/`count` are the `--status`/`--path`/`--author`/`--text` filtered set
   (including resolved/outdated entries when that status is asked for) and
   `text` equals the Markdown export (`--out` then writes the JSON text).
 - When `list` finds no comments in text mode and the repository has stored
@@ -888,7 +896,7 @@ diffwalk comment delete <id> --as Claude
   `paths` (empty `paths` is `[]`). When outdated state is unknown (an explicit
   `--scope` not derived from the work tree) outdated counts as 0, the text
   says `outdated unknown`, and `outdatedKnown` is false. `summary` accepts
-  the same `--status`/`--path`/`--author` filters as `list` (repeatable and
+  the same `--status`/`--path`/`--author`/`--text` filters as `list` (repeatable and
   comma rules identical; all must match; empty values and an unknown
   `--status` exit 2, `--status` needs a known outdated state or exits 1) and
   counts only the matching comments; without filters it counts the whole

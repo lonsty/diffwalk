@@ -2993,3 +2993,171 @@ func TestCommentCLIMove(t *testing.T) {
 		t.Fatalf("failed moves changed comment: %+v", got)
 	}
 }
+
+func TestCommentCLITextFilter(t *testing.T) {
+	r := newCLIRepo(t)
+	os.MkdirAll(filepath.Join(r.dir, "dir"), 0o755)
+	os.WriteFile(filepath.Join(r.dir, "dir/b.txt"), []byte("one\n"), 0o644)
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = r.dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("add", "-A", "dir/b.txt")
+	runGit("commit", "-qm", "add dir/b")
+	ann := store.Actor{Name: "ann", Source: comment.SourceHuman}
+	claude := store.Actor{Name: "Claude", Source: comment.SourceClaude}
+	aID := r.seedCommentAs(t, ann, "a.txt", "Please Retry this call")
+	bID := r.seedCommentAs(t, claude, "a.txt", "looks fine")
+	cID := r.seedCommentAs(t, claude, "dir/b.txt", "a,b pair and TODO here")
+	plainID := r.seedCommentAs(t, ann, "dir/b.txt", "nothing special")
+	if code, _, errs := r.run(t, "", "reply", bID, "--as", "Claude", "--message", "will retry later"); code != 0 {
+		t.Fatalf("seed reply: %d %q", code, errs)
+	}
+	idsOf := func(out string) map[string]bool {
+		var items []cliComment
+		if err := json.Unmarshal([]byte(out), &items); err != nil {
+			t.Fatalf("invalid json: %v\n%s", err, out)
+		}
+		got := map[string]bool{}
+		for _, it := range items {
+			got[it.ID] = true
+		}
+		return got
+	}
+	// Substring, case-insensitive across root and reply bodies.
+	code, out, errs := r.run(t, "", "list", "--json", "--text", "retry")
+	var items []cliComment
+	if code != 0 || json.Unmarshal([]byte(out), &items) != nil || len(items) != 2 {
+		t.Fatalf("--text retry: code=%d errs=%q out=%s", code, errs, out)
+	}
+	got := idsOf(out)
+	if !got[aID] || !got[bID] || len(got) != 2 {
+		t.Fatalf("--text retry matches = %v, want %s %s", got, aID, bID)
+	}
+	// Multiple --text values OR (root "Retry" or root "todo"); each flag is a
+	// whole value, so "a,b" matches the comma text.
+	code, out, _ = r.run(t, "", "list", "--json", "--text", "todo", "--text", "retry")
+	got = idsOf(out)
+	if code != 0 || len(got) != 3 || !got[cID] {
+		t.Fatalf("OR text = %v (code %d)", got, code)
+	}
+	code, out, _ = r.run(t, "", "list", "--json", "--text", "a,b")
+	got = idsOf(out)
+	if code != 0 || len(got) != 1 || !got[cID] {
+		t.Fatalf("comma text = %v, want only %s", got, cID)
+	}
+	// Combined with --author and --path (AND).
+	code, out, _ = r.run(t, "", "list", "--json", "--text", "retry", "--author", "Claude")
+	got = idsOf(out)
+	if code != 0 || len(got) != 1 || !got[bID] {
+		t.Fatalf("text+author = %v", got)
+	}
+	code, out, _ = r.run(t, "", "list", "--json", "--text", "todo", "--path", "dir")
+	got = idsOf(out)
+	if code != 0 || len(got) != 1 || !got[cID] {
+		t.Fatalf("text+path = %v", got)
+	}
+	code, out, _ = r.run(t, "", "list", "--json", "--text", "nothing", "--status", "open")
+	got = idsOf(out)
+	if code != 0 || len(got) != 1 || !got[plainID] {
+		t.Fatalf("text+status = %v", got)
+	}
+	// --count agrees with the filtered JSON length.
+	code, out, _ = r.run(t, "", "list", "--count", "--text", "retry")
+	if code != 0 || out != "2 comments\n" {
+		t.Fatalf("count text: code=%d out=%q", code, out)
+	}
+	// Filtered empty list omits stored scopes hint.
+	_, otherOut, _ := r.run(t, "", "list")
+	if code, out, _ := r.run(t, "", "list", "--text", "nomatchzz"); code != 0 || out != "scope: master...feature/x\nno comments\n" {
+		t.Fatalf("empty text list: code=%d out=%q (full list was %q)", code, out, otherOut)
+	}
+	// Export only includes matching threads.
+	code, out, _ = r.run(t, "", "export", "--text", "retry")
+	if code != 0 || !strings.Contains(out, aID) || !strings.Contains(out, bID) || strings.Contains(out, cID) {
+		t.Fatalf("export --text: code=%d out=%q", code, out)
+	}
+	// Summary counts match the filtered list.
+	code, out, _ = r.run(t, "", "summary", "--json", "--text", "retry")
+	var sum cliSummary
+	if code != 0 || json.Unmarshal([]byte(out), &sum) != nil || sum.Counts != (cliCounts{Total: 2, Open: 2}) || len(sum.Paths) != 1 {
+		t.Fatalf("summary --text: code=%d out=%s", code, out)
+	}
+	// resolve --all --text only resolves matching comments.
+	code, _, errs = r.run(t, "", "resolve", "--all", "--text", "retry", "--as", "Claude")
+	if code != 0 {
+		t.Fatalf("resolve --all --text: %d %q", code, errs)
+	}
+	_, openOut, _ := r.run(t, "", "list", "--json", "--status", "open")
+	openSet := idsOf(openOut)
+	if openSet[aID] || openSet[bID] || !openSet[cID] || !openSet[plainID] {
+		t.Fatalf("open after resolve text = %v", openSet)
+	}
+	// Parameter errors: blank value, explicit-id rejection.
+	for _, args := range [][]string{
+		{"list", "--text="},
+		{"list", "--text", "  "},
+		{"export", "--text="},
+		{"summary", "--text", " "},
+		{"resolve", cID, "--text", "x", "--as", "Claude"},
+		{"reopen", cID, "--text", "x", "--as", "Claude"},
+		{"resolve", "--all", "--text=", "--as", "Claude"},
+	} {
+		code, _, errs := r.run(t, "", args...)
+		if code != 2 {
+			t.Fatalf("args %v: code=%d errs=%q want 2", args, code, errs)
+		}
+		if !strings.Contains(errs, "--text") {
+			t.Fatalf("args %v: stderr %q does not mention --text", args, errs)
+		}
+	}
+	// Leading/trailing spaces in --text are significant.
+	r2 := newCLIRepo(t)
+	spID := r2.seedComment(t, "retryable call")
+	sp2 := r2.seedCommentAs(t, claude, "a.txt", "please  retry now")
+	code, out, _ = r2.run(t, "", "list", "--json", "--text", " retry")
+	var spItems []cliComment
+	if code != 0 || json.Unmarshal([]byte(out), &spItems) != nil || len(spItems) != 1 || spItems[0].ID != sp2 {
+		t.Fatalf("leading space text: code=%d out=%s (spID=%s)", code, out, spID)
+	}
+	// A blank companion value is skipped while the real value filters, and
+	// --text is not split on commas.
+	code, out, _ = r.run(t, "", "list", "--json", "--text", "todo", "--text", "  ")
+	got = idsOf(out)
+	if code != 0 || len(got) != 1 || !got[cID] {
+		t.Fatalf("text with blank companion = %v (code %d)", got, code)
+	}
+	// export --json carries the filtered set in comments/ids/count
+	// (include-resolved because the resolve --all --text above resolved them).
+	code, out, _ = r.run(t, "", "export", "--json", "--include-resolved", "--text", "retry")
+	var exp cliExportResult
+	if code != 0 || json.Unmarshal([]byte(out), &exp) != nil || exp.Count != 2 || len(exp.IDs) != 2 || len(exp.Comments) != 2 {
+		t.Fatalf("export --json --text: code=%d out=%s", code, out)
+	}
+	// reopen --all --text matches a reply-only thread body.
+	code, _, errs = r.run(t, "", "reopen", "--all", "--text", "will retry later", "--as", "Claude")
+	if code != 0 {
+		t.Fatalf("reopen --all --text: %d %q", code, errs)
+	}
+	_, openOut2, _ := r.run(t, "", "list", "--json", "--status", "open")
+	if set := idsOf(openOut2); !set[bID] {
+		t.Fatalf("reply-only match not reopened: %v", set)
+	}
+	// resolve --all --text --dry-run previews without changing state.
+	code, dryOut, errs := r.run(t, "", "resolve", "--all", "--text", "todo", "--dry-run", "--as", "Claude")
+	if code != 0 || !strings.Contains(dryOut, cID) || !strings.Contains(dryOut, "would be resolved") {
+		t.Fatalf("dry-run text: code=%d out=%q errs=%q", code, dryOut, errs)
+	}
+	// list --json without --text is unchanged (4 comments).
+	_, allOut, _ := r.run(t, "", "list", "--json")
+	if n := len(idsOf(allOut)); n != 4 {
+		t.Fatalf("all comments = %d, want 4", n)
+	}
+}
