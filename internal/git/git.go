@@ -755,9 +755,11 @@ func (r *Repository) FileDiff(mode CompareMode, from, to, path, oldPath string, 
 	}
 	args := append([]string{"diff", "--no-color", "-M"}, ctx...)
 	args = append(args, rng...)
-	args = append(args, "--", path)
+	// :(literal) keeps glob characters in real file names from matching
+	// sibling files.
+	args = append(args, "--", ":(literal)"+path)
 	if oldPath != "" && oldPath != path {
-		args = append(args, oldPath)
+		args = append(args, ":(literal)"+oldPath)
 	}
 	out, err := r.Cmd(args...).Output()
 	return string(out), err

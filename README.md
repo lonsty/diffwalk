@@ -773,6 +773,7 @@ diffwalk comment summary [--json] [--status open|resolved|outdated]... [--path P
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen]
 diffwalk comment edit <id> --as Claude --message "clarified wording"
+diffwalk comment add --path PATH (--new N | --old N) --as Claude --message "missing error check"
 diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment delete <id> --as Claude
@@ -799,6 +800,19 @@ diffwalk comment delete <id> --as Claude
   `reopen` that name becomes the message/resolver author with source `claude`,
   while `edit` keeps the root message's original author and source (it only
   requires `--as`). TUI writes use the git user with source `human`.
+- `add` creates a new inline thread on a line of the current range's raw
+  unified diff: `--path` must be a changed file and `--new N` (new side) or
+  `--old N` (old side) a line in that file's diff (context lines, additions and
+  deletions; the two flags are mutually exclusive). The quote is the complete
+  diff line text (tabs and trailing spaces kept) and the blob is the anchor
+  side's hash; context lines record both old and new anchors, additions only
+  new, deletions only old. A line that already carries a comment is rejected
+  with exit code 1 naming the existing id (active comments suggest `reply`,
+  outdated ones suggest resolving or deleting in the TUI `m` mode first).
+  The range must be derived from the work tree, so `--scope` is rejected
+  (`--base`/`--head`/`--compare` work); the message may be read from standard
+  input with `--message -`, and `--json` prints the same comment object as
+  `show --json`.
 - `reply` appends a message to the thread (`--message -` reads standard input
   for multi-line replies) and may resolve or reopen in the same transaction;
   without those flags the comment stays in its current state. `edit` replaces

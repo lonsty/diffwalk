@@ -2579,3 +2579,252 @@ func TestCommentCLISummaryFilters(t *testing.T) {
 }
 
 func itoaOrZero(n int) string { return strconv.Itoa(n) }
+
+func TestCommentCLIAdd(t *testing.T) {
+	r := newCLIRepo(t)
+	// Add a third line on the feature branch so new:3 is an added line.
+	os.WriteFile(filepath.Join(r.dir, "a.txt"), []byte("one\nTWO\nthree\n"), 0o644)
+	for _, args := range [][]string{{"add", "a.txt"}, {"commit", "-qm", "third line"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = r.dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if outb, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, outb)
+		}
+	}
+	count := func() int {
+		code, out, errs := r.run(t, "", "list", "--count")
+		if code != 0 {
+			t.Fatalf("list --count: %d %q", code, errs)
+		}
+		n, _ := strconv.Atoi(strings.Fields(out)[0])
+		return n
+	}
+
+	// Added line (new side only).
+	code, out, errs := r.run(t, "", "add", "--path", "a.txt", "--new", "2", "--as", "Claude", "--message", "missing error check")
+	if code != 0 || !strings.HasPrefix(out, "added ") || !strings.HasSuffix(out, " (a.txt new 2, open)\n") {
+		t.Fatalf("add new: code=%d out=%q errs=%q", code, out, errs)
+	}
+	id := strings.Fields(out)[1]
+	code, js, errs := r.run(t, "", "show", id, "--json")
+	if code != 0 {
+		t.Fatalf("show --json: %d %q", code, errs)
+	}
+	var got cliComment
+	if err := json.Unmarshal([]byte(js), &got); err != nil {
+		t.Fatalf("show json: %v\n%s", err, js)
+	}
+	if got.Old != 0 || got.New != 2 || got.Quote != "TWO" || got.Blob == "" || got.Author != "Claude" || got.Source != "claude" ||
+		len(got.Messages) != 1 || got.Messages[0].Body != "missing error check" || got.Resolved {
+		t.Fatalf("created comment = %+v", got)
+	}
+	_, listText, _ := r.run(t, "", "list")
+	if !strings.Contains(listText, id) || !strings.Contains(listText, "missing error check") {
+		t.Fatalf("list missing new comment: %q", listText)
+	}
+	if count() != 1 {
+		t.Fatalf("count after add = %d", count())
+	}
+
+	// Context line records both old and new anchors.
+	code, out, errs = r.run(t, "", "add", "--path", "a.txt", "--new", "1", "--as", "Claude", "--message", "context note")
+	if code != 0 {
+		t.Fatalf("add context: code=%d out=%q errs=%q", code, out, errs)
+	}
+	ctxID := strings.Fields(out)[1]
+	_, js, _ = r.run(t, "", "show", ctxID, "--json")
+	got = cliComment{}
+	json.Unmarshal([]byte(js), &got)
+	if got.Old != 1 || got.New != 1 || got.Quote != "one" || got.Blob == "" {
+		t.Fatalf("context comment = %+v", got)
+	}
+
+	// Deleted line (old side) uses the base blob and quote.
+	code, out, errs = r.run(t, "", "add", "--path", "a.txt", "--old", "2", "--as", "Claude", "--message", "why removed")
+	if code != 0 || !strings.HasSuffix(out, " (a.txt old 2, open)\n") {
+		t.Fatalf("add old: code=%d out=%q errs=%q", code, out, errs)
+	}
+	oldID := strings.Fields(out)[1]
+	_, js, _ = r.run(t, "", "show", oldID, "--json")
+	got = cliComment{}
+	json.Unmarshal([]byte(js), &got)
+	if got.Old != 2 || got.New != 0 || got.Quote != "two" || got.Blob == "" {
+		t.Fatalf("deleted-line comment = %+v", got)
+	}
+
+	// Duplicate active anchor is rejected naming the existing id.
+	code, out, errs = r.run(t, "", "add", "--path", "a.txt", "--new", "2", "--as", "Claude", "--message", "again")
+	if code != 1 || out != "" || !strings.Contains(errs, id) || !strings.Contains(errs, "reply") {
+		t.Fatalf("duplicate active: code=%d out=%q errs=%q", code, out, errs)
+	}
+
+	// JSON + stdin multi-line message.
+	code, js, errs = r.run(t, "line one\nline two\n", "add", "--path", "a.txt", "--new", "3", "--as", "Claude", "--message", "-", "--json")
+	if code != 0 {
+		t.Fatalf("add json stdin: code=%d errs=%q", code, errs)
+	}
+	got = cliComment{}
+	if err := json.Unmarshal([]byte(js), &got); err != nil || got.ID == "" || got.Messages[0].Body != "line one\nline two" {
+		t.Fatalf("json stdin = %+v err=%v", got, err)
+	}
+
+	// Explicit --base/--head still derive the scope.
+	code, out, errs = r.run(t, "", "add", "--path", "a.txt", "--new", "2", "--base", "master", "--head", "feature/x", "--as", "Claude", "--message", "other")
+	if code != 1 || !strings.Contains(errs, "already has comment") {
+		t.Fatalf("explicit refs duplicate: code=%d out=%q errs=%q", code, out, errs)
+	}
+
+	before := count()
+	errCases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"add", "--new", "2", "--as", "Claude", "--message", "x"}, "--path is required"},
+		{[]string{"add", "--path", "a.txt", "--as", "Claude", "--message", "x"}, "need --new N or --old N"},
+		{[]string{"add", "--path", "a.txt", "--new", "2", "--old", "2", "--as", "Claude", "--message", "x"}, "mutually exclusive"},
+		{[]string{"add", "--path", "a.txt", "--new", "0", "--as", "Claude", "--message", "x"}, "positive line number"},
+		{[]string{"add", "--path", "a.txt", "--new", "abc", "--as", "Claude", "--message", "x"}, "positive line number"},
+		{[]string{"add", "--path", "a.txt", "--old", "-1", "--as", "Claude", "--message", "x"}, "positive line number"},
+		{[]string{"add", "--path", "a.txt", "--new", "2", "--message", "x"}, "--as <name> is required"},
+		{[]string{"add", "--path", "a.txt", "--new", "2", "--as", "Claude"}, "--message is required"},
+		{[]string{"add", "--path", "a.txt", "--new", "2", "--as", "Claude", "--message", "   "}, "comment message is empty"},
+		{[]string{"add", "--path", "a.txt", "--new", "2", "--as", "Claude", "--message", "x", "extra"}, "unexpected argument"},
+	}
+	for _, tc := range errCases {
+		code, out, errs := r.run(t, "", tc.args...)
+		if code != 2 || out != "" || !strings.Contains(errs, tc.want) {
+			t.Fatalf("args %v: code=%d out=%q errs=%q want %q", tc.args, code, out, errs, tc.want)
+		}
+	}
+	if count() != before {
+		t.Fatalf("failed add changed count: %d -> %d", before, count())
+	}
+	// Targets that need the repo state fail with exit 1.
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"add", "--path", "nope.txt", "--new", "1", "--as", "Claude", "--message", "x"}, "not in the change set"},
+		{[]string{"add", "--path", "a.txt", "--new", "99", "--as", "Claude", "--message", "x"}, "not in this file's diff"},
+		{[]string{"add", "--path", "a.txt", "--old", "99", "--as", "Claude", "--message", "x"}, "not in this file's diff"},
+		{[]string{"add", "--path", "a.txt", "--new", "1", "--scope", "master...feature/x", "--as", "Claude", "--message", "x"}, "explicit --scope"},
+	} {
+		code, _, errs := r.run(t, "", tc.args...)
+		if code != 1 || !strings.Contains(errs, tc.want) {
+			t.Fatalf("args %v: code=%d errs=%q want %q", tc.args, code, errs, tc.want)
+		}
+	}
+	if count() != before {
+		t.Fatalf("failed add changed count: %d -> %d", before, count())
+	}
+
+	// The JSON/stdin comment on line 3 is now reported as outdated once its
+	// blob no longer matches, without adding another comment.
+	thirdID := got.ID
+	// Make it outdated by rewriting the comment's blob directly.
+	t.Setenv("DIFFWALK_HOME", r.home)
+	repo, err := discoverIn(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.UpdateAnchor(thirdID, "a.txt", 0, 3, "stale", "oldblob"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	code, out, errs = r.run(t, "", "add", "--path", "a.txt", "--new", "3", "--as", "Claude", "--message", "dup outdated")
+	if code != 1 || !strings.Contains(errs, thirdID) || !strings.Contains(errs, "outdated") {
+		t.Fatalf("duplicate outdated: code=%d out=%q errs=%q", code, out, errs)
+	}
+}
+
+// TestCommentCLIAddGlobAndHunkEdges covers paths with glob characters (the
+// file diff must use a literal pathspec so a sibling matching the glob is not
+// quoted instead), the hunk-end rule (a second file block's headers are not
+// source lines), blank context lines under diff.suppressBlankEmpty, and the
+// stdin order of the --scope rejection.
+func TestCommentCLIAddGlobAndHunkEdges(t *testing.T) {
+	r := newCLIRepo(t)
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = r.dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	// Two changed files: a1.txt sorts before a[1].txt lexically.
+	os.WriteFile(filepath.Join(r.dir, "a1.txt"), []byte("A\nB\n"), 0o644)
+	os.WriteFile(filepath.Join(r.dir, "a[1].txt"), []byte("X\nY\n"), 0o644)
+	// blank.txt exists on master so changing it yields a context hunk whose
+	// blank line is emitted bare with diff.suppressBlankEmpty.
+	runGit("checkout", "-q", "master")
+	os.WriteFile(filepath.Join(r.dir, "blank.txt"), []byte("head\n\ntail\nmid\nend\n"), 0o644)
+	runGit("add", "blank.txt")
+	runGit("commit", "-qm", "blank on master")
+	runGit("checkout", "-q", "feature/x")
+	os.WriteFile(filepath.Join(r.dir, "a1.txt"), []byte("A\nBB\n"), 0o644)
+	os.WriteFile(filepath.Join(r.dir, "a[1].txt"), []byte("X\nYY\n"), 0o644)
+	runGit("add", "a1.txt", "a[1].txt")
+	runGit("commit", "-qm", "modify glob files")
+	// Track blank.txt at the master content in the index, then edit the
+	// worktree so the diff against master is a context hunk with a blank line.
+	os.WriteFile(filepath.Join(r.dir, "blank.txt"), []byte("head\n\ntail\nmid\nend\n"), 0o644)
+	runGit("add", "blank.txt")
+	os.WriteFile(filepath.Join(r.dir, "blank.txt"), []byte("head\n\ntail\nmid\nend changed\n"), 0o644)
+
+	code, out, errs := r.run(t, "", "add", "--path", "a[1].txt", "--new", "2", "--as", "Claude", "--message", "glob path")
+	if code != 0 {
+		t.Fatalf("add glob path: code=%d out=%q errs=%q", code, out, errs)
+	}
+	id := strings.Fields(out)[1]
+	_, js, _ := r.run(t, "", "show", id, "--json")
+	var got cliComment
+	if err := json.Unmarshal([]byte(js), &got); err != nil || got.Quote != "YY" || got.Path != "a[1].txt" || got.Outdated {
+		t.Fatalf("glob comment = %+v err=%v", got, err)
+	}
+
+	// With diff.suppressBlankEmpty a blank context line is emitted as a bare
+	// empty line and must still advance both side counters.
+	runGit("config", "diff.suppressBlankEmpty", "true")
+	code, out, errs = r.run(t, "", "add", "--path", "blank.txt", "--new", "2", "--as", "Claude", "--message", "blank ctx")
+	if code != 0 {
+		t.Fatalf("add blank context: code=%d out=%q errs=%q", code, out, errs)
+	}
+	blankID := strings.Fields(out)[1]
+	_, js, _ = r.run(t, "", "show", blankID, "--json")
+	got = cliComment{}
+	if err := json.Unmarshal([]byte(js), &got); err != nil || got.Old != 2 || got.New != 2 || got.Quote != "" {
+		t.Fatalf("blank context comment = %+v err=%v", got, err)
+	}
+	// The changed line after the blank context line keeps its true number 5.
+	code, out, errs = r.run(t, "", "add", "--path", "blank.txt", "--new", "5", "--as", "Claude", "--message", "after blank")
+	if code != 0 {
+		t.Fatalf("add after blank: code=%d out=%q errs=%q", code, out, errs)
+	}
+	afterID := strings.Fields(out)[1]
+	_, js, _ = r.run(t, "", "show", afterID, "--json")
+	got = cliComment{}
+	if err := json.Unmarshal([]byte(js), &got); err != nil || got.Old != 5 || got.New != 5 || got.Quote != "end changed" {
+		t.Fatalf("after-blank comment = %+v err=%v", got, err)
+	}
+
+	// --scope with --message - fails before reading stdin: a reader that
+	// reports an error would surface as a stdin read error otherwise.
+	t.Setenv("DIFFWALK_HOME", r.home)
+	var outb, errb bytes.Buffer
+	c := &commentCLI{stdout: &outb, stderr: &errb, stdin: errReader{}, dir: r.dir}
+	code = c.run([]string{"add", "--path", "a.txt", "--new", "1", "--scope", "master...feature/x", "--as", "Claude", "--message", "-"})
+	if code != 1 || !strings.Contains(errb.String(), "explicit --scope") || strings.Contains(errb.String(), "stdin") {
+		t.Fatalf("scope before stdin: code=%d stderr=%q", code, errb.String())
+	}
+}
+
+type errReader struct{}
+
+func (errReader) Read([]byte) (int, error) { return 0, os.ErrClosed }

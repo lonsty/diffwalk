@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lonsty/diffwalk/internal/comment"
+	"github.com/lonsty/diffwalk/internal/diff"
 	"github.com/lonsty/diffwalk/internal/git"
 	"github.com/lonsty/diffwalk/internal/store"
 )
@@ -25,6 +26,7 @@ const commentUsage = `usage:
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen]
   diffwalk comment edit <id> --as NAME --message TEXT|-
+  diffwalk comment add --path PATH (--new N | --old N) --as NAME --message TEXT|- [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment delete <id> --as NAME
@@ -39,6 +41,12 @@ resolve/reopen take one or more ids (comma-separated too) atomically, or
 --message - reads the message body from standard input (reply or edit).
 edit replaces the root message of a comment in place (id, replies and resolved
 state stay); replies cannot be edited, add a reply instead.
+add creates a new inline thread on a line of the current range's diff: --path
+must be a changed file and --new N (new side) or --old N (old side) a line in
+its raw diff (context lines, additions and deletions included); the quote and
+blob come from that line, and a line that already carries a comment (active
+or outdated) is rejected naming the existing id. It needs the range derived
+from the work tree, so --scope is not accepted (use --base/--head instead).
 scopes lists stored scope keys for this repository (discover --scope values);
 summary prints the scope overall counts (total/open/resolved/outdated) and
 per-path counts (optionally narrowed by --status/--path/--author like list);
@@ -415,6 +423,8 @@ func (c *commentCLI) run(args []string) int {
 		return c.cmdReply(rest)
 	case "edit":
 		return c.cmdEdit(rest)
+	case "add":
+		return c.cmdAdd(rest)
 	case "resolve":
 		return c.cmdResolve(rest, true)
 	case "reopen":
@@ -1470,6 +1480,322 @@ func (c *commentCLI) cmdEdit(args []string) int {
 		status = "resolved"
 	}
 	fmt.Fprintf(c.stdout, "edited %s (message %d, %s)\n", cm.ID, len(cm.Messages), status)
+	return 0
+}
+
+// diffLineAnchor is one line of a raw unified diff with its source anchors.
+type diffLineAnchor struct {
+	old, new int
+	quote    string
+}
+
+// parseHunkStart parses an "@@ -a,b +c,d @@" header into the old and new
+// starting line numbers and line counts. A missing comma count means one
+// line; a starting line of 0 is kept as 0 (a pure insertion or deletion
+// range).
+func parseHunkStart(header string) (oldStart, oldCount, newStart, newCount int) {
+	// header starts with "@@ -"
+	rest := strings.TrimPrefix(header, "@@")
+	fields := strings.Fields(rest)
+	if len(fields) < 2 {
+		return 0, 0, 0, 0
+	}
+	parse := func(s string, sign byte) (int, int) {
+		s = strings.TrimPrefix(s, string(sign))
+		count := 1
+		if i := strings.IndexByte(s, ','); i >= 0 {
+			if n, err := strconv.Atoi(s[i+1:]); err == nil {
+				count = n
+			}
+			s = s[:i]
+		}
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return 0, 0
+		}
+		return n, count
+	}
+	os, oc := parse(fields[0], '-')
+	ns, nc := parse(fields[1], '+')
+	return os, oc, ns, nc
+}
+
+// parseUnifiedDiffAnchors maps every commentable line of a raw unified diff
+// to its old/new anchors and full source text (prefix removed, trailing "\r"
+// stripped, tabs and trailing spaces kept). It mirrors the UI's anchor rules:
+// context lines carry both sides, additions only new, deletions only old.
+//
+// Hunk header counts bound each hunk so a following file block's "---"/"+++"
+// headers are not read as source lines. When the old and new counts are equal
+// the hunk only modifies lines, so the k-th "+" of a change run pairs with
+// the k-th "-" of the same run and carries both anchors (the UI anchors a
+// modified line to its new-side number, where the comment must be visible).
+func parseUnifiedDiffAnchors(raw string) []diffLineAnchor {
+	if raw == "" {
+		return nil
+	}
+	type changeRun struct {
+		oldStart int
+		dels     int
+		pluses   int
+	}
+	var out []diffLineAnchor
+	oldLine, newLine := 0, 0
+	oldLeft, newLeft := 0, 0
+	oldCount, newCount := 0, 0
+	inHunk := false
+	var run changeRun
+	resetRun := func() { run = changeRun{} }
+	for _, ln := range strings.Split(raw, "\n") {
+		ln = strings.TrimSuffix(ln, "\r")
+		if strings.HasPrefix(ln, "@@") {
+			oldLine, oldCount, newLine, newCount = parseHunkStart(ln)
+			oldLeft, newLeft = oldCount, newCount
+			inHunk = true
+			resetRun()
+			continue
+		}
+		// Stop at the hunk's counts: a later file block's "---"/"+++"
+		// headers would otherwise look like deleted/added lines.
+		if !inHunk || (oldLeft <= 0 && newLeft <= 0) {
+			inHunk = false
+			continue
+		}
+		if strings.HasPrefix(ln, `\`) {
+			continue
+		}
+		same := oldCount == newCount
+		if ln == "" && same {
+			// git omits the leading space of an empty context line when
+			// diff.suppressBlankEmpty is set; it still consumes both sides.
+			resetRun()
+			out = append(out, diffLineAnchor{old: oldLine, new: newLine})
+			oldLine++
+			newLine++
+			oldLeft--
+			newLeft--
+			continue
+		}
+		if ln == "" {
+			continue
+		}
+		switch ln[0] {
+		case '+':
+			if same && run.dels > 0 && run.pluses < run.dels {
+				// Modified line: pair with the matching "-" of this run.
+				out = append(out, diffLineAnchor{old: run.oldStart + run.pluses, new: newLine, quote: ln[1:]})
+				run.pluses++
+			} else {
+				out = append(out, diffLineAnchor{new: newLine, quote: ln[1:]})
+			}
+			newLine++
+			newLeft--
+		case '-':
+			if same && (run.dels == 0 || run.pluses > 0) {
+				// First "-" of a run (or after a "+") starts a fresh pair
+				// sequence only when no "+" has been seen yet.
+				if run.dels == 0 {
+					run.oldStart = oldLine
+				}
+			}
+			if same && run.pluses > 0 {
+				// A "+" before "-" (unusual ordering) does not pair.
+				resetRun()
+				run.oldStart = oldLine
+			}
+			if same && run.dels == 0 {
+				run.oldStart = oldLine
+			}
+			if same {
+				run.dels++
+			}
+			out = append(out, diffLineAnchor{old: oldLine, quote: ln[1:]})
+			oldLine++
+			oldLeft--
+		case ' ':
+			resetRun()
+			out = append(out, diffLineAnchor{old: oldLine, new: newLine, quote: ln[1:]})
+			oldLine++
+			newLine++
+			oldLeft--
+			newLeft--
+		}
+	}
+	return out
+}
+
+// cmdAdd creates a new inline comment thread on a line of the current range's
+// diff. The range must be derived from the work tree (outdated/blob/lines are
+// all computed from it), the path must be in the change set and the line must
+// appear in the file's raw unified diff.
+func (c *commentCLI) cmdAdd(args []string) int {
+	pf, err := parseFlags(args, []string{"path", "new", "old", "as", "message", "scope", "base", "head", "compare"}, []string{"json"})
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
+		return 2
+	}
+	if len(pf.pos) > 0 {
+		fmt.Fprintf(c.stderr, "diffwalk comment add: unexpected argument %q\n", pf.pos[0])
+		return 2
+	}
+	path := pf.values["path"]
+	if path == "" {
+		fmt.Fprintln(c.stderr, "diffwalk comment add: --path is required")
+		return 2
+	}
+	newStr, hasNew := pf.values["new"]
+	oldStr, hasOld := pf.values["old"]
+	if hasNew && hasOld {
+		fmt.Fprintln(c.stderr, "diffwalk comment add: --new and --old are mutually exclusive")
+		return 2
+	}
+	if !hasNew && !hasOld {
+		fmt.Fprintln(c.stderr, "diffwalk comment add: need --new N or --old N")
+		return 2
+	}
+	lineNum := 0
+	if hasNew {
+		n, err := strconv.Atoi(strings.TrimSpace(newStr))
+		if err != nil || n <= 0 {
+			fmt.Fprintln(c.stderr, "diffwalk comment add: --new needs a positive line number")
+			return 2
+		}
+		lineNum = n
+	} else {
+		n, err := strconv.Atoi(strings.TrimSpace(oldStr))
+		if err != nil || n <= 0 {
+			fmt.Fprintln(c.stderr, "diffwalk comment add: --old needs a positive line number")
+			return 2
+		}
+		lineNum = n
+	}
+	actor, ok := requireActor(c, pf)
+	if !ok {
+		return 2
+	}
+	if _, ok := pf.values["scope"]; ok {
+		// Checked before stdin is read so an explicit-scope invocation does
+		// not block waiting for input it will never use.
+		fmt.Fprintln(c.stderr, "diffwalk comment add: cannot tell the change set for an explicit --scope; drop --scope (or pass --base/--head instead)")
+		return 1
+	}
+	msg, has := pf.values["message"]
+	if !has {
+		fmt.Fprintln(c.stderr, "diffwalk comment add: --message is required")
+		return 2
+	}
+	if msg == "-" {
+		b, err := io.ReadAll(c.stdin)
+		if err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk comment add: read stdin: %v\n", err)
+			return 1
+		}
+		msg = string(b)
+	}
+	body := strings.TrimSpace(msg)
+	if body == "" {
+		fmt.Fprintln(c.stderr, "diffwalk comment add: comment message is empty")
+		return 2
+	}
+	repo, db, ok := c.openRepoDB()
+	if !ok {
+		return 1
+	}
+	defer db.Close()
+	spec, err := deriveScope(repo, pf.values["base"], pf.values["head"], pf.values["compare"])
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
+		return 1
+	}
+	files, err := repo.ListChanged(spec.mode, spec.baseRev, spec.head.Rev(), nil)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
+		return 1
+	}
+	var target *diff.FileEntry
+	for i := range files {
+		if files[i].Path == path {
+			target = &files[i]
+			break
+		}
+	}
+	if target == nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment add: path %q is not in the change set\n", path)
+		return 1
+	}
+	raw, err := repo.FileDiff(spec.mode, spec.baseRev, spec.head.Rev(), path, target.OldPath, false)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
+		return 1
+	}
+	anchors := parseUnifiedDiffAnchors(raw)
+	oldLine, newLine, quote := 0, 0, ""
+	found := false
+	for _, a := range anchors {
+		if hasNew {
+			if a.new == lineNum {
+				oldLine, newLine, quote, found = a.old, a.new, a.quote, true
+				break
+			}
+		} else if a.old == lineNum {
+			oldLine, newLine, quote, found = a.old, a.new, a.quote, true
+			break
+		}
+	}
+	if !found {
+		side := "new"
+		if hasOld {
+			side = "old"
+		}
+		fmt.Fprintf(c.stderr, "diffwalk comment add: line %s:%d is not in this file's diff\n", side, lineNum)
+		return 1
+	}
+	key := comment.AnchorKey(oldLine, newLine)
+	existing, err := db.LoadCommentsChecked(spec.key)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
+		return 1
+	}
+	outdated, known := outdatedMap(spec, existing)
+	for _, ex := range existing[path] {
+		if comment.AnchorKey(ex.Old, ex.New) != key {
+			continue
+		}
+		loc := comment.LocationShort(&comment.Comment{Old: oldLine, New: newLine})
+		if known && outdated[path][ex.ID] {
+			fmt.Fprintf(c.stderr, "diffwalk comment add: line %s has an outdated comment %s; resolve or delete it (comment resolve/delete %s, or the TUI m mode) first\n", loc, ex.ID, ex.ID)
+		} else {
+			fmt.Fprintf(c.stderr, "diffwalk comment add: line %s already has comment %s; use reply %s --as ... (or edit/resolve)\n", loc, ex.ID, ex.ID)
+		}
+		return 1
+	}
+	blobPath, blobRev := path, spec.head.Rev()
+	if newLine <= 0 {
+		blobRev = spec.base
+		blobPath = target.OldPath
+		if blobPath == "" {
+			blobPath = path
+		}
+	}
+	blob := repo.Fingerprints(blobRev, []string{blobPath})[blobPath]
+	created, err := db.CreateComment(store.NewComment{
+		Scope: spec.key, Mode: spec.mode.String(), Kind: spec.kind, Base: spec.base,
+		Path: path, Old: oldLine, New: newLine, Quote: quote, Blob: blob, Body: body,
+	}, actor)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
+		return 1
+	}
+	if pf.bools["json"] {
+		enc := json.NewEncoder(c.stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(toCLIComment(created, spec.key, false, false)); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	fmt.Fprintf(c.stdout, "added %s (%s %s, open)\n", created.ID, created.Path, comment.LocationShort(&created))
 	return 0
 }
 
