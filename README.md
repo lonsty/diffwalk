@@ -482,7 +482,7 @@ line anchors, the quoted source line and the comment body:
 repo: scheduler | scope: master...feature/renewal | base: master | head: feature/renewal | compare: two-dot | comments: 1
 list with: diffwalk comment list --scope master...feature/renewal
 reply with: diffwalk comment reply <id> --as Claude --message <text> [--resolve]
-edit with: diffwalk comment edit <id> --as Claude --message <text>
+edit with: diffwalk comment edit <id> [--seq N] --as Claude --message <text>
 resolve with: diffwalk comment resolve <id> --as Claude
 leave open: no command needed; reply without --resolve keeps the thread open
 
@@ -772,8 +772,8 @@ diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status ope
 diffwalk comment scopes [--json]
 diffwalk comment summary [--json] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen]
-diffwalk comment edit <id> --as Claude --message "clarified wording"
+diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--json]
+diffwalk comment edit <id> [--seq N] --as Claude --message "clarified wording" [--json]
 diffwalk comment add --path PATH (--new N | --old N) --as Claude --message "missing error check"
 diffwalk comment move <id> --path PATH (--new N | --old N) --as Claude
 diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
@@ -839,7 +839,12 @@ diffwalk comment delete <id>... [--all [--status open|resolved|outdated]... [--p
   without those flags the comment stays in its current state. `edit` replaces
   the root message in place (same `--message -` stdin form; an empty body
   exits 2) and keeps the id, anchor, author, every reply and the resolved
-  state; replies themselves cannot be edited — add a `reply` instead.
+  state. `edit --seq N` edits message N instead (`1` is the root, `N >= 2` a
+  reply), keeping the other messages, authors and timestamps; a non-positive
+  or non-numeric `--seq` exits 2, and a seq past the thread's message count
+  exits 2 naming the missing message and the thread's message count.
+  `reply --json` and `edit --json` print the updated comment object in the
+  same shape as `show --json`.
 - `list` accepts `--status open|resolved|outdated` (repeatable or
   comma-separated) to filter by the same three mutually exclusive types the
   counts use; an unknown value exits with code 2, and filtering requires a

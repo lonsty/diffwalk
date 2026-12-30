@@ -255,6 +255,44 @@ func TestThreadLifecycle(t *testing.T) {
 	}
 }
 
+func TestUpdateMessage(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	repo, _ := testRepo(t)
+	db, _ := Open(repo)
+	defer db.Close()
+	c, err := db.CreateComment(NewComment{Scope: "s", Path: "a", New: 1, Body: "root"}, actorHuman())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AddReply(c.ID, "first reply", actorClaude(), false, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AddReply(c.ID, "second reply", actorClaude(), true, false); err != nil {
+		t.Fatal(err)
+	}
+	// Update reply 2 keeps root, reply 1, authors, seq and resolved state.
+	got, err := db.UpdateMessage(c.ID, 2, "edited reply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Messages) != 3 || got.Messages[0].Body != "root" || got.Messages[1].Body != "edited reply" ||
+		got.Messages[2].Body != "second reply" || got.Messages[1].Author != "Claude" || got.Messages[1].Seq != 2 {
+		t.Fatalf("thread = %+v", got.Messages)
+	}
+	if !got.Resolved || got.ResolvedBy != "Claude" {
+		t.Fatalf("resolved state lost: %+v", got)
+	}
+	// Missing message seq reports the thread's message count.
+	var missing *MessageNotFoundError
+	if _, err := db.UpdateMessage(c.ID, 9, "x"); !errors.As(err, &missing) || missing.Seq != 9 || missing.Count != 3 {
+		t.Fatalf("missing seq err = %v", err)
+	}
+	// Unknown comment id is ErrCommentNotFound.
+	if _, err := db.UpdateMessage("cnotexist", 1, "x"); !errors.Is(err, ErrCommentNotFound) {
+		t.Fatalf("unknown id err = %v", err)
+	}
+}
+
 func TestMissingCommentAndEmptyReply(t *testing.T) {
 	t.Setenv("DIFFWALK_HOME", t.TempDir())
 	repo, _ := testRepo(t)

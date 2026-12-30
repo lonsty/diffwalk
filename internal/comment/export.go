@@ -81,7 +81,7 @@ func formatWithOptions(repoName, scope string, base, head git.Ref, mode git.Comp
 		fmt.Fprintf(&b, "list with: diffwalk comment list --scope %s\n", scope)
 	}
 	b.WriteString("reply with: diffwalk comment reply <id> --as Claude --message <text> [--resolve]\n")
-	b.WriteString("edit with: diffwalk comment edit <id> --as Claude --message <text>\n")
+	b.WriteString("edit with: diffwalk comment edit <id> [--seq N] --as Claude --message <text>\n")
 	b.WriteString("resolve with: diffwalk comment resolve <id> --as Claude\n")
 	b.WriteString("leave open: no command needed; reply without --resolve keeps the thread open\n")
 	lastPath := ""

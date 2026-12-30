@@ -1335,7 +1335,7 @@ func TestCommentCLIEdit(t *testing.T) {
 	}
 	// Edit replaces the root and keeps id, replies and the open state.
 	code, out, errs := r.run(t, "", "edit", id, "--as", "Claude", "--message", "clarified root")
-	if code != 0 || !strings.Contains(out, "edited "+id) || !strings.Contains(out, "(message 2, open)") {
+	if code != 0 || !strings.Contains(out, "edited "+id) || !strings.Contains(out, "(message 1, open)") {
 		t.Fatalf("edit: code=%d out=%q errs=%q", code, out, errs)
 	}
 	_, out, _ = r.run(t, "", "show", id, "--json")
@@ -1357,7 +1357,7 @@ func TestCommentCLIEdit(t *testing.T) {
 		t.Fatal("resolve failed")
 	}
 	code, out, _ = r.run(t, "", "edit", id, "--as", "Claude", "--message", "second pass")
-	if code != 0 || !strings.Contains(out, "(message 2, resolved)") {
+	if code != 0 || !strings.Contains(out, "(message 1, resolved)") {
 		t.Fatalf("edit resolved: code=%d out=%q", code, out)
 	}
 	code, out, errs = r.run(t, "", "show", id, "--json")
@@ -3495,5 +3495,133 @@ func TestCommentCLIBulkDelete(t *testing.T) {
 	_, scopesAfter, _ := r.run(t, "", "scopes")
 	if scopesBefore != scopesAfter {
 		t.Fatalf("dry-run changed scope activity:\nbefore: %q\nafter:  %q", scopesBefore, scopesAfter)
+	}
+}
+
+func TestCommentCLIEditReply(t *testing.T) {
+	r := newCLIRepo(t)
+	id := r.seedComment(t, "root note")
+	if code, _, errs := r.run(t, "", "reply", id, "--as", "Claude", "--message", "first reply"); code != 0 {
+		t.Fatalf("seed reply: %d %q", code, errs)
+	}
+	// reply --json prints the updated comment object.
+	code, out, errs := r.run(t, "", "reply", id, "--as", "Claude", "--message", "second reply", "--json")
+	if code != 0 {
+		t.Fatalf("reply json: code=%d errs=%q", code, errs)
+	}
+	var obj cliComment
+	if err := json.Unmarshal([]byte(out), &obj); err != nil {
+		t.Fatalf("reply json invalid: %v\n%s", err, out)
+	}
+	if obj.ID != id || obj.Scope == "" || len(obj.Messages) != 3 || obj.Messages[2].Body != "second reply" || obj.Path != "a.txt" {
+		t.Fatalf("reply json = %+v", obj)
+	}
+	// edit --seq 2 replaces only reply 1; root and reply 2 stay.
+	code, out, errs = r.run(t, "", "edit", id, "--seq", "2", "--as", "Claude", "--message", "fixed typo")
+	if code != 0 || out != "edited "+id+" (message 2, open)\n" {
+		t.Fatalf("edit seq 2: code=%d out=%q errs=%q", code, out, errs)
+	}
+	code, out, _ = r.run(t, "", "show", id, "--json")
+	if code != 0 || json.Unmarshal([]byte(out), &obj) != nil {
+		t.Fatalf("show after seq edit: code=%d out=%q", code, out)
+	}
+	if len(obj.Messages) != 3 || obj.Messages[0].Body != "root note" || obj.Messages[1].Body != "fixed typo" ||
+		obj.Messages[2].Body != "second reply" || obj.Messages[1].Author != "Claude" || obj.Messages[0].Author != "ann" {
+		t.Fatalf("messages after seq edit = %+v", obj.Messages)
+	}
+	// edit --seq 1 is the root edit with --json output.
+	code, out, errs = r.run(t, "", "edit", id, "--seq", "1", "--as", "Claude", "--message", "new root", "--json")
+	if code != 0 {
+		t.Fatalf("edit seq1 json: code=%d errs=%q", code, errs)
+	}
+	if err := json.Unmarshal([]byte(out), &obj); err != nil || obj.Messages[0].Body != "new root" || obj.Messages[1].Body != "fixed typo" || obj.Scope == "" {
+		t.Fatalf("edit seq1 json = %+v err=%v", obj, err)
+	}
+	// edit --seq 3 via stdin.
+	code, out, errs = r.run(t, "  multi\nline\n", "edit", id, "--seq", "3", "--as", "Claude", "--message", "-")
+	if code != 0 || !strings.Contains(out, "(message 3, open)") {
+		t.Fatalf("edit seq3 stdin: code=%d out=%q errs=%q", code, out, errs)
+	}
+	_, out, _ = r.run(t, "", "show", id, "--json")
+	json.Unmarshal([]byte(out), &obj)
+	if obj.Messages[2].Body != "multi\nline" {
+		t.Fatalf("seq3 body = %q", obj.Messages[2].Body)
+	}
+	// Invalid or out-of-range seq values.
+	for _, args := range [][]string{
+		{"edit", id, "--seq", "0", "--as", "Claude", "--message", "x"},
+		{"edit", id, "--seq", "-1", "--as", "Claude", "--message", "x"},
+		{"edit", id, "--seq", "abc", "--as", "Claude", "--message", "x"},
+		{"edit", id, "--seq=", "--as", "Claude", "--message", "x"},
+		{"edit", id, "--seq", "--as", "Claude", "--message", "x"},
+	} {
+		code, _, errs = r.run(t, "", args...)
+		if code != 2 || errs == "" {
+			t.Fatalf("%v: code=%d errs=%q", args, code, errs)
+		}
+	}
+	code, _, errs = r.run(t, "", "edit", id, "--seq", "9", "--as", "Claude", "--message", "x")
+	if code != 2 || !strings.Contains(errs, "no message 9") || !strings.Contains(errs, "3 messages") {
+		t.Fatalf("seq out of range: code=%d errs=%q", code, errs)
+	}
+	code, _, errs = r.run(t, "", "edit", "cnotexist", "--seq", "2", "--as", "Claude", "--message", "x")
+	if code != 1 || !strings.Contains(errs, "not found") {
+		t.Fatalf("unknown id seq edit: code=%d errs=%q", code, errs)
+	}
+	// edit/reply --json derive outdated state like show --json.
+	code, out, _ = r.run(t, "", "reply", id, "--as", "Claude", "--message", "json check", "--json")
+	if code != 0 || json.Unmarshal([]byte(out), &obj) != nil || obj.Outdated || obj.OutdatedUnknown {
+		t.Fatalf("reply json outdated fields = %+v out=%q", obj, out)
+	}
+	// Make the comment outdated (edit the quoted line in the work tree), then
+	// show --json and edit --json must agree on outdated=true.
+	os.WriteFile(filepath.Join(r.dir, "a.txt"), []byte("one\nCHANGED\n"), 0o644)
+	code, showOut, _ := r.run(t, "", "show", id, "--json")
+	var shown cliComment
+	if code != 0 || json.Unmarshal([]byte(showOut), &shown) != nil || !shown.Outdated {
+		t.Fatalf("show json after worktree edit = %+v code=%d out=%q", shown, code, showOut)
+	}
+	code, out, errs = r.run(t, "", "edit", id, "--seq", "2", "--as", "Claude", "--message", "outdated edit", "--json")
+	if code != 0 || json.Unmarshal([]byte(out), &obj) != nil || !obj.Outdated || obj.OutdatedUnknown {
+		t.Fatalf("edit json outdated = %+v code=%d errs=%q out=%q", obj, code, errs, out)
+	}
+	// reply error paths keep their exit codes with --json.
+	code, _, errs = r.run(t, "", "reply", id, "--json", "--as", "Claude", "--message", "  ")
+	if code != 2 || !strings.Contains(errs, "empty") {
+		t.Fatalf("reply json empty: code=%d errs=%q", code, errs)
+	}
+	code, _, errs = r.run(t, "", "reply", "cnotexist", "--json", "--as", "Claude", "--message", "x")
+	if code != 1 || !strings.Contains(errs, "not found") {
+		t.Fatalf("reply json unknown: code=%d errs=%q", code, errs)
+	}
+	// Reply edits refresh scope activity time.
+	t.Setenv("DIFFWALK_HOME", r.home)
+	repo, err := discoverIn(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := deriveScope(repo, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherKey := "3dot:" + spec.key
+	if _, err := db.CreateComment(store.NewComment{
+		Scope: otherKey, Mode: "three-dot", Kind: "mr", Base: spec.base,
+		Path: "a.txt", New: 2, Quote: "TWO", Blob: repo.Fingerprint("", "a.txt"), Body: "other",
+	}, store.Actor{Name: "ann", Source: comment.SourceHuman}); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	time.Sleep(5 * time.Millisecond)
+	if code, _, errs := r.run(t, "", "edit", id, "--seq", "2", "--as", "Claude", "--message", "touch"); code != 0 {
+		t.Fatalf("reply edit activity: %d %q", code, errs)
+	}
+	_, out, _ = r.run(t, "", "scopes")
+	if lines := strings.Split(strings.TrimSpace(out), "\n"); len(lines) != 2 || !strings.HasPrefix(lines[0], spec.key) {
+		t.Fatalf("reply edit did not touch scope activity: %q", out)
 	}
 }

@@ -762,6 +762,7 @@ func (d *DB) UpdateRoot(id, body string) (comment.Comment, error) {
 // UpdateAnchor updates the anchor (and optionally path) of id, used when a
 // comment is reattached to a new line; its messages and id are preserved.
 func (d *DB) UpdateAnchor(id, path string, old, new int, quote, blob string) (comment.Comment, error) {
+	var out comment.Comment
 	err := d.inTx(func(tx *sql.Tx) error {
 		res, err := tx.Exec(`UPDATE comments SET path=?, old_line=?, new_line=?, quote=?, blob=?, updated_at=? WHERE repo_key=? AND id=?`,
 			path, old, new, quote, blob, nowMillis(), d.repoKey, id)
@@ -771,20 +772,80 @@ func (d *DB) UpdateAnchor(id, path string, old, new int, quote, blob string) (co
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrCommentNotFound
 		}
-		return d.touchScopeTx(tx, id)
+		if err := d.touchScopeTx(tx, id); err != nil {
+			return err
+		}
+		out, err = d.getCommentTx(tx, id)
+		return err
 	})
 	if err != nil {
 		return comment.Comment{}, err
 	}
-	return d.GetComment(id)
+	return out, nil
+}
+
+// MessageNotFoundError reports that a comment thread has no message with the
+// requested seq. Count is the thread's current message count.
+type MessageNotFoundError struct {
+	ID    string
+	Seq   int
+	Count int
+}
+
+func (e *MessageNotFoundError) Error() string {
+	return fmt.Sprintf("comment %s has no message %d (thread has %d messages)", e.ID, e.Seq, e.Count)
+}
+
+// UpdateMessage replaces the body of message seq in thread id, keeping its
+// author, source, timestamp and seq, and the comment's id, anchor and
+// resolved state. It refreshes the comment's updated_at and the scope
+// activity time. A missing comment returns ErrCommentNotFound; a seq outside
+// the thread's messages returns *MessageNotFoundError.
+func (d *DB) UpdateMessage(id string, seq int, body string) (comment.Comment, error) {
+	var out comment.Comment
+	err := d.inTx(func(tx *sql.Tx) error {
+		var exists int
+		if err := tx.QueryRow(`SELECT COUNT(1) FROM comments WHERE repo_key=? AND id=?`, d.repoKey, id).Scan(&exists); err != nil {
+			return err
+		}
+		if exists == 0 {
+			return ErrCommentNotFound
+		}
+		res, err := tx.Exec(`UPDATE messages SET body=? WHERE comment_id=? AND seq=?`, body, id, seq)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			var count int
+			if err := tx.QueryRow(`SELECT COUNT(1) FROM messages WHERE comment_id=?`, id).Scan(&count); err != nil {
+				return err
+			}
+			return &MessageNotFoundError{ID: id, Seq: seq, Count: count}
+		}
+		if _, err := tx.Exec(`UPDATE comments SET updated_at=? WHERE repo_key=? AND id=?`, nowMillis(), d.repoKey, id); err != nil {
+			return err
+		}
+		if err := d.touchScopeTx(tx, id); err != nil {
+			return err
+		}
+		out, err = d.getCommentTx(tx, id)
+		return err
+	})
+	if err != nil {
+		return comment.Comment{}, err
+	}
+	return out, nil
 }
 
 // AddReply appends a reply message to the thread id. resolve/reopen may be
-// applied in the same transaction when set to true (one of them).
+// applied in the same transaction when set to true (one of them). The
+// updated thread is read back inside the transaction so a concurrent delete
+// cannot turn a committed reply into a not-found error.
 func (d *DB) AddReply(id, body string, actor Actor, resolve, reopen bool) (comment.Comment, error) {
 	if body == "" {
 		return comment.Comment{}, errors.New("empty reply")
 	}
+	var out comment.Comment
 	err := d.inTx(func(tx *sql.Tx) error {
 		var maxSeq sql.NullInt64
 		if err := tx.QueryRow(`SELECT MAX(seq) FROM messages WHERE comment_id=?`, id).Scan(&maxSeq); err != nil {
@@ -817,12 +878,17 @@ func (d *DB) AddReply(id, body string, actor Actor, resolve, reopen bool) (comme
 		} else if _, err := tx.Exec(`UPDATE comments SET updated_at=? WHERE id=?`, now, id); err != nil {
 			return err
 		}
-		return d.touchScopeTx(tx, id)
+		if err := d.touchScopeTx(tx, id); err != nil {
+			return err
+		}
+		var err error
+		out, err = d.getCommentTx(tx, id)
+		return err
 	})
 	if err != nil {
 		return comment.Comment{}, err
 	}
-	return d.GetComment(id)
+	return out, nil
 }
 
 // MissingCommentError reports which id was missing when a batch comment
@@ -888,6 +954,7 @@ func (d *DB) SetResolvedMany(ids []string, resolved bool, actor Actor) ([]commen
 // SetResolved marks id resolved (recording actor and time) or reopened
 // (clearing the resolver fields).
 func (d *DB) SetResolved(id string, resolved bool, actor Actor) (comment.Comment, error) {
+	var out comment.Comment
 	err := d.inTx(func(tx *sql.Tx) error {
 		var res sql.Result
 		var err error
@@ -905,12 +972,16 @@ func (d *DB) SetResolved(id string, resolved bool, actor Actor) (comment.Comment
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrCommentNotFound
 		}
-		return d.touchScopeTx(tx, id)
+		if err := d.touchScopeTx(tx, id); err != nil {
+			return err
+		}
+		out, err = d.getCommentTx(tx, id)
+		return err
 	})
 	if err != nil {
 		return comment.Comment{}, err
 	}
-	return d.GetComment(id)
+	return out, nil
 }
 
 // DeleteComment removes the comment thread and all its messages.

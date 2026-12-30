@@ -24,8 +24,8 @@ const commentUsage = `usage:
   diffwalk comment scopes [--json]
   diffwalk comment summary [--json] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen]
-  diffwalk comment edit <id> --as NAME --message TEXT|-
+  diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--json]
+  diffwalk comment edit <id> [--seq N] --as NAME --message TEXT|- [--json]
   diffwalk comment add --path PATH (--new N | --old N) --as NAME --message TEXT|- [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment move <id> --path PATH (--new N | --old N) --as NAME [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
@@ -41,7 +41,9 @@ resolve/reopen take one or more ids (comma-separated too) atomically, or
 (prints would-be changes) without modifying the database.
 --message - reads the message body from standard input (reply or edit).
 edit replaces the root message of a comment in place (id, replies and resolved
-state stay); replies cannot be edited, add a reply instead.
+state stay); --seq N edits message N (1 = root, N >= 2 = reply), keeping the other
+messages and authors. reply and edit --json print the updated comment
+object (same shape as show --json).
 add creates a new inline thread on a line of the current range's diff: --path
 must be a changed file and --new N (new side) or --old N (old side) a line in
 its raw diff (context lines, additions and deletions included); the quote and
@@ -1695,10 +1697,11 @@ func (c *commentCLI) failLookup(err error, id string) int {
 	return 1
 }
 
-// cmdEdit replaces the root message of a comment in place. The id, anchor,
-// replies and resolved state are kept; replies themselves cannot be edited.
+// cmdEdit replaces a comment message in place: the root message by default
+// (seq 1), or reply message --seq N (N >= 2). The id, anchor, other messages
+// and resolved state are kept.
 func (c *commentCLI) cmdEdit(args []string) int {
-	pf, err := parseFlags(args, []string{"as", "message"}, nil)
+	pf, err := parseFlags(args, []string{"as", "message", "seq"}, []string{"json"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment edit: %v\n", err)
 		return 2
@@ -1709,6 +1712,15 @@ func (c *commentCLI) cmdEdit(args []string) int {
 	}
 	if _, ok := requireActor(c, pf); !ok {
 		return 2
+	}
+	seq := 1
+	if raw, has := pf.values["seq"]; has {
+		n, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil || n < 1 {
+			fmt.Fprintf(c.stderr, "diffwalk comment edit: --seq must be a positive message number (got %q)\n", raw)
+			return 2
+		}
+		seq = n
 	}
 	msg, has := pf.values["message"]
 	if !has {
@@ -1728,20 +1740,33 @@ func (c *commentCLI) cmdEdit(args []string) int {
 		fmt.Fprintln(c.stderr, "diffwalk comment edit: comment message is empty")
 		return 2
 	}
-	_, db, ok := c.openRepoDB()
+	repo, db, ok := c.openRepoDB()
 	if !ok {
 		return 1
 	}
 	defer db.Close()
-	cm, err := db.UpdateRoot(pf.pos[0], body)
+	var cm comment.Comment
+	if seq == 1 {
+		cm, err = db.UpdateRoot(pf.pos[0], body)
+	} else {
+		cm, err = db.UpdateMessage(pf.pos[0], seq, body)
+	}
 	if err != nil {
+		var msgMissing *store.MessageNotFoundError
+		if errors.As(err, &msgMissing) {
+			fmt.Fprintf(c.stderr, "diffwalk comment edit: %v\n", msgMissing)
+			return 2
+		}
 		return c.failLookup(err, pf.pos[0])
+	}
+	if pf.bools["json"] {
+		return c.encodeCLIComment(repo, db, cm, "edit")
 	}
 	status := "open"
 	if cm.Resolved {
 		status = "resolved"
 	}
-	fmt.Fprintf(c.stdout, "edited %s (message %d, %s)\n", cm.ID, len(cm.Messages), status)
+	fmt.Fprintf(c.stdout, "edited %s (message %d, %s)\n", cm.ID, seq, status)
 	return 0
 }
 
@@ -2171,7 +2196,7 @@ func (c *commentCLI) cmdAdd(args []string) int {
 }
 
 func (c *commentCLI) cmdReply(args []string) int {
-	pf, err := parseFlags(args, []string{"as", "message"}, []string{"resolve", "reopen"})
+	pf, err := parseFlags(args, []string{"as", "message"}, []string{"resolve", "reopen", "json"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment reply: %v\n", err)
 		return 2
@@ -2206,7 +2231,7 @@ func (c *commentCLI) cmdReply(args []string) int {
 		fmt.Fprintln(c.stderr, "diffwalk comment reply: reply message is empty")
 		return 2
 	}
-	_, db, ok := c.openRepoDB()
+	repo, db, ok := c.openRepoDB()
 	if !ok {
 		return 1
 	}
@@ -2215,11 +2240,49 @@ func (c *commentCLI) cmdReply(args []string) int {
 	if err != nil {
 		return c.failLookup(err, pf.pos[0])
 	}
+	if pf.bools["json"] {
+		return c.encodeCLIComment(repo, db, cm, "reply")
+	}
 	status := "open"
 	if cm.Resolved {
 		status = "resolved"
 	}
 	fmt.Fprintf(c.stdout, "replied to %s (message %d, %s)\n", cm.ID, len(cm.Messages), status)
+	return 0
+}
+
+// encodeCLIComment writes one comment object as indented JSON to stdout,
+// the shared shape used by add/move/edit/reply --json. The scope is looked up
+// by id and the outdated state is derived from the current work tree exactly
+// like show --json: when the scope cannot be derived (or the comment is not
+// in the derived scope's snapshot), outdated is false and
+// outdatedUnknown is true.
+func (c *commentCLI) encodeCLIComment(repo *git.Repository, db *store.DB, cm comment.Comment, sub string) int {
+	scope, err := db.CommentScope(cm.ID)
+	if err != nil {
+		return c.failLookup(err, cm.ID)
+	}
+	outdated, unknown := false, false
+	spec, derr := deriveScope(repo, "", "", "")
+	if derr != nil {
+		unknown = true
+	} else if spec.key != scope {
+		unknown = true
+	} else if snap, err := db.LoadCommentsChecked(spec.key); err != nil {
+		unknown = true
+	} else if od, known := outdatedMap(spec, snap); !known {
+		unknown = true
+	} else if _, ok := snap[cm.Path][cm.ID]; !ok {
+		unknown = true
+	} else {
+		outdated = od[cm.Path][cm.ID]
+	}
+	enc := json.NewEncoder(c.stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(toCLIComment(cm, scope, outdated, unknown)); err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
+		return 1
+	}
 	return 0
 }
 
