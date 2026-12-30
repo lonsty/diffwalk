@@ -58,6 +58,7 @@ func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
 	m.diffRaw = ""
 	m.diffLines = nil
 	m.diffPlain = nil
+	m.diffHasContent = false
 	m.diffLower = nil
 	m.diffMeta = nil
 	m.diffLineText = nil
@@ -227,6 +228,7 @@ func (m *model) closeDiff() {
 	m.diffRaw, m.diffLoading, m.diffOpened, m.diffErr = "", false, false, ""
 	m.diffLines = nil
 	m.diffPlain = nil
+	m.diffHasContent = false
 	m.diffLower = nil
 	m.diffMeta = nil
 	m.diffLineText = nil
@@ -254,6 +256,7 @@ func (m *model) applyDiffLoaded(text []string, raw string) {
 	m.diffRaw = raw
 	m.diffLines = text
 	m.diffPlain = plainTexts(text)
+	m.diffHasContent = diffPlainHasContent(m.diffPlain)
 	m.diffLower = lowerRuneLines(m.diffPlain)
 	m.diffMeta = parseDiffMeta(m.diffPlain, m.diffWidth())
 	m.diffLineText = parseRawDiffLineTexts(raw)
@@ -262,6 +265,17 @@ func (m *model) applyDiffLoaded(text []string, raw string) {
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
 	m.refreshSearch(true)
+}
+
+// diffPlainHasContent reports whether any plain diff line is non-blank and
+// not the placeholder "(no changes)".
+func diffPlainHasContent(plain []string) bool {
+	for _, pl := range plain {
+		if t := strings.TrimSpace(pl); t != "" && t != "(no changes)" {
+			return true
+		}
+	}
+	return false
 }
 
 // lineQuote returns the complete original text of the code line at rendered
@@ -997,19 +1011,12 @@ func (m model) viewDiff() string {
 	// blank pane.
 	empty := !m.diffLoading && len(m.diffLines) == 0
 	if !empty && !m.diffLoading {
-		empty = true
 		if len(m.diffPlain) > 0 {
-			// Reuse the ANSI-stripped lines computed once on load instead of
-			// stripping every line on each frame.
-			for _, pl := range m.diffPlain {
-				if t := strings.TrimSpace(pl); t != "" && t != "(no changes)" {
-					empty = false
-					break
-				}
-			}
+			empty = !m.diffHasContent
 		} else {
 			// Models built without applyDiffLoaded (tests) may only set
 			// diffLines: fall back to stripping ANSI here.
+			empty = true
 			for _, ln := range m.diffLines {
 				if t := strings.TrimSpace(stripANSI(ln)); t != "" && t != "(no changes)" {
 					empty = false
@@ -1068,15 +1075,26 @@ func (m model) viewDiff() string {
 			}
 			selected := m.sameCommentLine(d.codeIdx, m.diffCur)
 			hovered := m.hoverRow == dispIdx+1
+			fitted := false
 			if selected || hovered || d.foldedComment {
-				line = fitWidth(line, w)
+				var fw int
+				var simple bool
+				line, fw, simple = fitWidthW(line, w)
+				fitted = simple && fw <= w
 			}
 			if !selected && !hovered && d.foldedComment {
 				line = applyBg(line, m.theme.CommentLine)
 			} else {
 				line = withHover(line, selected, hovered, m.theme)
 			}
-			view = append(view, clip(line, w))
+			if fitted {
+				// fitWidthW already bounded the line to w columns and the
+				// background helpers do not change its visible width, so the
+				// clip rescan can be skipped.
+				view = append(view, line)
+			} else {
+				view = append(view, clip(line, w))
+			}
 		}
 		for len(view) < diffRows {
 			view = append(view, "")

@@ -286,20 +286,24 @@ type outdatedState struct {
 // toggle, async load generation and the double-click code row. Embedded in
 // model so m.diffPath and friends keep working via field promotion.
 type diffState struct {
-	diffPath     string
-	diffOldPath  string
-	diffFile     *diff.FileEntry
-	diffRaw      string
-	diffLines    []string
-	diffPlain    []string
-	diffLower    [][]rune          // lowercase runes of each diffPlain line, built on load for search
-	diffMeta     []diffLineMeta    // parsed line numbers, parallel to diffLines
-	diffLineText map[string]string // anchorKey -> complete original line text from the raw diff
-	diffHunks    []int
-	diffOff      int
-	diffCur      int // current line cursor (code line index)
-	diffDisplay  []diffDisplay
-	diffCodePos  []int // code line index -> display row index
+	diffPath    string
+	diffOldPath string
+	diffFile    *diff.FileEntry
+	diffRaw     string
+	diffLines   []string
+	diffPlain   []string
+	// diffHasContent is precomputed on load: whether any diffPlain line is
+	// non-blank and not "(no changes)". viewDiff reads it instead of
+	// rescanning diffPlain every frame.
+	diffHasContent bool
+	diffLower      [][]rune          // lowercase runes of each diffPlain line, built on load for search
+	diffMeta       []diffLineMeta    // parsed line numbers, parallel to diffLines
+	diffLineText   map[string]string // anchorKey -> complete original line text from the raw diff
+	diffHunks      []int
+	diffOff        int
+	diffCur        int // current line cursor (code line index)
+	diffDisplay    []diffDisplay
+	diffCodePos    []int // code line index -> display row index
 	// diffDisplayRebuilds counts rebuildDiffDisplay calls; tests use it to
 	// assert the editor rebuilds the display list at most once per keypress.
 	diffDisplayRebuilds int
@@ -1215,6 +1219,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.diffErr = msg.err.Error()
 			m.diffLines = nil
 			m.diffPlain = nil
+			m.diffHasContent = false
 			m.diffLower = nil
 			m.diffMeta = nil
 			m.diffDisplay = nil

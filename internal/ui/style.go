@@ -661,14 +661,25 @@ func fill(s string, width int) string {
 // measurement. Used for rows whose background must span the full terminal
 // width (selection and hover highlights) and by tests.
 func fitWidth(s string, width int) string {
-	w := widthOf(s)
+	out, _, _ := fitWidthW(s, width)
+	return out
+}
+
+// fitWidthW is fitWidth that also reports whether the result takes the simple
+// width path (widthOf agrees with vw, so a following clip to the same width
+// cannot change it). Callers use the flag to skip a redundant clip rescan;
+// non-simple results report false and must still go through clip.
+func fitWidthW(s string, width int) (string, int, bool) {
+	w, simple := widthOfSimple(s)
 	if w == width {
-		return s
+		return s, w, simple && width > 0
 	}
 	if w > width {
-		return ansi.Truncate(s, width, "")
+		t := ansi.Truncate(s, width, "")
+		tw, tSimple := widthOfSimple(t)
+		return t, tw, simple && tSimple && width > 0
 	}
-	return s + strings.Repeat(" ", width-w)
+	return s + strings.Repeat(" ", width-w), width, simple && width > 0
 }
 
 // trimWidth clips s to at most width columns without padding. Body rows that
