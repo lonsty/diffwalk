@@ -22,7 +22,7 @@ const commentUsage = `usage:
   diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json]
   diffwalk comment summary [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen]
   diffwalk comment edit <id> --as NAME --message TEXT|-
   diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
@@ -41,7 +41,9 @@ scopes lists stored scope keys for this repository (discover --scope values);
 summary prints the scope overall counts (total/open/resolved/outdated) and
 per-path counts; both change no comments, scopes or marks.
 Without --scope, list/export/summary/show derive the current scope from the
-work tree the same way the TUI does. --status filters list/export to open, resolved or
+work tree the same way the TUI does. show accepts one or more comment ids
+(space or comma separated); one id prints one comment, several print each in
+input order (--json becomes an array). --status filters list/export to open, resolved or
 outdated comments (repeatable or comma-separated); --path filters to a file or
 directory prefix (repeatable or comma-separated); --author filters by root
 message author (case-insensitive, repeatable; one name per --author flag so
@@ -1236,8 +1238,9 @@ func (c *commentCLI) cmdShow(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment show: %v\n", err)
 		return 2
 	}
-	if len(pf.pos) != 1 {
-		fmt.Fprintf(c.stderr, "diffwalk comment show: need exactly one comment id\n")
+	ids := splitIDArgs(pf.pos)
+	if len(ids) == 0 {
+		fmt.Fprintln(c.stderr, "diffwalk comment show: need at least one comment id")
 		return 2
 	}
 	repo, db, ok := c.openRepoDB()
@@ -1245,13 +1248,20 @@ func (c *commentCLI) cmdShow(args []string) int {
 		return 1
 	}
 	defer db.Close()
-	cm, err := db.GetComment(pf.pos[0])
-	if err != nil {
-		return c.failLookup(err, pf.pos[0])
-	}
-	commentScope, err := db.CommentScope(cm.ID)
-	if err != nil {
-		return c.failLookup(err, pf.pos[0])
+	// Validate every id up front so a missing one never leaves partial output.
+	cms := make([]comment.Comment, 0, len(ids))
+	scopes := make([]string, 0, len(ids))
+	for _, id := range ids {
+		cm, err := db.GetComment(id)
+		if err != nil {
+			return c.failLookup(err, id)
+		}
+		commentScope, err := db.CommentScope(cm.ID)
+		if err != nil {
+			return c.failLookup(err, id)
+		}
+		cms = append(cms, cm)
+		scopes = append(scopes, commentScope)
 	}
 	var spec scopeSpec
 	if sc := pf.values["scope"]; sc != "" {
@@ -1263,50 +1273,83 @@ func (c *commentCLI) cmdShow(args []string) int {
 			return 1
 		}
 	}
-	scopeOut := commentScope
-	outdated := false
-	outdatedUnknown := true
-	if spec.key == commentScope {
-		comments := db.LoadComments(spec.key)
-		if outdatedMapAll, known := outdatedMap(spec, comments); known {
-			outdated = outdatedMapAll[cm.Path][cm.ID]
-			outdatedUnknown = false
+	// Outdated state is known only for comments in the evaluated scope; load
+	// that scope's comments once and reuse the snapshot for every matching
+	// id. A comment missing from the snapshot (deleted concurrently or a
+	// failed load that returned an empty map) is reported as outdated
+	// unknown instead of a definitive false.
+	var evalComments map[string]map[string]comment.Comment
+	var evalOutdated map[string]map[string]bool
+	evalKnown, evalLoaded, evalLoadedOK := false, false, false
+	outdatedFor := func(path, id, commentScope string) (bool, bool) {
+		if commentScope != spec.key {
+			return false, true
 		}
+		if !evalLoaded {
+			if scoped, err := db.LoadCommentsChecked(spec.key); err == nil {
+				evalComments = scoped
+				evalLoadedOK = true
+				evalOutdated, evalKnown = outdatedMap(spec, evalComments)
+			}
+			evalLoaded = true
+		}
+		if !evalLoadedOK || !evalKnown {
+			return false, true
+		}
+		if _, ok := evalComments[path][id]; !ok {
+			return false, true
+		}
+		return evalOutdated[path][id], false
 	}
 	if pf.bools["json"] {
+		out := make([]cliComment, 0, len(cms))
+		for i, cm := range cms {
+			outdated, outdatedUnknown := outdatedFor(cm.Path, cm.ID, scopes[i])
+			out = append(out, toCLIComment(cm, scopes[i], outdated, outdatedUnknown))
+		}
 		enc := json.NewEncoder(c.stdout)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(toCLIComment(cm, scopeOut, outdated, outdatedUnknown)); err != nil {
+		var payload any = out
+		if len(out) == 1 {
+			payload = out[0]
+		}
+		if err := enc.Encode(payload); err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk comment show: %v\n", err)
 			return 1
 		}
 		return 0
 	}
-	status := "open"
-	if cm.Resolved {
-		status = "resolved"
-		if cm.ResolvedBy != "" {
-			status += " by " + cm.ResolvedBy + " (" + string(cm.ResolvedSource) + ")"
+	for i, cm := range cms {
+		if i > 0 {
+			fmt.Fprintln(c.stdout)
 		}
-		if cm.ResolvedAt != nil {
-			status += " at " + timeStr(cm.ResolvedAt)
+		outdated, _ := outdatedFor(cm.Path, cm.ID, scopes[i])
+		status := "open"
+		if cm.Resolved {
+			status = "resolved"
+			if cm.ResolvedBy != "" {
+				status += " by " + cm.ResolvedBy + " (" + string(cm.ResolvedSource) + ")"
+			}
+			if cm.ResolvedAt != nil {
+				status += " at " + timeStr(cm.ResolvedAt)
+			}
 		}
-	}
-	if outdated {
-		status += " (outdated)"
-	}
-	fmt.Fprintf(c.stdout, "id: %s\n", cm.ID)
-	fmt.Fprintf(c.stdout, "scope: %s\n", scopeOut)
-	fmt.Fprintf(c.stdout, "path: %s  (%s)\n", cm.Path, comment.LocationShort(&cm))
-	fmt.Fprintf(c.stdout, "status: %s\n", status)
-	if cm.Quote != "" {
-		fmt.Fprintf(c.stdout, "quote: %s\n", cm.Quote)
-	}
-	fmt.Fprintln(c.stdout, "messages:")
-	for _, m := range cm.Messages {
-		fmt.Fprintf(c.stdout, "  #%d %s [%s] %s\n", m.Seq, m.Author, m.Source, timeVal(m.CreatedAt))
-		for _, ln := range strings.Split(strings.TrimRight(m.Body, "\n"), "\n") {
-			fmt.Fprintf(c.stdout, "    %s\n", ln)
+		if outdated {
+			status += " (outdated)"
+		}
+		fmt.Fprintf(c.stdout, "id: %s\n", cm.ID)
+		fmt.Fprintf(c.stdout, "scope: %s\n", scopes[i])
+		fmt.Fprintf(c.stdout, "path: %s  (%s)\n", cm.Path, comment.LocationShort(&cm))
+		fmt.Fprintf(c.stdout, "status: %s\n", status)
+		if cm.Quote != "" {
+			fmt.Fprintf(c.stdout, "quote: %s\n", cm.Quote)
+		}
+		fmt.Fprintln(c.stdout, "messages:")
+		for _, m := range cm.Messages {
+			fmt.Fprintf(c.stdout, "  #%d %s [%s] %s\n", m.Seq, m.Author, m.Source, timeVal(m.CreatedAt))
+			for _, ln := range strings.Split(strings.TrimRight(m.Body, "\n"), "\n") {
+				fmt.Fprintf(c.stdout, "    %s\n", ln)
+			}
 		}
 	}
 	return 0

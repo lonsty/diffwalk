@@ -2191,3 +2191,102 @@ func TestCommentCLIBulkDryRun(t *testing.T) {
 		t.Fatalf("dry-run touched scope updatedAt: %q", orderOut)
 	}
 }
+
+func TestCommentCLIShowMultipleIDs(t *testing.T) {
+	r := newCLIRepo(t)
+	claude := store.Actor{Name: "Claude", Source: comment.SourceClaude}
+	ann := store.Actor{Name: "ann", Source: comment.SourceHuman}
+	id1 := r.seedComment(t, "first note")
+	id2 := r.seedCommentAs(t, claude, "a.txt", "second note")
+	// Single id text is unchanged: starts with id: and ends with one newline.
+	code, single, errs := r.run(t, "", "show", id1)
+	if code != 0 || !strings.HasPrefix(single, "id: "+id1+"\n") || !strings.HasSuffix(single, "    first note\n") {
+		t.Fatalf("single show: code=%d out=%q errs=%q", code, single, errs)
+	}
+	// Multiple ids: blocks in input order, blank line between, no trailing gap.
+	code, both, errs := r.run(t, "", "show", id1, id2)
+	if code != 0 {
+		t.Fatalf("multi show: code=%d errs=%q", code, errs)
+	}
+	_, s2, _ := r.run(t, "", "show", id2)
+	if both != single+"\n"+s2 {
+		t.Fatalf("multi show text mismatch:\ngot  %q\nwant %q", both, single+"\n"+s2)
+	}
+	// Comma-separated and duplicate ids behave the same.
+	code, comma, _ := r.run(t, "", "show", id1+","+id2)
+	if code != 0 || comma != both {
+		t.Fatalf("comma show differs: %q vs %q", comma, both)
+	}
+	code, dedup, _ := r.run(t, "", "show", id1, id2, id1)
+	if code != 0 || dedup != both {
+		t.Fatalf("dedup show differs: %q vs %q", dedup, both)
+	}
+	// JSON: single object, multiple array in order.
+	var out string
+	code, out, errs = r.run(t, "", "show", id1, "--json")
+	if code != 0 {
+		t.Fatalf("single json show: code=%d errs=%q", code, errs)
+	}
+	var one cliComment
+	if err := json.Unmarshal([]byte(out), &one); err != nil || one.ID != id1 || one.Author != "ann" {
+		t.Fatalf("single json = %+v err=%v", one, err)
+	}
+	code, out, errs = r.run(t, "", "show", id1, id2, "--json")
+	if code != 0 {
+		t.Fatalf("multi json show: code=%d errs=%q", code, errs)
+	}
+	var many []cliComment
+	if err := json.Unmarshal([]byte(out), &many); err != nil || len(many) != 2 || many[0].ID != id1 || many[1].ID != id2 {
+		t.Fatalf("multi json = %+v err=%v\n%s", many, err, out)
+	}
+	if many[1].Author != "Claude" || many[1].Source != "claude" || many[1].Messages[0].Body != "second note" {
+		t.Fatalf("multi json second = %+v", many[1])
+	}
+	// Missing id: exit 1 naming it, no partial stdout.
+	code, out, errs = r.run(t, "", "show", id1, "cmissing1")
+	if code != 1 || !strings.Contains(errs, "cmissing1") || !strings.Contains(errs, "not found") || out != "" {
+		t.Fatalf("missing id show: code=%d out=%q errs=%q", code, out, errs)
+	}
+	// No id: usage error 2.
+	code, _, errs = r.run(t, "", "show")
+	if code != 2 || !strings.Contains(errs, "need at least one comment id") {
+		t.Fatalf("show without id: code=%d errs=%q", code, errs)
+	}
+	// Comment in another scope: its own scope is reported and outdated is
+	// unknown relative to the evaluated scope.
+	t.Setenv("DIFFWALK_HOME", r.home)
+	repo, err := discoverIn(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := deriveScope(repo, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := db.CreateComment(store.NewComment{
+		Scope: "3dot:" + spec.key, Mode: "three-dot", Kind: "mr", Base: spec.base,
+		Path: "a.txt", New: 2, Quote: "TWO", Blob: repo.Fingerprint("", "a.txt"), Body: "other scope",
+	}, ann)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	code, out, errs = r.run(t, "", "show", id1, other.ID, "--json")
+	if code != 0 {
+		t.Fatalf("cross-scope show: code=%d errs=%q", code, errs)
+	}
+	many = nil
+	if err := json.Unmarshal([]byte(out), &many); err != nil || len(many) != 2 {
+		t.Fatalf("cross-scope json: %+v err=%v", many, err)
+	}
+	if many[0].Scope != spec.key || many[0].OutdatedUnknown {
+		t.Fatalf("first comment scope/outdated = %+v", many[0])
+	}
+	if many[1].Scope != "3dot:"+spec.key || !many[1].OutdatedUnknown {
+		t.Fatalf("other-scope comment = %+v", many[1])
+	}
+}

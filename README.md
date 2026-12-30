@@ -768,7 +768,7 @@ diffwalk comment list [--json|--count] [--status open|resolved|outdated]... [--p
 diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json]
 diffwalk comment summary [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen]
 diffwalk comment edit <id> --as Claude --message "clarified wording"
 diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]...] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
@@ -861,8 +861,15 @@ diffwalk comment delete <id> --as Claude
 - `list`, `show` and `summary` without `--scope` derive the current MR or range
   from the work tree exactly like the TUI; `--scope` selects another stored scope key.
   `show` reports the comment's scope and its derived outdated state when the
-  comment belongs to the evaluated scope (`outdatedUnknown` in JSON
-  otherwise); `list` and `show` never modify the database.
+  comment belongs to the evaluated scope and outdated state is known for it
+  (`outdatedUnknown` in JSON whenever outdated cannot be derived — another
+  scope, an explicit `--scope` without work-tree derivation, or a comment
+  missing from the scope snapshot); `list` and `show` never modify the database. `show` takes one or
+  more ids (space or comma separated, duplicates dropped in order): one id
+  prints the same text block or JSON object as before, several ids print one
+  block per id in input order separated by a blank line (JSON becomes an array
+  in the same order); a missing id fails with code 1 naming it and prints no
+  partial output, and no id is a usage error (code 2).
 - Errors (unknown id, missing `--as`, empty message, comment in another
   repository) exit non-zero with a readable message.
 - The TUI rereads the current scope from the database before every comment

@@ -476,16 +476,32 @@ func (d *DB) LoadComments(scope string) map[string]map[string]comment.Comment {
 	if d == nil || d.sql == nil || scope == "" {
 		return out
 	}
+	// LoadComments keeps its tolerant contract (a failed load yields an
+	// empty map); callers that must distinguish a failure from an empty
+	// scope use LoadCommentsChecked.
+	got, err := d.LoadCommentsChecked(scope)
+	if err != nil {
+		return out
+	}
+	return got
+}
+
+// LoadCommentsChecked is LoadComments that reports query and scan failures
+// instead of returning an empty map, so callers deriving per-comment state
+// (e.g. outdated flags) can tell "no comments" from "could not read".
+func (d *DB) LoadCommentsChecked(scope string) (map[string]map[string]comment.Comment, error) {
+	out := map[string]map[string]comment.Comment{}
+	if d == nil || d.sql == nil || scope == "" {
+		return out, nil
+	}
 	rows, err := d.sql.Query(`SELECT `+commentColumns+` FROM comments WHERE repo_key=? AND scope_key=? ORDER BY created_at, id`, d.repoKey, scope)
 	if err != nil {
-		_ = err
-		return out
+		return out, err
 	}
 	list, err := scanCommentRows(rows)
 	rows.Close()
 	if err != nil {
-		_ = err
-		return out
+		return out, err
 	}
 	msgs, err := d.messagesForScope(scope)
 	failed := map[string]bool{}
@@ -513,7 +529,14 @@ func (d *DB) LoadComments(scope string) map[string]map[string]comment.Comment {
 		}
 		out[c.Path][c.ID] = *c
 	}
-	return out
+	if err != nil {
+		// The per-comment fallback recovered what it could; the scope's own
+		// rows and messages still load, but a batch message failure is worth
+		// reporting as an error so callers do not treat skipped threads as
+		// absent.
+		return out, err
+	}
+	return out, nil
 }
 
 // messagesForScope loads every message of the comments in scope in one query,
