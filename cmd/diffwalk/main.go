@@ -2,6 +2,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -63,9 +64,10 @@ environment:
   NO_COLOR          non-empty disables colour output (takes precedence over DIFFWALK_THEME)
 
 diagnostics:
-  --debug-diff [--compare MODE] [base] [head]
+  --debug-diff [--json] [--compare MODE] [base] [head]
                                    print the resolved refs, files, scope and
-                                   comment summary, no TUI
+                                   comment summary, no TUI (--json prints one
+                                   machine-readable JSON object instead)
                                    (outside a repo: list the repositories found;
                                    errors go to stderr with exit code 1)
 `
@@ -207,9 +209,86 @@ func parseCompareFlag(args []string) (positionals []string, compare string, err 
 	return positionals, compare, nil
 }
 
+// JSON shapes for --debug-diff --json (camelCase, matching the comment CLI).
+type debugFileJSON struct {
+	Path         string `json:"path"`
+	OldPath      string `json:"oldPath,omitempty"`
+	Status       string `json:"status"`
+	Added        int    `json:"added"`
+	Deleted      int    `json:"deleted"`
+	LowAttention bool   `json:"lowAttention"`
+}
+
+type debugRefJSON struct {
+	Label string `json:"label"`
+	Rev   string `json:"rev"`
+}
+
+type debugScopeJSON struct {
+	Key  string `json:"key"`
+	Kind string `json:"kind"`
+}
+
+type debugStoreJSON struct {
+	Path      string `json:"path"`
+	Available bool   `json:"available"`
+	Error     string `json:"error,omitempty"`
+}
+
+type debugFileCountsJSON struct {
+	Path     string `json:"path"`
+	Total    int    `json:"total"`
+	Open     int    `json:"open"`
+	Resolved int    `json:"resolved"`
+	Outdated int    `json:"outdated"`
+}
+
+type debugCommentsJSON struct {
+	Total    int                   `json:"total"`
+	Open     int                   `json:"open"`
+	Resolved int                   `json:"resolved"`
+	Outdated int                   `json:"outdated"`
+	Files    []debugFileCountsJSON `json:"files"`
+	Error    string                `json:"error,omitempty"`
+}
+
+type debugIgnoreJSON struct {
+	Path  string `json:"path"`
+	Error string `json:"error,omitempty"`
+}
+
+type debugRepoJSON struct {
+	Rel    string `json:"rel"`
+	Branch string `json:"branch"`
+}
+
+type debugReport struct {
+	RepoRoot  *string            `json:"repoRoot"`
+	Repos     *[]debugRepoJSON   `json:"repos,omitempty"`
+	Compare   string             `json:"compare,omitempty"`
+	MergeBase string             `json:"mergeBase,omitempty"`
+	Base      debugRefJSON       `json:"base"`
+	Head      debugRefJSON       `json:"head"`
+	GitDiff   []string           `json:"gitDiff,omitempty"`
+	Ignore    debugIgnoreJSON    `json:"ignore"`
+	Files     []debugFileJSON    `json:"files"`
+	Scope     debugScopeJSON     `json:"scope"`
+	Store     *debugStoreJSON    `json:"store,omitempty"`
+	Comments  *debugCommentsJSON `json:"comments,omitempty"`
+}
+
+func writeDebugJSON(stdout io.Writer, rep debugReport) int {
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(rep); err != nil {
+		return 1
+	}
+	return 0
+}
+
 // runDebugDiff is the diagnostic behind --debug-diff. Usage:
 //
-//	diffwalk --debug-diff [--compare MODE] [base] [head]
+//	diffwalk --debug-diff [--json] [--compare MODE] [base] [head]
 //
 // It prints the resolved refs, the git arguments they turn into, and every
 // file git reports, answering "is the list empty, or is it failing to render"
@@ -217,6 +296,16 @@ func parseCompareFlag(args []string) (positionals []string, compare string, err 
 // injectable so the output and exit codes can be tested; it returns the
 // process exit code instead of calling os.Exit.
 func runDebugDiff(args []string, stdout, stderr io.Writer, getwd func() (string, error), discover func() (*git.Repository, error)) int {
+	jsonOut := false
+	filtered := make([]string, 0, len(args))
+	for _, a := range args {
+		if a == "--json" {
+			jsonOut = true
+			continue
+		}
+		filtered = append(filtered, a)
+	}
+	args = filtered
 	repo, err := discover()
 	if err != nil {
 		// Outside a git work tree, report what the repository picker would
@@ -227,6 +316,21 @@ func runDebugDiff(args []string, stdout, stderr io.Writer, getwd func() (string,
 			return 1
 		}
 		infos := git.DiscoverRepos(dir)
+		if jsonOut {
+			empty := []debugRepoJSON{}
+			rep := debugReport{RepoRoot: nil, Repos: &empty}
+			for _, info := range infos {
+				st := git.StatusSummary(info.Path)
+				branch := st.Branch
+				if st.Empty {
+					branch = "(no commits)"
+				} else if st.Detached {
+					branch = "@" + st.DetachedShort
+				}
+				*rep.Repos = append(*rep.Repos, debugRepoJSON{Rel: info.Rel, Branch: branch})
+			}
+			return writeDebugJSON(stdout, rep)
+		}
 		fmt.Fprintf(stdout, "repo root : (none — %s is not a git work tree)\n", dir)
 		fmt.Fprintf(stdout, "repos     : %d\n", len(infos))
 		for _, info := range infos {
@@ -273,29 +377,46 @@ func runDebugDiff(args []string, stdout, stderr io.Writer, getwd func() (string,
 	baseRef := git.Ref{Branch: base}.Resolved(repo)
 	headRef := git.Ref{Branch: head}.Resolved(repo)
 
-	fmt.Fprintf(stdout, "repo root : %s\n", repo.Dir)
-	fmt.Fprintf(stdout, "compare   : %s\n", mode)
+	dirCopy := repo.Dir
+	rep := debugReport{
+		RepoRoot: &dirCopy,
+		Compare:  mode.String(),
+		Base:     debugRefJSON{Label: baseRef.Label(), Rev: baseRef.Rev()},
+		Head:     debugRefJSON{Label: headRef.Label(), Rev: headRef.Rev()},
+		Files:    []debugFileJSON{},
+	}
+	out := stdout
+	if jsonOut {
+		stdout = io.Discard // text-mode bytes are built but never written
+	}
+	writeAll := func(format string, a ...any) { fmt.Fprintf(stdout, format, a...) }
+	writeAll("repo root : %s\n", repo.Dir)
+	writeAll("compare   : %s\n", mode)
 	if base != "" {
 		if mb, err := repo.MergeBase(base, head); err == nil {
-			fmt.Fprintf(stdout, "merge-base: %s\n", mb)
+			rep.MergeBase = mb
+			writeAll("merge-base: %s\n", mb)
 		} else {
-			fmt.Fprintf(stdout, "merge-base: error: %v\n", err)
+			writeAll("merge-base: error: %v\n", err)
 		}
 	}
-	fmt.Fprintf(stdout, "base      : %s  (rev %q)\n", baseRef.Label(), baseRef.Rev())
-	fmt.Fprintf(stdout, "head      : %s  (rev %q)\n", headRef.Label(), headRef.Rev())
+	writeAll("base      : %s  (rev %q)\n", baseRef.Label(), baseRef.Rev())
+	writeAll("head      : %s  (rev %q)\n", headRef.Label(), headRef.Rev())
 	if rng, err := repo.DiffRange(mode, base, head); err == nil {
-		fmt.Fprintf(stdout, "git diff  : %v\n", rng)
+		rep.GitDiff = rng
+		writeAll("git diff  : %v\n", rng)
 	} else {
-		fmt.Fprintf(stdout, "git diff  : error: %v\n", err)
+		writeAll("git diff  : error: %v\n", err)
 	}
 
 	ignorePath := diff.IgnoreConfigPath()
+	rep.Ignore = debugIgnoreJSON{Path: ignorePath}
 	rules, ierr := diff.LoadIgnoreRules(ignorePath)
 	if ierr != nil {
-		fmt.Fprintf(stdout, "ignore    : error: %v\n", ierr)
+		rep.Ignore.Error = ierr.Error()
+		writeAll("ignore    : error: %v\n", ierr)
 	} else {
-		fmt.Fprintf(stdout, "ignore    : %s\n", ignorePath)
+		writeAll("ignore    : %s\n", ignorePath)
 	}
 	files, err := repo.ListChanged(mode, base, head, rules.Match)
 	if err != nil {
@@ -309,7 +430,7 @@ func runDebugDiff(args []string, stdout, stderr io.Writer, getwd func() (string,
 			hidden++
 		}
 	}
-	fmt.Fprintf(stdout, "files     : %d (%d low-attention)\n", len(files), hidden)
+	writeAll("files     : %d (%d low-attention)\n", len(files), hidden)
 	for _, f := range files {
 		mark := " "
 		if f.LowAttention {
@@ -323,19 +444,39 @@ func runDebugDiff(args []string, stdout, stderr io.Writer, getwd func() (string,
 		if f.OldPath != "" {
 			extra = " <- " + f.OldPath
 		}
-		fmt.Fprintf(stdout, "  %s %c %s%s +%d -%d\n", mark, status, f.Path, extra, f.Added, f.Deleted)
+		writeAll("  %s %c %s%s +%d -%d\n", mark, status, f.Path, extra, f.Added, f.Deleted)
+		rep.Files = append(rep.Files, debugFileJSON{
+			Path: f.Path, OldPath: f.OldPath, Status: string(status),
+			Added: f.Added, Deleted: f.Deleted, LowAttention: f.LowAttention,
+		})
 	}
-	writeDebugScopeSummary(stdout, repo, mode, base, head, baseRef, headRef, files)
+	scopeSummary := writeDebugScopeSummary(stdout, repo, mode, base, head, baseRef, headRef, files)
+	rep.Scope = scopeSummary.Scope
+	rep.Store = scopeSummary.Store
+	rep.Comments = scopeSummary.Comments
+	if jsonOut {
+		return writeDebugJSON(out, rep)
+	}
 	return 0
 }
 
-// writeDebugScopeSummary appends the read-only scope, store and comment
-// summary to the --debug-diff output: the current review identity key and
-// kind, the comment store state and the current scope's three-type comment
-// counts overall and per commented file (path-sorted). Store failures are
-// reported in the output without changing the exit code.
-func writeDebugScopeSummary(stdout io.Writer, repo *git.Repository, mode git.CompareMode, baseArg, headArg string, baseRef, headRef git.Ref, files []diff.FileEntry) {
+// debugScopeSummary is the structured scope/store/comment summary shared by
+// the text renderer and the --json report.
+type debugScopeSummary struct {
+	Scope    debugScopeJSON
+	Store    *debugStoreJSON
+	Comments *debugCommentsJSON
+}
+
+// writeDebugScopeSummary writes the read-only scope, store and comment
+// summary lines to stdout and returns the same data for the JSON report: the
+// current review identity key and kind, the comment store state and the
+// current scope's three-type comment counts overall and per commented file
+// (path-sorted). Store failures are reported in the output without changing
+// the exit code.
+func writeDebugScopeSummary(stdout io.Writer, repo *git.Repository, mode git.CompareMode, baseArg, headArg string, baseRef, headRef git.Ref, files []diff.FileEntry) debugScopeSummary {
 	key := ""
+	kind := ""
 	scopeBase, scopeHead := baseRef, headRef
 	if scopeBase.Rev() != "" || scopeBase.Branch != "" {
 		// The scope key uses the same ref resolution as the comment CLI:
@@ -355,7 +496,7 @@ func writeDebugScopeSummary(stdout io.Writer, repo *git.Repository, mode git.Com
 		hb := repo.HeadBranchName()
 		var mr bool
 		key, mr = store.ReviewIdentity(repo, mode, scopeBase, scopeHead, hb)
-		kind := "range"
+		kind = "range"
 		if mr {
 			kind = "mr"
 		}
@@ -363,25 +504,31 @@ func writeDebugScopeSummary(stdout io.Writer, repo *git.Repository, mode git.Com
 	} else {
 		fmt.Fprintln(stdout, "scope     : (unavailable)")
 	}
+	res := debugScopeSummary{Scope: debugScopeJSON{Key: key, Kind: kind}}
 	db, err := store.Open(repo)
 	if err != nil {
+		res.Store = &debugStoreJSON{Path: filepath.Join(store.HomeDir(), "diffwalk.db"), Available: false, Error: err.Error()}
 		fmt.Fprintf(stdout, "store     : unavailable: %v\n", err)
-		return
+		return res
 	}
 	defer db.Close()
-	fmt.Fprintf(stdout, "store     : %s\n", filepath.Join(store.HomeDir(), "diffwalk.db"))
+	dbPath := filepath.Join(store.HomeDir(), "diffwalk.db")
+	res.Store = &debugStoreJSON{Path: dbPath, Available: true}
+	fmt.Fprintf(stdout, "store     : %s\n", dbPath)
 	if key == "" {
 		fmt.Fprintln(stdout, "comments  : (scope unavailable)")
-		return
+		return res
 	}
 	comments, err := db.LoadCommentsChecked(key)
 	if err != nil {
+		res.Comments = &debugCommentsJSON{Files: []debugFileCountsJSON{}, Error: err.Error()}
 		fmt.Fprintf(stdout, "comments  : unavailable: %v\n", err)
-		return
+		return res
 	}
 	if len(comments) == 0 {
+		res.Comments = &debugCommentsJSON{Files: []debugFileCountsJSON{}}
 		fmt.Fprintln(stdout, "comments  : 0")
-		return
+		return res
 	}
 	outdated := debugOutdated(repo, mode, scopeBase, scopeHead, files, comments)
 	total := comment.Counts{}
@@ -403,10 +550,19 @@ func writeDebugScopeSummary(stdout io.Writer, repo *git.Repository, mode git.Com
 		fmt.Fprintf(stdout, "comments  : %d (open %d, resolved %d)\n", total.Total(), total.Open, total.Resolved)
 	}
 	sort.Slice(perFile, func(i, j int) bool { return perFile[i].path < perFile[j].path })
+	jf := make([]debugFileCountsJSON, 0, len(perFile))
 	for _, fc := range perFile {
 		fmt.Fprintf(stdout, "  %s  total %d · open %d · resolved %d · outdated %d\n",
 			fc.path, fc.counts.Total(), fc.counts.Open, fc.counts.Resolved, fc.counts.Outdated)
+		jf = append(jf, debugFileCountsJSON{
+			Path: fc.path, Total: fc.counts.Total(), Open: fc.counts.Open,
+			Resolved: fc.counts.Resolved, Outdated: fc.counts.Outdated,
+		})
 	}
+	res.Comments = &debugCommentsJSON{
+		Total: total.Total(), Open: total.Open, Resolved: total.Resolved, Outdated: total.Outdated, Files: jf,
+	}
+	return res
 }
 
 // debugOutdated derives outdated state for the scope's comments against the

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -329,5 +330,205 @@ func TestDebugDiffRespectsCompareEnvAndTagScope(t *testing.T) {
 	}
 	if !strings.Contains(out, "scope     : "+sha+"..WT (range)") {
 		t.Fatalf("tag base scope wrong:\n%s", out)
+	}
+}
+
+func decodeDebugJSON(t *testing.T, out string) map[string]any {
+	t.Helper()
+	var v map[string]any
+	if err := json.Unmarshal([]byte(out), &v); err != nil {
+		t.Fatalf("invalid JSON output: %v\n%s", err, out)
+	}
+	return v
+}
+
+func TestDebugDiffJSONRepoOutput(t *testing.T) {
+	dir := newDebugRepo(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	t.Setenv("DIFFWALK_BASE", "")
+	t.Setenv("DIFFWALK_COMPARE", "")
+	code, out, errs := runDebugIn(dir, "--json")
+	if code != 0 {
+		t.Fatalf("debug-diff --json: code=%d stderr=%q", code, errs)
+	}
+	rep := decodeDebugJSON(t, out)
+	if rep["repoRoot"] != dir {
+		t.Fatalf("repoRoot = %v, want %s", rep["repoRoot"], dir)
+	}
+	if rep["compare"] != "two-dot" {
+		t.Fatalf("compare = %v", rep["compare"])
+	}
+	base, _ := rep["base"].(map[string]any)
+	head, _ := rep["head"].(map[string]any)
+	if base == nil || base["label"] == "" || base["rev"] == nil {
+		t.Fatalf("base = %v", rep["base"])
+	}
+	if head == nil || head["label"] == nil {
+		t.Fatalf("head = %v", rep["head"])
+	}
+	scope, _ := rep["scope"].(map[string]any)
+	if scope == nil || scope["kind"] != "mr" || scope["key"] != "master...feature/x" {
+		t.Fatalf("scope = %v", rep["scope"])
+	}
+	store, _ := rep["store"].(map[string]any)
+	if store == nil || store["available"] != true || store["path"] == "" {
+		t.Fatalf("store = %v", rep["store"])
+	}
+	files, _ := rep["files"].([]any)
+	if len(files) != 3 {
+		t.Fatalf("files = %v", files)
+	}
+	byPath := map[string]map[string]any{}
+	for _, f := range files {
+		fm := f.(map[string]any)
+		byPath[fm["path"].(string)] = fm
+	}
+	if a := byPath["a.txt"]; a == nil || a["status"] != "M" || a["added"] != float64(2) || a["deleted"] != float64(1) {
+		t.Fatalf("a.txt entry = %v", byPath["a.txt"])
+	}
+	if r := byPath["docs/new.md"]; r == nil || r["status"] != "R" || r["oldPath"] != "docs/old.md" {
+		t.Fatalf("rename entry = %v", byPath["docs/new.md"])
+	}
+	if l := byPath["yarn.lock"]; l == nil || l["lowAttention"] != true || l["status"] != "A" {
+		t.Fatalf("lock entry = %v", byPath["yarn.lock"])
+	}
+	comments, _ := rep["comments"].(map[string]any)
+	if comments == nil || comments["total"] != float64(0) {
+		t.Fatalf("comments = %v", rep["comments"])
+	}
+	if cf, ok := comments["files"].([]any); !ok || len(cf) != 0 {
+		t.Fatalf("comments.files = %v (want empty array)", comments["files"])
+	}
+}
+
+func TestDebugDiffJSONWithComments(t *testing.T) {
+	dir := newDebugRepo(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	t.Setenv("DIFFWALK_BASE", "")
+	t.Setenv("DIFFWALK_COMPARE", "")
+	repo := git.Open(dir)
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := deriveScope(repo, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := repo.Fingerprint("", "a.txt")
+	c1, err := db.CreateComment(store.NewComment{Scope: scope.key, Mode: "two-dot", Kind: scope.kind, Base: scope.base, Path: "a.txt", New: 2, Quote: "TWO", Blob: blob, Body: "open note"}, store.Actor{Name: "ann", Source: comment.SourceHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2, err := db.CreateComment(store.NewComment{Scope: scope.key, Mode: "two-dot", Kind: scope.kind, Base: scope.base, Path: "docs/new.md", New: 1, Quote: "doc", Blob: repo.Fingerprint("", "docs/new.md"), Body: "resolved note"}, store.Actor{Name: "ann", Source: comment.SourceHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetResolved(c2.ID, true, store.Actor{Name: "Claude", Source: comment.SourceClaude}); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	code, out, errs := runDebugIn(dir, "--json", "--compare", "two-dot")
+	if code != 0 {
+		t.Fatalf("code=%d errs=%q", code, errs)
+	}
+	rep := decodeDebugJSON(t, out)
+	comments := rep["comments"].(map[string]any)
+	if comments["total"] != float64(2) || comments["open"] != float64(1) || comments["resolved"] != float64(1) || comments["outdated"] != float64(0) {
+		t.Fatalf("counts = %v", comments)
+	}
+	cf := comments["files"].([]any)
+	if len(cf) != 2 {
+		t.Fatalf("comment files = %v", cf)
+	}
+	first := cf[0].(map[string]any)
+	if first["path"] != "a.txt" || first["open"] != float64(1) {
+		t.Fatalf("first file counts = %v", first)
+	}
+	if c1.ID == "" {
+		t.Fatal("missing id")
+	}
+	// Outdated after changing the file.
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\nCHANGED\nthree\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs = runDebugIn(dir, "--json")
+	if code != 0 {
+		t.Fatalf("outdated code=%d errs=%q", code, errs)
+	}
+	rep = decodeDebugJSON(t, out)
+	comments = rep["comments"].(map[string]any)
+	if comments["outdated"] != float64(1) || comments["open"] != float64(0) {
+		t.Fatalf("outdated counts = %v", comments)
+	}
+}
+
+func TestDebugDiffJSONStoreUnavailable(t *testing.T) {
+	dir := newDebugRepo(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("DIFFWALK_BASE", "")
+	t.Setenv("DIFFWALK_COMPARE", "")
+	homeFile := filepath.Join(t.TempDir(), "notadir")
+	if err := os.WriteFile(homeFile, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DIFFWALK_HOME", homeFile)
+	code, out, errs := runDebugIn(dir, "--json")
+	if code != 0 {
+		t.Fatalf("code=%d errs=%q", code, errs)
+	}
+	rep := decodeDebugJSON(t, out)
+	store := rep["store"].(map[string]any)
+	if store["available"] != false || store["error"] == "" || store["error"] == nil {
+		t.Fatalf("store = %v", store)
+	}
+	if _, ok := rep["comments"]; ok {
+		t.Fatalf("comments must be omitted when store unavailable: %v", rep["comments"])
+	}
+}
+
+func TestDebugDiffJSONOutsideRepo(t *testing.T) {
+	dir := t.TempDir()
+	var out, errb bytes.Buffer
+	code := runDebugDiff([]string{"--json"}, &out, &errb,
+		func() (string, error) { return dir, nil },
+		func() (*git.Repository, error) { return nil, os.ErrNotExist },
+	)
+	if code != 0 {
+		t.Fatalf("outside repo code=%d errs=%q", code, errb.String())
+	}
+	rep := decodeDebugJSON(t, out.String())
+	if v, ok := rep["repoRoot"]; !ok || v != nil {
+		t.Fatalf("repoRoot = %v (want null)", v)
+	}
+	if repos, ok := rep["repos"].([]any); !ok || len(repos) != 0 {
+		t.Fatalf("repos = %v", rep["repos"])
+	}
+}
+
+func TestDebugDiffJSONDoesNotChangeTextMode(t *testing.T) {
+	dir := newDebugRepo(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	t.Setenv("DIFFWALK_BASE", "")
+	t.Setenv("DIFFWALK_COMPARE", "")
+	code, plain, _ := runDebugIn(dir)
+	if code != 0 {
+		t.Fatalf("text mode code=%d", code)
+	}
+	if json.Valid([]byte(plain)) {
+		t.Fatalf("text mode must not emit JSON: %s", plain)
+	}
+	for _, want := range []string{"repo root : ", "compare   : two-dot", "files     : 3", "scope     : master...feature/x (mr)", "comments  : 0"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("text mode missing %q:\n%s", want, plain)
+		}
+	}
+	// Errors still go to stderr and exit 1 with --json.
+	code, _, errs := runDebugIn(dir, "--json", "--compare", "bogus")
+	if code != 1 || !strings.Contains(errs, "unknown compare mode") {
+		t.Fatalf("json error: code=%d errs=%q", code, errs)
 	}
 }
