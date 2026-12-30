@@ -27,6 +27,7 @@ const commentUsage = `usage:
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen]
   diffwalk comment edit <id> --as NAME --message TEXT|-
   diffwalk comment add --path PATH (--new N | --old N) --as NAME --message TEXT|- [--json] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment move <id> --path PATH (--new N | --old N) --as NAME [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment delete <id> --as NAME
@@ -47,6 +48,11 @@ its raw diff (context lines, additions and deletions included); the quote and
 blob come from that line, and a line that already carries a comment (active
 or outdated) is rejected naming the existing id. It needs the range derived
 from the work tree, so --scope is not accepted (use --base/--head instead).
+move reattaches an existing comment in the current range to a target line
+with the same --path/--new/--old rules (the path may differ from the
+comment's file), refreshing its quote and blob while keeping its id, messages
+and resolved state; the comment must belong to the derived scope, and a target
+line already carrying another comment is rejected.
 scopes lists stored scope keys for this repository (discover --scope values);
 summary prints the scope overall counts (total/open/resolved/outdated) and
 per-path counts (optionally narrowed by --status/--path/--author like list);
@@ -425,6 +431,8 @@ func (c *commentCLI) run(args []string) int {
 		return c.cmdEdit(rest)
 	case "add":
 		return c.cmdAdd(rest)
+	case "move":
+		return c.cmdMove(rest)
 	case "resolve":
 		return c.cmdResolve(rest, true)
 	case "reopen":
@@ -1522,37 +1530,28 @@ func parseHunkStart(header string) (oldStart, oldCount, newStart, newCount int) 
 
 // parseUnifiedDiffAnchors maps every commentable line of a raw unified diff
 // to its old/new anchors and full source text (prefix removed, trailing "\r"
-// stripped, tabs and trailing spaces kept). It mirrors the UI's anchor rules:
-// context lines carry both sides, additions only new, deletions only old.
+// stripped, tabs and trailing spaces kept). It matches the UI's raw-diff
+// anchor rules: context lines carry both sides, additions only new, deletions
+// only old (a modified line is two rows: its "-" row anchors the old side and
+// its "+" row anchors the new side).
 //
 // Hunk header counts bound each hunk so a following file block's "---"/"+++"
-// headers are not read as source lines. When the old and new counts are equal
-// the hunk only modifies lines, so the k-th "+" of a change run pairs with
-// the k-th "-" of the same run and carries both anchors (the UI anchors a
-// modified line to its new-side number, where the comment must be visible).
+// headers are not read as source lines.
 func parseUnifiedDiffAnchors(raw string) []diffLineAnchor {
 	if raw == "" {
 		return nil
-	}
-	type changeRun struct {
-		oldStart int
-		dels     int
-		pluses   int
 	}
 	var out []diffLineAnchor
 	oldLine, newLine := 0, 0
 	oldLeft, newLeft := 0, 0
 	oldCount, newCount := 0, 0
 	inHunk := false
-	var run changeRun
-	resetRun := func() { run = changeRun{} }
 	for _, ln := range strings.Split(raw, "\n") {
 		ln = strings.TrimSuffix(ln, "\r")
 		if strings.HasPrefix(ln, "@@") {
 			oldLine, oldCount, newLine, newCount = parseHunkStart(ln)
 			oldLeft, newLeft = oldCount, newCount
 			inHunk = true
-			resetRun()
 			continue
 		}
 		// Stop at the hunk's counts: a later file block's "---"/"+++"
@@ -1564,56 +1563,28 @@ func parseUnifiedDiffAnchors(raw string) []diffLineAnchor {
 		if strings.HasPrefix(ln, `\`) {
 			continue
 		}
-		same := oldCount == newCount
-		if ln == "" && same {
+		if ln == "" {
 			// git omits the leading space of an empty context line when
 			// diff.suppressBlankEmpty is set; it still consumes both sides.
-			resetRun()
-			out = append(out, diffLineAnchor{old: oldLine, new: newLine})
-			oldLine++
-			newLine++
-			oldLeft--
-			newLeft--
-			continue
-		}
-		if ln == "" {
+			if oldLeft > 0 && newLeft > 0 {
+				out = append(out, diffLineAnchor{old: oldLine, new: newLine})
+				oldLine++
+				newLine++
+				oldLeft--
+				newLeft--
+			}
 			continue
 		}
 		switch ln[0] {
 		case '+':
-			if same && run.dels > 0 && run.pluses < run.dels {
-				// Modified line: pair with the matching "-" of this run.
-				out = append(out, diffLineAnchor{old: run.oldStart + run.pluses, new: newLine, quote: ln[1:]})
-				run.pluses++
-			} else {
-				out = append(out, diffLineAnchor{new: newLine, quote: ln[1:]})
-			}
+			out = append(out, diffLineAnchor{new: newLine, quote: ln[1:]})
 			newLine++
 			newLeft--
 		case '-':
-			if same && (run.dels == 0 || run.pluses > 0) {
-				// First "-" of a run (or after a "+") starts a fresh pair
-				// sequence only when no "+" has been seen yet.
-				if run.dels == 0 {
-					run.oldStart = oldLine
-				}
-			}
-			if same && run.pluses > 0 {
-				// A "+" before "-" (unusual ordering) does not pair.
-				resetRun()
-				run.oldStart = oldLine
-			}
-			if same && run.dels == 0 {
-				run.oldStart = oldLine
-			}
-			if same {
-				run.dels++
-			}
 			out = append(out, diffLineAnchor{old: oldLine, quote: ln[1:]})
 			oldLine++
 			oldLeft--
 		case ' ':
-			resetRun()
 			out = append(out, diffLineAnchor{old: oldLine, new: newLine, quote: ln[1:]})
 			oldLine++
 			newLine++
@@ -1622,6 +1593,238 @@ func parseUnifiedDiffAnchors(raw string) []diffLineAnchor {
 		}
 	}
 	return out
+}
+
+// lineTarget is the resolved anchor of one diff line: the changed file, its
+// old/new source anchors, the full line text and the anchor-side blob hash.
+type lineTarget struct {
+	old   int
+	new   int
+	quote string
+	blob  string
+}
+
+// resolveLineTarget resolves a --path/--new/--old selection against the
+// current range's change set and raw diff. Errors are written to c.stderr
+// with the subcommand prefix; ok is false on failure.
+func (c *commentCLI) resolveLineTarget(sub string, repo *git.Repository, spec scopeSpec, path string, hasNew bool, lineNum int) (lineTarget, bool) {
+	files, err := repo.ListChanged(spec.mode, spec.baseRev, spec.head.Rev(), nil)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
+		return lineTarget{}, false
+	}
+	var target *diff.FileEntry
+	for i := range files {
+		if files[i].Path == path {
+			target = &files[i]
+			break
+		}
+	}
+	if target == nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: path %q is not in the change set\n", sub, path)
+		return lineTarget{}, false
+	}
+	raw, err := repo.FileDiff(spec.mode, spec.baseRev, spec.head.Rev(), path, target.OldPath, false)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
+		return lineTarget{}, false
+	}
+	anchors := parseUnifiedDiffAnchors(raw)
+	var hit lineTarget
+	found := false
+	for _, a := range anchors {
+		if hasNew {
+			if a.new == lineNum {
+				hit = lineTarget{old: a.old, new: a.new, quote: a.quote}
+				found = true
+				break
+			}
+		} else if a.old == lineNum {
+			hit = lineTarget{old: a.old, new: a.new, quote: a.quote}
+			found = true
+			break
+		}
+	}
+	if !found {
+		side := "new"
+		if !hasNew {
+			side = "old"
+		}
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: line %s:%d is not in this file's diff\n", sub, side, lineNum)
+		return lineTarget{}, false
+	}
+	blobPath, blobRev := path, spec.head.Rev()
+	if hit.new <= 0 {
+		blobRev = spec.base
+		blobPath = target.OldPath
+		if blobPath == "" {
+			blobPath = path
+		}
+	}
+	hit.blob = repo.Fingerprints(blobRev, []string{blobPath})[blobPath]
+	return hit, true
+}
+
+// anchorToken takes the shared --path/--new/--old flags and returns the
+// path, whether --new was chosen and the positive line number. Usage errors
+// are written with the subcommand prefix and reported as ok=false.
+func (c *commentCLI) anchorToken(sub string, pf parsedFlags) (path string, hasNew bool, lineNum int, ok bool) {
+	path = pf.values["path"]
+	if path == "" {
+		fmt.Fprintln(c.stderr, "diffwalk comment "+sub+": --path is required")
+		return "", false, 0, false
+	}
+	newStr, hasNewV := pf.values["new"]
+	oldStr, hasOldV := pf.values["old"]
+	if hasNewV && hasOldV {
+		fmt.Fprintln(c.stderr, "diffwalk comment "+sub+": --new and --old are mutually exclusive")
+		return "", false, 0, false
+	}
+	if !hasNewV && !hasOldV {
+		fmt.Fprintln(c.stderr, "diffwalk comment "+sub+": need --new N or --old N")
+		return "", false, 0, false
+	}
+	if hasNewV {
+		n, err := strconv.Atoi(strings.TrimSpace(newStr))
+		if err != nil || n <= 0 {
+			fmt.Fprintln(c.stderr, "diffwalk comment "+sub+": --new needs a positive line number")
+			return "", false, 0, false
+		}
+		return path, true, n, true
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(oldStr))
+	if err != nil || n <= 0 {
+		fmt.Fprintln(c.stderr, "diffwalk comment "+sub+": --old needs a positive line number")
+		return "", false, 0, false
+	}
+	return path, false, n, true
+}
+
+// rejectExplicitScope reports the add/move refusal of an explicit --scope
+// key (their line targets come from the work tree's diff).
+func (c *commentCLI) rejectExplicitScope(sub string, pf parsedFlags) bool {
+	if _, ok := pf.values["scope"]; !ok {
+		return false
+	}
+	fmt.Fprintln(c.stderr, "diffwalk comment "+sub+": cannot tell the change set for an explicit --scope; drop --scope (or pass --base/--head instead)")
+	return true
+}
+
+// anchorConflict finds another comment on path anchored to (old, new),
+// excluding ids in exclude; it returns the conflicting comment's id, whether
+// it is outdated and whether it is resolved, plus a location label. conflict
+// is false when no other comment occupies the anchor.
+func anchorConflict(spec scopeSpec, existing map[string]map[string]comment.Comment, path string, old, new int, exclude ...string) (id string, outdated, resolved bool, loc string, conflict bool) {
+	key := comment.AnchorKey(old, new)
+	outdatedMapV, known := outdatedMap(spec, existing)
+	loc = comment.LocationShort(&comment.Comment{Old: old, New: new})
+	for _, ex := range existing[path] {
+		if comment.AnchorKey(ex.Old, ex.New) != key {
+			continue
+		}
+		skip := false
+		for _, x := range exclude {
+			if ex.ID == x {
+				skip = true
+				break
+			}
+		}
+		if skip {
+			continue
+		}
+		return ex.ID, known && outdatedMapV[path][ex.ID], ex.Resolved, loc, true
+	}
+	return "", false, false, loc, false
+}
+
+// reportAnchorConflict writes the shared add/move anchor-conflict message:
+// an active comment suggests reply, an outdated one suggests removing it
+// first (resolve only when unresolved, delete for resolved outdated).
+func (c *commentCLI) reportAnchorConflict(sub, action string, id string, outdated, resolved bool, loc string) {
+	switch {
+	case outdated && resolved:
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: line %s has a resolved outdated comment %s; delete it (comment delete %s, or the TUI m mode) first\n", sub, loc, id, id)
+	case outdated:
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: line %s has an outdated comment %s; resolve or delete it (comment resolve/delete %s, or the TUI m mode) first\n", sub, loc, id, id)
+	default:
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: line %s already has comment %s%s\n", sub, loc, id, action)
+	}
+}
+
+// cmdMove reattaches an existing comment in the derived range to a target
+// diff line, keeping its id, messages and resolved state.
+func (c *commentCLI) cmdMove(args []string) int {
+	const sub = "move"
+	pf, err := parseFlags(args, []string{"path", "new", "old", "as", "scope", "base", "head", "compare"}, []string{"json"})
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment move: %v\n", err)
+		return 2
+	}
+	if len(pf.pos) != 1 {
+		fmt.Fprintln(c.stderr, "diffwalk comment move: need exactly one comment id")
+		return 2
+	}
+	id := pf.pos[0]
+	path, hasNew, lineNum, ok := c.anchorToken(sub, pf)
+	if !ok {
+		return 2
+	}
+	if _, ok := requireActor(c, pf); !ok {
+		return 2
+	}
+	if c.rejectExplicitScope(sub, pf) {
+		return 1
+	}
+	repo, db, ok := c.openRepoDB()
+	if !ok {
+		return 1
+	}
+	defer db.Close()
+	spec, err := deriveScope(repo, pf.values["base"], pf.values["head"], pf.values["compare"])
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment move: %v\n", err)
+		return 1
+	}
+	cm, err := db.GetComment(id)
+	if err != nil {
+		return c.failLookup(err, id)
+	}
+	commentScope, err := db.CommentScope(cm.ID)
+	if err != nil {
+		return c.failLookup(err, id)
+	}
+	if commentScope != spec.key {
+		fmt.Fprintf(c.stderr, "diffwalk comment move: comment %s belongs to scope %s, not the current scope %s\n", id, commentScope, spec.key)
+		return 1
+	}
+	hit, ok := c.resolveLineTarget(sub, repo, spec, path, hasNew, lineNum)
+	if !ok {
+		return 1
+	}
+	existing, err := db.LoadCommentsChecked(spec.key)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment move: %v\n", err)
+		return 1
+	}
+	if cid, outdated, resolved, loc, conflict := anchorConflict(spec, existing, path, hit.old, hit.new, id); conflict {
+		c.reportAnchorConflict("move", "", cid, outdated, resolved, loc)
+		return 1
+	}
+	updated, err := db.UpdateAnchor(id, path, hit.old, hit.new, hit.quote, hit.blob)
+	if err != nil {
+		return c.failLookup(err, id)
+	}
+	if pf.bools["json"] {
+		enc := json.NewEncoder(c.stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(toCLIComment(updated, spec.key, false, false)); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk comment move: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	fmt.Fprintf(c.stdout, "moved %s (%s %s)\n", updated.ID, updated.Path, comment.LocationShort(&updated))
+	return 0
 }
 
 // cmdAdd creates a new inline comment thread on a line of the current range's
@@ -1638,45 +1841,17 @@ func (c *commentCLI) cmdAdd(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment add: unexpected argument %q\n", pf.pos[0])
 		return 2
 	}
-	path := pf.values["path"]
-	if path == "" {
-		fmt.Fprintln(c.stderr, "diffwalk comment add: --path is required")
+	path, hasNew, lineNum, ok := c.anchorToken("add", pf)
+	if !ok {
 		return 2
-	}
-	newStr, hasNew := pf.values["new"]
-	oldStr, hasOld := pf.values["old"]
-	if hasNew && hasOld {
-		fmt.Fprintln(c.stderr, "diffwalk comment add: --new and --old are mutually exclusive")
-		return 2
-	}
-	if !hasNew && !hasOld {
-		fmt.Fprintln(c.stderr, "diffwalk comment add: need --new N or --old N")
-		return 2
-	}
-	lineNum := 0
-	if hasNew {
-		n, err := strconv.Atoi(strings.TrimSpace(newStr))
-		if err != nil || n <= 0 {
-			fmt.Fprintln(c.stderr, "diffwalk comment add: --new needs a positive line number")
-			return 2
-		}
-		lineNum = n
-	} else {
-		n, err := strconv.Atoi(strings.TrimSpace(oldStr))
-		if err != nil || n <= 0 {
-			fmt.Fprintln(c.stderr, "diffwalk comment add: --old needs a positive line number")
-			return 2
-		}
-		lineNum = n
 	}
 	actor, ok := requireActor(c, pf)
 	if !ok {
 		return 2
 	}
-	if _, ok := pf.values["scope"]; ok {
-		// Checked before stdin is read so an explicit-scope invocation does
-		// not block waiting for input it will never use.
-		fmt.Fprintln(c.stderr, "diffwalk comment add: cannot tell the change set for an explicit --scope; drop --scope (or pass --base/--head instead)")
+	// Checked before stdin is read so an explicit-scope invocation does not
+	// block waiting for input it will never use.
+	if c.rejectExplicitScope("add", pf) {
 		return 1
 	}
 	msg, has := pf.values["message"]
@@ -1707,80 +1882,22 @@ func (c *commentCLI) cmdAdd(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
 		return 1
 	}
-	files, err := repo.ListChanged(spec.mode, spec.baseRev, spec.head.Rev(), nil)
-	if err != nil {
-		fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
+	hit, ok := c.resolveLineTarget("add", repo, spec, path, hasNew, lineNum)
+	if !ok {
 		return 1
 	}
-	var target *diff.FileEntry
-	for i := range files {
-		if files[i].Path == path {
-			target = &files[i]
-			break
-		}
-	}
-	if target == nil {
-		fmt.Fprintf(c.stderr, "diffwalk comment add: path %q is not in the change set\n", path)
-		return 1
-	}
-	raw, err := repo.FileDiff(spec.mode, spec.baseRev, spec.head.Rev(), path, target.OldPath, false)
-	if err != nil {
-		fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
-		return 1
-	}
-	anchors := parseUnifiedDiffAnchors(raw)
-	oldLine, newLine, quote := 0, 0, ""
-	found := false
-	for _, a := range anchors {
-		if hasNew {
-			if a.new == lineNum {
-				oldLine, newLine, quote, found = a.old, a.new, a.quote, true
-				break
-			}
-		} else if a.old == lineNum {
-			oldLine, newLine, quote, found = a.old, a.new, a.quote, true
-			break
-		}
-	}
-	if !found {
-		side := "new"
-		if hasOld {
-			side = "old"
-		}
-		fmt.Fprintf(c.stderr, "diffwalk comment add: line %s:%d is not in this file's diff\n", side, lineNum)
-		return 1
-	}
-	key := comment.AnchorKey(oldLine, newLine)
 	existing, err := db.LoadCommentsChecked(spec.key)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
 		return 1
 	}
-	outdated, known := outdatedMap(spec, existing)
-	for _, ex := range existing[path] {
-		if comment.AnchorKey(ex.Old, ex.New) != key {
-			continue
-		}
-		loc := comment.LocationShort(&comment.Comment{Old: oldLine, New: newLine})
-		if known && outdated[path][ex.ID] {
-			fmt.Fprintf(c.stderr, "diffwalk comment add: line %s has an outdated comment %s; resolve or delete it (comment resolve/delete %s, or the TUI m mode) first\n", loc, ex.ID, ex.ID)
-		} else {
-			fmt.Fprintf(c.stderr, "diffwalk comment add: line %s already has comment %s; use reply %s --as ... (or edit/resolve)\n", loc, ex.ID, ex.ID)
-		}
+	if cid, outdated, resolved, loc, conflict := anchorConflict(spec, existing, path, hit.old, hit.new); conflict {
+		c.reportAnchorConflict("add", fmt.Sprintf("; use reply %s --as ... (or edit/resolve)", cid), cid, outdated, resolved, loc)
 		return 1
 	}
-	blobPath, blobRev := path, spec.head.Rev()
-	if newLine <= 0 {
-		blobRev = spec.base
-		blobPath = target.OldPath
-		if blobPath == "" {
-			blobPath = path
-		}
-	}
-	blob := repo.Fingerprints(blobRev, []string{blobPath})[blobPath]
 	created, err := db.CreateComment(store.NewComment{
 		Scope: spec.key, Mode: spec.mode.String(), Kind: spec.kind, Base: spec.base,
-		Path: path, Old: oldLine, New: newLine, Quote: quote, Blob: blob, Body: body,
+		Path: path, Old: hit.old, New: hit.new, Quote: hit.quote, Blob: hit.blob, Body: body,
 	}, actor)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)

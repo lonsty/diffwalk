@@ -774,6 +774,7 @@ diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen]
 diffwalk comment edit <id> --as Claude --message "clarified wording"
 diffwalk comment add --path PATH (--new N | --old N) --as Claude --message "missing error check"
+diffwalk comment move <id> --path PATH (--new N | --old N) --as Claude
 diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment delete <id> --as Claude
@@ -813,6 +814,14 @@ diffwalk comment delete <id> --as Claude
   (`--base`/`--head`/`--compare` work); the message may be read from standard
   input with `--message -`, and `--json` prints the same comment object as
   `show --json`.
+- `move` reattaches an existing comment to another line of the current range's
+  diff using the same `--path`/`--new`/`--old` rules as `add`: its quote and
+  blob follow the target line while the id, messages and resolved state stay.
+  The comment must belong to the derived scope; a target line already carrying
+  another comment is rejected with exit code 1 naming that id. Text output is
+  `moved <id> (<path> new N)` (or `old M`), `--json` prints the same object as
+  `show --json`. The path may differ from the comment's file (the thread
+  moves to the other file).
 - `reply` appends a message to the thread (`--message -` reads standard input
   for multi-line replies) and may resolve or reopen in the same transaction;
   without those flags the comment stays in its current state. `edit` replaces

@@ -310,9 +310,9 @@ README `Comment CLI` 命令行块与说明 MUST 记录 `resolve`/`reopen` 的 `-
 - **WHEN** 当前范围中 a.txt 第 2 行是新增行，用户运行 `diffwalk comment add --path a.txt --new 2 --as Claude --message "missing error check"`
 - **THEN** 退出码 0，标准输出为 `added <id> (a.txt new 2, open)`，`comment show <id> --json` 返回 old=0、new=2、quote 为该行完整原文、非空 blob、author=Claude、source=claude，`comment list` 包含该评论
 
-#### Scenario: 上下文行、修改行与删除行锚点
-- **WHEN** 用户分别对上下文行运行 `--new 1`，对修改行（新旧行数相同的 hunk 中成对的 `+` 行）运行 `--new N`，对删除行运行 `--old M`
-- **THEN** 上下文行与修改行评论同时记录 old 与 new 行号，删除行评论记录 old=M、new=0，三者的 quote 均为 raw diff 行原文
+#### Scenario: 上下文行、新增行与删除行锚点
+- **WHEN** 用户分别对上下文行运行 `--new 1`，对新增行运行 `--new N`，对删除行运行 `--old M`
+- **THEN** 上下文行评论同时记录 old 与 new 行号，新增行评论仅记录 new，删除行评论记录 old=M、new=0，三者的 quote 均为 raw diff 行原文（修改行由 `-`/`+` 两行组成：`-` 行仅 old，`+` 行仅 new）
 
 #### Scenario: 重复锚点与非法目标
 - **WHEN** 同一锚点已有评论（active 或 outdated）时再次 add，或路径不在变更集、行号不在该文件 diff 中，或显式传入 `--scope`
@@ -320,7 +320,7 @@ README `Comment CLI` 命令行块与说明 MUST 记录 `resolve`/`reopen` 的 `-
 
 ### Requirement: comment add 的锚点归属与输出
 
-`comment add` MUST 从 raw unified diff 提取 `Quote`（去掉前缀与末尾 `\r`，保留 tab 与行尾空格），上下文行 MUST 同时记录 old 与 new 锚点，新增行仅 new，删除行仅 old，修改行同时记录 old 与 new，`Blob` MUST 为锚定侧 blob hash。写入 MUST 复用 `store.CreateComment`（author 为 `--as`，source 为 `claude`，body 去首尾空白后非空，`--message -` 读 stdin）。文本输出 MUST 为 `added <id> (<path> new:N, open)`（old 侧为 `old:N`），`--json` MUST 输出与 `show --json` 相同的单个评论对象；参数错误 MUST 以退出码 2 失败且不修改数据库。
+`comment add` MUST 从 raw unified diff 提取 `Quote`（去掉前缀与末尾 `\r`，保留 tab 与行尾空格），上下文行 MUST 同时记录 old 与 new 锚点，新增行仅 new，删除行仅 old（修改行的 `-` 行与 `+` 行分别按删除/新增处理），`Blob` MUST 为锚定侧 blob hash。写入 MUST 复用 `store.CreateComment`（author 为 `--as`，source 为 `claude`，body 去首尾空白后非空，`--message -` 读 stdin）。文本输出 MUST 为 `added <id> (<path> new:N, open)`（old 侧为 `old:N`），`--json` MUST 输出与 `show --json` 相同的单个评论对象；参数错误 MUST 以退出码 2 失败且不修改数据库。
 
 #### Scenario: JSON 输出
 - **WHEN** 用户以 `--json --message -` 从标准输入读取多行消息成功创建评论
@@ -329,3 +329,27 @@ README `Comment CLI` 命令行块与说明 MUST 记录 `resolve`/`reopen` 的 `-
 #### Scenario: 参数错误不写库
 - **WHEN** 用户缺少 `--new`/`--old`、同时给出两者、给非正整数行号、空消息、缺 `--as` 或多余位置参数
 - **THEN** 各命令以退出码 2 失败，评论数量保持不变
+
+### Requirement: comment move 子命令重新锚定评论
+
+`diffwalk comment move <id> --path PATH (--new N | --old N) --as NAME [--json] [--base REF] [--head REF] [--compare MODE]` SHALL 把既有评论线程重新挂载到当前范围 diff 的目标行，保留评论 id、全部消息与 resolved 状态。范围 MUST 由工作树推导（显式 `--scope` 以退出码 1 拒绝），`--path` MUST 在变更集内，行号 MUST 出现在该文件 raw unified diff 中（与 `add` 相同的锚点与匹配规则），`Quote` 与 `Blob` MUST 取自目标行。
+
+#### Scenario: 重新锚定保留线程与状态
+- **WHEN** 评论已在 a.txt new:2 且有一条回复并已 resolved，用户运行 `diffwalk comment move <id> --path a.txt --new 1 --as Claude`
+- **THEN** 退出码 0，标准输出 `moved <id> (a.txt new 1)`，`comment show <id> --json` 返回 new=1、old=1、quote 为目标行原文、非空 blob、resolved 仍为 true，消息与 id 未变
+
+#### Scenario: 目标锚点冲突
+- **WHEN** 目标锚点已有另一条评论，用户运行 move
+- **THEN** 命令以退出码 1 失败，标准错误点名既有评论 id，原评论锚点与数据库不变
+
+### Requirement: comment move 的输出与错误处理
+
+`comment move` 文本输出 MUST 为 `moved <id> (<path> new N)`（old 侧为 `old M`），`--json` MUST 输出与 `show --json` 相同的单个评论对象。缺失 id MUST 以退出码 1 失败；显式 `--scope`、路径不在变更集或行号不在 diff 中 MUST 以退出码 1 失败；缺 `--path`/`--new`/`--old`、同时给出 `--new`/`--old`、非正整数行号、空值、未知标志或多余位置参数 MUST 以退出码 2 失败；所有失败 MUST NOT 修改数据库。
+
+#### Scenario: 参数错误
+- **WHEN** 用户缺少 `--new`/`--old`、同时给出两者、给非正整数行号、缺 `--as`、传 `--scope` 或目标行不在 diff 中
+- **THEN** 参数错误以退出码 2 失败，范围/目标错误以退出码 1 失败，评论的锚点、消息与状态均未改变
+
+#### Scenario: JSON 与删除行锚点
+- **WHEN** 用户对删除行运行 `--old M --json` 成功 move
+- **THEN** JSON 可解析为与 `show --json` 同构的评论对象，new=0、old=M，quote 为该删除行原文

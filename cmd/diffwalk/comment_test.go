@@ -2810,7 +2810,7 @@ func TestCommentCLIAddGlobAndHunkEdges(t *testing.T) {
 	afterID := strings.Fields(out)[1]
 	_, js, _ = r.run(t, "", "show", afterID, "--json")
 	got = cliComment{}
-	if err := json.Unmarshal([]byte(js), &got); err != nil || got.Old != 5 || got.New != 5 || got.Quote != "end changed" {
+	if err := json.Unmarshal([]byte(js), &got); err != nil || got.Old != 0 || got.New != 5 || got.Quote != "end changed" {
 		t.Fatalf("after-blank comment = %+v err=%v", got, err)
 	}
 
@@ -2828,3 +2828,168 @@ func TestCommentCLIAddGlobAndHunkEdges(t *testing.T) {
 type errReader struct{}
 
 func (errReader) Read([]byte) (int, error) { return 0, os.ErrClosed }
+
+func TestCommentCLIMove(t *testing.T) {
+	r := newCLIRepo(t)
+	// Feature branch: line 2 modified (old 2 / new 2), line 1 context, line 3 added.
+	os.WriteFile(filepath.Join(r.dir, "a.txt"), []byte("one\nTWO\nthree\n"), 0o644)
+	for _, args := range [][]string{{"add", "a.txt"}, {"commit", "-qm", "third line"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = r.dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if outb, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, outb)
+		}
+	}
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = r.dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if outb, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, outb)
+		}
+	}
+	// d.txt exists on master and is deleted on the feature branch, giving a
+	// pure deleted-line diff (old-only anchors).
+	runGit("checkout", "-q", "master")
+	os.WriteFile(filepath.Join(r.dir, "d.txt"), []byte("a\nb\nc\n"), 0o644)
+	runGit("add", "d.txt")
+	runGit("commit", "-qm", "d on master")
+	runGit("checkout", "-q", "feature/x")
+	id := r.seedComment(t, "root note")
+	if code, _, errs := r.run(t, "", "reply", id, "--as", "Claude", "--message", "ack", "--resolve"); code != 0 {
+		t.Fatalf("reply: %d %q", code, errs)
+	}
+
+	// Move to context line 1: id, messages and resolved state stay; quote and
+	// blob follow the new line.
+	code, out, errs := r.run(t, "", "move", id, "--path", "a.txt", "--new", "1", "--as", "Claude")
+	if code != 0 || out != "moved "+id+" (a.txt new 1)\n" {
+		t.Fatalf("move: code=%d out=%q errs=%q", code, out, errs)
+	}
+	code, js, errs := r.run(t, "", "show", id, "--json")
+	if code != 0 {
+		t.Fatalf("show: %d %q", code, errs)
+	}
+	var got cliComment
+	if err := json.Unmarshal([]byte(js), &got); err != nil {
+		t.Fatalf("show json: %v", err)
+	}
+	if got.New != 1 || got.Old != 1 || got.Quote != "one" || got.Blob == "" || !got.Resolved || len(got.Messages) != 2 || got.Messages[0].Body != "root note" {
+		t.Fatalf("moved comment = %+v", got)
+	}
+	if got.Outdated || got.OutdatedUnknown {
+		t.Fatalf("moved comment outdated flags = %+v", got)
+	}
+	// Moving to its own current anchor is allowed (idempotent refresh).
+	if code, _, errs := r.run(t, "", "move", id, "--path", "a.txt", "--new", "1", "--as", "Claude"); code != 0 {
+		t.Fatalf("move to same anchor: %d %q", code, errs)
+	}
+
+	// --new on the modified line anchors the new side (name refetched in case
+	// the seed already matched).
+	other := r.seedCommentAs(t, store.Actor{Name: "Claude", Source: comment.SourceClaude}, "a.txt", "other note")
+	code, js, errs = r.run(t, "", "move", other, "--path", "a.txt", "--new", "2", "--as", "Claude", "--json")
+	if code != 0 {
+		t.Fatalf("move modified: code=%d errs=%q", code, errs)
+	}
+	got = cliComment{}
+	json.Unmarshal([]byte(js), &got)
+	if got.Old != 0 || got.New != 2 || got.Quote != "TWO" {
+		t.Fatalf("modified move = %+v", got)
+	}
+
+	// A comment on line 2 cannot be moved onto line 1 (occupied by id).
+	code, out, errs = r.run(t, "", "move", other, "--path", "a.txt", "--new", "1", "--as", "Claude")
+	if code != 1 || out != "" || !strings.Contains(errs, id) || !strings.Contains(errs, "already has comment") {
+		t.Fatalf("conflict move: code=%d out=%q errs=%q", code, out, errs)
+	}
+	// Other is still on line 2.
+	_, js, _ = r.run(t, "", "show", other, "--json")
+	got = cliComment{}
+	json.Unmarshal([]byte(js), &got)
+	if got.New != 2 || got.Old != 0 {
+		t.Fatalf("conflicting move changed anchor: %+v", got)
+	}
+
+	// JSON output on the old-side (deleted line) anchor in another file:
+	// the comment moves to that path.
+	code, js, errs = r.run(t, "", "move", other, "--path", "d.txt", "--old", "2", "--as", "Claude", "--json")
+	if code != 0 {
+		t.Fatalf("move old json: code=%d errs=%q", code, errs)
+	}
+	got = cliComment{}
+	if err := json.Unmarshal([]byte(js), &got); err != nil || got.ID != other || got.Path != "d.txt" || got.Old != 2 || got.New != 0 || got.Quote != "b" {
+		t.Fatalf("old-side move = %+v err=%v", got, err)
+	}
+
+	// A resolved outdated conflict suggests deleting rather than resolving.
+	if code, _, errs := r.run(t, "", "resolve", other, "--as", "Claude"); code != 0 {
+		t.Fatalf("resolve other: %d %q", code, errs)
+	}
+	t.Setenv("DIFFWALK_HOME", r.home)
+	repo, err := discoverIn(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.UpdateAnchor(other, "d.txt", 2, 0, "stale", "oldblob"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	code, _, errs = r.run(t, "", "move", id, "--path", "d.txt", "--old", "2", "--as", "Claude")
+	if code != 1 || !strings.Contains(errs, other) || !strings.Contains(errs, "delete") || strings.Contains(errs, "resolve or delete") {
+		t.Fatalf("resolved outdated conflict: code=%d errs=%q", code, errs)
+	}
+	// Restore other to its real deleted-line anchor for the rest of the test.
+	t.Setenv("DIFFWALK_HOME", r.home)
+	repo, _ = discoverIn(r.dir)
+	db, _ = store.Open(repo)
+	blob := repo.Fingerprints("master", []string{"d.txt"})["d.txt"]
+	if _, err := db.UpdateAnchor(other, "d.txt", 2, 0, "b", blob); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	// Usage errors exit 2; unknown id, missing path/line and explicit scope
+	// exit 1; nothing changes on failure.
+	if code, _, _ := r.run(t, "", "move", "--path", "a.txt", "--new", "1", "--as", "Claude"); code != 2 {
+		t.Fatalf("no id: code=%d", code)
+	}
+	if code, _, _ := r.run(t, "", "move", id, "extra", "--path", "a.txt", "--new", "1", "--as", "Claude"); code != 2 {
+		t.Fatalf("two ids: code=%d", code)
+	}
+	usageCases := [][]string{
+		{"move", id, "--new", "1", "--as", "Claude"},
+		{"move", id, "--path", "a.txt", "--as", "Claude"},
+		{"move", id, "--path", "a.txt", "--new", "1", "--old", "1", "--as", "Claude"},
+		{"move", id, "--path", "a.txt", "--new", "0", "--as", "Claude"},
+		{"move", id, "--path", "a.txt", "--new", "1", "--message", "x"},
+		{"move", id, "--path", "a.txt", "--new", "1", "--as", "Claude", "--bogus"},
+	}
+	for _, args := range usageCases {
+		if code, _, _ := r.run(t, "", args...); code != 2 {
+			t.Fatalf("args %v: code=%d want 2", args, code)
+		}
+	}
+	if code, _, errs := r.run(t, "", "move", "cmissing1", "--path", "a.txt", "--new", "1", "--as", "Claude"); code != 1 || !strings.Contains(errs, "cmissing1") {
+		t.Fatalf("missing id move: code=%d errs=%q", code, errs)
+	}
+	if code, _, errs := r.run(t, "", "move", id, "--path", "a.txt", "--new", "99", "--as", "Claude"); code != 1 || !strings.Contains(errs, "not in this file's diff") {
+		t.Fatalf("missing line move: code=%d errs=%q", code, errs)
+	}
+	if code, _, errs := r.run(t, "", "move", id, "--path", "a.txt", "--new", "1", "--scope", "master...feature/x", "--as", "Claude"); code != 1 || !strings.Contains(errs, "explicit --scope") {
+		t.Fatalf("scope move: code=%d errs=%q", code, errs)
+	}
+	// Unchanged after failures: other comment still on the deleted line.
+	_, js, _ = r.run(t, "", "show", other, "--json")
+	got = cliComment{}
+	json.Unmarshal([]byte(js), &got)
+	if got.Old != 2 || got.New != 0 || got.Path != "d.txt" {
+		t.Fatalf("failed moves changed comment: %+v", got)
+	}
+}
