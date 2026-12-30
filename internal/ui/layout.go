@@ -569,6 +569,12 @@ func (m model) fitPageTitle(budget int, segs []pageTitleSeg) string {
 		badgeParts = append(badgeParts, m.renderTitleSeg(b))
 	}
 	base := build(nil, badgeParts)
+	// When several badges do not fit side by side, drop them from the right
+	// so the leading (compare-mode) badge keeps surviving as before.
+	for len(badgeParts) > 1 && vw(base) > budget {
+		badgeParts = badgeParts[:len(badgeParts)-1]
+		base = build(nil, badgeParts)
+	}
 	if vw(base) > budget {
 		// Even context plus badge cannot fit (a very narrow terminal): drop
 		// the badge and clip the context as a last resort.

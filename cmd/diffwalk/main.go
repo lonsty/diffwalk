@@ -52,6 +52,7 @@ environment:
   DIFFWALK_HOME     data directory for diffwalk.db (default ~/.diffwalk)
   DIFFWALK_BASE     initial base ref
   DIFFWALK_COMPARE  two-dot (default) or three-dot
+  DIFFWALK_LAYOUT   auto (default, side-by-side at 150+ cols), unified or split
   DIFFWALK_THEME    auto (default, detect terminal background), dark or light
   DIFFWALK_ICONS    0 turns off Nerd Font icons
   NO_COLOR          non-empty disables colour output (takes precedence over DIFFWALK_THEME)

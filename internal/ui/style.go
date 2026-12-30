@@ -142,6 +142,7 @@ type Options struct {
 	Theme   Theme
 	Icons   bool
 	Compare git.CompareMode
+	Layout  diffLayout
 	// NoColor disables colour output (NO_COLOR set): the theme carries no
 	// colours and the diff renderer's ANSI output is stripped.
 	NoColor bool
@@ -181,8 +182,8 @@ func themeForValue(v string) Theme {
 	return themes["dark"]
 }
 
-// OptionsFromEnv reads NO_COLOR, DIFFWALK_THEME, DIFFWALK_ICONS and
-// DIFFWALK_COMPARE. NO_COLOR takes precedence over DIFFWALK_THEME and selects
+// OptionsFromEnv reads NO_COLOR, DIFFWALK_THEME, DIFFWALK_ICONS,
+// DIFFWALK_COMPARE and DIFFWALK_LAYOUT. NO_COLOR takes precedence over DIFFWALK_THEME and selects
 // the colourless theme.
 func OptionsFromEnv() Options {
 	opts := DefaultOptions()
@@ -197,6 +198,9 @@ func OptionsFromEnv() Options {
 	}
 	if mode, err := git.ParseCompareMode(os.Getenv("DIFFWALK_COMPARE")); err == nil {
 		opts.Compare = mode
+	}
+	if layout, ok := parseDiffLayout(os.Getenv("DIFFWALK_LAYOUT")); ok {
+		opts.Layout = layout
 	}
 	return opts
 }

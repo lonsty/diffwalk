@@ -14,6 +14,59 @@ import (
 
 // diffDisplay is one row of the diff page's visible list: a code line, or one
 // row of an inline comment card rendered directly below a commented code line.
+// diffLayout selects how delta lays out the diff: auto uses side-by-side on
+// wide terminals (>= 150 columns) and unified otherwise; unified and split
+// force one layout regardless of width.
+type diffLayout int
+
+const (
+	layoutAuto diffLayout = iota
+	layoutUnified
+	layoutSplit
+)
+
+// parseDiffLayout resolves a DIFFWALK_LAYOUT value (case-insensitive, trimmed).
+// Empty or unknown values return ok=false so callers keep the auto default.
+func parseDiffLayout(s string) (diffLayout, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "auto":
+		return layoutAuto, true
+	case "unified":
+		return layoutUnified, true
+	case "split":
+		return layoutSplit, true
+	}
+	return layoutAuto, false
+}
+
+// next cycles auto -> unified -> split -> auto.
+func (l diffLayout) next() diffLayout {
+	switch l {
+	case layoutAuto:
+		return layoutUnified
+	case layoutUnified:
+		return layoutSplit
+	}
+	return layoutAuto
+}
+
+// label is the short badge text shown in the diff page title.
+func (l diffLayout) label() string {
+	switch l {
+	case layoutUnified:
+		return "unified"
+	case layoutSplit:
+		return "split"
+	}
+	return "auto"
+}
+
+// sideBySide reports whether delta runs with --side-by-side for this layout at
+// the given width.
+func (l diffLayout) sideBySide(width int) bool {
+	return l == layoutSplit || (l == layoutAuto && width >= 150)
+}
+
 type diffDisplay struct {
 	codeIdx   int // index into diffLines (always valid)
 	comment   *Comment
@@ -103,6 +156,7 @@ func (m *model) loadCmdMode(path string, opened bool) tea.Cmd {
 // second time (it re-reads every commented file with git show).
 func (m *model) loadCmdModeOpt(path string, opened, computeOutdated bool) tea.Cmd {
 	full := m.diffFull
+	layout := m.layout
 	m.diffGen++
 	gen := m.diffGen
 	base, head := m.base.Rev(), m.head.Rev()
@@ -146,7 +200,7 @@ func (m *model) loadCmdModeOpt(path string, opened, computeOutdated bool) tea.Cm
 		fp := pathFingerprints(repo, baseCommit, headRef, []string{path})[path]
 		return diffLoadedMsg{
 			path: path, full: full, gen: gen, raw: raw,
-			text:        strings.Split(renderWithDelta(raw, width, themeName, noColor), "\n"),
+			text:        strings.Split(renderWithDelta(raw, width, themeName, noColor, layout), "\n"),
 			outdated:    outdated,
 			fingerprint: fp,
 			opened:      opened,
@@ -180,6 +234,7 @@ func (m *model) rerenderCmd() tea.Cmd {
 	gen := m.diffGen
 	path := m.diffPath
 	full := m.diffFull
+	layout := m.layout
 	width := m.diffWidth()
 	themeName := m.theme.Name
 	noColor := m.opts.NoColor || m.theme.Name == "mono"
@@ -187,7 +242,7 @@ func (m *model) rerenderCmd() tea.Cmd {
 	return func() tea.Msg {
 		return diffLoadedMsg{
 			path: path, full: full, gen: gen, raw: raw,
-			text: strings.Split(renderWithDelta(raw, width, themeName, noColor), "\n"),
+			text: strings.Split(renderWithDelta(raw, width, themeName, noColor, layout), "\n"),
 		}
 	}
 }
@@ -581,6 +636,28 @@ func (m model) diffComment(k string) (tea.Model, tea.Cmd) {
 	return m, m.openCommentEditor()
 }
 
+// diffLayoutKey cycles the diff layout (auto -> unified -> split) and
+// re-renders the cached raw diff through delta when one is available, without
+// re-running git diff or recomputing outdated state.
+func (m model) diffLayoutKey(k string) (tea.Model, tea.Cmd) {
+	m.layout = m.layout.next()
+	if !m.diffShowing() {
+		return m, nil
+	}
+	if m.diffRaw != "" {
+		return m, m.rerenderCmd()
+	}
+	if m.diffLoading || m.diffErr != "" {
+		// A load is in flight or the last one failed: re-issue it for the
+		// new layout (generation bump drops the older result) without
+		// recomputing outdated state, which this rerender does not change.
+		m.diffLoading = true
+		m.diffErr = ""
+		return m, m.loadCmdModeOpt(m.diffPath, m.diffOpened, false)
+	}
+	return m, nil
+}
+
 func (m model) diffReply(k string) (tea.Model, tea.Cmd) {
 	return m, m.openReplyEditor()
 }
@@ -912,7 +989,7 @@ func (m *model) gotoAdjacentFile(dir int) tea.Cmd {
 // line-number parser depends on. The theme is passed explicitly for the same
 // reason and so the diff matches diffwalk's own colours. True colour is left
 // on for the best-looking diff; delta decides from the terminal environment.
-func deltaArgs(width int, themeName string) []string {
+func deltaArgs(width int, themeName string, layout diffLayout) []string {
 	args := []string{"--paging=never", "--no-gitconfig", "--width", fmt.Sprint(width),
 		"--file-style=omit", "--hunk-header-style=raw",
 		"--file-decoration-style=omit", "--hunk-header-decoration-style=omit",
@@ -924,7 +1001,7 @@ func deltaArgs(width int, themeName string) []string {
 	} else {
 		args = append(args, "--dark")
 	}
-	if width >= 150 {
+	if layout.sideBySide(width) {
 		args = append(args, "--side-by-side")
 	}
 	return args
@@ -933,11 +1010,11 @@ func deltaArgs(width int, themeName string) []string {
 // renderWithDelta formats a raw diff with delta when available, keeping the
 // hunk header line so hunk jumps can find it. Without delta the raw unified
 // diff (which has its own @@ headers) is used.
-func renderWithDelta(rawDiff string, width int, themeName string, noColor bool) string {
+func renderWithDelta(rawDiff string, width int, themeName string, noColor bool, layout diffLayout) string {
 	if strings.TrimSpace(rawDiff) == "" {
 		return "(no changes)"
 	}
-	cmd := exec.Command("delta", deltaArgs(width, themeName)...)
+	cmd := exec.Command("delta", deltaArgs(width, themeName, layout)...)
 	cmd.Stdin = strings.NewReader(rawDiff)
 	out, err := cmd.Output()
 	if err != nil {

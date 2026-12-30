@@ -195,8 +195,8 @@ func TestOptionsFromEnvNoColor(t *testing.T) {
 
 func TestRenderWithDeltaNoColorStripsANSI(t *testing.T) {
 	raw := "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n"
-	colored := renderWithDelta(raw, 80, "dark", false)
-	mono := renderWithDelta(raw, 80, "mono", true)
+	colored := renderWithDelta(raw, 80, "dark", false, layoutAuto)
+	mono := renderWithDelta(raw, 80, "mono", true, layoutAuto)
 	if strings.Contains(mono, "\x1b[") {
 		t.Fatalf("NO_COLOR render still contains ANSI: %q", mono)
 	}

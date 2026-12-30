@@ -116,7 +116,7 @@ func TestPageHintsByteStable(t *testing.T) {
 		diffDefault := func(m model) string {
 			return hintGroup(
 				m.hintFor("diff-move"), m.hintFor("diff-comment"), m.hintFor("diff-reply"),
-				m.hintFor("diff-outdated"), m.hintFor("diff-export"), m.hintFor("diff-send"), m.hintFor("diff-help"),
+				m.hintFor("diff-outdated"), m.hintFor("diff-layout"), m.hintFor("diff-export"), m.hintFor("diff-send"), m.hintFor("diff-help"),
 			)
 		}
 		check("diff-default", func(m *model) { m.cur = pageDiff }, diffDefault)

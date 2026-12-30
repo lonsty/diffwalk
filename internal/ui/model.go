@@ -316,7 +316,8 @@ type diffState struct {
 	// diffDisplayRebuilds counts rebuildDiffDisplay calls; tests use it to
 	// assert the editor rebuilds the display list at most once per keypress.
 	diffDisplayRebuilds int
-	diffFull            bool // whole file vs changed hunks only
+	diffFull            bool       // whole file vs changed hunks only
+	layout              diffLayout // diff layout: auto / unified / split
 	diffLoading         bool
 	diffErr             string // last diff load failure, shown in the diff body and status bar
 	diffOpened          bool   // the pending diff load was triggered by opening a file
@@ -463,6 +464,7 @@ func New(repo *git.Repository, base string, opts Options) (model, error) {
 		rangeKeyCache: &rangeKeyCacheEntry{},
 	}
 	m.lastN = 1
+	m.layout = opts.Layout
 	m.loadIgnore()
 	if err := m.reload(); err != nil {
 		return model{}, err

@@ -181,7 +181,7 @@ func TestRepoLeafUsesRepoIcon(t *testing.T) {
 }
 
 func TestDeltaArgsKeepTrueColourAndLayout(t *testing.T) {
-	args := deltaArgs(120, "dark")
+	args := deltaArgs(120, "dark", layoutAuto)
 	has := func(list []string, want string) bool {
 		for _, a := range list {
 			if a == want {
@@ -204,10 +204,10 @@ func TestDeltaArgsKeepTrueColourAndLayout(t *testing.T) {
 	if !has(args, "--dark") || has(args, "--light") {
 		t.Fatalf("dark theme should pass --dark only: %v", args)
 	}
-	if light := deltaArgs(120, "light"); !has(light, "--light") || has(light, "--dark") {
+	if light := deltaArgs(120, "light", layoutAuto); !has(light, "--light") || has(light, "--dark") {
 		t.Fatalf("light theme should pass --light only: %v", light)
 	}
-	wide := deltaArgs(200, "dark")
+	wide := deltaArgs(200, "dark", layoutAuto)
 	if !has(wide, "--side-by-side") {
 		t.Fatalf("wide diff should use side-by-side: %v", wide)
 	}
@@ -216,7 +216,7 @@ func TestDeltaArgsKeepTrueColourAndLayout(t *testing.T) {
 	}
 	// Tabs expand to four spaces in every layout/theme so indented code
 	// does not inherit delta's eight-space default.
-	for _, list := range [][]string{args, deltaArgs(120, "light"), wide} {
+	for _, list := range [][]string{args, deltaArgs(120, "light", layoutAuto), wide} {
 		found := false
 		for i := 0; i+1 < len(list); i++ {
 			if list[i] == "--tabs" && list[i+1] == "4" {
