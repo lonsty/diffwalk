@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lonsty/diffwalk/internal/comment"
 	"github.com/lonsty/diffwalk/internal/git"
+	"github.com/lonsty/diffwalk/internal/store"
 )
 
 // newDebugRepo creates a temporary repository with a master branch, a feature
@@ -54,9 +56,12 @@ func runDebugIn(dir string, args ...string) (int, string, string) {
 
 func TestDebugDiffRepoOutput(t *testing.T) {
 	dir := newDebugRepo(t)
-	// Isolate ignore config so the built-in low-attention defaults apply.
+	// Isolate ignore config so the built-in low-attention defaults apply,
+	// and keep the comment store away from the developer's real database.
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
 	t.Setenv("DIFFWALK_BASE", "")
+	t.Setenv("DIFFWALK_COMPARE", "")
 	code, out, errs := runDebugIn(dir)
 	if code != 0 {
 		t.Fatalf("debug-diff: code=%d stderr=%q", code, errs)
@@ -88,6 +93,8 @@ func TestDebugDiffRepoOutput(t *testing.T) {
 func TestDebugDiffCompareModesAndErrors(t *testing.T) {
 	dir := newDebugRepo(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	t.Setenv("DIFFWALK_COMPARE", "")
 	code, out, errs := runDebugIn(dir, "--compare", "three-dot")
 	if code != 0 || !strings.Contains(out, "compare   : three-dot") {
 		t.Fatalf("three-dot: code=%d out=%q errs=%q", code, out, errs)
@@ -143,6 +150,8 @@ func TestDebugDiffOutsideRepo(t *testing.T) {
 func TestDebugDiffEnvAndExplicitBase(t *testing.T) {
 	dir := newDebugRepo(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	t.Setenv("DIFFWALK_COMPARE", "")
 	// DIFFWALK_BASE is used when no positional base is given.
 	t.Setenv("DIFFWALK_BASE", "master")
 	code, out, errs := runDebugIn(dir)
@@ -160,5 +169,165 @@ func TestDebugDiffEnvAndExplicitBase(t *testing.T) {
 	code, out, errs = runDebugIn(dir, rev)
 	if code != 0 || !strings.Contains(out, "base      : "+rev) {
 		t.Fatalf("explicit base: code=%d errs=%q out=%q", code, errs, out)
+	}
+}
+
+func TestDebugDiffScopeAndComments(t *testing.T) {
+	dir := newDebugRepo(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("DIFFWALK_HOME", home)
+	t.Setenv("DIFFWALK_BASE", "")
+	t.Setenv("DIFFWALK_COMPARE", "")
+	repo := git.Open(dir)
+
+	// Seed two comments in the current scope: one open on a.txt, one resolved
+	// on the renamed file's new path, plus a comment thread for another scope
+	// that must not be counted.
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := deriveScope(repo, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := repo.Fingerprint("", "a.txt")
+	c1, err := db.CreateComment(store.NewComment{
+		Scope: scope.key, Mode: "two-dot", Kind: scope.kind, Base: scope.base,
+		Path: "a.txt", New: 2, Quote: "TWO", Blob: blob, Body: "open note",
+	}, store.Actor{Name: "ann", Source: comment.SourceHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2, err := db.CreateComment(store.NewComment{
+		Scope: scope.key, Mode: "two-dot", Kind: scope.kind, Base: scope.base,
+		Path: "docs/new.md", New: 1, Quote: "doc", Blob: repo.Fingerprint("", "docs/new.md"), Body: "resolved note",
+	}, store.Actor{Name: "ann", Source: comment.SourceHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetResolved(c2.ID, true, store.Actor{Name: "Claude", Source: comment.SourceClaude}); err != nil {
+		t.Fatal(err)
+	}
+	other, err := db.CreateComment(store.NewComment{
+		Scope: "3dot:" + scope.key, Mode: "three-dot", Kind: scope.kind, Base: scope.base,
+		Path: "a.txt", New: 2, Quote: "TWO", Blob: blob, Body: "other scope",
+	}, store.Actor{Name: "ann", Source: comment.SourceHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = other
+	db.Close()
+
+	code, out, errs := runDebugIn(dir)
+	if code != 0 {
+		t.Fatalf("debug-diff: code=%d errs=%q", code, errs)
+	}
+	for _, want := range []string{
+		"scope     : " + scope.key + " (" + scope.kind + ")",
+		"store     : " + filepath.Join(home, "diffwalk.db"),
+		"comments  : 2 (open 1, resolved 1)",
+		"  a.txt  total 1 · open 1 · resolved 0 · outdated 0",
+		"  docs/new.md  total 1 · open 0 · resolved 1 · outdated 0",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("debug-diff missing %q:\n%s", want, out)
+		}
+	}
+	// Files precede the scope summary; other-scope comments are excluded.
+	if strings.Index(out, "files     :") > strings.Index(out, "scope     :") {
+		t.Fatalf("scope summary must come after files:\n%s", out)
+	}
+	if strings.Contains(out, "other scope") || strings.Contains(out, "3dot:") {
+		t.Fatalf("other-scope data leaked into summary:\n%s", out)
+	}
+	// The open comment later becomes outdated: the summary reports it.
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\nCHANGED\nthree\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs = runDebugIn(dir)
+	if code != 0 {
+		t.Fatalf("debug-diff outdated: code=%d errs=%q", code, errs)
+	}
+	if !strings.Contains(out, "comments  : 2 (open 0, resolved 1, outdated 1)") ||
+		!strings.Contains(out, "  a.txt  total 1 · open 0 · resolved 0 · outdated 1") {
+		t.Fatalf("outdated summary wrong:\n%s", out)
+	}
+	if c1.ID == "" || c2.ID == "" {
+		t.Fatal("ids must exist")
+	}
+}
+
+func TestDebugDiffNoCommentsAndStoreUnavailable(t *testing.T) {
+	dir := newDebugRepo(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	t.Setenv("DIFFWALK_BASE", "")
+	t.Setenv("DIFFWALK_COMPARE", "")
+	code, out, errs := runDebugIn(dir)
+	if code != 0 {
+		t.Fatalf("debug-diff: code=%d errs=%q", code, errs)
+	}
+	if !strings.Contains(out, "scope     : master...feature/x (mr)") {
+		t.Fatalf("scope line wrong:\n%s", out)
+	}
+	if !strings.Contains(out, "comments  : 0") {
+		t.Fatalf("no-comment line wrong:\n%s", out)
+	}
+	if strings.Contains(out, "total ") {
+		t.Fatalf("no-comment output should have no per-file lines:\n%s", out)
+	}
+
+	// A store that cannot open (DIFFWALK_HOME is a regular file) is reported
+	// in the output while the command still exits 0.
+	homeFile := filepath.Join(t.TempDir(), "notadir")
+	if err := os.WriteFile(homeFile, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DIFFWALK_HOME", homeFile)
+	code, out, errs = runDebugIn(dir)
+	if code != 0 {
+		t.Fatalf("store unavailable must keep exit 0: code=%d errs=%q", code, errs)
+	}
+	if !strings.Contains(out, "store     : unavailable:") {
+		t.Fatalf("store unavailable line missing:\n%s", out)
+	}
+	if strings.Contains(out, "comments  :") {
+		t.Fatalf("comments line must be omitted when the store is unavailable:\n%s", out)
+	}
+}
+
+func TestDebugDiffRespectsCompareEnvAndTagScope(t *testing.T) {
+	dir := newDebugRepo(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	t.Setenv("DIFFWALK_BASE", "")
+	// DIFFWALK_COMPARE selects the mode the same way the TUI and comment CLI
+	// do; the scope summary follows.
+	t.Setenv("DIFFWALK_COMPARE", "three-dot")
+	code, out, errs := runDebugIn(dir)
+	if code != 0 || !strings.Contains(out, "compare   : three-dot") || !strings.Contains(out, "scope     : 3dot:master...feature/x (mr)") {
+		t.Fatalf("DIFFWALK_COMPARE: code=%d errs=%q out=%q", code, errs, out)
+	}
+	t.Setenv("DIFFWALK_COMPARE", "")
+	// A tag position resolves as a pinned commit scope, matching the comment
+	// CLI's --base <tag> scope (<sha>..WT), not a branch MR key.
+	cmd := exec.Command("git", "tag", "v1", "master")
+	cmd.Dir = dir
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("tag: %v %s", err, b)
+	}
+	revOut, err := exec.Command("git", "-C", dir, "rev-parse", "master^{commit}").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha := strings.TrimSpace(string(revOut))
+	code, out, errs = runDebugIn(dir, "v1")
+	if code != 0 {
+		t.Fatalf("tag base: code=%d errs=%q", code, errs)
+	}
+	if !strings.Contains(out, "scope     : "+sha+"..WT (range)") {
+		t.Fatalf("tag base scope wrong:\n%s", out)
 	}
 }

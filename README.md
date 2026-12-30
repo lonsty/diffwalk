@@ -78,6 +78,7 @@ diffwalk origin/master    # explicit base ref
 diffwalk HEAD~5           # a commit works too
 diffwalk --compare three-dot main feature/x   # compare from the merge-base to head
 diffwalk --help           # usage and the environment variables
+diffwalk --debug-diff     # non-interactive diagnostics: refs, files, scope, comments
 diffwalk --version
 ```
 

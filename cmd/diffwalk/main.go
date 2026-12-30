@@ -5,12 +5,16 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/lonsty/diffwalk/internal/comment"
 	"github.com/lonsty/diffwalk/internal/diff"
 	"github.com/lonsty/diffwalk/internal/git"
+	"github.com/lonsty/diffwalk/internal/store"
 	"github.com/lonsty/diffwalk/internal/ui"
 )
 
@@ -60,7 +64,8 @@ environment:
 
 diagnostics:
   --debug-diff [--compare MODE] [base] [head]
-                                   print the resolved refs and files, no TUI
+                                   print the resolved refs, files, scope and
+                                   comment summary, no TUI
                                    (outside a repo: list the repositories found;
                                    errors go to stderr with exit code 1)
 `
@@ -242,6 +247,11 @@ func runDebugDiff(args []string, stdout, stderr io.Writer, getwd func() (string,
 		fmt.Fprintln(stderr, "diffwalk:", perr)
 		return 1
 	}
+	if compare == "" {
+		// Match the TUI and the comment CLI: DIFFWALK_COMPARE selects the
+		// mode when --compare is not given.
+		compare = os.Getenv("DIFFWALK_COMPARE")
+	}
 	mode, merr := git.ParseCompareMode(compare)
 	if merr != nil {
 		fmt.Fprintln(stderr, "diffwalk:", merr)
@@ -315,7 +325,110 @@ func runDebugDiff(args []string, stdout, stderr io.Writer, getwd func() (string,
 		}
 		fmt.Fprintf(stdout, "  %s %c %s%s +%d -%d\n", mark, status, f.Path, extra, f.Added, f.Deleted)
 	}
+	writeDebugScopeSummary(stdout, repo, mode, base, head, baseRef, headRef, files)
 	return 0
+}
+
+// writeDebugScopeSummary appends the read-only scope, store and comment
+// summary to the --debug-diff output: the current review identity key and
+// kind, the comment store state and the current scope's three-type comment
+// counts overall and per commented file (path-sorted). Store failures are
+// reported in the output without changing the exit code.
+func writeDebugScopeSummary(stdout io.Writer, repo *git.Repository, mode git.CompareMode, baseArg, headArg string, baseRef, headRef git.Ref, files []diff.FileEntry) {
+	key := ""
+	scopeBase, scopeHead := baseRef, headRef
+	if scopeBase.Rev() != "" || scopeBase.Branch != "" {
+		// The scope key uses the same ref resolution as the comment CLI:
+		// branch names stay branch refs, tags and commit hashes become pinned
+		// commits, so the debug summary looks at the same scope the CLI/TUI
+		// writes to.
+		if r, rerr := resolveRefArg(repo, baseArg); rerr == nil {
+			scopeBase = r
+		}
+		if headArg != "" {
+			if r, rerr := resolveRefArg(repo, headArg); rerr == nil {
+				scopeHead = r
+			}
+		} else {
+			scopeHead = git.Ref{}
+		}
+		hb := repo.HeadBranchName()
+		var mr bool
+		key, mr = store.ReviewIdentity(repo, mode, scopeBase, scopeHead, hb)
+		kind := "range"
+		if mr {
+			kind = "mr"
+		}
+		fmt.Fprintf(stdout, "scope     : %s (%s)\n", key, kind)
+	} else {
+		fmt.Fprintln(stdout, "scope     : (unavailable)")
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		fmt.Fprintf(stdout, "store     : unavailable: %v\n", err)
+		return
+	}
+	defer db.Close()
+	fmt.Fprintf(stdout, "store     : %s\n", filepath.Join(store.HomeDir(), "diffwalk.db"))
+	if key == "" {
+		fmt.Fprintln(stdout, "comments  : (scope unavailable)")
+		return
+	}
+	comments, err := db.LoadCommentsChecked(key)
+	if err != nil {
+		fmt.Fprintf(stdout, "comments  : unavailable: %v\n", err)
+		return
+	}
+	if len(comments) == 0 {
+		fmt.Fprintln(stdout, "comments  : 0")
+		return
+	}
+	outdated := debugOutdated(repo, mode, scopeBase, scopeHead, files, comments)
+	total := comment.Counts{}
+	type fileCount struct {
+		path   string
+		counts comment.Counts
+	}
+	perFile := make([]fileCount, 0, len(comments))
+	for path, byID := range comments {
+		cnt := comment.Count(byID, outdated[path])
+		total.Open += cnt.Open
+		total.Resolved += cnt.Resolved
+		total.Outdated += cnt.Outdated
+		perFile = append(perFile, fileCount{path: path, counts: cnt})
+	}
+	if total.Outdated > 0 {
+		fmt.Fprintf(stdout, "comments  : %d (open %d, resolved %d, outdated %d)\n", total.Total(), total.Open, total.Resolved, total.Outdated)
+	} else {
+		fmt.Fprintf(stdout, "comments  : %d (open %d, resolved %d)\n", total.Total(), total.Open, total.Resolved)
+	}
+	sort.Slice(perFile, func(i, j int) bool { return perFile[i].path < perFile[j].path })
+	for _, fc := range perFile {
+		fmt.Fprintf(stdout, "  %s  total %d · open %d · resolved %d · outdated %d\n",
+			fc.path, fc.counts.Total(), fc.counts.Open, fc.counts.Resolved, fc.counts.Outdated)
+	}
+}
+
+// debugOutdated derives outdated state for the scope's comments against the
+// current comparison (read-only): the baseline commit plus the head/base
+// blob hashes of the change set.
+func debugOutdated(repo *git.Repository, mode git.CompareMode, baseRef, headRef git.Ref, files []diff.FileEntry, comments map[string]map[string]comment.Comment) map[string]map[string]bool {
+	baseCommit := store.BaselineCommit(repo, mode, baseRef, headRef)
+	headPaths := make([]string, 0, len(files))
+	basePaths := make([]string, 0, len(files))
+	for i := range files {
+		headPaths = append(headPaths, files[i].Path)
+		old := files[i].OldPath
+		if old == "" {
+			old = files[i].Path
+		}
+		basePaths = append(basePaths, old)
+	}
+	blobs := comment.AnchorBlobs{
+		Head: repo.Fingerprints(headRef.Rev(), headPaths),
+		Base: repo.Fingerprints(baseCommit, basePaths),
+	}
+	return comment.ComputeOutdated(repo, baseCommit, headRef, files, blobs, comments)
 }
 
 // flushTTYInput discards pending terminal input on the controlling tty.
