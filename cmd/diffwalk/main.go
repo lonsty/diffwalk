@@ -3,6 +3,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -58,7 +59,8 @@ environment:
 diagnostics:
   --debug-diff [--compare MODE] [base] [head]
                                    print the resolved refs and files, no TUI
-                                   (outside a repo: list the repositories found)
+                                   (outside a repo: list the repositories found;
+                                   errors go to stderr with exit code 1)
 `
 
 func main() {
@@ -83,8 +85,7 @@ func main() {
 	}
 	for _, a := range os.Args[1:] {
 		if a == "--debug-diff" {
-			debugDiff(debugArgs)
-			return
+			os.Exit(runDebugDiff(debugArgs, os.Stdout, os.Stderr, os.Getwd, git.Discover))
 		}
 	}
 
@@ -199,26 +200,28 @@ func parseCompareFlag(args []string) (positionals []string, compare string, err 
 	return positionals, compare, nil
 }
 
-// debugDiff is the diagnostic behind --debug-diff. Usage:
+// runDebugDiff is the diagnostic behind --debug-diff. Usage:
 //
-//	diffwalk --debug-diff [base] [head]
+//	diffwalk --debug-diff [--compare MODE] [base] [head]
 //
 // It prints the resolved refs, the git arguments they turn into, and every
-// file git reports. The goal is to answer "is the list empty, or is it failing
-// to render" without a terminal.
-func debugDiff(args []string) {
-	repo, err := git.Discover()
+// file git reports, answering "is the list empty, or is it failing to render"
+// without a terminal. IO, the working directory and repository discovery are
+// injectable so the output and exit codes can be tested; it returns the
+// process exit code instead of calling os.Exit.
+func runDebugDiff(args []string, stdout, stderr io.Writer, getwd func() (string, error), discover func() (*git.Repository, error)) int {
+	repo, err := discover()
 	if err != nil {
 		// Outside a git work tree, report what the repository picker would
 		// scan so discovery can be checked without a terminal.
-		dir, werr := os.Getwd()
+		dir, werr := getwd()
 		if werr != nil {
-			fmt.Fprintln(os.Stderr, "diffwalk:", werr)
-			os.Exit(1)
+			fmt.Fprintln(stderr, "diffwalk:", werr)
+			return 1
 		}
 		infos := git.DiscoverRepos(dir)
-		fmt.Printf("repo root : (none — %s is not a git work tree)\n", dir)
-		fmt.Printf("repos     : %d\n", len(infos))
+		fmt.Fprintf(stdout, "repo root : (none — %s is not a git work tree)\n", dir)
+		fmt.Fprintf(stdout, "repos     : %d\n", len(infos))
 		for _, info := range infos {
 			st := git.StatusSummary(info.Path)
 			branch := st.Branch
@@ -227,20 +230,20 @@ func debugDiff(args []string) {
 			} else if st.Detached {
 				branch = "@" + st.DetachedShort
 			}
-			fmt.Printf("  %s  %s\n", info.Rel, branch)
+			fmt.Fprintf(stdout, "  %s  %s\n", info.Rel, branch)
 		}
-		return
+		return 0
 	}
 
 	args, compare, perr := parseCompareFlag(args)
 	if perr != nil {
-		fmt.Println("diffwalk:", perr)
-		os.Exit(1)
+		fmt.Fprintln(stderr, "diffwalk:", perr)
+		return 1
 	}
 	mode, merr := git.ParseCompareMode(compare)
 	if merr != nil {
-		fmt.Println("diffwalk:", merr)
-		os.Exit(1)
+		fmt.Fprintln(stderr, "diffwalk:", merr)
+		return 1
 	}
 	base, head := "", ""
 	if len(args) > 0 {
@@ -258,34 +261,35 @@ func debugDiff(args []string) {
 	baseRef := git.Ref{Branch: base}.Resolved(repo)
 	headRef := git.Ref{Branch: head}.Resolved(repo)
 
-	fmt.Printf("repo root : %s\n", repo.Dir)
-	fmt.Printf("compare   : %s\n", mode)
+	fmt.Fprintf(stdout, "repo root : %s\n", repo.Dir)
+	fmt.Fprintf(stdout, "compare   : %s\n", mode)
 	if base != "" {
 		if mb, err := repo.MergeBase(base, head); err == nil {
-			fmt.Printf("merge-base: %s\n", mb)
+			fmt.Fprintf(stdout, "merge-base: %s\n", mb)
 		} else {
-			fmt.Printf("merge-base: error: %v\n", err)
+			fmt.Fprintf(stdout, "merge-base: error: %v\n", err)
 		}
 	}
-	fmt.Printf("base      : %s  (rev %q)\n", baseRef.Label(), baseRef.Rev())
-	fmt.Printf("head      : %s  (rev %q)\n", headRef.Label(), headRef.Rev())
+	fmt.Fprintf(stdout, "base      : %s  (rev %q)\n", baseRef.Label(), baseRef.Rev())
+	fmt.Fprintf(stdout, "head      : %s  (rev %q)\n", headRef.Label(), headRef.Rev())
 	if rng, err := repo.DiffRange(mode, base, head); err == nil {
-		fmt.Printf("git diff  : %v\n", rng)
+		fmt.Fprintf(stdout, "git diff  : %v\n", rng)
 	} else {
-		fmt.Printf("git diff  : error: %v\n", err)
+		fmt.Fprintf(stdout, "git diff  : error: %v\n", err)
 	}
 
 	ignorePath := diff.IgnoreConfigPath()
 	rules, ierr := diff.LoadIgnoreRules(ignorePath)
 	if ierr != nil {
-		fmt.Printf("ignore    : error: %v\n", ierr)
+		fmt.Fprintf(stdout, "ignore    : error: %v\n", ierr)
 	} else {
-		fmt.Printf("ignore    : %s\n", ignorePath)
+		fmt.Fprintf(stdout, "ignore    : %s\n", ignorePath)
 	}
 	files, err := repo.ListChanged(mode, base, head, rules.Match)
 	if err != nil {
-		fmt.Printf("listChanged: error: %v\n", err)
-		os.Exit(1)
+		fmt.Fprintf(stdout, "listChanged: error: %v\n", err)
+		fmt.Fprintln(stderr, "diffwalk:", err)
+		return 1
 	}
 	hidden := 0
 	for _, f := range files {
@@ -293,7 +297,7 @@ func debugDiff(args []string) {
 			hidden++
 		}
 	}
-	fmt.Printf("files     : %d (%d low-attention)\n", len(files), hidden)
+	fmt.Fprintf(stdout, "files     : %d (%d low-attention)\n", len(files), hidden)
 	for _, f := range files {
 		mark := " "
 		if f.LowAttention {
@@ -307,8 +311,9 @@ func debugDiff(args []string) {
 		if f.OldPath != "" {
 			extra = " <- " + f.OldPath
 		}
-		fmt.Printf("  %s %c %s%s +%d -%d\n", mark, status, f.Path, extra, f.Added, f.Deleted)
+		fmt.Fprintf(stdout, "  %s %c %s%s +%d -%d\n", mark, status, f.Path, extra, f.Added, f.Deleted)
 	}
+	return 0
 }
 
 // flushTTYInput discards pending terminal input on the controlling tty.
