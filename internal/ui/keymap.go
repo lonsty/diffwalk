@@ -361,8 +361,19 @@ func helpKeyWidth() int {
 var helpSections = []string{secNav, secTree, secRepo, secPicker, secDiff, secEditor, secClaude, secHelp, secMouse}
 
 // helpRow renders one help-page row with the key in a fixed-width column.
+// The row is written into one pre-sized builder with the same bytes as
+// "   " + fg(Accent, fill(k, helpKeyWidth())) + fg(Body, d).
 func (m model) helpRow(k, d string) string {
-	return "   " + fg(m.theme.Accent, fill(k, helpKeyWidth())) + fg(m.theme.Body, d)
+	keyW := helpKeyWidth()
+	pad := keyW - vw(k)
+	var b lineBuilder
+	b.prealloc(3 + len(k) + max(0, pad) + len(d))
+	b.add("   ")
+	// The key and its padding share one Accent foreground span, matching
+	// fg(Accent, fill(k, keyW)).
+	b.addColoredPadded(m.theme.Accent, k, pad)
+	b.addColored(m.theme.Body, d)
+	return b.String()
 }
 
 // helpDescWidth is the number of columns available to a help description on

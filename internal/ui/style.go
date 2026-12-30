@@ -779,6 +779,32 @@ func (l *lineBuilder) addColoredKnown(c, s string, w int) {
 	l.w += w
 }
 
+// addColoredPadded appends plain text s wrapped in c's cached foreground SGR
+// followed by pad spaces inside the same foreground span (the same bytes as
+// fg(c, s + strings.Repeat(" ", pad)) when pad > 0), with the width of s plus
+// the padding accounted once. Used for fixed-width columns such as the help
+// key column.
+func (l *lineBuilder) addColoredPadded(c, s string, pad int) {
+	open := sgrFgOpen(c)
+	if open == "" {
+		l.sb.WriteString(s)
+	} else {
+		l.sb.WriteString(open)
+		l.sb.WriteString(s)
+	}
+	if pad > 0 {
+		l.sb.WriteString(strings.Repeat(" ", pad))
+	}
+	if open != "" {
+		l.sb.WriteString("\033[39m")
+	}
+	w, simple := widthOfSimple(s)
+	l.w += w + max(0, pad)
+	if !simple {
+		l.needsVW = true
+	}
+}
+
 // addBoldColored appends bold text s wrapped in c's cached foreground SGR
 // prefix: the same bytes as add(bold(fg(c, s))) without the intermediate
 // styled string.
