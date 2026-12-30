@@ -983,7 +983,7 @@ func (m model) viewPicker() string {
 		focused := p.col == 0
 
 		line := m.pickerBranchRow(it, leftW)
-		line = fill(clip(line, leftW), leftW)
+		line = fillClip(line, leftW)
 		hovered := m.hoverCol == 0 && m.hoverRow == i+1
 		line = withHover(line, sel && focused, hovered, m.theme)
 		leftLines = append(leftLines, line)
@@ -1009,14 +1009,14 @@ func (m model) viewPicker() string {
 
 		if it.kind == refWorktree {
 			line := m.pickerCommitWorktreeRow(rightW)
-			line = fill(clip(line, rightW), rightW)
+			line = fillClip(line, rightW)
 			hovered := m.hoverCol == 1 && m.hoverRow == i+1
 			line = withHover(line, sel && focused, hovered, m.theme)
 			rightLines = append(rightLines, line)
 			continue
 		}
 		line := m.pickerCommitRowFor(it, rightW, effCommit, curBranch)
-		line = fill(clip(line, rightW), rightW)
+		line = fillClip(line, rightW)
 		hovered := m.hoverCol == 1 && m.hoverRow == i+1
 		line = withHover(line, sel && focused, hovered, m.theme)
 		rightLines = append(rightLines, line)
@@ -1030,7 +1030,7 @@ func (m model) viewPicker() string {
 	sep := fg(m.theme.Guide, " │ ")
 
 	body := make([]string, 0, bodyH)
-	body = append(body, fill(lc, leftW)+sep+fill(rc, rightW))
+	body = append(body, fillClip(lc, leftW)+sep+fill(rc, rightW))
 	for i := 0; i < bodyH; i++ {
 		body = append(body, leftLines[i]+sep+rightLines[i])
 	}
@@ -1043,7 +1043,7 @@ func (m model) viewPicker() string {
 func padColumn(lines []string, width int) []string {
 	out := make([]string, len(lines))
 	for i, ln := range lines {
-		out[i] = fill(clip(ln, width), width)
+		out[i] = fillClip(ln, width)
 	}
 	return out
 }

@@ -701,6 +701,35 @@ func trimWidth(s string, width int) string {
 	return ansi.Truncate(s, width, "")
 }
 
+// fillClip fits s into exactly width columns like fill(clip(s, width),
+// width), measuring the string once instead of scanning it in clip and then
+// again in fill: an over-wide string is truncated with an ellipsis and padded
+// to width, a short one is padded, an exact one is returned as is.
+func fillClip(s string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	w, simple := widthOfSimple(s)
+	if !simple {
+		w = vw(s)
+	}
+	if w > width {
+		t := ansi.Truncate(s, width, "…")
+		tw, tSimple := widthOfSimple(t)
+		if !tSimple {
+			tw = vw(t)
+		}
+		if tw < width {
+			return t + strings.Repeat(" ", width-tw)
+		}
+		return t
+	}
+	if w < width {
+		return s + strings.Repeat(" ", width-w)
+	}
+	return s
+}
+
 func clip(s string, width int) string {
 	if width <= 0 {
 		return ""
