@@ -1439,3 +1439,262 @@ func TestCommentCLIEdit(t *testing.T) {
 		t.Fatalf("edit did not touch the scope activity time: %q", out)
 	}
 }
+
+func (r cliRepo) seedCommentAs(t *testing.T, actor store.Actor, path string, body string) string {
+	t.Helper()
+	t.Setenv("DIFFWALK_HOME", r.home)
+	repo, err := discoverIn(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	spec, err := deriveScope(repo, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, quote := 2, "TWO"
+	if path != "a.txt" {
+		line, quote = 1, "one"
+	}
+	c, err := db.CreateComment(store.NewComment{
+		Scope: spec.key, Mode: "two-dot", Kind: spec.kind, Base: spec.base,
+		Path: path, New: line, Quote: quote, Blob: repo.Fingerprint("", path), Body: body,
+	}, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.ID
+}
+
+func TestCommentCLIAuthorFilter(t *testing.T) {
+	r := newCLIRepo(t)
+	// A second directory file so --path can be combined with --author.
+	os.MkdirAll(filepath.Join(r.dir, "dir"), 0o755)
+	os.WriteFile(filepath.Join(r.dir, "dir/b.txt"), []byte("one\n"), 0o644)
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = r.dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("add", "-A", "dir/b.txt")
+	runGit("commit", "-qm", "add dir/b")
+
+	ann := store.Actor{Name: "ann", Source: comment.SourceHuman}
+	claude := store.Actor{Name: "Claude", Source: comment.SourceClaude}
+	annID := r.seedCommentAs(t, ann, "a.txt", "ann note")
+	claudeID := r.seedCommentAs(t, claude, "a.txt", "claude note")
+	dirClaudeID := r.seedCommentAs(t, claude, "dir/b.txt", "claude dir note")
+	// One reply by Claude on ann's thread must not make ann's comment match
+	// the Claude author filter: the filter reads the root author only.
+	if code, _, errs := r.run(t, "", "reply", annID, "--as", "Claude", "--message", "reply"); code != 0 {
+		t.Fatalf("seed reply: %d %q", code, errs)
+	}
+
+	idsOf := func(out string) []string {
+		var items []cliComment
+		if err := json.Unmarshal([]byte(out), &items); err != nil {
+			t.Fatalf("invalid json: %v\n%s", err, out)
+		}
+		ids := make([]string, 0, len(items))
+		for _, it := range items {
+			ids = append(ids, it.ID)
+		}
+		return ids
+	}
+	sameSet := func(got []string, want ...string) bool {
+		if len(got) != len(want) {
+			return false
+		}
+		for _, w := range want {
+			found := false
+			for _, g := range got {
+				if g == w {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return false
+			}
+		}
+		return true
+	}
+
+	// Case-insensitive root-author filtering.
+	for _, a := range []string{"Claude", "claude", "CLAUDE"} {
+		code, out, errs := r.run(t, "", "list", "--json", "--author", a)
+		if code != 0 {
+			t.Fatalf("list --author %s: %d %q", a, code, errs)
+		}
+		if got := idsOf(out); !sameSet(got, claudeID, dirClaudeID) {
+			t.Fatalf("list --author %s ids = %v, want [%s %s]", a, got, claudeID, dirClaudeID)
+		}
+	}
+	// Repeatable author flags union.
+	code, out, errs := r.run(t, "", "list", "--json", "--author", "ann", "--author", "Claude")
+	if code != 0 || !sameSet(idsOf(out), annID, claudeID, dirClaudeID) {
+		t.Fatalf("repeat authors ids = %v errs=%q", idsOf(out), errs)
+	}
+	// An author name containing a comma stays one name (no comma splitting).
+	commaID := r.seedCommentAs(t, store.Actor{Name: "Doe, John", Source: comment.SourceHuman}, "a.txt", "comma name")
+	code, out, errs = r.run(t, "", "list", "--json", "--author", "Doe, John")
+	if code != 0 || !sameSet(idsOf(out), commaID) {
+		t.Fatalf("comma-name author ids = %v errs=%q", idsOf(out), errs)
+	}
+	code, out, errs = r.run(t, "", "list", "--json", "--author", "ann,Claude")
+	if code != 0 || len(idsOf(out)) != 0 {
+		t.Fatalf("comma-separated value must be a single unmatched name: %v errs=%q", idsOf(out), errs)
+	}
+	if code, _, _ := r.run(t, "", "delete", commaID, "--as", "Claude"); code != 0 {
+		t.Fatal("delete commaID failed")
+	}
+	// Text output mirrors the filter.
+	code, out, _ = r.run(t, "", "list", "--author", "ann")
+	if code != 0 || !strings.Contains(out, annID) || strings.Contains(out, claudeID) {
+		t.Fatalf("list text --author ann = %q", out)
+	}
+	// Combined with --path and --status (AND).
+	code, out, _ = r.run(t, "", "list", "--json", "--author", "Claude", "--path", "dir")
+	if code != 0 || !sameSet(idsOf(out), dirClaudeID) {
+		t.Fatalf("author+path ids = %v", idsOf(out))
+	}
+	if code, _, _ := r.run(t, "", "resolve", claudeID, "--as", "Claude"); code != 0 {
+		t.Fatal("resolve failed")
+	}
+	code, out, _ = r.run(t, "", "list", "--json", "--author", "Claude", "--status", "open")
+	if code != 0 || !sameSet(idsOf(out), dirClaudeID) {
+		t.Fatalf("author+status open ids = %v", idsOf(out))
+	}
+	code, out, _ = r.run(t, "", "list", "--json", "--author", "Claude", "--status", "resolved")
+	if code != 0 || !sameSet(idsOf(out), claudeID) {
+		t.Fatalf("author+status resolved ids = %v", idsOf(out))
+	}
+	// Reopen so the export checks below see Claude's open comments.
+	if code, _, errs := r.run(t, "", "reopen", claudeID, "--as", "Claude"); code != 0 {
+		t.Fatalf("reopen claudeID: %d %q", code, errs)
+	}
+	// No match: no stored-scopes hint, even though another populated scope
+	// exists (seed one so the hint would otherwise appear).
+	t.Setenv("DIFFWALK_HOME", r.home)
+	repo, err := discoverIn(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := deriveScope(repo, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherKey := "3dot:" + spec.key
+	if _, err := db.CreateComment(store.NewComment{
+		Scope: otherKey, Mode: "three-dot", Kind: "mr", Base: spec.base,
+		Path: "a.txt", New: 2, Quote: "TWO", Blob: repo.Fingerprint("", "a.txt"), Body: "other scope",
+	}, ann); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	// Sanity: the hint does appear for an unfiltered miss with the seeded scope.
+	if _, hintOut, _ := r.run(t, "", "list", "--scope", "missing...key"); !strings.Contains(hintOut, "stored scopes") {
+		t.Fatalf("setup: expected stored scopes hint for another scope, got %q", hintOut)
+	}
+	code, out, errs = r.run(t, "", "list", "--author", "nobody")
+	if code != 0 || !strings.Contains(out, "no comments") || strings.Contains(out, "stored scopes") {
+		t.Fatalf("author miss: code=%d out=%q errs=%q", code, out, errs)
+	}
+	code, out, _ = r.run(t, "", "list", "--json", "--author", "nobody")
+	if code != 0 || strings.TrimSpace(out) != "[]" {
+		t.Fatalf("author miss json: code=%d out=%q", code, out)
+	}
+	// Empty values rejected.
+	if code, _, errs := r.run(t, "", "list", "--author="); code != 2 || !strings.Contains(errs, "--author needs a value") {
+		t.Fatalf("list --author=: code=%d errs=%q", code, errs)
+	}
+	if code, _, _ := r.run(t, "", "export", "--author="); code != 2 {
+		t.Fatalf("export --author=: code=%d", code)
+	}
+	for _, blank := range []string{"", " ", " , "} {
+		if code, _, errs := r.run(t, "", "list", "--author", blank); code != 2 || !strings.Contains(errs, "--author needs a value") {
+			t.Fatalf("list --author %q: code=%d errs=%q", blank, code, errs)
+		}
+	}
+	if code, _, errs := r.run(t, "", "export", "--author", " , "); code != 2 || !strings.Contains(errs, "--author needs a value") {
+		t.Fatalf("export --author blank: code=%d errs=%q", code, errs)
+	}
+	// export text and JSON honour the author filter.
+	code, md, errs := r.run(t, "", "export", "--author", "Claude")
+	if code != 0 || !strings.Contains(md, claudeID) || strings.Contains(md, annID) {
+		t.Fatalf("export --author Claude: code=%d errs=%q md=%q", code, errs, md)
+	}
+	code, out, errs = r.run(t, "", "export", "--json", "--author", "Claude")
+	if code != 0 {
+		t.Fatalf("export json --author: code=%d errs=%q", code, errs)
+	}
+	var res cliExportResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Count != 2 || !sameSet(res.IDs, claudeID, dirClaudeID) || res.Text != md {
+		t.Fatalf("export json --author = %+v", res)
+	}
+	// export no match: header only.
+	code, md, _ = r.run(t, "", "export", "--author", "nobody")
+	if code != 0 || !strings.Contains(md, "comments: 0") || strings.Contains(md, "### [") {
+		t.Fatalf("export author miss: code=%d md=%q", code, md)
+	}
+	// resolve --all --author narrows the batch.
+	if code, _, errs := r.run(t, "", "resolve", "--all", "--author", "Claude", "--as", "Claude"); code != 0 {
+		t.Fatalf("resolve --all --author: %d %q", code, errs)
+	}
+	_, out, _ = r.run(t, "", "show", annID, "--json")
+	var one cliComment
+	if err := json.Unmarshal([]byte(out), &one); err != nil {
+		t.Fatal(err)
+	}
+	if one.Resolved {
+		t.Fatal("resolve --all --author Claude resolved ann's comment")
+	}
+	_, out, _ = r.run(t, "", "show", claudeID, "--json")
+	json.Unmarshal([]byte(out), &one)
+	if !one.Resolved || one.ResolvedBy != "Claude" {
+		t.Fatalf("claudeID after resolve --all --author: %+v", one)
+	}
+	// reopen --all --author narrows the reopen batch too.
+	code, out, errs = r.run(t, "", "reopen", "--all", "--author", "Claude", "--json", "--as", "Claude")
+	if code != 0 {
+		t.Fatalf("reopen --all --author: %d %q", code, errs)
+	}
+	var bulk cliBulkResult
+	if err := json.Unmarshal([]byte(out), &bulk); err != nil {
+		t.Fatalf("reopen bulk json: %v\n%s", err, out)
+	}
+	if bulk.Action != "reopened" || bulk.Count != 2 || !sameSet(bulk.IDs, claudeID, dirClaudeID) {
+		t.Fatalf("reopen --all --author json = %+v", bulk)
+	}
+	_, out, _ = r.run(t, "", "list", "--json", "--author", "Claude", "--status", "open")
+	if got := idsOf(out); !sameSet(got, claudeID, dirClaudeID) {
+		t.Fatalf("claude open after reopen --all --author = %v", got)
+	}
+	// Explicit-id mode rejects --author; --all empty value rejected.
+	if code, _, errs := r.run(t, "", "resolve", annID, "--author", "ann", "--as", "Claude"); code != 2 || !strings.Contains(errs, "--author only applies with --all") {
+		t.Fatalf("explicit-id --author: code=%d errs=%q", code, errs)
+	}
+	if code, _, errs := r.run(t, "", "reopen", annID, "--author", "ann", "--as", "Claude"); code != 2 || !strings.Contains(errs, "--author only applies with --all") {
+		t.Fatalf("explicit-id reopen --author: code=%d errs=%q", code, errs)
+	}
+	if code, _, errs := r.run(t, "", "resolve", "--all", "--author=", "--as", "Claude"); code != 2 || !strings.Contains(errs, "--author needs a value") {
+		t.Fatalf("resolve --all --author=: code=%d errs=%q", code, errs)
+	}
+}
