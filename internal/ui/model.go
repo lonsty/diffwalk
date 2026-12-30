@@ -328,6 +328,8 @@ type diffState struct {
 	diffOpened          bool   // the pending diff load was triggered by opening a file
 	jumpOpen            bool   // diff line-number jump input is active
 	jumpInput           string // digits typed in the jump input
+	diffHOff            int    // horizontal scroll offset in visible columns
+	diffMaxW            int    // widest rendered code line width (hunk headers excluded)
 	diffGen             int    // guards against stale async results
 	resizeGen           int    // coalesces terminal resize events into one deferred re-render
 }
@@ -1288,6 +1290,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.diffDisplay = nil
 			m.diffCodePos = nil
 			m.diffHunks = nil
+			m.diffHOff = 0
+			m.diffMaxW = 0
 			return m, nil
 		}
 		m.diffErr = ""

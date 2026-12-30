@@ -311,6 +311,11 @@ status bar) instead of a blank pane; a reload whose file left the change set
 closes the diff and returns to the tree with
 `<path> is no longer in the change set`.
 
+Long diff lines scroll horizontally: `Shift+→` moves 8 columns right and
+`Shift+←` moves 8 columns left (the footer shows `col N` while scrolled, and
+card/editor rows stay unclipped); on a file with no overflowing line the key
+reports `no long lines to scroll`.
+
 Press `:` on the diff page to jump to a file line number: type the number
 (new side first, then old side) and press `Enter`; `Esc` cancels and an
 unknown line reports `line N is not in this diff`.
@@ -613,6 +618,8 @@ the file to read when a terminal refuses OSC 52.
 | `Ctrl+U` / `PgUp` | half page up |
 | `g` / `G` | top / bottom |
 | `:` | jump to a line by file line number (new side first, then old side) |
+| `Shift+←` | scroll long diff lines left |
+| `Shift+→` | scroll long diff lines right |
 | `[` / `]` | previous / next hunk |
 | `/` | search in diff (type to search, Enter keeps, Esc clears) |
 | `n` / `N` | next / previous search match (no-op without an active search match) |

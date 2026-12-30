@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/lonsty/diffwalk/internal/comment"
 	"github.com/lonsty/diffwalk/internal/diff"
@@ -131,6 +132,7 @@ func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
 	m.searchSpans = nil
 	m.jumpOpen = false
 	m.jumpInput = ""
+	m.diffHOff = 0
 	// Marking a file reviewed happens once the load confirms its content
 	// fingerprint; see applyDiffFingerprint. A file whose content changed
 	// since it was marked reviewed is invalidated instead of re-marked.
@@ -299,6 +301,8 @@ func (m *model) closeDiff() {
 	m.preAttachOld, m.preAttachNew = 0, 0
 	m.diffOff = 0
 	m.diffCur = 0
+	m.diffHOff = 0
+	m.diffMaxW = 0
 	m.diffPath, m.diffOldPath, m.diffFile = "", "", nil
 	m.editor = commentEditor{}
 	m.searchMode = false
@@ -317,6 +321,7 @@ func (m *model) applyDiffLoaded(text []string, raw string) {
 	m.diffLines = text
 	m.diffPlain = plainTexts(text)
 	m.diffHasContent = diffPlainHasContent(m.diffPlain)
+	m.computeDiffWidthLimit()
 	m.diffLower = lowerRuneLines(m.diffPlain)
 	m.diffMeta = parseDiffMeta(m.diffPlain, m.diffWidth())
 	m.diffLineText = parseRawDiffLineTexts(raw)
@@ -325,6 +330,51 @@ func (m *model) applyDiffLoaded(text []string, raw string) {
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
 	m.refreshSearch(true)
+}
+
+// computeDiffWidthLimit measures the widest rendered plain line for the
+// horizontal scroll range and resets the offset: every fresh load starts at
+// column 0, and the max offset is clamped to the new content.
+func (m *model) computeDiffWidthLimit() {
+	maxW := 0
+	for _, pl := range m.diffPlain {
+		if isHunkHeaderPlain(pl) {
+			continue
+		}
+		if w := vw(pl); w > maxW {
+			maxW = w
+		}
+	}
+	m.diffMaxW = maxW
+	m.diffHOff = 0
+}
+
+// isHunkHeaderPlain reports whether a plain diff row is a hunk header
+// ("@@ ..." or bare "@@").
+func isHunkHeaderPlain(pl string) bool {
+	return strings.HasPrefix(pl, "@@ ") || pl == "@@"
+}
+
+// diffMaxHOff is the furthest horizontal scroll offset for the current file.
+func (m model) diffMaxHOff() int {
+	return max(0, m.diffMaxW-m.diffWidth())
+}
+
+// diffScrollLeft / diffScrollRight scroll long diff code lines horizontally
+// by a fixed step (Shift+← / Shift+→). Comments, the inline editor and the
+// pre-attach card are not scrolled. When nothing overflows, Shift+→ says so.
+func (m model) diffScrollLeft(k string) (tea.Model, tea.Cmd) {
+	m.diffHOff = clamp(m.diffHOff-8, 0, m.diffMaxHOff())
+	return m, nil
+}
+
+func (m model) diffScrollRight(k string) (tea.Model, tea.Cmd) {
+	if m.diffMaxHOff() == 0 {
+		m.setNotice("no long lines to scroll")
+		return m, nil
+	}
+	m.diffHOff = clamp(m.diffHOff+8, 0, m.diffMaxHOff())
+	return m, nil
 }
 
 // diffPlainHasContent reports whether any plain diff line is non-blank and
@@ -660,6 +710,7 @@ func (m model) diffFullKey(k string) (tea.Model, tea.Cmd) {
 	m.diffFull = !m.diffFull
 	m.diffOff = 0
 	m.diffCur = 0
+	m.diffHOff = 0
 	m.diffFile = m.fileAt(m.diffPath)
 	return m, m.loadCmd(m.diffPath)
 }
@@ -689,6 +740,7 @@ func (m model) diffComment(k string) (tea.Model, tea.Cmd) {
 // re-running git diff or recomputing outdated state.
 func (m model) diffLayoutKey(k string) (tea.Model, tea.Cmd) {
 	m.layout = m.layout.next()
+	m.diffHOff = 0
 	if !m.diffShowing() {
 		return m, nil
 	}
@@ -712,6 +764,7 @@ func (m model) diffLayoutKey(k string) (tea.Model, tea.Cmd) {
 // edited); when there is nothing to reload only the state flips.
 func (m model) diffWhitespaceKey(k string) (tea.Model, tea.Cmd) {
 	m.diffIgnoreWS = !m.diffIgnoreWS
+	m.diffHOff = 0
 	if m.diffShowing() {
 		m.diffLoading = true
 		m.diffErr = ""
@@ -756,6 +809,7 @@ func (m model) diffReload(k string) (tea.Model, tea.Cmd) {
 	m.searchSpans = nil
 	m.jumpOpen = false
 	m.jumpInput = ""
+	m.diffHOff = 0
 	m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
 	m.diffLoading = true
 	return m, m.loadCmd(m.diffPath)
@@ -1225,7 +1279,8 @@ func (m model) viewDiff() string {
 			selected := m.sameCommentLine(d.codeIdx, m.diffCur)
 			hovered := m.hoverRow == dispIdx+1
 			fitted := false
-			if selected || hovered || d.foldedComment {
+			scrollable := m.diffHOff > 0 && (d.codeIdx < 0 || d.codeIdx >= len(m.diffPlain) || !isHunkHeaderPlain(m.diffPlain[d.codeIdx]))
+			if (selected || hovered || d.foldedComment) && !scrollable {
 				var fw int
 				var simple bool
 				line, fw, simple = fitWidthW(line, w)
@@ -1235,6 +1290,13 @@ func (m model) viewDiff() string {
 				line = applyBg(line, m.theme.CommentLine)
 			} else {
 				line = withHover(line, selected, hovered, m.theme)
+			}
+			if scrollable {
+				// Horizontal scroll: drop the first hoff visible columns of
+				// the already-styled code row, then clip to the viewport.
+				line = clip(ansi.TruncateLeft(line, m.diffHOff, ""), w)
+				view = append(view, line)
+				continue
 			}
 			if fitted {
 				// fitWidthW already bounded the line to w columns and the

@@ -434,6 +434,11 @@ func init() {
 					b.WriteString("  ")
 				}
 			}
+			if m.diffHOff > 0 {
+				b.WriteString("col ")
+				b.WriteString(itoa(m.diffHOff))
+				b.WriteString("  ")
+			}
 			b.WriteString(itoa(min(m.diffOff+1, len(m.diffDisplay))))
 			b.WriteByte('/')
 			b.WriteString(itoa(len(m.diffDisplay)))
