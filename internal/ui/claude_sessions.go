@@ -197,6 +197,22 @@ func (m model) claudeMove(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// claudeHalfPage moves the Claude session cursor half a visible page up or
+// down (PgUp/Ctrl+U, PgDn/Ctrl+D) within the visible (filtered) sessions.
+func (m model) claudeHalfPage(k string) (tea.Model, tea.Cmd) {
+	vis := m.claudeVisibleSessions()
+	if len(vis) == 0 {
+		return m, nil
+	}
+	delta := m.claudeViewport().halfRows()
+	if k == "pgup" || k == "ctrl+u" {
+		delta = -delta
+	}
+	m.claudePage.cursor = clamp(m.claudePage.cursor+delta, 0, len(vis)-1)
+	m.syncClaudeViewport()
+	return m, nil
+}
+
 // claudeStartFilter enters the filter input, keeping any existing query so
 // pressing / again edits it (the tree/repo filter behavior). The selected
 // session is remembered so clearing the filter returns to it.

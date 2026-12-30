@@ -263,7 +263,12 @@ only.
 
 `Space` toggles the reviewed mark on a file row and folds or unfolds a
 directory row; the footer's `Space` hint follows the row under the cursor
-(`Space reviewed` / `Space fold`). Directory fold state is remembered by path
+(`Space reviewed` / `Space fold`). `V` toggles the whole change set in one
+press: when any file is still unreviewed it marks every file reviewed,
+otherwise it clears all marks (the status bar reports how many changed), and
+directory counts, the active review filter and persistence follow. All list
+pages (tree, ref picker, repository and Claude pickers) also page half a
+screen at a time with `Ctrl+D`/`PgDn` and `Ctrl+U`/`PgUp`. Directory fold state is remembered by path
 across tree rebuilds (typing or clearing a path filter, toggling low-attention
 files, reloading the change list); expanding a directory clears the memory.
 Opening a file marks it reviewed. The diff page is a full screen; `J` / `K`
@@ -553,6 +558,8 @@ the file to read when a terminal refuses OSC 52.
 | Key | Action |
 |---|---|
 | `↑` `↓` / `k` `j` | move between repositories |
+| `Ctrl+D` / `PgDn` | half page down |
+| `Ctrl+U` / `PgUp` | half page up |
 | `Enter` / `l` / `→` | open the repository, or expand a group directory |
 | `h` / `←` | collapse the group directory, or go to its parent |
 | `Tab` / `Space` | fold or unfold a group directory |
@@ -571,6 +578,9 @@ the file to read when a terminal refuses OSC 52.
 | `Enter` / `l` / `→` | open the diff, or expand a directory |
 | `←` | collapse the directory, or go to its parent |
 | `Space` | toggle reviewed (on a directory: fold it) |
+| `V` | toggle all files reviewed (mark every file in the change set, or clear all marks) |
+| `Ctrl+D` / `PgDn` | half page down |
+| `Ctrl+U` / `PgUp` | half page up |
 | `Tab` | fold or unfold the current directory |
 | `Shift+↓` / `Shift+↑` | expand all / collapse all |
 | `g` / `G` | first / last row |
@@ -641,6 +651,8 @@ the file to read when a terminal refuses OSC 52.
 | Key | Action |
 |---|---|
 | `↑` `↓` / `k` `j` / `g` `G` | move between running sessions |
+| `Ctrl+D` / `PgDn` | half page down |
+| `Ctrl+U` / `PgUp` | half page up |
 | `Enter` / `l` / `→` | send comments to the selected running session |
 | `/` | filter sessions by name or path (type to filter, Enter keeps, Esc clears) |
 | `r` | rescan running sessions |
@@ -662,6 +674,8 @@ on); the branch column stays visible and one click or `Tab` away.
 | Key | Action |
 |---|---|
 | `↑` `↓` / `k` `j` | move within the focused column |
+| `Ctrl+D` / `PgDn` | half page down in the focused column |
+| `Ctrl+U` / `PgUp` | half page up in the focused column |
 | `g` / `G` | first / last row |
 | `Tab` / `←` / `→` / `l` | switch column (opens focused on commits) |
 | `/` | fuzzy search branches (type to filter, Enter keeps, Esc clears; Enter again picks) |

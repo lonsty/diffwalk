@@ -24,6 +24,12 @@ func (v viewport) listRows() int {
 	return n
 }
 
+// halfRows is the half-page step for keyboard paging: half the visible list
+// rows, at least one.
+func (v viewport) halfRows() int {
+	return max(1, v.listRows()/2)
+}
+
 // clamp keeps a scroll offset inside the list: the window never scrolls past
 // the end and a small list pins at 0. It does not move the offset to follow a
 // cursor; rendering and mouse hit-testing use it directly, so a wheel scroll

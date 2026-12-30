@@ -84,6 +84,75 @@ func (m model) treeReviewed(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// treeHalfPage moves the tree cursor half a visible page up or down and keeps
+// it in view (PgUp/Ctrl+U, PgDn/Ctrl+D), like the diff and help pages.
+func (m model) treeHalfPage(k string) (tea.Model, tea.Cmd) {
+	if len(m.rows) == 0 {
+		return m, nil
+	}
+	delta := m.treeViewport().halfRows()
+	if k == "pgup" || k == "ctrl+u" {
+		delta = -delta
+	}
+	m.cursor = clamp(m.cursor+delta, 0, len(m.rows)-1)
+	m.syncViewport()
+	return m, nil
+}
+
+// treeReviewedAll is the V key: mark every file in the change set reviewed
+// when any file is unreviewed, otherwise clear all reviewed marks. Only paths
+// whose mark changed get fresh fingerprints and persistence; directory counts
+// and filtered views follow the new marks.
+func (m model) treeReviewedAll(k string) (tea.Model, tea.Cmd) {
+	if len(m.files) == 0 {
+		return m, nil
+	}
+	mark := false
+	for i := range m.files {
+		if !m.files[i].Reviewed {
+			mark = true
+			break
+		}
+	}
+	var changed []string
+	for i := range m.files {
+		if m.files[i].Reviewed == mark {
+			continue
+		}
+		m.files[i].Reviewed = mark
+		changed = append(changed, m.files[i].Path)
+	}
+	if len(changed) == 0 {
+		return m, nil
+	}
+	// Reconcile detached tree nodes with the new marks before syncing.
+	var walk func([]*diff.TreeNode)
+	walk = func(ns []*diff.TreeNode) {
+		for _, n := range ns {
+			if n.IsDir {
+				walk(n.Children)
+				continue
+			}
+			if n.File != nil {
+				n.File.Reviewed = mark
+			}
+		}
+	}
+	walk(m.tree)
+	m.syncReviewed(changed...)
+	if m.revFilter != filterAll {
+		m.rebuild()
+	}
+	m.cursor = clamp(m.cursor, 0, max(0, len(m.rows)-1))
+	m.syncViewport()
+	if mark {
+		m.setNotice("marked " + countNoun(len(changed), "file") + " reviewed")
+	} else {
+		m.setNotice("cleared " + countNoun(len(changed), "reviewed mark"))
+	}
+	return m, nil
+}
+
 func (m model) treeFold(k string) (tea.Model, tea.Cmd) {
 	if cur := m.currentNode(); cur != nil {
 		cur.Expanded = !cur.Expanded

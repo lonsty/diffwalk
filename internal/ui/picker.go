@@ -638,6 +638,34 @@ func (m model) pickerMove(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// pickerHalfPage moves the focused column's cursor half a visible page up or
+// down (PgUp/Ctrl+U, PgDn/Ctrl+D). The branch column reloads the selected
+// branch's commits like arrow movement; the commit column keeps the existing
+// end-of-list paging trigger.
+func (m model) pickerHalfPage(k string) (tea.Model, tea.Cmd) {
+	p := &m.picker
+	delta := m.pickerViewport().halfRows()
+	if k == "pgup" || k == "ctrl+u" {
+		delta = -delta
+	}
+	cur := p.cursor()
+	list := p.list()
+	if len(list) == 0 {
+		return m, nil
+	}
+	before := *cur
+	*cur = clamp(*cur+delta, 0, len(list)-1)
+	if p.col == 0 {
+		if *cur == before {
+			// No movement: keep the commit selection and avoid reloading.
+			return m, nil
+		}
+		p.wantCommit = ""
+		return m, p.loadCommits(m)
+	}
+	return m, m.commitCursorPaged()
+}
+
 func (m model) pickerGoto(k string) (tea.Model, tea.Cmd) {
 	p := &m.picker
 	cur := p.cursor()

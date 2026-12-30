@@ -467,6 +467,21 @@ func (m model) repoMove(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// repoHalfPage moves the repository picker cursor half a visible page up or
+// down (PgUp/Ctrl+U, PgDn/Ctrl+D).
+func (m model) repoHalfPage(k string) (tea.Model, tea.Cmd) {
+	if len(m.rps.rows) == 0 {
+		return m, nil
+	}
+	delta := m.repoViewport().halfRows()
+	if k == "pgup" || k == "ctrl+u" {
+		delta = -delta
+	}
+	m.rps.cursor = clamp(m.rps.cursor+delta, 0, len(m.rps.rows)-1)
+	m.syncRepoViewport()
+	return m, nil
+}
+
 func (m model) repoGoto(k string) (tea.Model, tea.Cmd) {
 	p := &m.rps
 	if k == "home" || k == "g" {
