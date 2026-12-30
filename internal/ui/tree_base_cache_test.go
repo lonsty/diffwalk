@@ -29,6 +29,10 @@ func refRebuildTree(m model) []*diff.TreeNode {
 			if !f.Reviewed {
 				continue
 			}
+		case filterWithComments:
+			if len(m.comments[f.Path]) == 0 {
+				continue
+			}
 		}
 		if q != "" && !strings.Contains(strings.ToLower(f.Path), q) {
 			continue
@@ -89,8 +93,12 @@ func TestRebuildUsesPrunedBaseTreeMatchingFullBuild(t *testing.T) {
 	}
 	m := model{files: files, width: 100, height: 30, opts: DefaultOptions()}
 	m.theme = m.opts.Theme
+	m.comments = map[string]map[string]Comment{
+		"a/one.go":  {"c1": {ID: "c1", Path: "a/one.go"}},
+		"b/four.go": {"c2": {ID: "c2", Path: "b/four.go", Resolved: true}},
+	}
 	for _, showAll := range []bool{false, true} {
-		for _, rf := range []reviewedFilter{filterAll, filterUnreviewed, filterReviewed} {
+		for _, rf := range []reviewedFilter{filterAll, filterUnreviewed, filterReviewed, filterWithComments} {
 			for _, filter := range []string{"", "a/", "one", "zzz"} {
 				for _, collapse := range []string{"", "a", "b"} {
 					m.showAll = showAll

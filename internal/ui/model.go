@@ -77,20 +77,25 @@ type fetchMsg struct {
 	err error
 }
 
-// reviewedFilter selects which files the tree shows by review state.
+// reviewedFilter selects which files the tree shows by review state (or by
+// comment presence: filterWithComments keeps files with any comment).
 type reviewedFilter int
 
 const (
 	filterAll reviewedFilter = iota
 	filterUnreviewed
 	filterReviewed
+	filterWithComments
 )
 
-// next cycles all -> unreviewed -> reviewed -> all; dir -1 reverses.
+// next cycles all -> unreviewed -> reviewed -> commented -> all; dir -1
+// reverses the order.
 func (f reviewedFilter) next(dir int) reviewedFilter {
 	if dir < 0 {
 		switch f {
 		case filterAll:
+			return filterWithComments
+		case filterWithComments:
 			return filterReviewed
 		case filterReviewed:
 			return filterUnreviewed
@@ -103,6 +108,8 @@ func (f reviewedFilter) next(dir int) reviewedFilter {
 		return filterUnreviewed
 	case filterUnreviewed:
 		return filterReviewed
+	case filterReviewed:
+		return filterWithComments
 	default:
 		return filterAll
 	}
@@ -114,6 +121,8 @@ func (f reviewedFilter) label() string {
 		return "unreviewed"
 	case filterReviewed:
 		return "reviewed"
+	case filterWithComments:
+		return "commented"
 	}
 	return "all"
 }
@@ -143,7 +152,7 @@ type changeListState struct {
 	cursor       int
 	offset       int
 	showAll      bool
-	revFilter    reviewedFilter    // tree filter: all / unreviewed only / reviewed only
+	revFilter    reviewedFilter    // tree filter: all / unreviewed / reviewed / commented
 	filterMode   bool              // tree path filter input is active
 	filter       string            // tree path filter query (case-insensitive substring)
 	lowerPaths   map[string]string // path -> lowercase, cached for filter matching
@@ -853,6 +862,10 @@ func (m *model) rebuild() {
 			if !f.Reviewed {
 				return false
 			}
+		case filterWithComments:
+			if m.fileCommentCounts(f.Path).Total() == 0 {
+				return false
+			}
 		}
 		if q != "" {
 			lp, ok := m.lowerPaths[f.Path]
@@ -881,6 +894,15 @@ func (m *model) rebuild() {
 	walk(m.tree)
 	diff.Annotate(m.tree)
 	m.refreshRows()
+}
+
+// rebuildIfCommentedFilter re-prunes the tree after a comment change when
+// the commented filter is active: the filter decides visibility from the
+// comment set, so newly added or removed threads must re-select the rows.
+func (m *model) rebuildIfCommentedFilter() {
+	if m.revFilter == filterWithComments {
+		m.rebuild()
+	}
 }
 
 // reloadCmd re-reads the change list asynchronously.

@@ -80,6 +80,7 @@ func (m *model) deleteCommentByID(path, id string) bool {
 			delete(m.outdatedComments, path)
 		}
 	}
+	m.rebuildIfCommentedFilter()
 	return true
 }
 

@@ -57,7 +57,19 @@ func TestTreeReviewedFilterCycles(t *testing.T) {
 	if !strings.Contains(hint, "filter: reviewed") {
 		t.Fatalf("footer hint missing filter state: %q", hint)
 	}
-	// U cycles backwards from reviewed -> unreviewed -> all.
+	// u again -> commented (no comments in this fixture: no rows).
+	m = pressKey(m, "u")
+	if m.revFilter != filterWithComments {
+		t.Fatalf("revFilter = %v, want commented", m.revFilter)
+	}
+	if got := treeRowPaths(m); len(got) != 0 {
+		t.Fatalf("commented rows without comments = %v", got)
+	}
+	// U cycles backwards from commented -> reviewed -> unreviewed -> all.
+	m = pressKey(m, "U")
+	if m.revFilter != filterReviewed {
+		t.Fatalf("after U revFilter = %v, want reviewed", m.revFilter)
+	}
 	m = pressKey(m, "U")
 	if m.revFilter != filterUnreviewed {
 		t.Fatalf("after U revFilter = %v, want unreviewed", m.revFilter)
@@ -68,6 +80,11 @@ func TestTreeReviewedFilterCycles(t *testing.T) {
 	}
 	if got := treeRowPaths(m); len(got) != 4 {
 		t.Fatalf("all rows after cycle = %v", got)
+	}
+	// U from all goes straight to commented.
+	m = pressKey(m, "U")
+	if m.revFilter != filterWithComments {
+		t.Fatalf("U from all revFilter = %v, want commented", m.revFilter)
 	}
 }
 
@@ -86,10 +103,14 @@ func TestTreeReviewedFilterEmptyStateAndClear(t *testing.T) {
 	if !strings.Contains(view, "no unreviewed files") || !strings.Contains(view, "u show all files") {
 		t.Fatalf("empty state message missing: %q", view)
 	}
-	// u again -> reviewed (one row); u again -> all.
+	// u again -> reviewed (one row); u again -> commented (none); u again -> all.
 	m = pressKey(m, "u")
 	if len(treeRowPaths(m)) != 1 {
 		t.Fatalf("reviewed rows = %v, want one", treeRowPaths(m))
+	}
+	m = pressKey(m, "u")
+	if m.revFilter != filterWithComments || len(treeRowPaths(m)) != 0 {
+		t.Fatalf("commented rows = %v filter=%v, want none", treeRowPaths(m), m.revFilter)
 	}
 	m = pressKey(m, "u")
 	if len(treeRowPaths(m)) != 1 || m.revFilter != filterAll {

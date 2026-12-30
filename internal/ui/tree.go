@@ -240,7 +240,7 @@ func (m *model) jumpUnreviewed(dir int) {
 			return
 		}
 	}
-	if m.revFilter == filterReviewed {
+	if m.revFilter == filterReviewed || m.revFilter == filterWithComments {
 		m.setNotice("no unreviewed files shown · u changes the filter")
 		return
 	}
@@ -413,12 +413,16 @@ func (m model) emptyTreeLines() []string {
 	// one instead.
 	if m.revFilter != filterAll && len(m.rows) == 0 && visibleIgnoringRev > 0 {
 		head := "no unreviewed files"
-		if m.revFilter == filterReviewed {
-			head = "no reviewed files"
+		dim := "the tree shows only unreviewed files"
+		switch m.revFilter {
+		case filterReviewed:
+			head, dim = "no reviewed files", "the tree shows only reviewed files"
+		case filterWithComments:
+			head, dim = "no commented files", "the tree shows only files with comments"
 		}
 		return []string{
 			fg(m.theme.Body, head),
-			fg(m.theme.Dim, "the tree shows only "+m.revFilter.label()+" files"),
+			fg(m.theme.Dim, dim),
 			fg(m.theme.Faint, "u show all files"),
 		}
 	}
@@ -445,6 +449,10 @@ func (m model) counts() (files, reviewed, lowAttention int) {
 			}
 		case filterReviewed:
 			if !f.Reviewed {
+				continue
+			}
+		case filterWithComments:
+			if m.fileCommentCounts(f.Path).Total() == 0 {
 				continue
 			}
 		}

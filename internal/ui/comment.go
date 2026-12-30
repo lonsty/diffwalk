@@ -224,9 +224,40 @@ func (m *model) rereadComments() {
 	// Derived outdated state is preserved for comments already known (it is
 	// recomputed on change-list reloads and diff loads); externally added
 	// comments start active until the next reload rechecks them.
+	changed := commentPresenceChanged(m.comments, fresh)
 	m.comments = fresh
 	m.loadedIDs = dbIDs
 	m.invalidateAnchorIndex()
+	if changed {
+		m.rebuildIfCommentedFilter()
+	}
+}
+
+// commentPresenceChanged reports whether the set of file paths that have at
+// least one comment differs between before and after; the commented tree
+// filter only depends on that set, so it re-prunes only when it changes.
+func commentPresenceChanged(before, after map[string]map[string]Comment) bool {
+	count := func(cs map[string]map[string]Comment) int {
+		n := 0
+		for _, byID := range cs {
+			if len(byID) > 0 {
+				n++
+			}
+		}
+		return n
+	}
+	if count(before) != count(after) {
+		return true
+	}
+	for path, byID := range after {
+		if len(byID) == 0 {
+			continue
+		}
+		if len(before[path]) == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // setComment stores or replaces the root message of the active comment for
@@ -290,6 +321,7 @@ func (m *model) applyDelete(c Comment) {
 			delete(m.outdatedComments, m.diffPath)
 		}
 	}
+	m.rebuildIfCommentedFilter()
 }
 
 // applyEditRoot replaces the root message body of prev through the store.
@@ -368,6 +400,7 @@ func (m *model) applyCreate(old, new int, quote, body string) {
 	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
 		delete(m.outdatedComments[m.diffPath], c.ID)
 	}
+	m.rebuildIfCommentedFilter()
 }
 
 // addReply appends a reply to thread id through the store (re-reading the

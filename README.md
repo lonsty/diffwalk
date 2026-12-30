@@ -235,11 +235,13 @@ The loop is: open a file, read it, go to the next one.
 - **Hidden low-attention files** do not appear at all; `a` includes them,
   dimmed.
 - **Review-state filter**: `u` cycles the tree between all files, unreviewed
-  files only, and reviewed files only (`U` cycles backwards). The path filter
-  and the low-attention toggle combine with it; the title and footer name the
+  files only, reviewed files only, and commented files only (files with any
+  comment, open/resolved/outdated; `U` cycles backwards). The path filter and
+  the low-attention toggle combine with it; the title and footer name the
   active filter, directory counts and `n`/`N` follow the filtered rows, and an
   empty filtered tree says how to clear it (`u show all files`). The filter is
-  kept across reloads and never changes reviewed marks.
+  kept across reloads and never changes reviewed marks; in commented mode
+  adding or deleting a comment refreshes the visible rows.
 
 The tree header also summarizes the comments of the whole range with the
 same three-type vocabulary as the diff footer (for example
@@ -551,7 +553,7 @@ the file to read when a terminal refuses OSC 52.
 | `Shift+↓` / `Shift+↑` | expand all / collapse all |
 | `g` / `G` | first / last row |
 | `a` | include low-attention files |
-| `u` / `U` | filter files by review state: all / unreviewed / reviewed (U cycles backwards) |
+| `u` / `U` | filter files by review state: all / unreviewed / reviewed / commented (U cycles backwards) |
 | `/` | filter files by path (type to filter, Enter keeps, Esc clears) |
 | `n` / `N` | jump to the next / previous unreviewed file (wraps) |
 | `I` | generate default ignore config (press twice to confirm; never overwrites an existing one) |
