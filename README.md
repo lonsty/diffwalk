@@ -62,6 +62,7 @@ All configuration is by environment variable.
 | `DIFFWALK_BASE` | any ref | auto-detected | initial base ref |
 | `DIFFWALK_COMPARE` | `two-dot`, `three-dot` | `two-dot` | comparison mode |
 | `DIFFWALK_LAYOUT` | `auto`, `unified`, `split` | `auto` | diff layout; `auto` uses side-by-side at 150+ columns |
+| `DIFFWALK_WHITESPACE` | `ignore`, `1`, `true` | unset | start on the diff page ignoring whitespace-only changes (`git diff -w`) |
 | `DIFFWALK_THEME` | `auto`, `dark`, `light` | `auto` | colour theme; `auto` follows the terminal background |
 | `DIFFWALK_ICONS` | `0`, `1` | `1` | `0` turns off Nerd Font icons |
 | `NO_COLOR` | any non-empty value | unset | disables colour output in the UI and diff; takes precedence over `DIFFWALK_THEME` |
@@ -303,7 +304,9 @@ stays unified below that, `unified` and `split` force one layout regardless of
 width, and the current layout is shown as a `[auto]`/`[unified]`/`[split]`
 badge in the page title. Switching re-renders the cached diff without running
 git again and keeps the cursor, search and comment folds. `DIFFWALK_LAYOUT`
-sets the starting layout. Tabs are expanded to four spaces (`--tabs 4`)
+sets the starting layout. Press `w` to toggle ignoring whitespace-only changes:
+the diff page (and change list) reload with `git diff -w`, pure whitespace or
+indentation edits disappear, and an `[ignore-ws]` badge marks the state. Tabs are expanded to four spaces (`--tabs 4`)
 instead of delta's eight-space default. User `[delta]` gitconfig is ignored
 (`--no-gitconfig`) so its line-number format and layout cannot break
 diffwalk's line anchors; the diff colour follows `DIFFWALK_THEME`
@@ -586,6 +589,7 @@ the file to read when a terminal refuses OSC 52.
 | `J` / `K` | next / previous file |
 | `f` | whole file vs changed hunks |
 | `s` | cycle diff layout: auto / unified / split |
+| `w` | toggle ignoring whitespace-only changes |
 | `i` | comment on the current line (or double-click an uncommented line; double-clicking a commented line toggles its fold) |
 | `m` | outdated mode: process outdated comments in this file (move/click pre-attach, Enter attach, } next { prev, x resolve (stays), d delete) |
 | `a` | reply to the comment thread on the current line |

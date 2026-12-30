@@ -157,6 +157,7 @@ func (m *model) loadCmdMode(path string, opened bool) tea.Cmd {
 func (m *model) loadCmdModeOpt(path string, opened, computeOutdated bool) tea.Cmd {
 	full := m.diffFull
 	layout := m.layout
+	ignoreWS := m.diffIgnoreWS
 	m.diffGen++
 	gen := m.diffGen
 	base, head := m.base.Rev(), m.head.Rev()
@@ -179,7 +180,7 @@ func (m *model) loadCmdModeOpt(path string, opened, computeOutdated bool) tea.Cm
 	// models) the fallback computes it here.
 	reuseOutdated := computeOutdated && opened && m.hasLoadedOutdatedSnapshot(scope)
 	return func() tea.Msg {
-		raw, err := repo.FileDiff(mode, base, head, path, oldPath, full)
+		raw, err := repo.FileDiffOpts(mode, base, head, path, oldPath, full, ignoreWS)
 		if err != nil {
 			return diffLoadedMsg{path: path, full: full, gen: gen, scope: scope, opened: opened, err: err}
 		}
@@ -656,6 +657,27 @@ func (m model) diffLayoutKey(k string) (tea.Model, tea.Cmd) {
 		return m, m.loadCmdModeOpt(m.diffPath, m.diffOpened, false)
 	}
 	return m, nil
+}
+
+// diffWhitespaceKey toggles ignoring whitespace-only changes. Toggling
+// re-reads the change list and reloads the shown file through the normal
+// reload pipeline (the file list itself changes when a file is whitespace-only
+// edited); when there is nothing to reload only the state flips.
+func (m model) diffWhitespaceKey(k string) (tea.Model, tea.Cmd) {
+	m.diffIgnoreWS = !m.diffIgnoreWS
+	if m.diffShowing() {
+		m.diffLoading = true
+		m.diffErr = ""
+		return m, m.reloadCmd()
+	}
+	return m, nil
+}
+
+func (m model) diffWhitespaceBadge() string {
+	if !m.diffIgnoreWS {
+		return ""
+	}
+	return m.modeBadge("ignore-ws")
 }
 
 func (m model) diffReply(k string) (tea.Model, tea.Cmd) {

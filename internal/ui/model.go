@@ -318,6 +318,7 @@ type diffState struct {
 	diffDisplayRebuilds int
 	diffFull            bool       // whole file vs changed hunks only
 	layout              diffLayout // diff layout: auto / unified / split
+	diffIgnoreWS        bool       // diff loaded with git -w (ignore whitespace-only changes)
 	diffLoading         bool
 	diffErr             string // last diff load failure, shown in the diff body and status bar
 	diffOpened          bool   // the pending diff load was triggered by opening a file
@@ -465,6 +466,7 @@ func New(repo *git.Repository, base string, opts Options) (model, error) {
 	}
 	m.lastN = 1
 	m.layout = opts.Layout
+	m.diffIgnoreWS = opts.IgnoreWhitespace
 	m.loadIgnore()
 	if err := m.reload(); err != nil {
 		return model{}, err
@@ -516,6 +518,7 @@ type reloadInput struct {
 	headBranch      string // checked-out branch ("" when detached)
 	headBranchKnown bool   // headBranch was read (an empty value means detached)
 	match           func(string) bool
+	ignoreWS        bool
 	oldScope        string
 	oldFps          map[string]string
 	oldMarked       map[string]bool
@@ -564,9 +567,18 @@ func performReload(in reloadInput) reloadResult {
 			return reloadResult{err: err}
 		}
 	}
-	files, err := in.repo.ListChangedRange(rng, in.head.Rev(), in.match)
+	files, err := in.repo.ListChangedRangeOpts(rng, in.head.Rev(), in.match, in.ignoreWS)
 	if err != nil {
 		return reloadResult{err: err}
+	}
+	// Outdated state is derived against the full change set even while the
+	// ignore-whitespace view hides whitespace-only files: toggling the view
+	// must not flip comments on those files to outdated (and back).
+	outdatedFiles := files
+	if in.ignoreWS {
+		if full, ferr := in.repo.ListChangedRangeOpts(rng, in.head.Rev(), in.match, false); ferr == nil {
+			outdatedFiles = full
+		}
 	}
 	base := in.base.Resolved(in.repo)
 	head := in.head.Resolved(in.repo)
@@ -575,10 +587,6 @@ func performReload(in reloadInput) reloadResult {
 	if !in.headBranchKnown {
 		headBranch = in.repo.HeadBranchName()
 	}
-	paths := make([]string, 0, len(files))
-	for i := range files {
-		paths = append(paths, files[i].Path)
-	}
 	scope, _ := reviewIdentity(in.repo, in.mode, base, head, headBranch)
 	var baseCommit string
 	if mergeBase != "" {
@@ -586,11 +594,19 @@ func performReload(in reloadInput) reloadResult {
 	} else {
 		baseCommit = reviewBaselineCommit(in.repo, in.mode, base, head)
 	}
-	fps, blobs := fingerprintsAndBlobs(in.repo, baseCommit, head, files)
 	baseBefore := ""
 	if in.store != nil {
 		baseBefore = in.store.MetaBase(scope)
 	}
+	// Fingerprints, marks and outdated state all use the full change set:
+	// reviewed marks and comment state on whitespace-only files must survive
+	// the view toggle.
+	fpFiles := outdatedFiles
+	paths := make([]string, 0, len(fpFiles))
+	for i := range fpFiles {
+		paths = append(paths, fpFiles[i].Path)
+	}
+	fps, blobs := fingerprintsAndBlobs(in.repo, baseCommit, head, fpFiles)
 	sameRange := in.oldScope != "" && in.oldScope == scope
 	reviewed := map[string]bool{}
 	for p := range in.oldMarked {
@@ -610,7 +626,8 @@ func performReload(in reloadInput) reloadResult {
 	for i := range files {
 		files[i].Reviewed = reviewed[files[i].Path]
 	}
-	outdated := comment.ComputeOutdated(in.repo, baseCommit, head, files, blobs, comments)
+	// Anchor blobs come from the same pass as the fingerprints (outdatedFiles).
+	outdated := comment.ComputeOutdated(in.repo, baseCommit, head, outdatedFiles, blobs, comments)
 	return reloadResult{
 		files: files, base: base, head: head, scope: scope,
 		baseCommit: baseCommit, headBranch: headBranch, headBranchOK: true, baseBefore: baseBefore,
@@ -644,6 +661,7 @@ func (m *model) reloadInput() reloadInput {
 		base: m.base, head: m.head, headBranch: headBranch,
 		headBranchKnown: headBranchKnown,
 		match:           m.ignore.Match,
+		ignoreWS:        m.diffIgnoreWS,
 		oldScope:        m.rangeScope, oldFps: oldFps, oldMarked: oldMarked,
 	}
 }
@@ -1193,6 +1211,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.reloading = false
 		if msg.err != nil {
 			m.listErr = msg.err.Error()
+			// A toggle that armed a reload (for example w) set diffLoading;
+			// a failed reload must not leave the diff page stuck on
+			// "rendering…": keep the previous diff visible instead.
+			if m.diffShowing() {
+				m.diffLoading = false
+			}
 			return m, nil
 		}
 		// A reload changes the range/files; any in-flight diff load was

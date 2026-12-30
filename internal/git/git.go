@@ -426,11 +426,18 @@ func (r *Repository) HeadSnapshotWithBranch(branch string, branchKnown bool) Hea
 // untracked files. exclude (optional, nil means no filtering) classifies each
 // path as a low-attention file: the entries are still returned, only marked.
 func (r *Repository) ListChanged(mode CompareMode, base, head string, exclude func(string) bool) ([]diff.FileEntry, error) {
+	return r.ListChangedOpts(mode, base, head, exclude, false)
+}
+
+// ListChangedOpts is ListChanged with an ignore-whitespace option: when
+// ignoreWS is true the underlying git diff runs with -w, so files whose only
+// changes are whitespace drop out of the list.
+func (r *Repository) ListChangedOpts(mode CompareMode, base, head string, exclude func(string) bool, ignoreWS bool) ([]diff.FileEntry, error) {
 	rng, err := r.DiffRange(mode, base, head)
 	if err != nil {
 		return nil, err
 	}
-	return r.listChangedRange(rng, head, exclude)
+	return r.listChangedRange(rng, head, exclude, ignoreWS)
 }
 
 // ListChangedRange is ListChanged with an already-resolved diff range (the
@@ -438,26 +445,38 @@ func (r *Repository) ListChanged(mode CompareMode, base, head string, exclude fu
 // same merge-base or range do not run git again. head is the raw head argument
 // (empty means the working tree contributes untracked files).
 func (r *Repository) ListChangedRange(rng []string, head string, exclude func(string) bool) ([]diff.FileEntry, error) {
-	return r.listChangedRange(rng, head, exclude)
+	return r.listChangedRange(rng, head, exclude, false)
 }
 
-func (r *Repository) listChangedRange(rng []string, head string, exclude func(string) bool) ([]diff.FileEntry, error) {
+// ListChangedRangeOpts is ListChangedRange with an ignore-whitespace option
+// (see ListChangedOpts).
+func (r *Repository) ListChangedRangeOpts(rng []string, head string, exclude func(string) bool, ignoreWS bool) ([]diff.FileEntry, error) {
+	return r.listChangedRange(rng, head, exclude, ignoreWS)
+}
+
+func (r *Repository) listChangedRange(rng []string, head string, exclude func(string) bool, ignoreWS bool) ([]diff.FileEntry, error) {
 	// Status letters/rename pairs and line counts come from one
 	// `git diff --raw --numstat` call (raw records first, then numstat); git
 	// does not emit both formats for --name-status --numstat. -M detects
 	// renames and -z keeps any legal path parseable. If the combined output
 	// cannot be parsed, fall back to two separate calls so the result matches
 	// the previous behavior on unexpected git output.
-	entries, ok, err := r.diffRawNumstat(rng...)
+	entries, ok, err := r.diffRawNumstat(ignoreWS, rng...)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
-		statusOut, err := r.RawOut(append([]string{"diff", "--name-status", "-M", "-z"}, rng...)...)
+		ws := []string{}
+		if ignoreWS {
+			ws = []string{"-w"}
+		}
+		statusArgs := append([]string{"diff", "--name-status", "-M", "-z"}, ws...)
+		statusOut, err := r.RawOut(append(statusArgs, rng...)...)
 		if err != nil {
 			return nil, err
 		}
-		numOut, err := r.RawOut(append([]string{"diff", "--numstat", "-M", "-z"}, rng...)...)
+		numArgs := append([]string{"diff", "--numstat", "-M", "-z"}, ws...)
+		numOut, err := r.RawOut(append(numArgs, rng...)...)
 		if err != nil {
 			return nil, err
 		}
@@ -574,8 +593,12 @@ func parseNumstatZ(out string, entries map[string]diff.FileEntry) {
 // raw records (status letters, rename pairs) followed by numstat records
 // (added/deleted counts). ok is false when the output does not have the
 // expected raw-then-numstat shape, so the caller can fall back.
-func (r *Repository) diffRawNumstat(revArgs ...string) (map[string]diff.FileEntry, bool, error) {
-	out, err := r.RawOut(append([]string{"diff", "--raw", "--numstat", "-M", "-z"}, revArgs...)...)
+func (r *Repository) diffRawNumstat(ignoreWS bool, revArgs ...string) (map[string]diff.FileEntry, bool, error) {
+	head := []string{"diff", "--raw", "--numstat", "-M", "-z"}
+	if ignoreWS {
+		head = append(head, "-w")
+	}
+	out, err := r.RawOut(append(head, revArgs...)...)
 	if err != nil {
 		return nil, false, err
 	}
@@ -631,6 +654,9 @@ func (r *Repository) diffRawNumstat(revArgs ...string) (map[string]diff.FileEntr
 	if rawCount > 0 && numOut == "" {
 		return nil, false, nil
 	}
+	// A non-empty output with no raw record (for example a numstat-only
+	// stream under -w for an added whitespace-only file) is an unexpected
+	// shape: report it so the caller takes the two-call fallback.
 	if rawCount == 0 && strings.TrimSpace(out) != "" {
 		return nil, false, nil
 	}
@@ -734,15 +760,26 @@ func (r *Repository) ListCommits(ref string, n int) []CommitEntry {
 // "show file"). oldPath is the base-side path for a renamed file; pass ""
 // otherwise.
 func (r *Repository) FileDiff(mode CompareMode, from, to, path, oldPath string, full bool) (string, error) {
+	return r.FileDiffOpts(mode, from, to, path, oldPath, full, false)
+}
+
+// FileDiffOpts is FileDiff with an ignore-whitespace option: ignoreWS adds
+// git's -w so whitespace-only changes do not appear in the diff.
+func (r *Repository) FileDiffOpts(mode CompareMode, from, to, path, oldPath string, full, ignoreWS bool) (string, error) {
 	ctx := []string{"--unified=3"}
 	if full {
 		// larger than any real file; git clamps to the file length
 		ctx = []string{"--unified=1000000"}
 	}
+	ws := []string{}
+	if ignoreWS {
+		ws = []string{"-w"}
+	}
 
 	// Untracked file: compare against /dev/null.
 	if to == "" && !r.Tracked(path) && r.Exists(path) {
 		a := []string{"diff", "--no-color", "--no-index"}
+		a = append(a, ws...)
 		a = append(a, ctx...)
 		a = append(a, "/dev/null", path)
 		out, _ := r.Cmd(a...).Output()
@@ -753,7 +790,8 @@ func (r *Repository) FileDiff(mode CompareMode, from, to, path, oldPath string, 
 	if err != nil {
 		return "", err
 	}
-	args := append([]string{"diff", "--no-color", "-M"}, ctx...)
+	args := append([]string{"diff", "--no-color", "-M"}, ws...)
+	args = append(args, ctx...)
 	args = append(args, rng...)
 	// :(literal) keeps glob characters in real file names from matching
 	// sibling files.

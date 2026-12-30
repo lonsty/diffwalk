@@ -143,6 +143,9 @@ type Options struct {
 	Icons   bool
 	Compare git.CompareMode
 	Layout  diffLayout
+	// IgnoreWhitespace starts the diff page with whitespace-only changes
+	// hidden (git -w) when set (DIFFWALK_WHITESPACE).
+	IgnoreWhitespace bool
 	// NoColor disables colour output (NO_COLOR set): the theme carries no
 	// colours and the diff renderer's ANSI output is stripped.
 	NoColor bool
@@ -183,7 +186,7 @@ func themeForValue(v string) Theme {
 }
 
 // OptionsFromEnv reads NO_COLOR, DIFFWALK_THEME, DIFFWALK_ICONS,
-// DIFFWALK_COMPARE and DIFFWALK_LAYOUT. NO_COLOR takes precedence over DIFFWALK_THEME and selects
+// DIFFWALK_COMPARE, DIFFWALK_LAYOUT and DIFFWALK_WHITESPACE. NO_COLOR takes precedence over DIFFWALK_THEME and selects
 // the colourless theme.
 func OptionsFromEnv() Options {
 	opts := DefaultOptions()
@@ -201,6 +204,10 @@ func OptionsFromEnv() Options {
 	}
 	if layout, ok := parseDiffLayout(os.Getenv("DIFFWALK_LAYOUT")); ok {
 		opts.Layout = layout
+	}
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("DIFFWALK_WHITESPACE"))) {
+	case "ignore", "1", "true":
+		opts.IgnoreWhitespace = true
 	}
 	return opts
 }

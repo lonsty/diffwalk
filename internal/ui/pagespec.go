@@ -316,6 +316,7 @@ func init() {
 				{text: m.diffMode(), body: true, fixed: true},
 				{text: m.modeBadge(m.compareLabel()), raw: true, badge: true},
 				{text: m.modeBadge(m.layout.label()), raw: true, badge: true},
+				{text: m.diffWhitespaceBadge(), raw: true, badge: true},
 			}
 		},
 		Right: func(m model) string { return m.headerChips() },
@@ -378,6 +379,7 @@ func init() {
 				hint("diff-reply"),
 				hint("diff-outdated"),
 				hint("diff-layout"),
+				hint("diff-whitespace"),
 				hint("diff-export"),
 				hint("diff-send"),
 				hint("diff-help"),
