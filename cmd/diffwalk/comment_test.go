@@ -1887,3 +1887,144 @@ func TestCommentCLISummary(t *testing.T) {
 		t.Fatal("summary changed the database file")
 	}
 }
+
+func TestCommentCLIExportIncludeResolved(t *testing.T) {
+	r := newCLIRepo(t)
+	openID := r.seedComment(t, "open note")
+	resolvedID := r.seedComment(t, "resolved note")
+	if code, _, errs := r.run(t, "", "resolve", resolvedID, "--as", "Claude"); code != 0 {
+		t.Fatalf("resolve seed: %d %q", code, errs)
+	}
+	// Default export keeps skipping resolved threads.
+	code, md, errs := r.run(t, "", "export")
+	if code != 0 || !strings.Contains(md, "comments: 1") || !strings.Contains(md, openID) || strings.Contains(md, resolvedID) {
+		t.Fatalf("default export: code=%d errs=%q md=%q", code, errs, md)
+	}
+	// --include-resolved pulls resolved threads into the default set and body.
+	code, inc, errs := r.run(t, "", "export", "--include-resolved")
+	if code != 0 || errs != "" {
+		t.Fatalf("include-resolved export: code=%d errs=%q", code, errs)
+	}
+	if !strings.Contains(inc, "comments: 2") || !strings.Contains(inc, openID) || !strings.Contains(inc, resolvedID) || !strings.Contains(inc, "resolved note") {
+		t.Fatalf("include-resolved md = %q", inc)
+	}
+	// JSON mirrors the same set and text.
+	code, out, errs := r.run(t, "", "export", "--json", "--include-resolved")
+	if code != 0 || errs != "" {
+		t.Fatalf("include-resolved json: code=%d errs=%q", code, errs)
+	}
+	var res cliExportResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("json: %v\n%s", err, out)
+	}
+	if res.Count != 2 || len(res.IDs) != 2 || res.Text != inc {
+		t.Fatalf("include-resolved json = %+v", res)
+	}
+	// --out writes the same body.
+	outPath := filepath.Join(t.TempDir(), "out.md")
+	code, confirm, errs := r.run(t, "", "export", "--include-resolved", "--out", outPath)
+	if code != 0 || !strings.Contains(confirm, outPath) || errs != "" {
+		t.Fatalf("include-resolved --out: code=%d out=%q errs=%q", code, confirm, errs)
+	}
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != inc {
+		t.Fatalf("out file differs from stdout")
+	}
+	// --status open ignores --include-resolved for selection.
+	code, openOnly, _ := r.run(t, "", "export", "--status", "open", "--include-resolved")
+	if code != 0 || strings.Contains(openOnly, resolvedID) || !strings.Contains(openOnly, openID) {
+		t.Fatalf("status open include-resolved md = %q", openOnly)
+	}
+	// --status resolved without the flag: header only + stderr notice.
+	code, hdrOnly, errs := r.run(t, "", "export", "--status", "resolved")
+	if code != 0 || !strings.Contains(hdrOnly, "scope: master...feature/x") || strings.Contains(hdrOnly, "### [") {
+		t.Fatalf("status resolved md: code=%d out=%q", code, hdrOnly)
+	}
+	if !strings.Contains(errs, "resolved threads are skipped by the Markdown export") {
+		t.Fatalf("status resolved stderr = %q", errs)
+	}
+	// JSON also prints the notice.
+	code, out, errs = r.run(t, "", "export", "--json", "--status", "resolved")
+	if code != 0 || !strings.Contains(errs, "the Markdown text field skips resolved threads") || strings.Contains(errs, "use --json") {
+		t.Fatalf("status resolved json stderr: code=%d errs=%q", code, errs)
+	}
+	var rj cliExportResult
+	if err := json.Unmarshal([]byte(out), &rj); err != nil || rj.Count != 1 || rj.IDs[0] != resolvedID {
+		t.Fatalf("status resolved json = %+v err=%v", rj, err)
+	}
+	// With --include-resolved the resolved thread is rendered and no notice.
+	code, mdRes, errs := r.run(t, "", "export", "--status", "resolved", "--include-resolved")
+	if code != 0 || errs != "" || !strings.Contains(mdRes, resolvedID) || !strings.Contains(mdRes, "resolved note") {
+		t.Fatalf("status resolved include-resolved: code=%d errs=%q md=%q", code, errs, mdRes)
+	}
+	// Empty resolved selection prints no notice.
+	if code, _, _ := r.run(t, "", "reopen", resolvedID, "--as", "Claude"); code != 0 {
+		t.Fatal("reopen failed")
+	}
+	code, mdEmpty, errs := r.run(t, "", "export", "--status", "resolved")
+	if code != 0 || errs != "" || strings.Contains(mdEmpty, "### [") {
+		t.Fatalf("resolved empty: code=%d errs=%q md=%q", code, errs, mdEmpty)
+	}
+	// open+resolved has bodies, so no notice even without the flag.
+	code, mdBoth, errs := r.run(t, "", "export", "--status", "open,resolved")
+	if code != 0 || errs != "" || !strings.Contains(mdBoth, openID) {
+		t.Fatalf("open,resolved: code=%d errs=%q md=%q", code, errs, mdBoth)
+	}
+	// Unknown flags still rejected.
+	if code, _, errs := r.run(t, "", "export", "--include-resolved=yes"); code != 2 || !strings.Contains(errs, "unknown flag") {
+		t.Fatalf("include-resolved with value: code=%d errs=%q", code, errs)
+	}
+
+	// A scope with only resolved comments: the default export is empty and
+	// prints no notice (the notice is only for an explicit --status resolved).
+	r2 := newCLIRepo(t)
+	onlyResolved := r2.seedComment(t, "done note")
+	if code, _, _ := r2.run(t, "", "resolve", onlyResolved, "--as", "Claude"); code != 0 {
+		t.Fatal("resolve failed")
+	}
+	code, out, errs = r2.run(t, "", "export")
+	if code != 0 || errs != "" || strings.Contains(out, "### [") {
+		t.Fatalf("default export resolved-only: code=%d errs=%q out=%q", code, errs, out)
+	}
+	code, out, errs = r2.run(t, "", "export", "--include-resolved")
+	if code != 0 || errs != "" || !strings.Contains(out, "### ["+onlyResolved+"]") {
+		t.Fatalf("default include-resolved resolved-only: code=%d errs=%q out=%q", code, errs, out)
+	}
+
+	// A resolved comment whose own quote or body contains the literal
+	// "### [" must not suppress the resolved-only notice: the notice is
+	// driven by the rendered count, not by scanning the Markdown.
+	r3 := newCLIRepo(t)
+	t.Setenv("DIFFWALK_HOME", r3.home)
+	repo, err := discoverIn(r3.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := deriveScope(repo, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tricky, err := db.CreateComment(store.NewComment{
+		Scope: spec.key, Mode: "two-dot", Kind: spec.kind, Base: spec.base,
+		Path: "a.txt", New: 2, Quote: "TWO", Blob: repo.Fingerprint("", "a.txt"),
+		Body: "see markdown ### [heading](x) in the doc",
+	}, store.Actor{Name: "ann", Source: comment.SourceHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetResolved(tricky.ID, true, store.Actor{Name: "Claude", Source: comment.SourceClaude}); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	code, out, errs = r3.run(t, "", "export", "--status", "resolved")
+	if code != 0 || !strings.Contains(errs, "resolved threads are skipped by the Markdown export") || strings.Contains(out, "### [") {
+		t.Fatalf("resolved-only with ### [ body: code=%d errs=%q out=%q", code, errs, out)
+	}
+}

@@ -9,15 +9,43 @@ import (
 	"github.com/lonsty/diffwalk/internal/git"
 )
 
+// FormatOptions selects optional FormatWithOptions output variations.
+type FormatOptions struct {
+	// IncludeResolved keeps resolved threads in the body (the header count
+	// includes them) instead of skipping them like Format does.
+	IncludeResolved bool
+}
+
 // Format renders the given comment threads as compact Markdown for LLM-based
 // fixes. Comments are ordered by path, then line number, then creation time
 // and id, grouped under one heading per file so the path is not repeated for
 // each comment. Each entry carries its stable comment id alongside the line
 // anchors (new and/or old), the quoted source line and every message in the
-// thread with its author; resolved comments are skipped. The header includes
-// CLI usage hints so an agent receiving the text knows how to reply, edit,
+// thread with its author; resolved comments are skipped (Format is
+// FormatWithOptions with the zero FormatOptions). The header includes CLI
+// usage hints so an agent receiving the text knows how to reply, edit,
 // resolve or leave a comment open.
 func Format(repoName, scope string, base, head git.Ref, mode git.CompareMode, comments map[string]map[string]Comment) string {
+	return FormatWithOptions(repoName, scope, base, head, mode, comments, FormatOptions{})
+}
+
+// FormatWithOptions is Format with explicit output options. The zero
+// FormatOptions value produces the same bytes as Format; IncludeResolved
+// renders resolved threads in sorted order and counts them in the header.
+func FormatWithOptions(repoName, scope string, base, head git.Ref, mode git.CompareMode, comments map[string]map[string]Comment, opts FormatOptions) string {
+	text, _ := formatWithOptions(repoName, scope, base, head, mode, comments, opts)
+	return text
+}
+
+// FormatWithOptionsCount is FormatWithOptions that also reports how many
+// comment entries it rendered into the body (the header count), so callers
+// can tell a header-only output from a skipped-resolved one without scanning
+// the text.
+func FormatWithOptionsCount(repoName, scope string, base, head git.Ref, mode git.CompareMode, comments map[string]map[string]Comment, opts FormatOptions) (string, int) {
+	return formatWithOptions(repoName, scope, base, head, mode, comments, opts)
+}
+
+func formatWithOptions(repoName, scope string, base, head git.Ref, mode git.CompareMode, comments map[string]map[string]Comment, opts FormatOptions) (string, int) {
 	type item struct {
 		path string
 		c    Comment
@@ -25,7 +53,7 @@ func Format(repoName, scope string, base, head git.Ref, mode git.CompareMode, co
 	var items []item
 	for path, byID := range comments {
 		for _, c := range byID {
-			if c.Resolved {
+			if c.Resolved && !opts.IncludeResolved {
 				continue
 			}
 			items = append(items, item{path: path, c: c})
@@ -98,5 +126,5 @@ func Format(repoName, scope string, base, head git.Ref, mode git.CompareMode, co
 			b.WriteString("\n")
 		}
 	}
-	return strings.TrimRight(b.String(), "\n") + "\n"
+	return strings.TrimRight(b.String(), "\n") + "\n", len(items)
 }

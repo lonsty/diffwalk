@@ -342,12 +342,14 @@ the file (folded and resolved comments included; a folded comment unfolds as
 the cursor lands on it). Press `x` to mark the comment resolved (folded by default, or
 shown as a dimmed `✓ resolved · new 42` card when unfolded) or reopen
 it, and `d` twice to delete it (the status bar asks for confirmation first). Resolved comments stay visible and persisted but are
-skipped by export and send.
+skipped by the TUI export and send and by the comment CLI export unless
+`--include-resolved` is passed.
 
 Comment counts use three mutually exclusive types with the identity
 `total = open + resolved + outdated`:
 
-- **open** — neither outdated nor resolved (what export and send include);
+- **open** — neither outdated nor resolved (what TUI export/send and the
+  default comment CLI export include);
 - **resolved** — not outdated and marked resolved;
 - **outdated** — outdated, whether or not it is marked resolved.
 
@@ -763,7 +765,7 @@ through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
 diffwalk comment list [--json|--count] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment export [--json] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json]
 diffwalk comment summary [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
@@ -813,10 +815,16 @@ diffwalk comment delete <id> --as Claude
   `--path` (all must match).
 - `export` prints the same compact Markdown the TUI copies with `y` (scope
   header with `list`/`reply`/`resolve` hints, comments grouped by path and
-  line, all thread messages); resolved threads are always skipped, and without
-  `--status` it exports the open (not outdated) threads like the TUI.
-  `--status` selects another class (`--status resolved` therefore prints the
-  header with no bodies). `--out FILE` writes the text to a file atomically
+  line, all thread messages); without `--status` it exports the open (not
+  outdated) threads like the TUI and resolved threads are skipped in the body.
+  `--include-resolved` extends the default (no `--status`) set to open +
+  resolved and renders resolved threads in the Markdown body too (the header
+  `comments:` count and `--json`/`--out` follow the same set); with `--status`
+  it only affects rendering, not the class filter. `--status` selects another
+  class; `--status resolved` without `--include-resolved` prints the header
+  with no bodies and notes on standard error that resolved threads are skipped
+  (the `--json` notice names the `text` field and suggests
+  `--include-resolved`). `--out FILE` writes the text to a file atomically
   (creating parent directories) and still prints the confirmation line on
   standard output. Exporting a `--scope` whose outdated state is unknown (a
   scope passed by key rather than derived from the current work tree) warns on

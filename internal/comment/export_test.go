@@ -94,3 +94,32 @@ func TestFormatThreeDotEmptyAndSkipsResolved(t *testing.T) {
 		t.Fatalf("resolved should be skipped:\n%s", got)
 	}
 }
+
+func TestFormatWithOptionsIncludeResolved(t *testing.T) {
+	comments := map[string]map[string]Comment{
+		"a.go": {
+			"caaaaaaa": {ID: "caaaaaaa", New: 1, Resolved: true, Messages: []Message{{Seq: 1, Author: "ann", Body: "done"}}},
+			"caaaaaab": {ID: "caaaaaab", New: 2, Messages: []Message{{Seq: 1, Author: "ann", Body: "open"}}},
+		},
+	}
+	// Zero options must be byte-identical to Format.
+	zero := FormatWithOptions("svc", "master..WT", git.Ref{Branch: "master"}, git.Ref{}, git.CompareTwoDot, comments, FormatOptions{})
+	if want := Format("svc", "master..WT", git.Ref{Branch: "master"}, git.Ref{}, git.CompareTwoDot, comments); zero != want {
+		t.Fatalf("zero options differ from Format:\ngot  %q\nwant %q", zero, want)
+	}
+	got := FormatWithOptions("svc", "master..WT", git.Ref{Branch: "master"}, git.Ref{}, git.CompareTwoDot, comments, FormatOptions{IncludeResolved: true})
+	if !strings.Contains(got, "comments: 2") || !strings.Contains(got, "[caaaaaaa]") || !strings.Contains(got, "done") || !strings.Contains(got, "[caaaaaab]") {
+		t.Fatalf("IncludeResolved omitted a thread or count:\n%s", got)
+	}
+	// Ordering stays path/line: new:1 (resolved) before new:2 (open).
+	if strings.Index(got, "[caaaaaaa]") > strings.Index(got, "[caaaaaab]") {
+		t.Fatalf("resolved thread out of order:\n%s", got)
+	}
+	// FormatWithOptionsCount reports the rendered entry count.
+	if text, n := FormatWithOptionsCount("svc", "master..WT", git.Ref{Branch: "master"}, git.Ref{}, git.CompareTwoDot, comments, FormatOptions{}); text != zero || n != 1 {
+		t.Fatalf("default count: text equal=%v n=%d, want 1", text == zero, n)
+	}
+	if _, n := FormatWithOptionsCount("svc", "master..WT", git.Ref{Branch: "master"}, git.Ref{}, git.CompareTwoDot, comments, FormatOptions{IncludeResolved: true}); n != 2 {
+		t.Fatalf("include-resolved count = %d, want 2", n)
+	}
+}

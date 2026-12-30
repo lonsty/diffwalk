@@ -19,7 +19,7 @@ import (
 
 const commentUsage = `usage:
   diffwalk comment list [--json|--count] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment export [--json] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json]
   diffwalk comment summary [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
@@ -48,8 +48,12 @@ names containing commas work; with resolve/reopen --all it narrows the batch);
 --count prints only the
 number of matching comments. export prints the same
 compact Markdown the TUI copies with y; without --status it exports open
-comments (not outdated), with --out FILE it writes the text to that file;
---json prints a structured object whose text field matches the Markdown.
+comments (not outdated), --include-resolved also includes resolved threads in
+the default set and Markdown body (with --status it only affects rendering,
+the class filter stays); with --out FILE it writes the text to that file;
+--json prints a structured object whose text field matches the Markdown. A
+resolved-only export without --include-resolved has a header and no bodies
+and says so on standard error.
 `
 
 // commentCLI holds the injectable environment for testing.
@@ -728,18 +732,20 @@ func filterCommentsByAuthor(comments map[string]map[string]comment.Comment, filt
 
 // exportSelection returns the comments the export text should include. With
 // no status filter it matches the TUI y export: open (unresolved, not
-// outdated) comments only. With --status it keeps the selected three-type
-// classes (comment.Format still drops resolved entries, so resolved-only
-// exports have a header with no bodies, matching the TUI rule that resolved
-// threads are skipped).
-func exportSelection(comments map[string]map[string]comment.Comment, outdated map[string]map[string]bool, known bool, filter map[string]bool) map[string]map[string]comment.Comment {
+// outdated) comments, plus resolved ones when includeResolved is set. With
+// --status it keeps the selected three-type classes; FormatWithOptions still
+// skips resolved entries unless includeResolved is set, so resolved-only
+// exports without the flag have a header with no bodies.
+func exportSelection(comments map[string]map[string]comment.Comment, outdated map[string]map[string]bool, known bool, filter map[string]bool, includeResolved bool) map[string]map[string]comment.Comment {
 	out := map[string]map[string]comment.Comment{}
 	for path, byID := range comments {
 		for id, cm := range byID {
 			isOutdated := known && outdated[path][id]
 			if len(filter) == 0 {
-				// Default export is the TUI y set: open comments only.
-				if cm.Resolved || isOutdated {
+				// Default export is the TUI y set: open comments only (or
+				// open + resolved with --include-resolved); outdated is
+				// always left out of the default set.
+				if isOutdated || (cm.Resolved && !includeResolved) {
 					continue
 				}
 			} else if !filter[commentStatusType(cm.Resolved, isOutdated)] {
@@ -755,7 +761,7 @@ func exportSelection(comments map[string]map[string]comment.Comment, outdated ma
 }
 
 func (c *commentCLI) cmdExport(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "out"}, []string{"json"}, []string{"status", "path", "author"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "out"}, []string{"json", "include-resolved"}, []string{"status", "path", "author"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment export: %v\n", err)
 		return 2
@@ -796,10 +802,19 @@ func (c *commentCLI) cmdExport(args []string) int {
 	for _, st := range statusFilter {
 		filterSet[st] = true
 	}
-	// Filter by status; comment.Format itself skips resolved entries, so the
-	// resolved class is excluded from the bodies the same way the TUI does.
-	selected := exportSelection(filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"]), outdated, known, filterSet)
-	text := comment.Format(repo.ProjectName(), spec.key, spec.baseRef, spec.head, spec.mode, selected)
+	// Filter by status; FormatWithOptions skips resolved entries unless
+	// --include-resolved is set, so a resolved-only Markdown export without
+	// the flag has a header and no bodies.
+	includeResolved := pf.bools["include-resolved"]
+	selected := exportSelection(filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"]), outdated, known, filterSet, includeResolved)
+	text, rendered := comment.FormatWithOptionsCount(repo.ProjectName(), spec.key, spec.baseRef, spec.head, spec.mode, selected, comment.FormatOptions{IncludeResolved: includeResolved})
+	if !includeResolved && rendered == 0 && len(filterSet) == 1 && filterSet["resolved"] && countCommentsIn(selected) > 0 {
+		if pf.bools["json"] {
+			fmt.Fprintln(c.stderr, "diffwalk comment export: the Markdown text field skips resolved threads (add --include-resolved to render them)")
+		} else {
+			fmt.Fprintln(c.stderr, "diffwalk comment export: resolved threads are skipped by the Markdown export (use --json or --include-resolved to see them)")
+		}
+	}
 	outText := text
 	if pf.bools["json"] {
 		jsonText, err := exportJSON(repo.ProjectName(), spec, selected, outdated, known, text)
