@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -220,7 +221,13 @@ func (m model) renderClaudeRow(sess claude.Session, selected, hovered bool, widt
 	}
 	b.addColored(m.theme.Dim, status)
 	if sess.CWD != "" {
-		b.add("  " + fg(m.theme.Faint, shortHome(sess.CWD)))
+		cwd := shortHome(sess.CWD)
+		if strings.IndexByte(cwd, '\033') >= 0 {
+			b.add("  " + fg(m.theme.Faint, cwd))
+		} else {
+			b.add("  ")
+			b.addColored(m.theme.Faint, cwd)
+		}
 	}
 	line := b.StringPadded(width)
 	return withHover(line, selected, hovered, m.theme)

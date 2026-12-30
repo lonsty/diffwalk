@@ -710,18 +710,36 @@ func (m model) renderRepoRow(r repoRow, selected, hovered bool, width int) strin
 			}
 		}
 		b.addColored(m.theme.Dir, icon)
-		b.add(" " + bold(fg(m.theme.Dir, n.Name)) + fg(m.theme.Dim, "/"))
+		if strings.IndexByte(n.Name, '\033') >= 0 {
+			// A name with an unterminated escape must be measured together
+			// with its trailing SGR like the old combined add did.
+			b.add(" " + bold(fg(m.theme.Dir, n.Name)) + fg(m.theme.Dim, "/"))
+		} else {
+			b.add(" ")
+			b.addBoldColored(m.theme.Dir, n.Name)
+			b.addColored(m.theme.Dim, "/")
+		}
 		if n.RepoCnt > 0 {
-			b.rightAlign(fg(m.theme.Guide, itoa(n.RepoCnt)), width-1)
+			// The count is plain ASCII digits, so its display width is its
+			// byte length; rightAlignWidth reuses that instead of rescanning.
+			cnt := itoa(n.RepoCnt)
+			b.rightAlignWidth(fg(m.theme.Guide, cnt), len(cnt), width-1)
 		}
 	} else if n.Entry != nil {
 		e := n.Entry
 		st := e.Status
 		b.addColored(m.theme.Body, repoIcon(m.opts.Icons))
-		b.add(" " + fg(m.theme.Body, n.Name))
-		b.add("  " + m.repoBranchLabel(st))
+		if strings.IndexByte(n.Name, '\033') >= 0 {
+			b.add(" " + fg(m.theme.Body, n.Name))
+		} else {
+			b.add(" ")
+			b.addColored(m.theme.Body, n.Name)
+		}
+		b.add("  ")
+		b.add(m.repoBranchLabel(st))
 		if seg := m.repoStatusSegments(st); seg != "" {
-			b.add("  " + seg)
+			b.add("  ")
+			b.add(seg)
 		}
 	}
 
