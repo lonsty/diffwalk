@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -3788,5 +3789,163 @@ func TestCommentCLIReplySeqAfterDelete(t *testing.T) {
 	// Out-of-range message reports the gap-aware max seq too.
 	if _, _, errs := r.run(t, "", "delete", id, "--seq", "9", "--as", "Claude"); !strings.Contains(errs, "no message 9") || !strings.Contains(errs, "3 messages") {
 		t.Fatalf("out of range after gap: %q", errs)
+	}
+}
+
+func TestCommentCLIListJSONL(t *testing.T) {
+	r := newCLIRepo(t)
+	os.MkdirAll(filepath.Join(r.dir, "dir"), 0o755)
+	os.WriteFile(filepath.Join(r.dir, "dir/b.txt"), []byte("one\n"), 0o644)
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = r.dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("add", "-A", "dir/b.txt")
+	runGit("commit", "-qm", "add dir/b")
+	ann := store.Actor{Name: "ann", Source: comment.SourceHuman}
+	r.seedCommentAs(t, ann, "a.txt", "a one")
+	r.seedCommentAs(t, ann, "a.txt", "a two")
+	r.seedCommentAs(t, ann, "dir/b.txt", "b one")
+	// Empty scope: --jsonl writes nothing at all.
+	code, out, errs := r.run(t, "", "list", "--jsonl", "--path", "missing.go")
+	if code != 0 || out != "" {
+		t.Fatalf("empty jsonl: code=%d out=%q errs=%q", code, out, errs)
+	}
+	// Each line is one compact JSON object identical to the --json array
+	// elements, in the same filtered/sorted order.
+	code, jout, errs := r.run(t, "", "list", "--json", "--sort", "created")
+	if code != 0 {
+		t.Fatalf("list --json: code=%d errs=%q", code, errs)
+	}
+	var want []cliComment
+	if err := json.Unmarshal([]byte(jout), &want); err != nil {
+		t.Fatalf("json: %v", err)
+	}
+	code, lout, errs := r.run(t, "", "list", "--jsonl", "--sort", "created")
+	if code != 0 {
+		t.Fatalf("list --jsonl: code=%d errs=%q", code, errs)
+	}
+	if n := strings.Count(lout, "\n"); n != len(want) {
+		t.Fatalf("jsonl newline count = %d, want %d:\n%s", n, len(want), lout)
+	}
+	lines := strings.Split(strings.TrimSuffix(lout, "\n"), "\n")
+	if len(lines) != len(want) {
+		t.Fatalf("jsonl lines = %d, want %d:\n%s", len(lines), len(want), lout)
+	}
+	for i, ln := range lines {
+		if ln == "" || strings.HasPrefix(ln, " ") || strings.Contains(ln, "\r") || strings.HasSuffix(ln, " ") {
+			t.Fatalf("line %d is not compact: %q", i, ln)
+		}
+		var got cliComment
+		if err := json.Unmarshal([]byte(ln), &got); err != nil {
+			t.Fatalf("line %d invalid JSON: %v", i, err)
+		}
+		if !reflect.DeepEqual(got, want[i]) {
+			t.Fatalf("line %d = %+v, want %+v", i, got, want[i])
+		}
+	}
+	// Reverse and path filter match --json order too.
+	code, lout, _ = r.run(t, "", "list", "--jsonl", "--sort", "created", "--reverse", "--path", "a.txt")
+	if code != 0 {
+		t.Fatalf("filtered jsonl failed")
+	}
+	var gotIDs []string
+	for _, ln := range strings.Split(strings.TrimRight(lout, "\n"), "\n") {
+		var got cliComment
+		if err := json.Unmarshal([]byte(ln), &got); err != nil {
+			t.Fatal(err)
+		}
+		gotIDs = append(gotIDs, got.ID)
+	}
+	code, jout, _ = r.run(t, "", "list", "--json", "--sort", "created", "--reverse", "--path", "a.txt")
+	var wantF []cliComment
+	if err := json.Unmarshal([]byte(jout), &wantF); err != nil {
+		t.Fatal(err)
+	}
+	if len(gotIDs) != len(wantF) {
+		t.Fatalf("filtered jsonl = %d, want %d", len(gotIDs), len(wantF))
+	}
+	for i := range gotIDs {
+		if gotIDs[i] != wantF[i].ID {
+			t.Fatalf("filtered order[%d] = %s, want %s", i, gotIDs[i], wantF[i].ID)
+		}
+	}
+	// Mutually exclusive with --json and --count.
+	if code, _, errs := r.run(t, "", "list", "--jsonl", "--json"); code != 2 || !strings.Contains(errs, "cannot be combined") {
+		t.Fatalf("jsonl+json: code=%d errs=%q", code, errs)
+	}
+	if code, _, errs := r.run(t, "", "list", "--jsonl", "--count"); code != 2 || !strings.Contains(errs, "cannot be combined") {
+		t.Fatalf("jsonl+count: code=%d errs=%q", code, errs)
+	}
+	if code, _, errs := r.run(t, "", "list", "--json", "--count", "--jsonl"); code != 2 || !strings.Contains(errs, "cannot be combined") {
+		t.Fatalf("three-way conflict: code=%d errs=%q", code, errs)
+	}
+
+}
+
+func TestCommentCLISummaryJSONL(t *testing.T) {
+	r := newCLIRepo(t)
+	os.MkdirAll(filepath.Join(r.dir, "dir"), 0o755)
+	os.WriteFile(filepath.Join(r.dir, "dir/b.txt"), []byte("one\n"), 0o644)
+	cmd := exec.Command("git", "add", "-A", "dir/b.txt")
+	cmd.Dir = r.dir
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v %s", err, out)
+	}
+	cmd = exec.Command("git", "commit", "-qm", "add dir/b")
+	cmd.Dir = r.dir
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v %s", err, out)
+	}
+	ann := store.Actor{Name: "ann", Source: comment.SourceHuman}
+	r.seedCommentAs(t, ann, "a.txt", "a one")
+	r.seedCommentAs(t, ann, "a.txt", "a two")
+	r.seedCommentAs(t, ann, "dir/b.txt", "b one")
+	// Empty scope writes nothing.
+	code, out, errs := r.run(t, "", "summary", "--jsonl", "--path", "missing.go")
+	if code != 0 || out != "" {
+		t.Fatalf("empty summary jsonl: code=%d out=%q errs=%q", code, out, errs)
+	}
+	// Lines match the --json paths in order and fields.
+	code, jout, errs := r.run(t, "", "summary", "--json", "--sort", "total")
+	if code != 0 {
+		t.Fatalf("summary json: code=%d errs=%q", code, errs)
+	}
+	var sum cliSummary
+	if err := json.Unmarshal([]byte(jout), &sum); err != nil {
+		t.Fatal(err)
+	}
+	code, lout, errs := r.run(t, "", "summary", "--jsonl", "--sort", "total")
+	if code != 0 {
+		t.Fatalf("summary jsonl: code=%d errs=%q", code, errs)
+	}
+	lines := strings.Split(strings.TrimRight(lout, "\n"), "\n")
+	if len(lines) != len(sum.Paths) {
+		t.Fatalf("summary jsonl lines = %d, want %d", len(lines), len(sum.Paths))
+	}
+	for i, ln := range lines {
+		var pc cliPathCounts
+		if err := json.Unmarshal([]byte(ln), &pc); err != nil {
+			t.Fatalf("line %d: %v", i, err)
+		}
+		want := sum.Paths[i]
+		want.LatestUpdated = time.Time{}
+		if !reflect.DeepEqual(pc, want) {
+			t.Fatalf("line %d = %+v, want %+v", i, pc, want)
+		}
+		if strings.Contains(ln, "LatestUpdated") {
+			t.Fatalf("internal field leaked: %s", ln)
+		}
+	}
+	// Mutually exclusive with --json.
+	if code, _, errs := r.run(t, "", "summary", "--jsonl", "--json"); code != 2 || !strings.Contains(errs, "cannot be combined") {
+		t.Fatalf("summary jsonl+json: code=%d errs=%q", code, errs)
 	}
 }

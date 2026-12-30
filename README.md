@@ -822,10 +822,10 @@ before the picker itself quits). Review marks and comments are stored per reposi
 through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
-diffwalk comment list [--json|--count] [--sort path|line|created|updated|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json]
-diffwalk comment summary [--json] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment summary [--json|--jsonl] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--json]
 diffwalk comment edit <id> [--seq N] --as Claude --message "clarified wording" [--json]
@@ -966,6 +966,12 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   `total` (comment count descending) or `updated` (latest update among the
   comments included by `--status`/filters, descending), ties broken by path;
   `--json`'s `paths` array follows the same order and an unknown value exits 2.
+- `list --jsonl` prints one compact JSON object per matching comment (same
+  fields and `--sort`/`--reverse` order as the `--json` array; nothing when
+  no comment matches); `summary --jsonl` prints one compact line per path
+  with `path`/`total`/`open`/`resolved`/`outdated` in the same order as
+  `summary --json`'s `paths`. `--jsonl` is rejected with exit code 2 when
+  combined with `--json` (or `--count` for `list`).
 - `list --count` prints only the matching comment count (`0 comments`/`1
   comment`/`N comments`) after the same `--status`/`--path`/`--author`/`--text` filters; it is
   mutually exclusive with `--json` (exit code 2) and never prints the

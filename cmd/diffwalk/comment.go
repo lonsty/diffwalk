@@ -19,10 +19,10 @@ import (
 )
 
 const commentUsage = `usage:
-  diffwalk comment list [--json|--count] [--sort path|line|created|updated|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json]
-  diffwalk comment summary [--json] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment summary [--json|--jsonl] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--json]
   diffwalk comment edit <id> [--seq N] --as NAME --message TEXT|- [--json]
@@ -89,6 +89,11 @@ the class filter stays); with --out FILE it writes the text to that file;
 --json prints a structured object whose text field matches the Markdown. A
 resolved-only export without --include-resolved has a header and no bodies
 and says so on standard error.
+--jsonl prints one compact JSON object per line: list emits one comment per
+line in the same filtered/sorted order as --json, summary emits one path
+counts line (path/total/open/resolved/outdated) per path; no matches print
+nothing. --jsonl cannot be combined with --json (or --count for list) and
+exits 2.
 `
 
 // commentCLI holds the injectable environment for testing.
@@ -534,6 +539,7 @@ func parseFlagsMulti(args []string, valueFlags, boolFlags, multiFlags []string) 
 		name := strings.TrimPrefix(a, "--")
 		if eq := strings.IndexByte(name, '='); eq >= 0 {
 			key, val := name[:eq], name[eq+1:]
+
 			if isMulti[key] {
 				addMulti(key, val)
 				continue
@@ -1196,9 +1202,13 @@ func countCommentsIn(comments map[string]map[string]comment.Comment) int {
 }
 
 func (c *commentCLI) cmdList(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort"}, []string{"json", "count", "reverse"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort"}, []string{"json", "jsonl", "count", "reverse"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
+		return 2
+	}
+	if pf.bools["jsonl"] && (pf.bools["json"] || pf.bools["count"]) {
+		fmt.Fprintln(c.stderr, "diffwalk comment list: --jsonl cannot be combined with --json or --count")
 		return 2
 	}
 	if pf.bools["json"] && pf.bools["count"] {
@@ -1282,6 +1292,16 @@ func (c *commentCLI) cmdList(args []string) int {
 		if err := enc.Encode(out); err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
 			return 1
+		}
+		return 0
+	}
+	if pf.bools["jsonl"] {
+		enc := json.NewEncoder(c.stdout)
+		for _, it := range items {
+			if err := enc.Encode(toCLIComment(it.c, spec.key, known && outdated[it.path][it.c.ID], !known)); err != nil {
+				fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
+				return 1
+			}
 		}
 		return 0
 	}
@@ -1399,9 +1419,13 @@ func sortSummaryPaths(paths []cliPathCounts, key string) {
 // counts (optionally narrowed by the same --status/--path/--author/--text
 // filters as list) without modifying anything.
 func (c *commentCLI) cmdSummary(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort"}, []string{"json"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort"}, []string{"json", "jsonl"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
+		return 2
+	}
+	if pf.bools["json"] && pf.bools["jsonl"] {
+		fmt.Fprintln(c.stderr, "diffwalk comment summary: --jsonl cannot be combined with --json")
 		return 2
 	}
 	if pf.bools["__seen_status"] && len(pf.multi["status"]) == 0 {
@@ -1493,6 +1517,16 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		if err := enc.Encode(out); err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
 			return 1
+		}
+		return 0
+	}
+	if pf.bools["jsonl"] {
+		enc := json.NewEncoder(c.stdout)
+		for _, pc := range paths {
+			if err := enc.Encode(pc); err != nil {
+				fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
+				return 1
+			}
 		}
 		return 0
 	}
