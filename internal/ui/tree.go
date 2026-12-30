@@ -112,6 +112,36 @@ func (m model) treeLowAttention(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// treeSortKey cycles the tree sibling sort order (name -> changes -> status)
+// and keeps the cursor on the node it was on, matched by path (an internal
+// directory keeps its path; a file keeps its file path).
+func (m model) treeSortKey(k string) (tea.Model, tea.Cmd) {
+	anchor := ""
+	anchorDir := false
+	haveAnchor := false
+	if cur := m.currentNode(); cur != nil {
+		anchor = cur.Path
+		anchorDir = cur.IsDir
+		haveAnchor = true
+	}
+	m.treeSort = m.treeSort.NextSort()
+	m.rebuild()
+	if haveAnchor {
+		for i, r := range m.rows {
+			// Match path and kind: a deleted file `a` and an added directory
+			// `a/` share the path, so matching the path alone could jump to
+			// the other node.
+			if r.Node != nil && r.Node.Path == anchor && r.Node.IsDir == anchorDir {
+				m.cursor = i
+				break
+			}
+		}
+	}
+	m.cursor = clamp(m.cursor, 0, max(0, len(m.rows)-1))
+	m.syncViewport()
+	return m, nil
+}
+
 func (m model) treeReviewedFilter(k string) (tea.Model, tea.Cmd) {
 	dir := 1
 	if k == "U" {

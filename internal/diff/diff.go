@@ -98,6 +98,129 @@ func BuildTree(files []FileEntry) []*TreeNode {
 	return root.Children
 }
 
+// SortOrder selects the sibling order inside each directory of a file tree.
+type SortOrder int
+
+const (
+	// SortName is the default: directories first, then names ascending.
+	SortName SortOrder = iota
+	// SortChanges orders files by Added+Deleted descending, ties by name.
+	SortChanges
+	// SortStatus orders files by status (Added, Modified, Deleted, Renamed,
+	// Untracked), ties by name.
+	SortStatus
+)
+
+// NextSort cycles name -> changes -> status -> name.
+func (o SortOrder) NextSort() SortOrder {
+	switch o {
+	case SortName:
+		return SortChanges
+	case SortChanges:
+		return SortStatus
+	}
+	return SortName
+}
+
+// Label is the short name shown in the tree footer hint.
+func (o SortOrder) Label() string {
+	switch o {
+	case SortChanges:
+		return "changes"
+	case SortStatus:
+		return "status"
+	}
+	return "name"
+}
+
+// statusRank orders statuses for SortStatus: Added, Modified, Deleted,
+// Renamed, Untracked; unknown statuses last. A zero status displays as
+// Modified in the UI (statusOf), so it sorts with Modified.
+func statusRank(s Status) int {
+	switch s {
+	case Added:
+		return 0
+	case Modified, 0:
+		return 1
+	case Deleted:
+		return 2
+	case Renamed:
+		return 3
+	case Untracked:
+		return 4
+	}
+	return 9
+}
+
+// SortTree orders the tree levels for order without mutating the input
+// slices or nodes. Directories always stay before files; directory siblings
+// keep name order, while files are ordered by order's comparator (ties by
+// name). SortName returns nodes unchanged.
+func SortTree(nodes []*TreeNode, order SortOrder) []*TreeNode {
+	if order == SortName || len(nodes) == 0 {
+		return nodes
+	}
+	out := make([]*TreeNode, 0, len(nodes))
+	var dirs, files []*TreeNode
+	for _, n := range nodes {
+		if n.IsDir {
+			dirs = append(dirs, n)
+		} else {
+			files = append(files, n)
+		}
+	}
+	out = append(out, dirs...)
+	sort.SliceStable(files, func(i, j int) bool {
+		a, b := files[i], files[j]
+		switch order {
+		case SortChanges:
+			ca, cb := changeTotal(a), changeTotal(b)
+			if ca != cb {
+				return ca > cb
+			}
+		case SortStatus:
+			sa, sb := 9, 9
+			if a.File != nil {
+				sa = statusRank(a.File.Status)
+			}
+			if b.File != nil {
+				sb = statusRank(b.File.Status)
+			}
+			if sa != sb {
+				return sa < sb
+			}
+		}
+		return a.Name < b.Name
+	})
+	out = append(out, files...)
+	return out
+}
+
+func changeTotal(n *TreeNode) int {
+	if n.File == nil {
+		return 0
+	}
+	return n.File.Added + n.File.Deleted
+}
+
+// SortTreeRecursive applies SortTree to every level of a tree built by
+// BuildTree. Directory nodes are copied before their Children slice is
+// replaced, so the input tree and its shared nodes are never mutated.
+func SortTreeRecursive(nodes []*TreeNode, order SortOrder) []*TreeNode {
+	if order == SortName {
+		return nodes
+	}
+	out := SortTree(nodes, order)
+	for i, n := range out {
+		if n.IsDir && len(n.Children) > 0 {
+			cp := *n
+			cp.Children = SortTreeRecursive(n.Children, order)
+			out[i] = &cp
+		}
+	}
+	return out
+}
+
 func sortTree(n *TreeNode) {
 	sort.SliceStable(n.Children, func(i, j int) bool {
 		a, b := n.Children[i], n.Children[j]

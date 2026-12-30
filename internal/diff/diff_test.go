@@ -282,3 +282,92 @@ func TestPruneTreeSharesFileNodes(t *testing.T) {
 		t.Fatal("PruneTree must reuse the base file node pointer")
 	}
 }
+
+func TestSortTreeOrders(t *testing.T) {
+	files := []FileEntry{
+		{Path: "dir/z.go", Status: Modified, Added: 1, Deleted: 0},
+		{Path: "dir/a.go", Status: Added, Added: 2, Deleted: 0},
+		{Path: "b.go", Status: Modified, Added: 5, Deleted: 5},
+		{Path: "a.go", Status: Deleted, Added: 0, Deleted: 1},
+		{Path: "c.go", Status: Added, Added: 8, Deleted: 2},
+		{Path: "d.go", Status: Modified, Added: 10, Deleted: 0},
+		{Path: "e.go", Status: Renamed, Added: 0, Deleted: 0},
+	}
+	base := BuildTree(files)
+	nameOrder := VisibleRowsPaths(base)
+	// Name order is the default and SortTree must not change it.
+	if got := VisibleRowsPaths(SortTreeRecursive(base, SortName)); strings.Join(got, ",") != strings.Join(nameOrder, ",") {
+		t.Fatalf("SortName changed order: %v vs %v", got, nameOrder)
+	}
+	// Changes: files by total desc, ties name; directories still first, and
+	// directory siblings stay name-ordered. Totals: d 10, b 10 (d.go before
+	// b.go? no: tie -> name, so b.go before d.go? b=5+5=10, d=10+0=10, tie ->
+	// b.go then d.go), c 10? c=8+2=10 too -> b.go, c.go, d.go, a.go 1, e.go 0.
+	ch := VisibleRowsPaths(SortTreeRecursive(BuildTree(files), SortChanges))
+	if got := strings.Join(ch, ","); got != "dir,dir/a.go,dir/z.go,b.go,c.go,d.go,a.go,e.go" {
+		t.Fatalf("changes order = %s", got)
+	}
+	// Status: A, M, D, R, ? ties name. dir files: a.go Added, z.go Modified.
+	st := VisibleRowsPaths(SortTreeRecursive(BuildTree(files), SortStatus))
+	if got := strings.Join(st, ","); got != "dir,dir/a.go,dir/z.go,c.go,b.go,d.go,a.go,e.go" {
+		t.Fatalf("status order = %s", got)
+	}
+	// Input slices are not mutated.
+	if got := VisibleRowsPaths(base); strings.Join(got, ",") != strings.Join(nameOrder, ",") {
+		t.Fatalf("input tree mutated: %v", got)
+	}
+	if SortName.Label() != "name" || SortChanges.Label() != "changes" || SortStatus.Label() != "status" {
+		t.Fatalf("labels = %q %q %q", SortName.Label(), SortChanges.Label(), SortStatus.Label())
+	}
+	if SortName.NextSort() != SortChanges || SortChanges.NextSort() != SortStatus || SortStatus.NextSort() != SortName {
+		t.Fatal("NextSort cycle wrong")
+	}
+}
+
+func VisibleRowsPaths(nodes []*TreeNode) []string {
+	var rows []Row
+	VisibleRows(nodes, 0, nil, &rows)
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		if r.Node.IsDir {
+			out = append(out, "dir")
+			continue
+		}
+		out = append(out, r.Node.Path)
+	}
+	return out
+}
+
+func TestSortTreePruneKeepsOrder(t *testing.T) {
+	files := []FileEntry{
+		{Path: "a.go", Status: Modified, Added: 1},
+		{Path: "b.go", Status: Modified, Added: 9},
+		{Path: "c.go", Status: Modified, Added: 4},
+	}
+	sorted := SortTreeRecursive(BuildTree(files), SortChanges)
+	pruned := PruneTree(sorted, func(f *FileEntry) bool { return f.Path != "b.go" })
+	if got := strings.Join(VisibleRowsPaths(pruned), ","); got != "c.go,a.go" {
+		t.Fatalf("pruned order = %s", got)
+	}
+}
+
+func TestSortTreeRecursiveDoesNotMutateInput(t *testing.T) {
+	files := []FileEntry{
+		{Path: "dir/z.go", Added: 1},
+		{Path: "dir/a.go", Added: 10},
+	}
+	base := BuildTree(files)
+	before := VisibleRowsPaths(base)
+	sorted := SortTreeRecursive(base, SortChanges)
+	if got := VisibleRowsPaths(sorted); strings.Join(got, ",") != "dir,dir/a.go,dir/z.go" {
+		t.Fatalf("sorted = %v", got)
+	}
+	if after := VisibleRowsPaths(base); strings.Join(after, ",") != strings.Join(before, ",") {
+		t.Fatalf("input tree mutated by sort: %v -> %v", before, after)
+	}
+	// Zero status displays as Modified and sorts with Modified.
+	zero := BuildTree([]FileEntry{{Path: "a.go"}, {Path: "b.go", Status: Modified}, {Path: "c.go", Status: Added}})
+	if got := strings.Join(VisibleRowsPaths(SortTreeRecursive(zero, SortStatus)), ","); got != "c.go,a.go,b.go" {
+		t.Fatalf("zero-status sort = %s", got)
+	}
+}

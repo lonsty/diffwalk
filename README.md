@@ -236,6 +236,15 @@ The loop is: open a file, read it, go to the next one.
   tokens drop from the left while the diff stat stays visible.
 - **Hidden low-attention files** do not appear at all; `a` includes them,
   dimmed.
+- **Sort order**: `o` cycles the tree sibling order between `name` (default,
+  directories first then names), `changes` (largest `+`/`-` totals first,
+  ties by name) and `status` (added, modified, deleted, renamed, untracked,
+  ties by name); directories stay above files at every level and directory
+  siblings stay in name order. The footer shows the current order
+  (`sort: name` / `sort: changes` / `sort: status`); the cursor stays on the
+  same node (matched by path) and the order combines with the path filter,
+  review-state filter, hidden low-attention toggle and persists across
+  reloads without being stored.
 - **Review-state filter**: `u` cycles the tree between all files, unreviewed
   files only, reviewed files only, and commented files only (files with any
   comment, open/resolved/outdated; `U` cycles backwards). The path filter and
@@ -564,6 +573,7 @@ the file to read when a terminal refuses OSC 52.
 | `g` / `G` | first / last row |
 | `a` | include low-attention files |
 | `u` / `U` | filter files by review state: all / unreviewed / reviewed / commented (U cycles backwards) |
+| `o` | cycle file sort: name / changes / status |
 | `/` | filter files by path (type to filter, Enter keeps, Esc clears) |
 | `n` / `N` | jump to the next / previous unreviewed file (wraps) |
 | `I` | generate default ignore config (press twice to confirm; never overwrites an existing one) |

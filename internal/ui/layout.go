@@ -266,6 +266,7 @@ type hintItem struct {
 	hasDesc bool // desc overrides the keymap's Short even when empty
 	raw     bool // text is pre-styled text written verbatim
 	text    string
+	skip    bool // omitted entirely (neither content nor separator)
 }
 
 // hint builds a hintItem for a keymap id using the table's Short description.
@@ -283,6 +284,18 @@ func hintRawText(text string) hintItem { return hintItem{raw: true, text: text} 
 // hintGroupItems renders all hint items into one builder, separated by two
 // spaces, with the same bytes as hintGroup of the individual keyHint calls.
 func (m model) hintGroupItems(items ...hintItem) string {
+	if len(items) == 0 {
+		return ""
+	}
+	// Drop skipped items first so neither their content nor their separator
+	// is written; the caller's slice is not mutated.
+	var kept []hintItem
+	for _, it := range items {
+		if !it.skip {
+			kept = append(kept, it)
+		}
+	}
+	items = kept
 	if len(items) == 0 {
 		return ""
 	}

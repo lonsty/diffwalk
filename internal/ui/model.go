@@ -164,6 +164,8 @@ type changeListState struct {
 	baseTree     []*diff.TreeNode
 	baseTreeKey  uint64
 	baseTreeHead *diff.FileEntry
+	baseTreeSort diff.SortOrder    // sort order the base skeleton was built with
+	treeSort     diff.SortOrder    // tree sibling sort mode (name / changes / status)
 	ignore       *diff.IgnoreRules // low-attention rules loaded from the global ignore config
 	ignoreErr    string            // last ignore config load error (shown on the tree page)
 	listErr      string            // the change list failed to load; shown on the tree
@@ -794,26 +796,31 @@ func maxChangeOf(files []diff.FileEntry) int {
 // (BuildTree constructs every directory expanded), and directories hidden by
 // the current filter keep their remembered state for when they reappear.
 // filesTreeKey fingerprints the tree-defining part of m.files: the number of
-// files and every path (FNV-1a). Pointer identity of the backing array is
-// checked separately through baseTreeHead.
+// files, every path and the sort-relevant fields (status, Added, Deleted)
+// (FNV-1a). Pointer identity of the backing array is checked separately
+// through baseTreeHead.
 func filesTreeKey(files []diff.FileEntry) uint64 {
 	h := uint64(14695981039346656037)
 	mix := func(b byte) {
 		h ^= uint64(b)
 		h *= 1099511628211
 	}
+	mixInt := func(v int) {
+		for k := 0; k < 8; k++ {
+			mix(byte(v >> (8 * k)))
+		}
+	}
 	for i := range files {
 		p := files[i].Path
-		n := uint64(len(p))
-		for k := 0; k < 8; k++ {
-			mix(byte(n >> (8 * k)))
-		}
+		mixInt(len(p))
 		for j := 0; j < len(p); j++ {
 			mix(p[j])
 		}
+		mix(byte(files[i].Status))
+		mixInt(files[i].Added)
+		mixInt(files[i].Deleted)
 	}
-	mix(byte(len(files)))
-	mix(byte(len(files) >> 8))
+	mixInt(len(files))
 	return h
 }
 
@@ -861,13 +868,15 @@ func (m *model) rebuild() {
 	if len(m.files) > 0 {
 		head = &m.files[0]
 	}
-	if (len(m.baseTree) == 0 && len(m.files) > 0) || key != m.baseTreeKey || head != m.baseTreeHead {
-		// The file list itself changed (reload or a test mutating paths):
-		// rebuild the full skeleton once; later filter/toggle rebuilds prune
-		// this skeleton instead of re-allocating every file node.
-		m.baseTree = diff.BuildTree(m.files)
+	if (len(m.baseTree) == 0 && len(m.files) > 0) || key != m.baseTreeKey || head != m.baseTreeHead || m.baseTreeSort != m.treeSort {
+		// The file list itself changed (reload or a test mutating paths), or
+		// the sort mode changed: rebuild the full skeleton once; later
+		// filter/toggle rebuilds prune this skeleton instead of re-allocating
+		// every file node.
+		m.baseTree = diff.SortTreeRecursive(diff.BuildTree(m.files), m.treeSort)
 		m.baseTreeKey = key
 		m.baseTreeHead = head
+		m.baseTreeSort = m.treeSort
 	}
 	keep := func(f *diff.FileEntry) bool {
 		if !m.showAll && f.LowAttention {

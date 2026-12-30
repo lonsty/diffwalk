@@ -2,6 +2,8 @@ package ui
 
 import (
 	"testing"
+
+	"github.com/lonsty/diffwalk/internal/diff"
 )
 
 // refHintGroupItems is the pre-refactor path kept as the byte-exact
@@ -96,13 +98,17 @@ func TestPageHintsByteStable(t *testing.T) {
 			if cur := m.currentNode(); cur != nil && cur.IsDir {
 				space = "fold"
 			}
-			return hintGroup(
+			groups := []string{
 				m.hintFor("tree-move"), m.hintFor("tree-open"),
 				m.hintDescFor("tree-reviewed", space),
 				m.hintDescFor("tree-show-hidden", show),
 				m.hintDescFor("tree-review-filter-state", "filter: "+m.revFilter.label()),
-				m.hintFor("tree-compare"), m.hintFor("tree-refs"), m.hintFor("tree-help"),
-			)
+			}
+			if m.treeSort != diff.SortName {
+				groups = append(groups, m.hintDescFor("tree-sort", "sort: "+m.treeSort.Label()))
+			}
+			groups = append(groups, m.hintFor("tree-compare"), m.hintFor("tree-refs"), m.hintFor("tree-help"))
+			return hintGroup(groups...)
 		}
 		filterHint := func(m model) string {
 			return hintGroup(m.hintFor("filter-type"), m.hintFor("filter-backspace"), m.hintFor("filter-keep"), m.hintFor("filter-clear"))

@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/lonsty/diffwalk/internal/diff"
 )
 
 // pageSpec declares the page-owned chrome and interactions: the left title,
@@ -161,6 +163,16 @@ func helpPageSpec(m model) pageSpec {
 	return spec
 }
 
+// treeSortHint shows the sort hint only when a non-default order is active,
+// so the default footer keeps its previous width and the help hint is not
+// clipped on 100-column terminals.
+func treeSortHint(m model) hintItem {
+	if m.treeSort == diff.SortName {
+		return hintItem{id: "tree-sort", desc: "", hasDesc: true, skip: true}
+	}
+	return hintWithDesc("tree-sort", "sort: "+m.treeSort.Label())
+}
+
 var treePage pageSpec
 
 func init() {
@@ -258,6 +270,7 @@ func init() {
 				hintWithDesc("tree-reviewed", space),
 				hintWithDesc("tree-show-hidden", show),
 				hintWithDesc("tree-review-filter-state", filterDesc),
+				treeSortHint(m),
 				hint("tree-compare"),
 				hint("tree-refs"),
 				hint("tree-help"),
