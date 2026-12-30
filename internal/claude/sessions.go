@@ -63,6 +63,46 @@ func (s Session) Sendable() bool {
 	return s.Socket != "" && s.SessionID != "" && s.Token != ""
 }
 
+// MatchQuery reports whether the session matches a picker filter query: a
+// case-insensitive substring of the display name (its own name, or the
+// session id prefix when unnamed), the working directory or the full session
+// id. An empty query matches every session.
+func (s Session) MatchQuery(query string) bool {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return true
+	}
+	cwd := strings.ToLower(s.CWD)
+	if cwd != "" {
+		if strings.Contains(cwd, q) {
+			return true
+		}
+		// The picker shows the CWD shortened with "~" under the home
+		// directory; match that displayed form too so typing or pasting the
+		// shown path works.
+		if short := strings.ToLower(ShortHome(s.CWD)); short != cwd && strings.Contains(short, q) {
+			return true
+		}
+	}
+	return strings.Contains(strings.ToLower(s.DisplayName()), q) ||
+		strings.Contains(strings.ToLower(s.SessionID), q)
+}
+
+// ShortHome replaces a leading home directory with "~" (slashes normalized
+// to forward slashes), matching what the picker row shows. It returns p
+// unchanged when the home directory is unknown or p is outside it.
+func ShortHome(p string) string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if p == home {
+			return "~"
+		}
+		if strings.HasPrefix(p, home+string(filepath.Separator)) {
+			return "~/" + filepath.ToSlash(p[len(home)+1:])
+		}
+	}
+	return filepath.ToSlash(p)
+}
+
 // ConfigDir returns Claude Code's configuration directory: $CLAUDE_CONFIG_DIR
 // when set, otherwise ~/.claude. An explicit dir argument overrides both.
 func ConfigDir(dir string) string {

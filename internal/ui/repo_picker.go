@@ -2,13 +2,13 @@ package ui
 
 import (
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/lonsty/diffwalk/internal/claude"
 	"github.com/lonsty/diffwalk/internal/git"
 )
 
@@ -597,15 +597,7 @@ func (m *model) clearRepoFilter() {
 
 // shortHome replaces the user's home directory prefix with ~.
 func shortHome(p string) string {
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		if p == home {
-			return "~"
-		}
-		if strings.HasPrefix(p, home+string(filepath.Separator)) {
-			return "~/" + filepath.ToSlash(p[len(home)+1:])
-		}
-	}
-	return filepath.ToSlash(p)
+	return claude.ShortHome(p)
 }
 
 // repoPickerTotal returns the cached repository count of the installed tree,

@@ -1082,10 +1082,11 @@ func (m *model) syncAfter(before model, msg tea.Msg) {
 			m.picker.coffset = vp.clamp(m.picker.coffset, nc)
 		}
 	case pageClaude:
-		if resized || m.claudePage.cursor != before.claudePage.cursor || len(m.claudePage.sessions) != len(before.claudePage.sessions) {
+		nv, ov := len(m.claudeVisibleSessions()), len(before.claudeVisibleSessions())
+		if resized || m.claudePage.cursor != before.claudePage.cursor || nv != ov || m.claudeFilterActive() != before.claudeFilterActive() {
 			m.syncClaudeViewport()
 		} else {
-			m.claudePage.offset = m.claudeViewport().clamp(m.claudePage.offset, len(m.claudePage.sessions))
+			m.claudePage.offset = m.claudeViewport().clamp(m.claudePage.offset, nv)
 		}
 	}
 }
@@ -1113,7 +1114,7 @@ func (m *model) clampViewports() {
 	m.picker.coffset = pvp.clamp(m.picker.coffset, len(m.picker.commits))
 
 	cvp := m.claudeViewport()
-	m.claudePage.offset = cvp.clamp(m.claudePage.offset, len(m.claudePage.sessions))
+	m.claudePage.offset = cvp.clamp(m.claudePage.offset, len(m.claudeVisibleSessions()))
 }
 
 func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {

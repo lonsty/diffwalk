@@ -54,6 +54,10 @@ func (m model) backStep(k string) (tea.Model, tea.Cmd, bool) {
 		m.cur = pageTree
 		return m, nil, true
 	case pageClaude:
+		if m.claudePage.filterMode || m.claudePage.filter != "" {
+			m.clearClaudeFilter()
+			return m, nil, true
+		}
 		nm, cmd := m.closeClaudePicker()
 		return nm, cmd, true
 	case pageTree:

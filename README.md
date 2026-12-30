@@ -615,8 +615,9 @@ the file to read when a terminal refuses OSC 52.
 |---|---|
 | `↑` `↓` / `k` `j` / `g` `G` | move between running sessions |
 | `Enter` / `l` / `→` | send comments to the selected running session |
+| `/` | filter sessions by name or path (type to filter, Enter keeps, Esc clears) |
 | `r` | rescan running sessions |
-| `Esc` / `q` | back to the previous page without sending |
+| `Esc` / `q` | back to the previous page without sending (clears a kept filter first) |
 
 **Help overlay** (open with `?`)
 
@@ -931,8 +932,15 @@ from Claude Code's session registry (`$CLAUDE_CONFIG_DIR/sessions`, default
 `~/.claude/sessions`). Each row shows the session name (or the first eight
 characters of its ID), status and working directory; sessions whose working
 directory matches the current repository are listed first, then by most recent
-activity. Sessions from the spare pool, dead processes, and records whose
-messaging socket no longer exists are ignored. A session with no published
+activity. Press `/` to filter the list by name, working directory (typed raw or as the
+displayed `~` path) or session ID (case-insensitive substring; `Enter` keeps
+the filter, `Esc` clears it);
+`↑`/`↓`, `g`/`G`, the row count and the send target all follow the filtered
+list, the title shows `N of M` sessions and the footer badge `filter <query>`.
+`Esc`/`q` clears a kept filter first, then closes the picker; `r` rescans and
+re-applies the filter. A filter with no match shows `no sessions match
+"<query>"` and sends nothing. Sessions from the spare pool, dead processes,
+and records whose messaging socket no longer exists are ignored. A session with no published
 auth key is shown with `(not sendable)` so it is clear why it cannot be used.
 
 Confirming a session sends the same Markdown export used by `y`:

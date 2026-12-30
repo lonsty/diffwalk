@@ -11,11 +11,18 @@ import (
 
 // claudeState is the state of the Claude session picker page.
 type claudeState struct {
-	sessions []claude.Session
-	cursor   int
-	offset   int
-	sending  bool
-	err      string
+	sessions   []claude.Session
+	cursor     int
+	offset     int
+	sending    bool
+	err        string
+	filterMode bool   // filter input is active
+	filter     string // case-insensitive substring query over name/CWD/session id
+	// filterAnchorCursor/filterAnchorPID remember the selected session when
+	// the filter was entered so clearing the filter returns to it.
+	filterAnchorCursor int
+	filterAnchorPID    int
+	filterAnchorOK     bool
 	// discover overrides claude.DefaultSessions in tests; nil uses the real
 	// session registry.
 	discover func(currentCWD string) []claude.Session
@@ -29,6 +36,24 @@ type claudeState struct {
 type claudeSentMsg struct {
 	name string
 	err  error
+}
+
+// claudeVisibleSessions returns the displayed session list: every session
+// when no filter is kept, otherwise the sessions matching the filter in the
+// original order. All rendering, navigation and the send target read this
+// list so they always agree.
+func (m model) claudeVisibleSessions() []claude.Session {
+	s := m.claudePage
+	if !m.claudeFilterActive() {
+		return s.sessions
+	}
+	out := make([]claude.Session, 0, len(s.sessions))
+	for _, sess := range s.sessions {
+		if sess.MatchQuery(s.filter) {
+			out = append(out, sess)
+		}
+	}
+	return out
 }
 
 // claudeSessions loads the running Claude sessions, using the injectable
@@ -59,6 +84,8 @@ func (m model) openClaudePicker() (tea.Model, tea.Cmd) {
 	m.claudePage.cursor = 0
 	m.claudePage.offset = 0
 	m.claudePage.err = ""
+	m.claudePage.filterMode = false
+	m.claudePage.filter = ""
 	m.resetTransient()
 	m.listClick.reset()
 	m.cur = pageClaude
@@ -69,6 +96,10 @@ func (m model) openClaudePicker() (tea.Model, tea.Cmd) {
 // its result, but no longer changes the page the user moved on to.
 func (m model) closeClaudePicker() (tea.Model, tea.Cmd) {
 	m.listClick.reset()
+	m.claudePage.filterMode = false
+	m.claudePage.filter = ""
+	m.claudePage.filterAnchorOK = false
+	m.claudePage.filterAnchorPID = 0
 	m.cur = m.prevPage
 	return m, nil
 }
@@ -82,13 +113,14 @@ func (m model) claudeViewport() viewport {
 func (m *model) syncClaudeViewport() {
 	vp := m.claudeViewport()
 	s := &m.claudePage
-	s.offset = vp.top(s.offset, s.cursor, len(s.sessions))
+	s.offset = vp.top(s.offset, s.cursor, len(m.claudeVisibleSessions()))
 }
 
 func (m *model) rescanClaude() {
 	s := &m.claudePage
 	s.sessions = m.claudeSessions()
-	s.cursor = clamp(s.cursor, 0, max(0, len(s.sessions)-1))
+	// The kept filter stays and applies to the refreshed list.
+	s.cursor = clamp(s.cursor, 0, max(0, len(m.claudeVisibleSessions())-1))
 	s.offset = 0
 	s.err = ""
 }
@@ -97,10 +129,11 @@ func (m *model) rescanClaude() {
 // sends the export text to the selected session.
 func (m *model) sendToSelected() tea.Cmd {
 	s := &m.claudePage
-	if s.sending || len(s.sessions) == 0 {
+	visible := m.claudeVisibleSessions()
+	if s.sending || len(visible) == 0 {
 		return nil
 	}
-	sess := s.sessions[clamp(s.cursor, 0, len(s.sessions)-1)]
+	sess := visible[clamp(s.cursor, 0, len(visible)-1)]
 	text, ok := m.exportText()
 	if !ok {
 		s.err = m.noActiveNotice() + " to send"
@@ -153,15 +186,66 @@ func (m model) claudeMove(k string) (tea.Model, tea.Cmd) {
 			s.cursor--
 		}
 	case "down", "j":
-		if s.cursor < len(s.sessions)-1 {
+		if s.cursor < len(m.claudeVisibleSessions())-1 {
 			s.cursor++
 		}
 	case "home", "g":
 		s.cursor = 0
 	case "end", "G":
-		s.cursor = max(0, len(s.sessions)-1)
+		s.cursor = max(0, len(m.claudeVisibleSessions())-1)
 	}
 	return m, nil
+}
+
+// claudeStartFilter enters the filter input, keeping any existing query so
+// pressing / again edits it (the tree/repo filter behavior). The selected
+// session is remembered so clearing the filter returns to it.
+func (m model) claudeStartFilter(k string) (tea.Model, tea.Cmd) {
+	s := &m.claudePage
+	if !s.filterAnchorOK {
+		s.filterAnchorCursor = s.cursor
+		s.filterAnchorOK = true
+		vis := m.claudeVisibleSessions()
+		if s.cursor >= 0 && s.cursor < len(vis) {
+			s.filterAnchorPID = vis[s.cursor].PID
+		} else {
+			s.filterAnchorPID = 0
+		}
+	}
+	s.filterMode = true
+	s.cursor, s.offset = 0, 0
+	return m, nil
+}
+
+// clearClaudeFilter clears the kept query and the input state, restoring the
+// session selected when the filter started (by PID, falling back to the
+// remembered row).
+func (m *model) clearClaudeFilter() {
+	s := &m.claudePage
+	s.filterMode = false
+	s.filter = ""
+	if s.filterAnchorOK {
+		vis := m.claudeVisibleSessions()
+		row := clamp(s.filterAnchorCursor, 0, max(0, len(vis)-1))
+		if s.filterAnchorPID != 0 {
+			for i, sess := range vis {
+				if sess.PID == s.filterAnchorPID {
+					row = i
+					break
+				}
+			}
+		}
+		s.cursor = row
+		s.offset = 0
+		s.filterAnchorOK = false
+		s.filterAnchorPID = 0
+	}
+}
+
+// claudeFilterActive reports whether a non-blank filter query is in effect
+// (an all-whitespace query behaves like no filter).
+func (m model) claudeFilterActive() bool {
+	return strings.TrimSpace(m.claudePage.filter) != ""
 }
 
 func (m model) claudeSend(k string) (tea.Model, tea.Cmd) {
@@ -185,20 +269,38 @@ func (m model) viewClaudePicker() string {
 	bodyH := m.bodyHeight()
 	w := m.width
 	s := &m.claudePage
+	visible := m.claudeVisibleSessions()
 	vp := m.claudeViewport()
-	start := vp.clamp(s.offset, len(s.sessions))
+	start := vp.clamp(s.offset, len(visible))
 
 	lines := make([]string, 0, bodyH)
-	if len(s.sessions) == 0 {
-		// Empty state is centred in the body like every other page.
-		lines = append(lines, centerBlock([]string{
-			fg(m.theme.Body, "no running Claude sessions"),
-			fg(m.theme.Dim, "only sessions already open in Claude Code can receive comments"),
-			fg(m.theme.Faint, "r rescan · esc back"),
-		}, w, bodyH)...)
+	if len(visible) == 0 {
+		// Empty state is centred in the body like every other page. While the
+		// filter input is active r/esc edit the query instead of rescanning or
+		// leaving, so the hint names the input keys.
+		if m.claudeFilterActive() && len(s.sessions) > 0 {
+			hint := "Esc clear filter · r rescan"
+			if s.filterMode {
+				hint = "type to filter · ⏎ keep · esc clear"
+			}
+			lines = append(lines, centerBlock([]string{
+				fg(m.theme.Body, "no sessions match \""+s.filter+"\""),
+				fg(m.theme.Faint, hint),
+			}, w, bodyH)...)
+		} else {
+			hint := "r rescan · esc back"
+			if m.claudeFilterActive() {
+				hint = "esc clear filter · r rescan"
+			}
+			lines = append(lines, centerBlock([]string{
+				fg(m.theme.Body, "no running Claude sessions"),
+				fg(m.theme.Dim, "only sessions already open in Claude Code can receive comments"),
+				fg(m.theme.Faint, hint),
+			}, w, bodyH)...)
+		}
 	}
-	for i := start; i < len(s.sessions) && len(lines) < bodyH; i++ {
-		lines = append(lines, m.renderClaudeRow(s.sessions[i], i == s.cursor, m.hoverRow == i+1, w))
+	for i := start; i < len(visible) && len(lines) < bodyH; i++ {
+		lines = append(lines, m.renderClaudeRow(visible[i], i == s.cursor, m.hoverRow == i+1, w))
 	}
 	for len(lines) < bodyH {
 		lines = append(lines, "")
@@ -238,22 +340,23 @@ func (m model) renderClaudeRow(sess claude.Session, selected, hovered bool, widt
 func (m model) handleClaudeMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	s := &m.claudePage
 	isPress := msg.Action == tea.MouseActionPress
+	visible := len(m.claudeVisibleSessions())
 	if isPress && msg.Button == tea.MouseButtonWheelDown {
 		vp := m.claudeViewport()
-		s.offset = vp.scroll(s.offset, len(s.sessions), 3)
+		s.offset = vp.scroll(s.offset, visible, 3)
 		return m, nil
 	}
 	if isPress && msg.Button == tea.MouseButtonWheelUp {
 		vp := m.claudeViewport()
-		s.offset = vp.scroll(s.offset, len(s.sessions), -3)
+		s.offset = vp.scroll(s.offset, visible, -3)
 		return m, nil
 	}
 	if !isPress || msg.Button != tea.MouseButtonLeft {
 		return m, nil
 	}
 	vp := m.claudeViewport()
-	top := vp.clamp(s.offset, len(s.sessions))
-	row := m.listIndexAt(msg.Y, vp, top, len(s.sessions))
+	top := vp.clamp(s.offset, visible)
+	row := m.listIndexAt(msg.Y, vp, top, visible)
 	if row < 0 {
 		return m, nil
 	}
@@ -294,12 +397,13 @@ func (m model) handleClaudeSent(msg claudeSentMsg) (tea.Model, tea.Cmd) {
 // hoverClaudeAt updates hover state for the session picker.
 func (m model) hoverClaudeAt(msg tea.MouseMsg) model {
 	s := &m.claudePage
-	if len(s.sessions) == 0 {
+	visible := len(m.claudeVisibleSessions())
+	if visible == 0 {
 		return m
 	}
 	vp := m.claudeViewport()
-	top := vp.clamp(s.offset, len(s.sessions))
-	if idx := m.listIndexAt(msg.Y, vp, top, len(s.sessions)); idx >= 0 {
+	top := vp.clamp(s.offset, visible)
+	if idx := m.listIndexAt(msg.Y, vp, top, visible); idx >= 0 {
 		m.hoverRow = idx + 1
 	}
 	return m

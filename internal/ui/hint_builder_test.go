@@ -153,9 +153,10 @@ func TestPageHintsByteStable(t *testing.T) {
 		check("repo-filter-mode", func(m *model) { m.cur = pageRepo; m.rps.filterMode = true }, filterHint)
 		check("claude-default", func(m *model) { m.cur = pageClaude }, func(m model) string {
 			return hintGroup(
-				m.hintFor("claude-move"), m.hintFor("claude-send"), m.hintFor("claude-rescan"), m.hintFor("claude-cancel"),
+				m.hintFor("claude-move"), m.hintFor("claude-filter"), m.hintFor("claude-send"), m.hintFor("claude-rescan"), m.hintFor("claude-cancel"),
 			)
 		})
+		check("claude-filter-mode", func(m *model) { m.cur = pageClaude; m.claudePage.filterMode = true }, filterHint)
 		check("help-default", func(m *model) { m.showHelp = true }, func(m model) string {
 			if m.helpTotalLines() > m.bodyHeight() {
 				return hintGroup(m.hintFor("help-search"), m.hintFor("help-scroll"), m.hintFor("help-close"))

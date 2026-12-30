@@ -619,7 +619,12 @@ func init() {
 	claudePage = pageSpec{
 		Title: segsTitle,
 		TitleSegs: func(m model) []pageTitleSeg {
-			return []pageTitleSeg{{text: "claude"}, {text: countNoun(len(m.claudePage.sessions), "session")}}
+			visible := len(m.claudeVisibleSessions())
+			detail := countNoun(visible, "session")
+			if m.claudeFilterActive() {
+				detail += " · " + itoa(visible) + " of " + itoa(len(m.claudePage.sessions))
+			}
+			return []pageTitleSeg{{text: "claude"}, {text: detail}}
 		},
 		Right: func(m model) string {
 			if m.repo == nil || m.repo.Dir == "" {
@@ -640,22 +645,41 @@ func init() {
 			return "", ""
 		},
 		Quick: func(m model) []quickAction { return nil },
+		Badge: func(m model) string {
+			if m.claudeFilterActive() {
+				return "filter " + strings.TrimSpace(m.claudePage.filter)
+			}
+			if m.claudePage.filterMode {
+				return "filter"
+			}
+			return ""
+		},
 		Hint: func(m model) string {
+			if m.claudePage.filterMode {
+				return m.hintGroupItems(
+					hint("filter-type"),
+					hint("filter-backspace"),
+					hint("filter-keep"),
+					hint("filter-clear"),
+				)
+			}
 			return m.hintGroupItems(
 				hint("claude-move"),
+				hint("claude-filter"),
 				hint("claude-send"),
 				hint("claude-rescan"),
 				hint("claude-cancel"),
 			)
 		},
 		Tail: func(m model) string {
-			if len(m.claudePage.sessions) == 0 {
+			visible := m.claudeVisibleSessions()
+			if len(visible) == 0 {
 				return ""
 			}
 			vp := m.claudeViewport()
-			start := vp.clamp(m.claudePage.offset, len(m.claudePage.sessions))
-			end := min(start+vp.listRows(), len(m.claudePage.sessions))
-			return fmt.Sprintf(" %d/%d · rows %d-%d ", m.claudePage.cursor+1, len(m.claudePage.sessions), start+1, end)
+			start := vp.clamp(m.claudePage.offset, len(visible))
+			end := min(start+vp.listRows(), len(visible))
+			return fmt.Sprintf(" %d/%d · rows %d-%d ", m.claudePage.cursor+1, len(visible), start+1, end)
 		},
 		Keys: func(m model, k string) (tea.Model, tea.Cmd, bool) {
 			nm, cmd := m.updateClaudePicker(k)

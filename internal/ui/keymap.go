@@ -232,8 +232,9 @@ var keymap = []keyEntry{
 	// ---- claude sessions ----
 	{ID: "claude-move", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j` / `g` `G`", HintKey: "↑↓", Short: "move", Long: "move between running sessions", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeMove, "up", "k", "down", "j", "home", "g", "end", "G")}},
 	{ID: "claude-send", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "⏎ l →", ReadmeKeys: "`Enter` / `l` / `→`", HintKey: "⏎", Short: "send", Long: "send comments to the selected running session", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeSend, "enter", "l", "right")}},
+	{ID: "claude-filter", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "filter", Long: "filter sessions by name or path (type to filter, Enter keeps, Esc clears)", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeStartFilter, "/")}},
 	{ID: "claude-rescan", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "r", ReadmeKeys: "`r`", HintKey: "r", Short: "rescan", Long: "rescan running sessions", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeRescan, "r")}},
-	{ID: "claude-cancel", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "esc", Short: "cancel", Long: "back to the previous page without sending", Usage: true},
+	{ID: "claude-cancel", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "esc", Short: "cancel", Long: "back to the previous page without sending (clears a kept filter first)", Usage: true},
 
 	// ---- mouse ----
 	{ID: "mouse-click", HelpSec: secMouse, ReadmeSec: rmMouse, Keys: "click", ReadmeKeys: "Click", Long: "select a row; double-click it to open the diff or fold the directory; in the ref picker, click a branch to load its commits", Usage: true},

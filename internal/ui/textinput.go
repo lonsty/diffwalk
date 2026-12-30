@@ -19,6 +19,7 @@ const (
 	inputPickerSearch
 	inputRepoFilter
 	inputHelpSearch
+	inputClaudeFilter
 )
 
 // textInputKind returns the active text input, or inputNone. The help overlay
@@ -48,6 +49,10 @@ func (m model) textInputKind() textInputKind {
 		if m.rps.filterMode {
 			return inputRepoFilter
 		}
+	case pageClaude:
+		if m.claudePage.filterMode {
+			return inputClaudeFilter
+		}
 	}
 	return inputNone
 }
@@ -70,6 +75,8 @@ func (m *model) blurTextInput() {
 		m.rps.filterMode = false
 	case inputHelpSearch:
 		m.helpSearching = false
+	case inputClaudeFilter:
+		m.claudePage.filterMode = false
 	}
 }
 
@@ -109,6 +116,8 @@ func (m model) applyTextInput(k string) (tea.Model, tea.Cmd) {
 		return m.applyRepoFilterKey(k)
 	case inputHelpSearch:
 		return m.applyHelpSearchKey(k)
+	case inputClaudeFilter:
+		return m.applyClaudeFilterKey(k)
 	}
 	return m, nil
 }
@@ -238,6 +247,36 @@ func (m model) applyHelpSearchKey(k string) (tea.Model, tea.Cmd) {
 	if r, ok := printableInputRune(k); ok {
 		m.helpQuery += string(r)
 		m.helpOff = 0
+	}
+	return m, nil
+}
+
+// applyClaudeFilterKey applies a key to the Claude session picker's filter
+// input. Esc clears the query and leaves the input without leaving the page;
+// Enter keeps the query and closes the input.
+func (m model) applyClaudeFilterKey(k string) (tea.Model, tea.Cmd) {
+	clampCursor := func() {
+		s := &m.claudePage
+		s.cursor = clamp(s.cursor, 0, max(0, len(m.claudeVisibleSessions())-1))
+		s.offset = 0
+	}
+	switch k {
+	case "esc":
+		m.clearClaudeFilter()
+		return m, nil
+	case "enter":
+		m.claudePage.filterMode = false
+		return m, nil
+	case "backspace":
+		if m.claudePage.filter != "" {
+			m.claudePage.filter = dropLastRune(m.claudePage.filter)
+			clampCursor()
+		}
+		return m, nil
+	}
+	if r, ok := printableInputRune(k); ok {
+		m.claudePage.filter += string(r)
+		clampCursor()
 	}
 	return m, nil
 }
