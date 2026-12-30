@@ -2290,3 +2290,98 @@ func TestCommentCLIShowMultipleIDs(t *testing.T) {
 		t.Fatalf("other-scope comment = %+v", many[1])
 	}
 }
+
+func TestCommentCLIEmptyFlagValues(t *testing.T) {
+	r := newCLIRepo(t)
+	id := r.seedComment(t, "note")
+	dbFile := filepath.Join(r.home, "diffwalk.db")
+	before, err := os.ReadFile(dbFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := [][]string{
+		{"list", "--scope="},
+		{"list", "--scope", ""},
+		{"list", "--scope", "   "},
+		{"list", "--base="},
+		{"list", "--head="},
+		{"list", "--compare="},
+		{"export", "--scope="},
+		{"export", "--base="},
+		{"export", "--out="},
+		{"export", "--out", ""},
+		{"export", "--head", "  "},
+		{"summary", "--scope="},
+		{"summary", "--compare="},
+		{"show", id, "--scope="},
+		{"show", id, "--base="},
+		{"reply", id, "--as", "Claude", "--message", "x", "--as="},
+		{"edit", id, "--as", "Claude", "--message", "x", "--as="},
+		{"resolve", id, "--as="},
+		{"reopen", "--all", "--as", "Claude", "--scope="},
+		{"delete", id, "--as="},
+		{"delete", id, "--as", "  "},
+	}
+	for _, args := range cases {
+		code, out, errs := r.run(t, "", args...)
+		if code != 2 || !strings.Contains(errs, "needs a value") || out != "" {
+			t.Fatalf("args %v: code=%d out=%q errs=%q", args, code, out, errs)
+		}
+	}
+	// Each case names the exact flag in its error: derive the expected
+	// "flag --<name> needs a value" text from the arguments themselves.
+	for _, args := range [][]string{
+		{"list", "--scope="},
+		{"list", "--scope", "  "},
+		{"export", "--out="},
+		{"summary", "--compare="},
+		{"delete", id, "--as="},
+	} {
+		flag := ""
+		for _, a := range args {
+			if n := strings.TrimPrefix(a, "--"); strings.HasPrefix(a, "--") && strings.Contains(n, "=") {
+				flag = n[:strings.Index(n, "=")]
+			} else if strings.HasPrefix(a, "--") && (a == "--scope" || a == "--compare") {
+				flag = strings.TrimPrefix(a, "--")
+			}
+		}
+		code, _, errs := r.run(t, "", args...)
+		if code != 2 || !strings.Contains(errs, "flag --"+flag+" needs a value") {
+			t.Fatalf("args %v: code=%d errs=%q, want flag --%s needs a value", args, code, errs, flag)
+		}
+	}
+	// --message= and separate empty --message keep the command's own
+	// empty-message error (the parser does not intercept --message).
+	if code, _, errs := r.run(t, "", "reply", id, "--as", "Claude", "--message="); code != 2 || !strings.Contains(errs, "reply message is empty") {
+		t.Fatalf("reply --message=: code=%d errs=%q", code, errs)
+	}
+	if code, _, errs := r.run(t, "", "reply", id, "--as", "Claude", "--message", ""); code != 2 || !strings.Contains(errs, "reply message is empty") {
+		t.Fatalf("reply --message empty: code=%d errs=%q", code, errs)
+	}
+	if code, _, errs := r.run(t, "", "edit", id, "--as", "Claude", "--message="); code != 2 || !strings.Contains(errs, "comment message is empty") {
+		t.Fatalf("edit --message=: code=%d errs=%q", code, errs)
+	}
+	if code, _, errs := r.run(t, "", "edit", id, "--as", "Claude", "--message", "  "); code != 2 || !strings.Contains(errs, "comment message is empty") {
+		t.Fatalf("edit --message blank: code=%d errs=%q", code, errs)
+	}
+	// --out= must not create a file or print Markdown.
+	if code, out, _ := r.run(t, "", "export", "--out="); code != 2 || strings.Contains(out, "diffwalk review comments") {
+		t.Fatalf("export --out= wrote stdout: code=%d out=%q", code, out)
+	}
+	// None of the rejected calls changed the database.
+	after, err := os.ReadFile(dbFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("rejected empty flag values modified the database")
+	}
+	// A non-empty --message still works, and --message - reads stdin.
+	if code, out, errs := r.run(t, "", "edit", id, "--as", "Claude", "--message", "ok"); code != 0 || !strings.Contains(out, "edited "+id) {
+		t.Fatalf("edit non-empty message: code=%d out=%q errs=%q", code, out, errs)
+	}
+	if code, out, errs := r.run(t, "stdin body\n", "edit", id, "--as", "Claude", "--message", "-"); code != 0 || !strings.Contains(out, "edited "+id) {
+		t.Fatalf("edit stdin message: code=%d out=%q errs=%q", code, out, errs)
+	}
+}

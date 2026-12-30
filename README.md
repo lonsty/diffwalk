@@ -871,7 +871,11 @@ diffwalk comment delete <id> --as Claude
   in the same order); a missing id fails with code 1 naming it and prints no
   partial output, and no id is a usage error (code 2).
 - Errors (unknown id, missing `--as`, empty message, comment in another
-  repository) exit non-zero with a readable message.
+  repository) exit non-zero with a readable message. An explicitly empty
+  value-flag argument (`--scope=`, `--base=`, `--head=`, `--compare=`,
+  `--out=`, `--as=`, or the same with a blank string) is a usage error: the
+  command exits 2 with `flag --<name> needs a value` instead of falling back
+  to its default (`--message=` keeps the command's own empty-message error).
 - The TUI rereads the current scope from the database before every comment
   write and on `r` reload, so CLI replies and resolves show up and are never
   overwritten by the TUI's in-memory snapshot.

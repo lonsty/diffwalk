@@ -30,6 +30,8 @@ const commentUsage = `usage:
   diffwalk comment delete <id> --as NAME
 
 All write commands require --as NAME (agents pass e.g. --as Claude).
+Explicitly empty flag values (for example --scope= or --as "") are usage
+errors (exit code 2).
 resolve/reopen take one or more ids (comma-separated too) atomically, or
 --all [--path PATH]... [--author NAME]... to act on every open/resolved comment in the scope
 (--path and --author apply only with --all). --dry-run previews the batch
@@ -491,6 +493,14 @@ func parseFlagsMulti(args []string, valueFlags, boolFlags, multiFlags []string) 
 			if !isValue[key] {
 				return p, fmt.Errorf("unknown flag --%s", key)
 			}
+			if key != "message" && strings.TrimSpace(val) == "" {
+				// An explicitly empty value (--scope=, --as= "", ...) is a
+				// usage error, not "flag absent": silently falling back to
+				// the derived scope or default output would act on the
+				// wrong target. --message keeps each command's own empty
+				// message error.
+				return p, fmt.Errorf("flag --%s needs a value", key)
+			}
 			p.values[key] = val
 			continue
 		}
@@ -505,6 +515,9 @@ func parseFlagsMulti(args []string, valueFlags, boolFlags, multiFlags []string) 
 			i++
 		case isValue[name]:
 			if i+1 >= len(args) {
+				return p, fmt.Errorf("flag --%s needs a value", name)
+			}
+			if name != "message" && strings.TrimSpace(args[i+1]) == "" {
 				return p, fmt.Errorf("flag --%s needs a value", name)
 			}
 			p.values[name] = args[i+1]
