@@ -761,8 +761,8 @@ before the picker itself quits). Review marks and comments are stored per reposi
 through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
-diffwalk comment list [--json] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment export [--out FILE] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment list [--json] [--status open|resolved|outdated]... [--path PATH]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment export [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json]
 diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen]
@@ -780,7 +780,12 @@ diffwalk comment delete <id> --as Claude
 - `list` accepts `--status open|resolved|outdated` (repeatable or
   comma-separated) to filter by the same three mutually exclusive types the
   counts use; an unknown value exits with code 2, and filtering requires a
-  derivable scope so outdated state is known.
+  derivable scope so outdated state is known. `list` and `export` also accept
+  a repeatable or comma-separated `--path PATH` that keeps only comments whose
+  path equals PATH or sits under that directory prefix (`dir`, `dir/`,
+  `dir//` and `./dir` match `dir/b.txt`, not `dirty.txt`); `--path` combines with `--status`, an empty
+  `--path=` exits with code 2, and a filtered-out empty `list` prints
+  `no comments` without the stored-scopes hint.
 - `export` prints the same compact Markdown the TUI copies with `y` (scope
   header with `list`/`reply`/`resolve` hints, comments grouped by path and
   line, all thread messages); resolved threads are always skipped, and without

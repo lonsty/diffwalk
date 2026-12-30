@@ -876,3 +876,116 @@ func TestCommentCLIListHintQuotesCommaScopeKeys(t *testing.T) {
 		t.Fatalf("comma scope hint not quoted: code=%d out=%q errs=%q", code, out, errs)
 	}
 }
+
+func TestCommentCLIPathFilter(t *testing.T) {
+	r := newCLIRepo(t)
+	// Add dir/b.txt to the feature branch so comments can target two paths.
+	os.MkdirAll(filepath.Join(r.dir, "dir"), 0o755)
+	os.WriteFile(filepath.Join(r.dir, "dir", "b.txt"), []byte("bee\n"), 0o644)
+	os.WriteFile(filepath.Join(r.dir, "dirty.txt"), []byte("dirt\n"), 0o644)
+	for _, args := range [][]string{{"add", "-A"}, {"commit", "-qm", "more files"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = r.dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	t.Setenv("DIFFWALK_HOME", r.home)
+	repo, err := discoverIn(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := deriveScope(repo, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var aID, bID, dID string
+	for _, item := range []struct {
+		path, quote string
+		dst         *string
+	}{{"a.txt", "one", &aID}, {"dir/b.txt", "bee", &bID}, {"dirty.txt", "dirt", &dID}} {
+		c, err := db.CreateComment(store.NewComment{
+			Scope: spec.key, Mode: "two-dot", Kind: spec.kind, Base: spec.base,
+			Path: item.path, New: 1, Quote: item.quote, Blob: repo.Fingerprint("", item.path), Body: "note on " + item.path,
+		}, store.Actor{Name: "ann", Source: comment.SourceHuman})
+		if err != nil {
+			t.Fatal(err)
+		}
+		*item.dst = c.ID
+	}
+	db.Close()
+
+	check := func(args []string, want, notWant []string) {
+		t.Helper()
+		code, out, errs := r.run(t, "", args...)
+		if code != 0 {
+			t.Fatalf("%v: code=%d stderr=%q", args, code, errs)
+		}
+		for _, w := range want {
+			if !strings.Contains(out, w) {
+				t.Fatalf("%v: output missing %q: %q", args, w, out)
+			}
+		}
+		for _, nw := range notWant {
+			if strings.Contains(out, nw) {
+				t.Fatalf("%v: output should not contain %q: %q", args, nw, out)
+			}
+		}
+	}
+	check([]string{"list", "--path", "a.txt"}, []string{aID}, []string{bID, dID})
+	check([]string{"list", "--path", "dir"}, []string{bID}, []string{aID, dID})
+	check([]string{"list", "--path", "dir/"}, []string{bID}, []string{aID, dID})
+	// A directory prefix must not match a sibling with the same text prefix.
+	check([]string{"list", "--path", "dir"}, []string{bID}, []string{dID})
+	check([]string{"list", "--path", "a.txt,dir"}, []string{aID, bID}, []string{dID})
+	check([]string{"list", "--path", "a.txt", "--path", "dirty.txt"}, []string{aID, dID}, []string{bID})
+	// JSON list respects the filter.
+	code, out, errs := r.run(t, "", "list", "--json", "--path", "dir")
+	if code != 0 {
+		t.Fatalf("json path list: code=%d errs=%q", code, errs)
+	}
+	var items []cliComment
+	if err := json.Unmarshal([]byte(out), &items); err != nil || len(items) != 1 || items[0].Path != "dir/b.txt" {
+		t.Fatalf("json path list = %+v err=%v", items, err)
+	}
+	// No match: no stored-scopes hint, and export has a header with 0 comments.
+	check([]string{"list", "--path", "missing.go"}, []string{"no comments"}, []string{"stored scopes", aID})
+	code, out, errs = r.run(t, "", "export", "--path", "missing.go")
+	if code != 0 || !strings.Contains(out, "comments: 0") || strings.Contains(out, "] new:") {
+		t.Fatalf("export missing path: code=%d out=%q errs=%q", code, out, errs)
+	}
+	// Export filters to the requested path and combines with --status.
+	code, out, errs = r.run(t, "", "export", "--path", "dir")
+	if code != 0 || !strings.Contains(out, "["+bID+"]") || strings.Contains(out, "["+aID+"]") || !strings.Contains(out, "comments: 1") {
+		t.Fatalf("export dir path: code=%d out=%q errs=%q", code, out, errs)
+	}
+	if code, _, _ := r.run(t, "", "resolve", aID, "--as", "Claude"); code != 0 {
+		t.Fatal("resolve failed")
+	}
+	check([]string{"list", "--status", "open", "--path", "a.txt"}, nil, []string{aID})
+	check([]string{"list", "--status", "open", "--path", "a.txt", "--path", "dir"}, []string{bID}, []string{aID, dID})
+	// Normalized path forms match the same files.
+	check([]string{"list", "--path", "dir//"}, []string{bID}, []string{aID, dID})
+	check([]string{"list", "--path", "./dir/"}, []string{bID}, []string{aID, dID})
+	// A root-only filter matches nothing and does not hint stored scopes.
+	check([]string{"list", "--path", "/"}, []string{"no comments"}, []string{"stored scopes", aID})
+	// Empty --path= and whitespace-only --path are rejected with exit code 2.
+	for _, sub := range []string{"list", "export"} {
+		for _, arg := range []string{"--path=", "--path=,", "--path= "} {
+			code, _, errs := r.run(t, "", sub, arg)
+			if code != 2 || !strings.Contains(errs, "--path needs a value") {
+				t.Fatalf("%s %s: code=%d stderr=%q", sub, arg, code, errs)
+			}
+		}
+	}
+	// JSON list with a no-match path is [].
+	code, out, _ = r.run(t, "", "list", "--json", "--path", "missing.go")
+	if code != 0 || strings.TrimSpace(out) != "[]" {
+		t.Fatalf("json no-match path: code=%d out=%q", code, out)
+	}
+}

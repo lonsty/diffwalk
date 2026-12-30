@@ -18,8 +18,8 @@ import (
 )
 
 const commentUsage = `usage:
-  diffwalk comment list [--json] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment export [--out FILE] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment list [--json] [--status open|resolved|outdated]... [--path PATH]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment export [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json]
   diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen]
@@ -33,7 +33,8 @@ scopes lists stored scope keys for this repository (discover --scope values);
 it changes no comments, scopes or marks.
 Without --scope, list/export derive the current scope from the work tree the
 same way the TUI does. --status filters list/export to open, resolved or
-outdated comments (repeatable or comma-separated). export prints the same
+outdated comments (repeatable or comma-separated); --path filters to a file or
+directory prefix (repeatable or comma-separated). export prints the same
 compact Markdown the TUI copies with y; without --status it exports open
 comments (not outdated), with --out FILE it writes the text to that file.
 `
@@ -529,6 +530,66 @@ func (c *commentCLI) resolveCommentScope(sub string, pf parsedFlags) (repo *git.
 	return repo, db, spec, comments, outdated, known, true
 }
 
+// cleanPathFilter normalizes one --path value: surrounding slashes are
+// trimmed, repeated slashes collapsed and "./" prefixes removed, so `dir`,
+// `dir/`, `dir//` and `./dir` all mean the same directory. A filter that
+// cleans to empty (empty, "/", ".") matches nothing.
+func cleanPathFilter(f string) string {
+	for strings.HasPrefix(f, "./") {
+		f = f[2:]
+	}
+	out := make([]byte, 0, len(f))
+	prevSlash := false
+	for i := 0; i < len(f); i++ {
+		c := f[i]
+		if c == '/' {
+			if len(out) == 0 || prevSlash {
+				continue
+			}
+			prevSlash = true
+			out = append(out, c)
+			continue
+		}
+		prevSlash = false
+		out = append(out, c)
+	}
+	return strings.TrimSuffix(string(out), "/")
+}
+
+// cliPathMatches reports whether path matches any --path filter: an exact
+// file match or a directory prefix (a filter with a trailing slash, or a
+// target path directly under the filter directory). A filter cleaning to
+// empty never matches.
+func cliPathMatches(path string, filters []string) bool {
+	if len(filters) == 0 {
+		return true
+	}
+	for _, f := range filters {
+		base := cleanPathFilter(f)
+		if base == "" {
+			continue
+		}
+		if path == base || strings.HasPrefix(path, base+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// filterCommentsByPath keeps only the comments under the --path filters.
+func filterCommentsByPath(comments map[string]map[string]comment.Comment, filters []string) map[string]map[string]comment.Comment {
+	if len(filters) == 0 {
+		return comments
+	}
+	out := map[string]map[string]comment.Comment{}
+	for path, byID := range comments {
+		if cliPathMatches(path, filters) {
+			out[path] = byID
+		}
+	}
+	return out
+}
+
 // exportSelection returns the comments the export text should include. With
 // no status filter it matches the TUI y export: open (unresolved, not
 // outdated) comments only. With --status it keeps the selected three-type
@@ -560,13 +621,17 @@ func exportSelection(comments map[string]map[string]comment.Comment, outdated ma
 }
 
 func (c *commentCLI) cmdExport(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "out"}, nil, []string{"status"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "out"}, nil, []string{"status", "path"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment export: %v\n", err)
 		return 2
 	}
 	if pf.bools["__seen_status"] && len(pf.multi["status"]) == 0 {
 		fmt.Fprintln(c.stderr, `diffwalk comment export: --status needs a value (use open, resolved or outdated)`)
+		return 2
+	}
+	if pf.bools["__seen_path"] && len(pf.multi["path"]) == 0 {
+		fmt.Fprintln(c.stderr, `diffwalk comment export: --path needs a value`)
 		return 2
 	}
 	statusFilter, err := cliStatusTypes(pf.multi["status"])
@@ -596,7 +661,7 @@ func (c *commentCLI) cmdExport(args []string) int {
 	}
 	// Filter by status; comment.Format itself skips resolved entries, so the
 	// resolved class is excluded from the bodies the same way the TUI does.
-	selected := exportSelection(comments, outdated, known, filterSet)
+	selected := exportSelection(filterCommentsByPath(comments, pf.multi["path"]), outdated, known, filterSet)
 	text := comment.Format(repo.ProjectName(), spec.key, spec.baseRef, spec.head, spec.mode, selected)
 	if outPath := pf.values["out"]; outPath != "" {
 		if err := writeExportFile(outPath, text); err != nil {
@@ -653,13 +718,17 @@ func countCommentsIn(comments map[string]map[string]comment.Comment) int {
 }
 
 func (c *commentCLI) cmdList(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare"}, []string{"json"}, []string{"status"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare"}, []string{"json"}, []string{"status", "path"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
 		return 2
 	}
 	if pf.bools["__seen_status"] && len(pf.multi["status"]) == 0 {
 		fmt.Fprintln(c.stderr, `diffwalk comment list: --status needs a value (use open, resolved or outdated)`)
+		return 2
+	}
+	if pf.bools["__seen_path"] && len(pf.multi["path"]) == 0 {
+		fmt.Fprintln(c.stderr, `diffwalk comment list: --path needs a value`)
 		return 2
 	}
 	statusFilter, err := cliStatusTypes(pf.multi["status"])
@@ -690,8 +759,9 @@ func (c *commentCLI) cmdList(args []string) int {
 		path string
 		c    comment.Comment
 	}
+	pathFilters := pf.multi["path"]
 	var items []entry
-	for path, byID := range comments {
+	for path, byID := range filterCommentsByPath(comments, pathFilters) {
 		for _, cm := range byID {
 			if len(filterSet) > 0 {
 				st := commentStatusType(cm.Resolved, known && outdated[path][cm.ID])
@@ -734,7 +804,7 @@ func (c *commentCLI) cmdList(args []string) int {
 		fmt.Fprintln(c.stdout, "no comments")
 		// Only suggest other scopes when the scope itself has nothing; a
 		// filtered-out non-empty scope is not helped by re-listing it.
-		if len(statusFilter) == 0 && len(comments) == 0 {
+		if len(statusFilter) == 0 && len(pathFilters) == 0 && len(comments) == 0 {
 			var keys []string
 			total := 0
 			for _, si := range db.ListScopes() {
