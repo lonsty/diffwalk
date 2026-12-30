@@ -686,7 +686,16 @@ func fitWidthW(s string, width int) (string, int, bool) {
 // are not highlighted use it so a frame only carries the visible text and
 // escape sequences; the terminal renderer erases the rest of the line.
 func trimWidth(s string, width int) string {
-	if widthOf(s) <= width {
+	w, simple := widthOfSimple(s)
+	if simple {
+		if w <= width {
+			return s
+		}
+		return ansi.Truncate(s, width, "")
+	}
+	// widthOf undercounts some emoji/combining sequences; vw is the
+	// grapheme-aware measure clip and ansi.Truncate agree with.
+	if vw(s) <= width {
 		return s
 	}
 	return ansi.Truncate(s, width, "")

@@ -66,7 +66,33 @@ func (m model) statusBarText() (text, color string) {
 // and bold so a mode or input context is always visible at the start of the
 // status bar, independent of the hint/feedback in the middle segment.
 func (m model) footerBadge(label string) string {
-	return fg(m.theme.Accent, "[") + bold(fg(m.theme.Accent, label)) + fg(m.theme.Accent, "]")
+	open := sgrFgOpen(m.theme.Accent)
+	var b strings.Builder
+	b.Grow(len(open)*3 + len(label) + 26)
+	if open != "" {
+		b.WriteString(open)
+	}
+	b.WriteByte('[')
+	if open != "" {
+		b.WriteString("\033[39m")
+	}
+	b.WriteString("\033[1m")
+	if open != "" {
+		b.WriteString(open)
+	}
+	b.WriteString(label)
+	if open != "" {
+		b.WriteString("\033[39m")
+	}
+	b.WriteString("\033[22m")
+	if open != "" {
+		b.WriteString(open)
+	}
+	b.WriteByte(']')
+	if open != "" {
+		b.WriteString("\033[39m")
+	}
+	return b.String()
 }
 
 // footerLine lays out the three-segment status bar: the left mode badge
@@ -111,7 +137,13 @@ func (m model) footerLineMode(badgeLabel, main, tail string, hover bool) string 
 	}
 	badgeSeg := ""
 	if badgeLabel != "" {
-		badgeSeg = " " + m.footerBadge(badgeLabel) + " "
+		open := sgrFgOpen(m.theme.Accent)
+		var bb strings.Builder
+		bb.Grow(len(open)*3 + len(badgeLabel) + 28)
+		bb.WriteByte(' ')
+		bb.WriteString(m.footerBadge(badgeLabel))
+		bb.WriteByte(' ')
+		badgeSeg = bb.String()
 		if maxW := w - vw(tailSeg) - tailSpace; vw(badgeSeg) > maxW {
 			if maxW <= 0 {
 				badgeSeg = ""
@@ -132,15 +164,38 @@ func (m model) footerLineMode(badgeLabel, main, tail string, hover bool) string 
 	} else {
 		main = clip(main, avail)
 	}
-	content := badgeSeg + main
-	if tailSeg == "" {
-		return fill(content, w)
+	bw, bSimple := widthOfSimple(badgeSeg)
+	mw, mSimple := widthOfSimple(main)
+	contentW := bw + mw
+	if !bSimple || !mSimple {
+		// A grapheme cluster can span the badge/main boundary, so measure the
+		// joined content the way the old vw(badgeSeg+main) padding did.
+		contentW = vw(badgeSeg + main)
 	}
-	pad := w - vw(content) - vw(tailSeg) - tailSpace
+	if tailSeg == "" {
+		pad := w - contentW
+		var b strings.Builder
+		b.Grow(len(badgeSeg) + len(main) + max(0, pad))
+		b.WriteString(badgeSeg)
+		b.WriteString(main)
+		if pad > 0 {
+			b.WriteString(strings.Repeat(" ", pad))
+		}
+		return b.String()
+	}
+	pad := w - contentW - vw(tailSeg) - tailSpace
 	if pad < 0 {
 		pad = 0
 	}
-	return content + strings.Repeat(" ", pad+tailSpace) + tailSeg
+	var b strings.Builder
+	b.Grow(len(badgeSeg) + len(main) + pad + tailSpace + len(tailSeg))
+	b.WriteString(badgeSeg)
+	b.WriteString(main)
+	if n := pad + tailSpace; n > 0 {
+		b.WriteString(strings.Repeat(" ", n))
+	}
+	b.WriteString(tailSeg)
+	return b.String()
 }
 
 func (m model) rule() string { return fg(m.theme.Rule, strings.Repeat("─", m.width)) }

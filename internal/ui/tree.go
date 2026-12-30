@@ -312,15 +312,25 @@ func (m model) viewTree() string {
 // change list; when it failed to load, only the name and "/" are shown. The
 // line is clipped to the width so narrow terminals never wrap.
 func (m model) treeRootLine(w int) string {
-	root := " " + bold(fg(m.theme.Body, m.projectName())) + fg(m.theme.Dim, "/")
-	if !m.statusOK {
-		return trimWidth(fill(root, w), w)
+	name := m.projectName()
+	var b lineBuilder
+	b.prealloc(w)
+	b.sb.WriteByte(' ')
+	b.addBoldColored(m.theme.Body, name)
+	b.addColored(m.theme.Dim, "/")
+	if m.statusOK {
+		b.add("  ")
+		b.add(m.repoBranchLabel(m.status))
+		if seg := m.treeStatusSegments(m.status); seg != "" {
+			b.add("  ")
+			b.add(seg)
+		}
+		// fill/trimWidth keep the exact old byte semantics (including the
+		// non-simple ansi.Truncate path); the builder only removes the
+		// layered + allocations that built the pre-trim string.
+		return fill(trimWidth(b.String(), w), w)
 	}
-	root += "  " + m.repoBranchLabel(m.status)
-	if seg := m.treeStatusSegments(m.status); seg != "" {
-		root += "  " + seg
-	}
-	return fill(trimWidth(root, w), w)
+	return trimWidth(fill(b.String(), w), w)
 }
 
 // treeStatusSegments mirrors repoStatusSegments for the tree root line but
