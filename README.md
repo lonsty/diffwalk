@@ -767,12 +767,12 @@ through the same SQLite database the TUI uses, while the TUI is running:
 diffwalk comment list [--json|--count] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json]
-diffwalk comment summary [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment summary [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen]
 diffwalk comment edit <id> --as Claude --message "clarified wording"
-diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]...] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
-diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]...] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
+diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
+diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment delete <id> --as Claude
 ```
 
@@ -786,7 +786,13 @@ diffwalk comment delete <id> --as Claude
   when nothing matches. Explicit-id mode rejects scope flags (`--scope`/
   `--base`/`--head`/`--compare`/`--path`/`--author`) with exit code 2, and a
   missing id is named in the error. `--json` outputs `{action, scope, ids, count}` (scope is the common
-  scope of the ids in explicit-id mode when they all share one).
+  scope of the ids in explicit-id mode when they all share one). `--dry-run`
+  previews the same selection without writing anything: text says
+  `<id> would be resolved/reopened by <actor>`, explicit ids are still checked
+  for existence (a missing id exits 1 and names it), `--json` adds
+  `"dryRun": true` (normal-mode JSON has no such field), and no comment,
+  scope or mark row changes (like the read commands, opening the shared
+  database may create and register it on first use).
 - Every write command requires `--as <name>`; for `reply`, `resolve` and
   `reopen` that name becomes the message/resolver author with source `claude`,
   while `edit` keeps the root message's original author and source (it only
@@ -856,8 +862,12 @@ diffwalk comment delete <id> --as Claude
   outputs `repo`/`scope`/`base`/`head`/`compare`/`outdatedKnown`/`counts`/
   `paths` (empty `paths` is `[]`). When outdated state is unknown (an explicit
   `--scope` not derived from the work tree) outdated counts as 0, the text
-  says `outdated unknown`, and `outdatedKnown` is false. `summary` applies no
-  `--status`/`--path`/`--author` filter and modifies nothing.
+  says `outdated unknown`, and `outdatedKnown` is false. `summary` accepts
+  the same `--status`/`--path`/`--author` filters as `list` (repeatable and
+  comma rules identical; all must match; empty values and an unknown
+  `--status` exit 2, `--status` needs a known outdated state or exits 1) and
+  counts only the matching comments; without filters it counts the whole
+  scope. It modifies nothing.
 - `list`, `show` and `summary` without `--scope` derive the current MR or range
   from the work tree exactly like the TUI; `--scope` selects another stored scope key.
   `show` reports the comment's scope and its derived outdated state when the

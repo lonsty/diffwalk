@@ -21,7 +21,7 @@ const commentUsage = `usage:
   diffwalk comment list [--json|--count] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json]
-  diffwalk comment summary [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment summary [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen]
   diffwalk comment edit <id> --as NAME --message TEXT|-
@@ -41,17 +41,18 @@ edit replaces the root message of a comment in place (id, replies and resolved
 state stay); replies cannot be edited, add a reply instead.
 scopes lists stored scope keys for this repository (discover --scope values);
 summary prints the scope overall counts (total/open/resolved/outdated) and
-per-path counts; both change no comments, scopes or marks.
+per-path counts (optionally narrowed by --status/--path/--author like list);
+both change no comments, scopes or marks.
 Without --scope, list/export/summary/show derive the current scope from the
 work tree the same way the TUI does. show accepts one or more comment ids
 (space or comma separated); one id prints one comment, several print each in
-input order (--json becomes an array). --status filters list/export to open, resolved or
-outdated comments (repeatable or comma-separated); --path filters to a file or
-directory prefix (repeatable or comma-separated); --author filters by root
-message author (case-insensitive, repeatable; one name per --author flag so
-names containing commas work; with resolve/reopen --all it narrows the batch);
---count prints only the
-number of matching comments. export prints the same
+input order (--json becomes an array).
+--status filters list/export/summary to open, resolved or outdated comments
+(repeatable or comma-separated); --path filters to a file or directory prefix
+(repeatable or comma-separated); --author filters by root message author
+(case-insensitive, repeatable; one name per --author flag so names containing
+commas work; with resolve/reopen --all it narrows the batch); --count prints
+only the number of matching comments. export prints the same
 compact Markdown the TUI copies with y; without --status it exports open
 comments (not outdated), --include-resolved also includes resolved threads in
 the default set and Markdown body (with --status it only affects rendering,
@@ -621,6 +622,18 @@ func (c *commentCLI) resolveCommentScope(sub string, pf parsedFlags) (repo *git.
 	return repo, db, spec, comments, outdated, known, true
 }
 
+// statusKnownError prints the --status unknown-outdated-state error for sub,
+// pointing at the real fix: drop --scope (which forces an explicit, non-derived
+// scope) or pass --base/--head without it so the scope is derived from the
+// work tree.
+func (c *commentCLI) statusKnownError(sub string, pf parsedFlags) {
+	if pf.values["scope"] != "" {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: --status cannot tell outdated state for an explicit --scope; drop --scope (or pass --base/--head instead so the scope is derived)\n", sub)
+		return
+	}
+	fmt.Fprintf(c.stderr, "diffwalk comment %s: --status needs the comment scope to be derived from the current work tree (pass --base/--head so outdated state is known)\n", sub)
+}
+
 // cleanPathFilter normalizes one --path value: surrounding slashes are
 // trimmed, repeated slashes collapsed and "./" prefixes removed, so `dir`,
 // `dir/`, `dir//` and `./dir` all mean the same directory. A filter that
@@ -809,7 +822,7 @@ func (c *commentCLI) cmdExport(args []string) int {
 	}
 	defer db.Close()
 	if len(statusFilter) > 0 && !known {
-		fmt.Fprintln(c.stderr, "diffwalk comment export: --status needs the comment scope to be derived from the current work tree (pass --base/--head so outdated state is known)")
+		c.statusKnownError("export", pf)
 		return 1
 	}
 	if len(statusFilter) == 0 && !known {
@@ -999,7 +1012,7 @@ func (c *commentCLI) cmdList(args []string) int {
 	}
 	defer db.Close()
 	if len(statusFilter) > 0 && !known {
-		fmt.Fprintln(c.stderr, "diffwalk comment list: --status needs the comment scope to be derived from the current work tree (pass --base/--head so outdated state is known)")
+		c.statusKnownError("list", pf)
 		return 1
 	}
 	filterSet := map[string]bool{}
@@ -1120,9 +1133,26 @@ func nonEmpty(s, fallback string) string {
 }
 
 // cmdSummary prints the evaluated scope's three-type counts and per-path
-// counts without modifying anything.
+// counts (optionally narrowed by the same --status/--path/--author filters
+// as list) without modifying anything.
 func (c *commentCLI) cmdSummary(args []string) int {
-	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare"}, []string{"json"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare"}, []string{"json"}, []string{"status", "path", "author"})
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
+		return 2
+	}
+	if pf.bools["__seen_status"] && len(pf.multi["status"]) == 0 {
+		fmt.Fprintln(c.stderr, `diffwalk comment summary: --status needs a value (use open, resolved or outdated)`)
+		return 2
+	}
+	if pf.bools["__seen_path"] && len(pf.multi["path"]) == 0 {
+		fmt.Fprintln(c.stderr, `diffwalk comment summary: --path needs a value`)
+		return 2
+	}
+	if !c.validateAuthorFilters("summary", pf) {
+		return 2
+	}
+	statusFilter, err := cliStatusTypes(pf.multi["status"])
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
 		return 2
@@ -1136,12 +1166,25 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		return 1
 	}
 	defer db.Close()
+	if len(statusFilter) > 0 && !known {
+		c.statusKnownError("summary", pf)
+		return 1
+	}
+	filterSet := map[string]bool{}
+	for _, st := range statusFilter {
+		filterSet[st] = true
+	}
+	comments = filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"])
 	var total comment.Counts
 	paths := make([]cliPathCounts, 0, len(comments))
 	for _, path := range sortedCommentPaths(comments) {
 		cnt := comment.Counts{}
 		for id, cm := range comments[path] {
-			switch commentStatusType(cm.Resolved, known && outdated[path][id]) {
+			st := commentStatusType(cm.Resolved, known && outdated[path][id])
+			if len(filterSet) > 0 && !filterSet[st] {
+				continue
+			}
+			switch st {
 			case "outdated":
 				cnt.Outdated++
 			case "resolved":
@@ -1149,6 +1192,9 @@ func (c *commentCLI) cmdSummary(args []string) int {
 			default:
 				cnt.Open++
 			}
+		}
+		if cnt.Total() == 0 {
+			continue
 		}
 		total.Open += cnt.Open
 		total.Resolved += cnt.Resolved

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -2385,3 +2386,196 @@ func TestCommentCLIEmptyFlagValues(t *testing.T) {
 		t.Fatalf("edit stdin message: code=%d out=%q errs=%q", code, out, errs)
 	}
 }
+
+func TestCommentCLISummaryFilters(t *testing.T) {
+	r := newCLIRepo(t)
+	os.MkdirAll(filepath.Join(r.dir, "dir"), 0o755)
+	os.WriteFile(filepath.Join(r.dir, "dir/b.txt"), []byte("one\n"), 0o644)
+	cmd := exec.Command("git", "add", "-A", "dir/b.txt")
+	cmd.Dir = r.dir
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	if outb, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v\n%s", err, outb)
+	}
+	cmd = exec.Command("git", "commit", "-qm", "add dir/b")
+	cmd.Dir = r.dir
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	if outb, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v\n%s", err, outb)
+	}
+	t.Setenv("DIFFWALK_HOME", r.home)
+	repo, err := discoverIn(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := deriveScope(repo, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ann := store.Actor{Name: "ann", Source: comment.SourceHuman}
+	claude := store.Actor{Name: "Claude", Source: comment.SourceClaude}
+	seed := func(actor store.Actor, path string, line int, quote, body string) string {
+		t.Helper()
+		c, err := db.CreateComment(store.NewComment{
+			Scope: spec.key, Mode: "two-dot", Kind: spec.kind, Base: spec.base,
+			Path: path, New: line, Quote: quote, Blob: repo.Fingerprint("", path), Body: body,
+		}, actor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.ID
+	}
+	seed(ann, "a.txt", 2, "TWO", "ann open a")
+	seed(claude, "a.txt", 1, "one", "claude open a")
+	resolvedDir := seed(claude, "dir/b.txt", 1, "one", "claude resolved dir")
+	if _, err := db.SetResolved(resolvedDir, true, claude); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	checkMatchesList := func(args ...string) {
+		t.Helper()
+		code, out, errs := r.run(t, "", append([]string{"summary", "--json"}, args...)...)
+		if code != 0 {
+			t.Fatalf("summary %v: code=%d errs=%q", args, code, errs)
+		}
+		var sum cliSummary
+		if err := json.Unmarshal([]byte(out), &sum); err != nil {
+			t.Fatalf("summary json %v: %v\n%s", args, err, out)
+		}
+		code, countOut, errs := r.run(t, "", append([]string{"list", "--count"}, args...)...)
+		if code != 0 {
+			t.Fatalf("list --count %v: code=%d errs=%q", args, code, errs)
+		}
+		want := strings.TrimSpace(countOut)
+		if got := itoaOrZero(sum.Counts.Total); !strings.HasPrefix(want, got+" ") {
+			t.Fatalf("summary %v total=%d, list --count=%q", args, sum.Counts.Total, want)
+		}
+		// Compare every path's open/resolved/outdated split with list --json.
+		listCode, listOut, listErrs := r.run(t, "", append([]string{"list", "--json"}, args...)...)
+		if listCode != 0 {
+			t.Fatalf("list --json %v: code=%d errs=%q", args, listCode, listErrs)
+		}
+		var items []cliComment
+		if err := json.Unmarshal([]byte(listOut), &items); err != nil {
+			t.Fatalf("list json %v: %v", args, err)
+		}
+		wantPaths := map[string]cliPathCounts{}
+		for _, it := range items {
+			pc := wantPaths[it.Path]
+			pc.Path = it.Path
+			pc.Total++
+			switch commentStatusType(it.Resolved, it.Outdated) {
+			case "outdated":
+				pc.Outdated++
+			case "resolved":
+				pc.Resolved++
+			default:
+				pc.Open++
+			}
+			wantPaths[it.Path] = pc
+		}
+		if len(sum.Paths) != len(wantPaths) {
+			t.Fatalf("summary %v paths=%+v, list path set=%+v", args, sum.Paths, wantPaths)
+		}
+		pathTotal := 0
+		for _, pc := range sum.Paths {
+			if pc.Total != pc.Open+pc.Resolved+pc.Outdated || pc.Total == 0 {
+				t.Fatalf("summary %v path counts inconsistent: %+v", args, pc)
+			}
+			if wantPaths[pc.Path] != pc {
+				t.Fatalf("summary %v path %q = %+v, list says %+v", args, pc.Path, pc, wantPaths[pc.Path])
+			}
+			pathTotal += pc.Total
+		}
+		if pathTotal != sum.Counts.Total {
+			t.Fatalf("summary %v paths total %d != counts.total %d", args, pathTotal, sum.Counts.Total)
+		}
+		var wantTotal cliCounts
+		for _, pc := range wantPaths {
+			wantTotal.Total += pc.Total
+			wantTotal.Open += pc.Open
+			wantTotal.Resolved += pc.Resolved
+			wantTotal.Outdated += pc.Outdated
+		}
+		if sum.Counts != wantTotal {
+			t.Fatalf("summary %v counts=%+v, list says %+v", args, sum.Counts, wantTotal)
+		}
+	}
+	checkMatchesList("--author", "Claude")
+	checkMatchesList("--author", "ann")
+	checkMatchesList("--path", "dir")
+	checkMatchesList("--status", "open")
+	checkMatchesList("--status", "resolved")
+	checkMatchesList("--author", "Claude", "--path", "dir", "--status", "resolved")
+	checkMatchesList("--author", "Claude", "--path", "a.txt", "--status", "open")
+
+	// Combined filtered counts are exact.
+	code, out, _ := r.run(t, "", "summary", "--json", "--author", "Claude", "--path", "dir")
+	if code != 0 {
+		t.Fatalf("summary filtered: code=%d", code)
+	}
+	var sum cliSummary
+	if err := json.Unmarshal([]byte(out), &sum); err != nil {
+		t.Fatal(err)
+	}
+	if sum.Counts != (cliCounts{Total: 1, Resolved: 1}) || len(sum.Paths) != 1 || sum.Paths[0].Path != "dir/b.txt" {
+		t.Fatalf("summary filtered = %+v", sum)
+	}
+	// A filter that matches nothing: zero counts, empty paths.
+	code, out, _ = r.run(t, "", "summary", "--json", "--author", "nobody")
+	json.Unmarshal([]byte(out), &sum)
+	if code != 0 || sum.Counts != (cliCounts{}) || sum.Paths == nil || len(sum.Paths) != 0 {
+		t.Fatalf("summary no match = %+v (raw %s)", sum, out)
+	}
+	// Text summary with filter shows only matching paths.
+	code, textOut, _ := r.run(t, "", "summary", "--path", "dir")
+	if code != 0 || !strings.Contains(textOut, "total: 1 (open 0, resolved 1, outdated 0)") || !strings.Contains(textOut, "dir/b.txt  total 1") || strings.Contains(textOut, "a.txt") {
+		t.Fatalf("summary text --path dir = %q", textOut)
+	}
+	// Validation errors.
+	if code, _, errs := r.run(t, "", "summary", "--status="); code != 2 || !strings.Contains(errs, "--status needs a value") {
+		t.Fatalf("summary --status=: code=%d errs=%q", code, errs)
+	}
+	if code, _, errs := r.run(t, "", "summary", "--path="); code != 2 || !strings.Contains(errs, "--path needs a value") {
+		t.Fatalf("summary --path=: code=%d errs=%q", code, errs)
+	}
+	if code, _, errs := r.run(t, "", "summary", "--author="); code != 2 || !strings.Contains(errs, "--author needs a value") {
+		t.Fatalf("summary --author=: code=%d errs=%q", code, errs)
+	}
+	if code, _, errs := r.run(t, "", "summary", "--status", "bogus"); code != 2 || !strings.Contains(errs, "status") {
+		t.Fatalf("summary --status bogus: code=%d errs=%q", code, errs)
+	}
+	if code, _, errs := r.run(t, "", "summary", "--scope", spec.key, "--status", "open"); code != 1 || !strings.Contains(errs, "drop --scope") {
+		t.Fatalf("summary --scope --status: code=%d errs=%q", code, errs)
+	}
+
+	// Commit an edited a.txt: both a.txt comments turn outdated. Cover the
+	// outdated class, comma/repeated --status and combined filters.
+	os.WriteFile(filepath.Join(r.dir, "a.txt"), []byte("one\nTWO edited\n"), 0o644)
+	for _, args := range [][]string{{"add", "a.txt"}, {"commit", "-qm", "edit a"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = r.dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if outb, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, outb)
+		}
+	}
+	checkMatchesList("--status", "outdated")
+	checkMatchesList("--status", "open,outdated")
+	checkMatchesList("--status", "open", "--status", "resolved")
+	checkMatchesList("--status", "outdated", "--author", "ann")
+	checkMatchesList("--status", "resolved", "--path", "dir")
+	checkMatchesList("--author", "Claude")
+	code, out, _ = r.run(t, "", "summary", "--json", "--status", "outdated")
+	json.Unmarshal([]byte(out), &sum)
+	if code != 0 || sum.Counts != (cliCounts{Total: 2, Outdated: 2}) || len(sum.Paths) != 1 || sum.Paths[0].Path != "a.txt" {
+		t.Fatalf("summary outdated = %+v (raw %s)", sum, out)
+	}
+}
+
+func itoaOrZero(n int) string { return strconv.Itoa(n) }
