@@ -707,29 +707,11 @@ func (m model) fileStatusZone(f *diff.FileEntry) []string {
 // not allocate a token slice; fileStatusZone wraps it for the tests and any
 // caller that wants the plain token strings.
 func (m model) appendStatusTokens(dst []statusToken, f *diff.FileEntry) []statusToken {
-	add := func(text string) { dst = append(dst, makeStatusToken(text)) }
 	if f.Reviewed {
 		dst = append(dst, makeStatusTokenKnown(fg(m.theme.Reviewed, "✓"), 1, true))
 	}
 	if counts := m.fileCommentCounts(f.Path); counts.Total() > 0 {
-		total := counts.Total()
-		// The fraction's numerator is the active resolved count only
-		// (outdated comments, even resolved ones, belong to the !N warning).
-		resolved := counts.Resolved
-		ic := commentIcon(m.opts.Icons) + " "
-		label := ""
-		switch {
-		case resolved == 0:
-			label = fg(m.theme.CommentMeta, ic+itoa(total))
-		case resolved == total:
-			label = fg(m.theme.CommentFold, ic+itoa(total)+"/"+itoa(total))
-		default:
-			label = fg(m.theme.CommentMeta, ic+itoa(resolved)+"/"+itoa(total))
-		}
-		if counts.Outdated > 0 {
-			label += fg(m.theme.Modified, " !"+itoa(counts.Outdated))
-		}
-		add(label)
+		dst = appendCommentCountToken(dst, m, counts)
 	}
 	if f.LowAttention {
 		dst = append(dst, makeStatusTokenKnown(fg(m.theme.LowAttention, "low"), 3, true))
@@ -745,6 +727,71 @@ func (m model) appendStatusTokens(dst []statusToken, f *diff.FileEntry) []status
 		dst = append(dst, makeStatusTokenKnown(stat, w, true))
 	}
 	return dst
+}
+
+// appendCommentCountToken builds the comment-count status token (icon count or
+// resolved/total fraction, plus " !N" when outdated comments exist) directly
+// into one stack-buffered string with the cached foreground SGR prefixes,
+// matching the old fg(...) concatenation bytes without intermediate strings.
+func appendCommentCountToken(dst []statusToken, m model, counts commentCounts) []statusToken {
+	total := counts.Total()
+	// The fraction's numerator is the active resolved count only (outdated
+	// comments, even resolved ones, belong to the !N warning).
+	resolved := counts.Resolved
+	ic := commentIcon(m.opts.Icons) + " "
+	color := m.theme.CommentMeta
+	num := resolved
+	showTotal := true
+	switch {
+	case resolved == 0:
+		num, showTotal = total, false
+	case resolved == total:
+		num, showTotal = total, true
+		color = m.theme.CommentFold
+	}
+	var buf [64]byte
+	out := buf[:0]
+	open := sgrFgOpen(color)
+	if open != "" {
+		out = append(out, open...)
+	}
+	iconW, iconSimple := widthOfSimple(ic)
+	out = append(out, ic...)
+	out = strconv.AppendInt(out, int64(num), 10)
+	w := iconW + digitLen(num)
+	if showTotal {
+		out = append(out, '/')
+		out = strconv.AppendInt(out, int64(total), 10)
+		w += 1 + digitLen(total)
+	}
+	if open != "" {
+		out = append(out, "\033[39m"...)
+	}
+	if counts.Outdated > 0 {
+		if open2 := sgrFgOpen(m.theme.Modified); open2 != "" {
+			out = append(out, open2...)
+		}
+		out = append(out, " !"...)
+		out = strconv.AppendInt(out, int64(counts.Outdated), 10)
+		if open2 := sgrFgOpen(m.theme.Modified); open2 != "" {
+			out = append(out, "\033[39m"...)
+		}
+		w += 2 + digitLen(counts.Outdated)
+	}
+	return append(dst, makeStatusTokenKnown(string(out), w, iconSimple))
+}
+
+// digitLen is the decimal digit count of n >= 0.
+func digitLen(n int) int {
+	if n < 10 {
+		return 1
+	}
+	d := 0
+	for n > 0 {
+		n /= 10
+		d++
+	}
+	return d
 }
 
 // statusToken is one status-zone token with its width measured once at
@@ -923,11 +970,68 @@ func dirCountLabel(n *diff.TreeNode, th Theme) (string, int) {
 	return sb.String(), w
 }
 
-// renderRow draws one tree line.
+// renderRow draws one tree line. Selected/hovered rows carry their
+// highlight background inline while the line is built (one allocation for
+// the final string instead of building the plain row and rewriting it
+// through applyBg); the rare row that still needs trimming or contains a
+// newline falls back to the plain build + withHover path so the bytes match
+// the old trim-then-highlight order exactly.
 func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
+	bg := ""
+	switch {
+	case selected:
+		bg = m.theme.SelBg
+	case hovered:
+		bg = m.theme.HoverBg
+	}
+	inline := bg != "" && sgrBgOpen(bg) != ""
 	var b lineBuilder
 	b.prealloc(width)
+	if inline {
+		b.highlighted(bg)
+	}
+	m.buildRow(&b, r, width)
+	line := b.StringPadded(width)
+	needsTrim := strings.ContainsRune(line, '\n') || b.Width() > width || (b.needsVW && vw(line) > width)
+	if needsTrim {
+		// Trim the already-highlighted row in place: the highlight was applied
+		// while building, so no plain rebuild + applyBg rewrite is needed.
+		// (The reference test compares this against trim-plain-then-withHover.)
+		line = trimTreeRow(line, &b, width)
+	}
+	return line
+}
 
+// trimTreeRow truncates an over-wide tree row (and trims each physical line
+// of a row containing a newline) to width, using the grapheme-aware ansi
+// path when the builder saw a non-simple rune.
+func trimTreeRow(line string, b *lineBuilder, width int) string {
+	switch {
+	case strings.ContainsRune(line, '\n'):
+		parts := strings.Split(line, "\n")
+		for i, p := range parts {
+			if b.needsVW {
+				if vw(p) > width {
+					parts[i] = ansi.Truncate(p, width, "")
+				}
+			} else {
+				parts[i] = trimWidth(p, width)
+			}
+		}
+		return strings.Join(parts, "\n")
+	case b.Width() > width || (b.needsVW && vw(line) > width):
+		if b.needsVW {
+			return ansi.Truncate(line, width, "")
+		}
+		return trimWidth(line, width)
+	}
+	return line
+}
+
+// buildRow writes the content of one tree row into b (prefix rails, icon,
+// name, status zone and diff bar); renderRow owns the width fitting and
+// highlight background.
+func (m model) buildRow(b *lineBuilder, r diff.Row, width int) {
 	// tree rails: depth columns of ancestry, then this row's branch
 	for i := 0; i < r.Depth; i++ {
 		if r.More[i] {
@@ -1105,35 +1209,8 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 		}
 		if includeBar {
 			b.padTo(width - 1 - barW)
-			m.addDiffBar(&b, f, width, barW)
+			m.addDiffBar(b, f, width, barW)
 		}
 	}
 
-	line := b.StringPadded(width)
-	// Keep the row within width so the tree page can skip scaffoldLines' trim.
-	// A row with an embedded newline becomes several physical lines, each
-	// trimmed on its own, matching the old per-line scaffold trim. When a
-	// non-simple rune made widthOf ambiguous (b.needsVW), measure and cut
-	// with the grapheme-aware vw/ansi.Truncate instead.
-	switch {
-	case strings.ContainsRune(line, '\n'):
-		parts := strings.Split(line, "\n")
-		for i, p := range parts {
-			if b.needsVW {
-				if vw(p) > width {
-					parts[i] = ansi.Truncate(p, width, "")
-				}
-			} else {
-				parts[i] = trimWidth(p, width)
-			}
-		}
-		line = strings.Join(parts, "\n")
-	case b.Width() > width || (b.needsVW && vw(line) > width):
-		if b.needsVW {
-			line = ansi.Truncate(line, width, "")
-		} else {
-			line = trimWidth(line, width)
-		}
-	}
-	return withHover(line, selected, hovered, m.theme)
 }

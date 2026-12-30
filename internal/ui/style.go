@@ -754,6 +754,13 @@ type lineBuilder struct {
 	// needsVW is set when a rune outside the simple whitelist was added, so
 	// displayWidth must rescan with vw instead of using the widthOf total.
 	needsVW bool
+	// bg is the highlight background (SelBg/HoverBg) the finished row must
+	// carry, or "" when the row is plain. When set, add/addColored/
+	// addBoldColored/... emit background-free SGR (background parameters are
+	// stripped like applyBg does, resets re-assert bg) and finish() closes
+	// with the background reset, so the highlight is produced in the same
+	// pass as the row instead of a second whole-line rewrite.
+	bg string
 }
 
 // prealloc pre-sizes the builder as a best-effort estimate for a row of width
@@ -768,8 +775,84 @@ func (l *lineBuilder) prealloc(width int) {
 	}
 }
 
+// highlighted turns on the inline highlight background for this builder:
+// every later write goes through the bg-aware writers and the first output
+// byte is the background open sequence (matching withHover(plainLine, ...)).
+// It must be called before any content is added. Passing an empty or
+// unrepresentable bg leaves the builder unchanged.
+func (l *lineBuilder) highlighted(bg string) {
+	if bg == "" || sgrBgOpen(bg) == "" {
+		return
+	}
+	l.bg = bg
+	l.sb.WriteString(sgrBgOpen(bg))
+}
+
+// writeText writes raw (possibly SGR-styled) text through the highlight
+// machinery when l.bg is set: background parameters are stripped from SGR
+// sequences, reset/empty SGR re-asserts the highlight, CSI K erase-fill is
+// dropped, and a trailing \033[49m closes the row in finish. With no bg the
+// text is written verbatim.
+func (l *lineBuilder) writeText(s string) {
+	if l.bg == "" {
+		l.sb.WriteString(s)
+		return
+	}
+	open := sgrBgOpen(l.bg)
+	for i := 0; i < len(s); {
+		if s[i] == '\033' && i+1 < len(s) && s[i+1] == '[' {
+			end := i + 2
+			for end < len(s) && (s[end] < 0x40 || s[end] > 0x7e) {
+				end++
+			}
+			if end < len(s) {
+				final := s[end]
+				params := s[i+2 : end]
+				switch final {
+				case 'm':
+					kept, reset := stripBgParams(params)
+					if kept != "" {
+						l.sb.WriteString("\033[")
+						l.sb.WriteString(kept)
+						l.sb.WriteString("m")
+					} else if reset {
+						l.sb.WriteString("\033[0m")
+					}
+					if reset {
+						l.sb.WriteString(open)
+					}
+					i = end + 1
+					continue
+				case 'K':
+					i = end + 1
+					continue
+				}
+				l.sb.WriteString(s[i : end+1])
+				i = end + 1
+				continue
+			}
+		}
+		l.sb.WriteByte(s[i])
+		i++
+	}
+}
+
+// finish closes the row: with a highlight background it appends the
+// background reset \033[49m (applyBg's terminator) before returning the
+// string. Call it last (like String/StringPadded).
+func (l *lineBuilder) finish() string {
+	if l.bg != "" {
+		l.sb.WriteString("\033[49m")
+	}
+	return l.sb.String()
+}
+
 func (l *lineBuilder) add(s string) {
-	l.sb.WriteString(s)
+	if l.bg != "" {
+		l.writeText(s)
+	} else {
+		l.sb.WriteString(s)
+	}
 	w, simple := widthOfSimple(s)
 	l.w += w
 	if !simple {
@@ -790,9 +873,18 @@ func (l *lineBuilder) addColored(c, s string) {
 		l.add(s)
 		return
 	}
-	l.sb.WriteString(open)
-	l.sb.WriteString(s)
-	l.sb.WriteString("\033[39m")
+	if l.bg != "" {
+		// Same as applyBg over open+s+"\033[39m": the foreground sequence has
+		// no background parameter so it stays as-is, and the 39m close
+		// already keeps the highlight background, so no re-assert is needed.
+		l.sb.WriteString(open)
+		l.writeText(s)
+		l.sb.WriteString("\033[39m")
+	} else {
+		l.sb.WriteString(open)
+		l.sb.WriteString(s)
+		l.sb.WriteString("\033[39m")
+	}
 	w, simple := widthOfSimple(s)
 	l.w += w
 	if !simple {
@@ -808,8 +900,14 @@ func (l *lineBuilder) addColored(c, s string) {
 func (l *lineBuilder) addColoredKnown(c, s string, w int) {
 	if open := sgrFgOpen(c); open != "" {
 		l.sb.WriteString(open)
-		l.sb.WriteString(s)
+		if l.bg != "" {
+			l.writeText(s)
+		} else {
+			l.sb.WriteString(s)
+		}
 		l.sb.WriteString("\033[39m")
+	} else if l.bg != "" {
+		l.writeText(s)
 	} else {
 		l.sb.WriteString(s)
 	}
@@ -824,10 +922,18 @@ func (l *lineBuilder) addColoredKnown(c, s string, w int) {
 func (l *lineBuilder) addColoredPadded(c, s string, pad int) {
 	open := sgrFgOpen(c)
 	if open == "" {
-		l.sb.WriteString(s)
+		if l.bg != "" {
+			l.writeText(s)
+		} else {
+			l.sb.WriteString(s)
+		}
 	} else {
 		l.sb.WriteString(open)
-		l.sb.WriteString(s)
+		if l.bg != "" {
+			l.writeText(s)
+		} else {
+			l.sb.WriteString(s)
+		}
 	}
 	if pad > 0 {
 		l.sb.WriteString(strings.Repeat(" ", pad))
@@ -851,7 +957,7 @@ func (l *lineBuilder) addBoldColored(c, s string) {
 	l.sb.WriteString("\033[22m")
 }
 
-func (l *lineBuilder) String() string { return l.sb.String() }
+func (l *lineBuilder) String() string { return l.finish() }
 func (l *lineBuilder) Width() int     { return l.w }
 
 // StringPadded returns the built string padded with spaces to at least width
@@ -861,7 +967,7 @@ func (l *lineBuilder) Width() int     { return l.w }
 // builder for further writes.
 func (l *lineBuilder) StringPadded(width int) string {
 	l.padTo(width)
-	return l.sb.String()
+	return l.finish()
 }
 
 // displayWidth returns the width of the built string under vw's grapheme-aware
