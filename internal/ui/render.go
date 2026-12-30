@@ -49,10 +49,15 @@ func itoa(n int) string { return strconv.Itoa(n) }
 // countNoun renders a count with its English noun in the right number:
 // "1 file", "2 files", "0 files". Used for title and notice copy.
 func countNoun(n int, singular string) string {
-	if n == 1 {
-		return "1 " + singular
+	var b strings.Builder
+	b.Grow(len(singular) + 8)
+	b.WriteString(strconv.Itoa(n))
+	b.WriteByte(' ')
+	b.WriteString(singular)
+	if n != 1 {
+		b.WriteByte('s')
 	}
-	return strconv.Itoa(n) + " " + singular + "s"
+	return b.String()
 }
 
 // withHover applies the two-level selection feedback to a rendered row:

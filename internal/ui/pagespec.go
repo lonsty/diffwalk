@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -167,19 +168,31 @@ func init() {
 		Title: segsTitle,
 		TitleSegs: func(m model) []pageTitleSeg {
 			files, reviewed, lowAttention := m.counts()
-			stats := countNoun(files, "file") + fmt.Sprintf(" · %d reviewed", reviewed)
+			var b strings.Builder
+			b.Grow(128 + len(m.revFilter.label()))
+			b.WriteString(countNoun(files, "file"))
+			b.WriteString(" · ")
+			b.WriteString(itoa(reviewed))
+			b.WriteString(" reviewed")
 			if comments := formatCommentCounts(m.rangeCommentCounts()); comments != "" {
-				stats += " · " + comments
+				b.WriteString(" · ")
+				b.WriteString(comments)
 			}
-			if m.showAll && lowAttention > 0 {
-				stats += fmt.Sprintf(" · %d low-attention", lowAttention)
-			} else if !m.showAll && lowAttention > 0 {
-				stats += fmt.Sprintf(" · %d hidden", lowAttention)
+			if lowAttention > 0 {
+				b.WriteString(" · ")
+				b.WriteString(itoa(lowAttention))
+				if m.showAll {
+					b.WriteString(" low-attention")
+				} else {
+					b.WriteString(" hidden")
+				}
 			}
 			if m.revFilter != filterAll {
-				stats += " · " + m.revFilter.label() + " only"
+				b.WriteString(" · ")
+				b.WriteString(m.revFilter.label())
+				b.WriteString(" only")
 			}
-			return []pageTitleSeg{{text: "tree"}, {text: stats}, {text: m.modeBadge(m.compareLabel()), raw: true, badge: true}}
+			return []pageTitleSeg{{text: "tree"}, {text: b.String()}, {text: m.modeBadge(m.compareLabel()), raw: true, badge: true}}
 		},
 		Right: func(m model) string { return m.headerChips() },
 		Chips: true,
@@ -256,7 +269,18 @@ func init() {
 			}
 			start := m.treeTop()
 			end := min(start+m.treeViewport().listRows(), len(m.rows))
-			return fmt.Sprintf(" %d/%d · rows %d-%d ", m.cursor+1, len(m.rows), start+1, end)
+			var b strings.Builder
+			b.Grow(40 + len(itoa(len(m.rows))))
+			b.WriteByte(' ')
+			b.WriteString(itoa(m.cursor + 1))
+			b.WriteByte('/')
+			b.WriteString(itoa(len(m.rows)))
+			b.WriteString(" · rows ")
+			b.WriteString(itoa(start + 1))
+			b.WriteByte('-')
+			b.WriteString(itoa(end))
+			b.WriteByte(' ')
+			return b.String()
 		},
 		Keys: func(m model, k string) (tea.Model, tea.Cmd, bool) {
 			// Quick action keys are dispatched by the framework before page
@@ -358,24 +382,38 @@ func init() {
 			)
 		},
 		Tail: func(m model) string {
-			tail := ""
-			if s, _ := statOf(m.diffFile, m.theme); s != "" {
-				tail = stripANSI(s) + "  "
+			stat, _ := statOf(m.diffFile, m.theme)
+			statPlain := stripANSI(stat)
+			var b strings.Builder
+			b.Grow(64 + len(statPlain) + len(m.searchQuery))
+			if statPlain != "" {
+				b.WriteString(statPlain)
+				b.WriteString("  ")
 			}
 			if counts := m.fileCommentCounts(m.diffPath); counts.Total() > 0 {
-				tail += formatCommentCounts(counts) + "  "
+				b.WriteString(formatCommentCounts(counts))
+				b.WriteString("  ")
 			}
 			if m.searchMode || m.searchQuery != "" {
+				b.WriteString(" /")
+				b.WriteString(m.searchQuery)
 				if m.searchQuery != "" && len(m.searchHits) == 0 {
 					// No hit: a bare 0/0 reads like a broken counter; name
 					// the state in place without covering the footer hints.
-					tail += fmt.Sprintf(" /%s  no match  ", m.searchQuery)
+					b.WriteString("  no match  ")
 				} else {
-					tail += fmt.Sprintf(" /%s  %d/%d  ", m.searchQuery, matchDisplay(m.searchHits, m.searchIdx), len(m.searchHits))
+					b.WriteString("  ")
+					b.WriteString(itoa(matchDisplay(m.searchHits, m.searchIdx)))
+					b.WriteByte('/')
+					b.WriteString(itoa(len(m.searchHits)))
+					b.WriteString("  ")
 				}
 			}
-			tail += fmt.Sprintf("%d/%d ", min(m.diffOff+1, len(m.diffDisplay)), len(m.diffDisplay))
-			return tail
+			b.WriteString(itoa(min(m.diffOff+1, len(m.diffDisplay))))
+			b.WriteByte('/')
+			b.WriteString(itoa(len(m.diffDisplay)))
+			b.WriteByte(' ')
+			return b.String()
 		},
 		Keys: func(m model, k string) (tea.Model, tea.Cmd, bool) {
 			// Search input is a modal (modalTextInput) handled before page

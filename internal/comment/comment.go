@@ -225,17 +225,31 @@ func FormatCounts(c Counts) string {
 	if c.Open == n {
 		return strconv.Itoa(n) + " " + noun
 	}
-	var parts []string
+	var b strings.Builder
+	b.Grow(48)
+	b.WriteString(strconv.Itoa(n))
+	b.WriteByte(' ')
+	b.WriteString(noun)
+	b.WriteString(" (")
+	sep := ""
 	if c.Open > 0 {
-		parts = append(parts, strconv.Itoa(c.Open)+" open")
+		b.WriteString(strconv.Itoa(c.Open))
+		b.WriteString(" open")
+		sep = ", "
 	}
 	if c.Resolved > 0 {
-		parts = append(parts, strconv.Itoa(c.Resolved)+" resolved")
+		b.WriteString(sep)
+		b.WriteString(strconv.Itoa(c.Resolved))
+		b.WriteString(" resolved")
+		sep = ", "
 	}
 	if c.Outdated > 0 {
-		parts = append(parts, strconv.Itoa(c.Outdated)+" outdated")
+		b.WriteString(sep)
+		b.WriteString(strconv.Itoa(c.Outdated))
+		b.WriteString(" outdated")
 	}
-	return strconv.Itoa(n) + " " + noun + " (" + strings.Join(parts, ", ") + ")"
+	b.WriteByte(')')
+	return b.String()
 }
 
 // AnchorLocations returns the location labels for a comment's anchors.
