@@ -145,13 +145,53 @@ func (m model) footerLineMode(badgeLabel, main, tail string, hover bool) string 
 
 func (m model) rule() string { return fg(m.theme.Rule, strings.Repeat("─", m.width)) }
 
-// keyHint formats one keycap + description pair for footer hints: the key is
-// bright bold body text, the description is dim (btop-style key bar).
-func (m model) keyHint(keys, desc string) string {
-	if desc == "" {
-		return bold(fg(m.theme.Body, keys))
+// writeFg writes fg(c, s) into b without building an intermediate string: the
+// cached colour prefix, s and the foreground reset, or just s when the colour
+// has no SGR form (mono theme).
+func writeFg(b *strings.Builder, c, s string) {
+	if open := sgrFgOpen(c); open != "" {
+		b.WriteString(open)
+		b.WriteString(s)
+		b.WriteString("\033[39m")
+		return
 	}
-	return bold(fg(m.theme.Body, keys)) + " " + fg(m.theme.Dim, desc)
+	b.WriteString(s)
+}
+
+// keyHint formats one keycap + description pair for footer hints: the key is
+// bright bold body text, the description is dim (btop-style key bar). The
+// whole hint is written into one pre-sized builder (the same bytes as
+// bold(fg(Body, keys)) + " " + fg(Dim, desc)).
+func (m model) keyHint(keys, desc string) string {
+	bodyOpen := sgrFgOpen(m.theme.Body)
+	dimOpen := ""
+	if desc != "" {
+		dimOpen = sgrFgOpen(m.theme.Dim)
+	}
+	size := len(bodyOpen) + len(keys) + len(dimOpen) + len(desc) + 24
+	var b strings.Builder
+	b.Grow(size)
+	b.WriteString("\033[1m")
+	if bodyOpen != "" {
+		b.WriteString(bodyOpen)
+	}
+	b.WriteString(keys)
+	if bodyOpen != "" {
+		b.WriteString("\033[39m")
+	}
+	b.WriteString("\033[22m")
+	if desc == "" {
+		return b.String()
+	}
+	b.WriteByte(' ')
+	if dimOpen != "" {
+		b.WriteString(dimOpen)
+	}
+	b.WriteString(desc)
+	if dimOpen != "" {
+		b.WriteString("\033[39m")
+	}
+	return b.String()
 }
 
 // hintGroup joins formatted key-hint groups with two spaces.
@@ -161,7 +201,32 @@ func hintGroup(groups ...string) string {
 
 // modeBadge renders the compare mode as a bracketed status badge.
 func (m model) modeBadge(label string) string {
-	return fg(m.theme.Faint, "[") + fg(m.theme.Dim, label) + fg(m.theme.Faint, "]")
+	faintOpen := sgrFgOpen(m.theme.Faint)
+	dimOpen := sgrFgOpen(m.theme.Dim)
+	var b strings.Builder
+	b.Grow(len(faintOpen)*2 + len(dimOpen) + len(label) + 17)
+	if faintOpen != "" {
+		b.WriteString(faintOpen)
+		b.WriteString("[")
+		b.WriteString("\033[39m")
+	} else {
+		b.WriteByte('[')
+	}
+	if dimOpen != "" {
+		b.WriteString(dimOpen)
+	}
+	b.WriteString(label)
+	if dimOpen != "" {
+		b.WriteString("\033[39m")
+	}
+	if faintOpen != "" {
+		b.WriteString(faintOpen)
+		b.WriteString("]")
+		b.WriteString("\033[39m")
+	} else {
+		b.WriteByte(']')
+	}
+	return b.String()
 }
 
 // pageTitleSeg is one segment of a header title. By default segments after
@@ -186,24 +251,75 @@ type pageTitleSeg struct {
 // (dim), joined with one separator. The application name is no longer
 // prefixed: each page starts with where the user is.
 func (m model) pageTitle(segs ...pageTitleSeg) string {
-	title := ""
+	bodyOpen := sgrFgOpen(m.theme.Body)
+	faintOpen := sgrFgOpen(m.theme.Faint)
+	dimOpen := sgrFgOpen(m.theme.Dim)
+	size := 16
 	first := true
 	for _, seg := range segs {
 		if seg.text == "" {
 			continue
 		}
 		if first {
-			title = " " + bold(fg(m.theme.Body, seg.text))
+			size += len(seg.text) + len(bodyOpen) + 16
 			first = false
 			continue
 		}
-		title += fg(m.theme.Faint, " › ")
-		title += m.renderTitleSeg(seg)
+		size += len(seg.text) + len(faintOpen) + len(dimOpen) + len(bodyOpen) + 24
 	}
-	if title == "" {
-		title = " "
+	var b strings.Builder
+	b.Grow(size)
+	first = true
+	for _, seg := range segs {
+		if seg.text == "" {
+			continue
+		}
+		if first {
+			b.WriteByte(' ')
+			b.WriteString("\033[1m")
+			if bodyOpen != "" {
+				b.WriteString(bodyOpen)
+			}
+			b.WriteString(seg.text)
+			if bodyOpen != "" {
+				b.WriteString("\033[39m")
+			}
+			b.WriteString("\033[22m")
+			first = false
+			continue
+		}
+		if faintOpen != "" {
+			b.WriteString(faintOpen)
+			b.WriteString(" › ")
+			b.WriteString("\033[39m")
+		} else {
+			b.WriteString(" › ")
+		}
+		switch {
+		case seg.raw:
+			b.WriteString(seg.text)
+		case seg.body:
+			if bodyOpen != "" {
+				b.WriteString(bodyOpen)
+			}
+			b.WriteString(seg.text)
+			if bodyOpen != "" {
+				b.WriteString("\033[39m")
+			}
+		default:
+			if dimOpen != "" {
+				b.WriteString(dimOpen)
+			}
+			b.WriteString(seg.text)
+			if dimOpen != "" {
+				b.WriteString("\033[39m")
+			}
+		}
 	}
-	return title
+	if first {
+		return " "
+	}
+	return b.String()
 }
 
 // renderTitleSeg styles one non-first title segment.
@@ -254,16 +370,54 @@ func (m model) fitPageTitle(budget int, segs []pageTitleSeg) string {
 	}
 	sep := fg(m.theme.Faint, " › ")
 	sepW := vw(sep)
-	firstRendered := " " + bold(fg(m.theme.Body, first.text))
+	firstText := first.text
+	bodyOpen := sgrFgOpen(m.theme.Body)
+	faintOpen := sgrFgOpen(m.theme.Faint)
 	build := func(kept []string, badgeParts []string) string {
-		t := firstRendered
+		// Fixed bytes: leading space (1), bold open/reset (8), body fg
+		// open/close (len(bodyOpen)+5), and per appended segment the
+		// separator (len(faintOpen)+10 when coloured, 5 otherwise).
+		sepBytes := 5
+		if faintOpen != "" {
+			sepBytes = len(faintOpen) + 5 + 5
+		}
+		size := len(firstText) + len(bodyOpen)*2 + 24
 		for _, k := range kept {
-			t += sep + k
+			size += len(k) + sepBytes
 		}
 		for _, b := range badgeParts {
-			t += sep + b
+			size += len(b) + sepBytes
 		}
-		return t
+		var sb strings.Builder
+		sb.Grow(size)
+		sb.WriteByte(' ')
+		sb.WriteString("\033[1m")
+		if bodyOpen != "" {
+			sb.WriteString(bodyOpen)
+		}
+		sb.WriteString(firstText)
+		if bodyOpen != "" {
+			sb.WriteString("\033[39m")
+		}
+		sb.WriteString("\033[22m")
+		writeSep := func() {
+			if faintOpen != "" {
+				sb.WriteString(faintOpen)
+				sb.WriteString(" › ")
+				sb.WriteString("\033[39m")
+			} else {
+				sb.WriteString(" › ")
+			}
+		}
+		for _, k := range kept {
+			writeSep()
+			sb.WriteString(k)
+		}
+		for _, b := range badgeParts {
+			writeSep()
+			sb.WriteString(b)
+		}
+		return sb.String()
 	}
 	badgeParts := make([]string, 0, len(badges))
 	for _, b := range badges {
@@ -573,32 +727,51 @@ func (p chipPart) inside() string {
 	return s
 }
 
-// main renders the identity part styled (name body, hash hash-coloured,
-// behind dim), without the brackets or suffixes.
-func (m model) chipInsideStyled(p chipPart) string {
-	out := fg(m.theme.Body, p.name)
+// writeChipInsideStyled writes the identity part of one chip: name in body
+// colour, hash in hash colour, behind count dim, each segment wrapped in the
+// cached colour prefix the same way fg does.
+func (m model) writeChipInsideStyled(b *strings.Builder, p chipPart) {
+	writeFg(b, m.theme.Body, p.name)
 	if p.hash != "" {
-		out += fg(m.theme.Dim, "@") + fg(m.theme.Hash, p.hash)
+		writeFg(b, m.theme.Dim, "@")
+		writeFg(b, m.theme.Hash, p.hash)
 	}
 	if p.behind > 0 {
-		out += fg(m.theme.Dim, "⇣"+itoa(p.behind))
+		dimOpen := sgrFgOpen(m.theme.Dim)
+		if dimOpen != "" {
+			b.WriteString(dimOpen)
+		}
+		b.WriteString("⇣")
+		b.WriteString(itoa(p.behind))
+		if dimOpen != "" {
+			b.WriteString("\033[39m")
+		}
 	}
-	return out
 }
 
-// suffix renders the outside ‹› suffixes: the MR view suffix and the WT state.
-func (m model) chipSuffix(p chipPart, icons bool) string {
-	out := ""
+// writeChipSuffix writes the outside ‹› suffixes: the MR view suffix and the
+// WT state.
+func (m model) writeChipSuffix(b *strings.Builder, p chipPart, icons bool) {
 	if p.view {
-		out += " " + fg(m.theme.Dim, "@") + fg(m.theme.Hash, p.vhash)
+		b.WriteByte(' ')
+		writeFg(b, m.theme.Dim, "@")
+		writeFg(b, m.theme.Hash, p.vhash)
 		if p.vbehind > 0 {
-			out += fg(m.theme.Dim, "⇣"+itoa(p.vbehind))
+			dimOpen := sgrFgOpen(m.theme.Dim)
+			if dimOpen != "" {
+				b.WriteString(dimOpen)
+			}
+			b.WriteString("⇣")
+			b.WriteString(itoa(p.vbehind))
+			if dimOpen != "" {
+				b.WriteString("\033[39m")
+			}
 		}
 	}
 	if p.wt {
-		out += " " + fg(m.theme.Dim, wtGlyph(icons))
+		b.WriteByte(' ')
+		writeFg(b, m.theme.Dim, wtGlyph(icons))
 	}
-	return out
 }
 
 func (m model) chipSuffixPlain(p chipPart, icons bool) string {
@@ -696,7 +869,21 @@ func (m model) chipSpansWidth(bp, hp chipPart, sep string) int {
 // is open, the side being edited is boxed so the click has visible feedback.
 func (m model) headerChips() string {
 	base, sep, head := m.chipRenderedSpans()
-	return base + " " + fg(m.theme.Dim, sep) + " " + head
+	dimOpen := sgrFgOpen(m.theme.Dim)
+	var b strings.Builder
+	b.Grow(len(base) + len(sep) + len(head) + len(dimOpen)*2 + 8)
+	b.WriteString(base)
+	b.WriteByte(' ')
+	if dimOpen != "" {
+		b.WriteString(dimOpen)
+		b.WriteString(sep)
+		b.WriteString("\033[39m")
+	} else {
+		b.WriteString(sep)
+	}
+	b.WriteByte(' ')
+	b.WriteString(head)
+	return b.String()
 }
 
 func (m model) chipSpanStyledParts(p chipPart, which string) string {
@@ -746,24 +933,34 @@ func refShort(ref git.Ref) string {
 	return ref.Commit
 }
 
-// chipKeycap renders the shortcut keycap shown before a ref chip (b for the
-// base, h for the head). Clicking the keycap acts like clicking the chip.
-func (m model) chipKeycap(which string) string {
+// chipSpanParts renders keycap + space + chip (identity inside brackets, view
+// and WT suffixes outside) for one side; the whole span is the click and
+// hover zone. The whole span is written into one pre-sized builder with the
+// same bytes as the layered fg/bold/underline concatenation.
+func (m model) chipSpanParts(p chipPart, which string) string {
 	k := "b"
 	if which == "head" {
 		k = "h"
 	}
-	return bold(fg(m.theme.Body, k))
-}
-
-// chipSpanParts renders keycap + space + chip (identity inside brackets, view
-// and WT suffixes outside) for one side; the whole span is the click and
-// hover zone.
-func (m model) chipSpanParts(p chipPart, which string) string {
-	inside := underline(m.chipInsideStyled(p))
-	out := fg(m.theme.Faint, "‹") + inside + fg(m.theme.Faint, "›")
-	out += m.chipSuffix(p, m.opts.Icons)
-	return m.chipKeycap(which) + " " + out
+	var b strings.Builder
+	// Worst-case fixed bytes: bold open/reset (8), keycap fg (open+5),
+	// space, bracket fg (2*(open+5)), underline open/reset (8), suffix
+	// spacing and fg opens/resets, and behind digits. Use a generous
+	// per-colour allowance so no styled chip grows mid-write.
+	openMax := len(sgrFgOpen(m.theme.Body)) + len(sgrFgOpen(m.theme.Dim)) + len(sgrFgOpen(m.theme.Faint)) + len(sgrFgOpen(m.theme.Hash))
+	openMax = max(openMax, 20) + 80
+	b.Grow(len(p.name) + len(p.hash) + len(p.vhash) + openMax)
+	b.WriteString("\033[1m")
+	writeFg(&b, m.theme.Body, k)
+	b.WriteString("\033[22m")
+	b.WriteByte(' ')
+	writeFg(&b, m.theme.Faint, "‹")
+	b.WriteString("\033[4m")
+	m.writeChipInsideStyled(&b, p)
+	b.WriteString("\033[24m")
+	writeFg(&b, m.theme.Faint, "›")
+	m.writeChipSuffix(&b, p, m.opts.Icons)
+	return b.String()
 }
 
 // chipHoverText builds the footer middle segment shown while a chip is
