@@ -249,9 +249,99 @@ func (m model) keyHint(keys, desc string) string {
 	return b.String()
 }
 
-// hintGroup joins formatted key-hint groups with two spaces.
+// hintGroup joins formatted key-hint groups with two spaces. Page hints now
+// build the same bytes in one builder through hintGroupItems; hintGroup (with
+// hintFor/hintDescFor/keyHint) stays as the byte-exact reference the tests
+// compare against.
 func hintGroup(groups ...string) string {
 	return strings.Join(groups, "  ")
+}
+
+// hintItem is one footer hint entry: a keymap id with an optional state
+// description override (desc "" uses the keymap's Short), or raw pre-styled
+// text (raw non-empty) written verbatim.
+type hintItem struct {
+	id      string
+	desc    string
+	hasDesc bool // desc overrides the keymap's Short even when empty
+	raw     bool // text is pre-styled text written verbatim
+	text    string
+}
+
+// hint builds a hintItem for a keymap id using the table's Short description.
+func hint(id string) hintItem { return hintItem{id: id} }
+
+// hintWithDesc builds a hintItem whose description overrides the keymap's
+// Short (for state-dependent hints such as show/hide or fold/reviewed); an
+// empty desc renders the bare keycap like hintDescFor did.
+func hintWithDesc(id, desc string) hintItem { return hintItem{id: id, desc: desc, hasDesc: true} }
+
+// hintRawText builds a hintItem that writes already-styled text verbatim,
+// including an empty string (it never falls back to a keymap lookup).
+func hintRawText(text string) hintItem { return hintItem{raw: true, text: text} }
+
+// hintGroupItems renders all hint items into one builder, separated by two
+// spaces, with the same bytes as hintGroup of the individual keyHint calls.
+func (m model) hintGroupItems(items ...hintItem) string {
+	if len(items) == 0 {
+		return ""
+	}
+	bodyOpen := sgrFgOpen(m.theme.Body)
+	dimOpen := sgrFgOpen(m.theme.Dim)
+	size := len(items) * 2
+	for _, it := range items {
+		if it.raw {
+			size += len(it.text)
+			continue
+		}
+		desc := it.desc
+		if !it.hasDesc {
+			desc = hintDesc(it.id)
+		}
+		size += len(bodyOpen) + len(hintKey(it.id)) + len(dimOpen) + len(desc) + 24
+	}
+	var b strings.Builder
+	b.Grow(size)
+	for i, it := range items {
+		if i > 0 {
+			b.WriteString("  ")
+		}
+		if it.raw {
+			b.WriteString(it.text)
+			continue
+		}
+		desc := it.desc
+		if !it.hasDesc {
+			desc = hintDesc(it.id)
+		}
+		writeHintPair(&b, bodyOpen, dimOpen, hintKey(it.id), desc)
+	}
+	return b.String()
+}
+
+// writeHintPair writes one keycap + description pair into b: bold body key,
+// a space, the dim description (omitted when desc is empty).
+func writeHintPair(b *strings.Builder, bodyOpen, dimOpen, keys, desc string) {
+	b.WriteString("\033[1m")
+	if bodyOpen != "" {
+		b.WriteString(bodyOpen)
+	}
+	b.WriteString(keys)
+	if bodyOpen != "" {
+		b.WriteString("\033[39m")
+	}
+	b.WriteString("\033[22m")
+	if desc == "" {
+		return
+	}
+	b.WriteByte(' ')
+	if dimOpen != "" {
+		b.WriteString(dimOpen)
+	}
+	b.WriteString(desc)
+	if dimOpen != "" {
+		b.WriteString("\033[39m")
+	}
 }
 
 // modeBadge renders the compare mode as a bracketed status badge.

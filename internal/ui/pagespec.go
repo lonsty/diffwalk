@@ -111,12 +111,12 @@ func init() {
 		},
 		Hint: func(m model) string {
 			if m.helpSearching {
-				return hintGroup(m.hintFor("search-type"), m.hintFor("search-backspace"), m.hintFor("search-keep"), m.hintFor("search-clear"))
+				return m.hintGroupItems(hint("search-type"), hint("search-backspace"), hint("search-keep"), hint("search-clear"))
 			}
 			if m.helpTotalLines() > m.bodyHeight() {
-				return hintGroup(m.hintFor("help-search"), m.hintFor("help-scroll"), m.hintFor("help-close"))
+				return m.hintGroupItems(hint("help-search"), hint("help-scroll"), hint("help-close"))
 			}
-			return hintGroup(m.hintFor("help-search"), m.hintFor("help-close"))
+			return m.hintGroupItems(hint("help-search"), hint("help-close"))
 		},
 		Tail: func(m model) string {
 			lines, bodyH := m.helpTotalLines(), m.bodyHeight()
@@ -236,10 +236,10 @@ func init() {
 		},
 		Hint: func(m model) string {
 			if m.filterMode {
-				return hintGroup(m.hintFor("filter-type"), m.hintFor("filter-backspace"), m.hintFor("filter-keep"), m.hintFor("filter-clear"))
+				return m.hintGroupItems(hint("filter-type"), hint("filter-backspace"), hint("filter-keep"), hint("filter-clear"))
 			}
 			if m.headerEditing() {
-				return hintGroup(m.hintFor("tree-input-n"), m.hintFor("tree-input-apply"), m.hintFor("tree-input-cancel"))
+				return m.hintGroupItems(hint("tree-input-n"), hint("tree-input-apply"), hint("tree-input-cancel"))
 			}
 			show := "show hidden"
 			if m.showAll {
@@ -252,15 +252,15 @@ func init() {
 				space = "fold"
 			}
 			filterDesc := "filter: " + m.revFilter.label()
-			return hintGroup(
-				m.hintFor("tree-move"),
-				m.hintFor("tree-open"),
-				m.hintDescFor("tree-reviewed", space),
-				m.hintDescFor("tree-show-hidden", show),
-				m.hintDescFor("tree-review-filter-state", filterDesc),
-				m.hintFor("tree-compare"),
-				m.hintFor("tree-refs"),
-				m.hintFor("tree-help"),
+			return m.hintGroupItems(
+				hint("tree-move"),
+				hint("tree-open"),
+				hintWithDesc("tree-reviewed", space),
+				hintWithDesc("tree-show-hidden", show),
+				hintWithDesc("tree-review-filter-state", filterDesc),
+				hint("tree-compare"),
+				hint("tree-refs"),
+				hint("tree-help"),
 			)
 		},
 		Tail: func(m model) string {
@@ -346,39 +346,39 @@ func init() {
 		Quick: func(m model) []quickAction { return nil },
 		Hint: func(m model) string {
 			if m.diffEditorOpen() {
-				return hintGroup(m.hintFor("editor-save"), m.hintFor("editor-newline"), m.hintFor("editor-cancel"))
+				return m.hintGroupItems(hint("editor-save"), hint("editor-newline"), hint("editor-cancel"))
 			}
 			if m.diffSearching() {
-				return hintGroup(m.hintFor("search-type"), m.hintFor("search-backspace"), m.hintFor("search-keep"), m.hintFor("search-clear"))
+				return m.hintGroupItems(hint("search-type"), hint("search-backspace"), hint("search-keep"), hint("search-clear"))
 			}
 			if m.diffOutdatedActive() {
 				if m.pendingConfirm == confirmDeleteComment {
-					return hintGroup(m.hintFor("confirm-delete"), m.hintFor("confirm-cancel"))
+					return m.hintGroupItems(hint("confirm-delete"), hint("confirm-cancel"))
 				}
 				if m.hasPreAttach {
-					return hintGroup(m.hintFor("outdated-attach"), m.hintFor("outdated-cancel"))
+					return m.hintGroupItems(hint("outdated-attach"), hint("outdated-cancel"))
 				}
 				// The mouse actions have no keycap; name them in dim text
 				// after the keymap hints so entering the mode explains them.
-				return hintGroup(
-					m.hintFor("outdated-move"),
-					m.hintFor("outdated-attach"),
-					m.hintFor("outdated-skip"),
-					m.hintFor("outdated-prev"),
-					m.hintFor("outdated-resolve"),
-					m.hintFor("outdated-delete"),
-					m.hintFor("outdated-cancel"),
-					fg(m.theme.Dim, "click pre-attach · double-click attach"),
+				return m.hintGroupItems(
+					hint("outdated-move"),
+					hint("outdated-attach"),
+					hint("outdated-skip"),
+					hint("outdated-prev"),
+					hint("outdated-resolve"),
+					hint("outdated-delete"),
+					hint("outdated-cancel"),
+					hintRawText(fg(m.theme.Dim, "click pre-attach · double-click attach")),
 				)
 			}
-			return hintGroup(
-				m.hintFor("diff-move"),
-				m.hintFor("diff-comment"),
-				m.hintFor("diff-reply"),
-				m.hintFor("diff-outdated"),
-				m.hintFor("diff-export"),
-				m.hintFor("diff-send"),
-				m.hintFor("diff-help"),
+			return m.hintGroupItems(
+				hint("diff-move"),
+				hint("diff-comment"),
+				hint("diff-reply"),
+				hint("diff-outdated"),
+				hint("diff-export"),
+				hint("diff-send"),
+				hint("diff-help"),
 			)
 		},
 		Tail: func(m model) string {
@@ -467,16 +467,16 @@ func init() {
 		Quick: func(m model) []quickAction { return nil },
 		Hint: func(m model) string {
 			if m.textInputKind() == inputPickerSearch {
-				return hintGroup(m.hintFor("search-type"), m.hintFor("search-backspace"), m.hintFor("search-keep"), m.hintFor("search-clear"))
+				return m.hintGroupItems(hint("search-type"), hint("search-backspace"), hint("search-keep"), hint("search-clear"))
 			}
-			return hintGroup(
-				m.hintFor("picker-move"),
-				m.hintFor("picker-column"),
-				m.hintFor("picker-search"),
-				m.hintFor("picker-pick"),
-				m.hintFor("picker-side"),
-				m.hintFor("picker-reload"),
-				m.hintFor("picker-cancel"),
+			return m.hintGroupItems(
+				hint("picker-move"),
+				hint("picker-column"),
+				hint("picker-search"),
+				hint("picker-pick"),
+				hint("picker-side"),
+				hint("picker-reload"),
+				hint("picker-cancel"),
 			)
 		},
 		Tail: func(m model) string {
@@ -562,27 +562,27 @@ func init() {
 		Quick: func(m model) []quickAction { return nil },
 		Hint: func(m model) string {
 			if m.rps.filterMode {
-				return hintGroup(m.hintFor("filter-type"), m.hintFor("filter-backspace"), m.hintFor("filter-keep"), m.hintFor("filter-clear"))
+				return m.hintGroupItems(hint("filter-type"), hint("filter-backspace"), hint("filter-keep"), hint("filter-clear"))
 			}
 			if m.rps.filtering() {
 				// While a filter is kept the filtered view lays every group
 				// open and fold/back are no-ops, so the folded-tree hint would
 				// advertise keys that do nothing.
-				return hintGroup(
-					m.hintFor("repo-move"),
-					m.hintFor("repo-open"),
-					m.hintDescFor("repo-filter", "edit filter"),
-					m.hintFor("filter-clear"),
-					m.hintFor("repo-quit"),
+				return m.hintGroupItems(
+					hint("repo-move"),
+					hint("repo-open"),
+					hintWithDesc("repo-filter", "edit filter"),
+					hint("filter-clear"),
+					hint("repo-quit"),
 				)
 			}
-			return hintGroup(
-				m.hintFor("repo-move"),
-				m.hintFor("repo-open"),
-				m.hintFor("repo-filter"),
-				m.hintFor("repo-rescan"),
-				m.hintFor("repo-help"),
-				m.hintFor("repo-quit"),
+			return m.hintGroupItems(
+				hint("repo-move"),
+				hint("repo-open"),
+				hint("repo-filter"),
+				hint("repo-rescan"),
+				hint("repo-help"),
+				hint("repo-quit"),
 			)
 		},
 		Tail: func(m model) string {
@@ -641,11 +641,11 @@ func init() {
 		},
 		Quick: func(m model) []quickAction { return nil },
 		Hint: func(m model) string {
-			return hintGroup(
-				m.hintFor("claude-move"),
-				m.hintFor("claude-send"),
-				m.hintFor("claude-rescan"),
-				m.hintFor("claude-cancel"),
+			return m.hintGroupItems(
+				hint("claude-move"),
+				hint("claude-send"),
+				hint("claude-rescan"),
+				hint("claude-cancel"),
 			)
 		},
 		Tail: func(m model) string {

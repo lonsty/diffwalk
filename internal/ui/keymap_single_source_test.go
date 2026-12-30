@@ -46,8 +46,10 @@ func TestKeymapIDsUnique(t *testing.T) {
 	}
 }
 
-// TestKeymapHintIDsResolve guards that every hintFor call on each page's idle
-// and mode hint resolves against the table (hintFor panics on unknown ID).
+// TestKeymapHintIDsResolve guards that every hint id referenced by each
+// page's idle and mode hint resolves against the table: hintFor/hintDescFor
+// and hintGroupItems (which resolves through hintKey/hintDesc too) panic on
+// an unknown ID.
 func TestKeymapHintIDsResolve(t *testing.T) {
 	// Tree idle + show-all + input editing.
 	_, m := newModelRepo(t)
