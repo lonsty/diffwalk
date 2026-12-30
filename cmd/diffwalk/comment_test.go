@@ -1094,3 +1094,115 @@ func TestCommentCLIResolveManyAndAll(t *testing.T) {
 		t.Fatalf("explicit bulk json = %+v err=%v", res2, err)
 	}
 }
+
+func TestCommentCLIBulkResolvePathFilter(t *testing.T) {
+	r := newCLIRepo(t)
+	os.MkdirAll(filepath.Join(r.dir, "dir"), 0o755)
+	os.WriteFile(filepath.Join(r.dir, "dir", "b.txt"), []byte("bee\n"), 0o644)
+	for _, args := range [][]string{{"add", "-A"}, {"commit", "-qm", "more files"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = r.dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	t.Setenv("DIFFWALK_HOME", r.home)
+	repo, err := discoverIn(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := deriveScope(repo, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var aID, bID string
+	for _, item := range []struct {
+		path, quote string
+		dst         *string
+	}{{"a.txt", "one", &aID}, {"dir/b.txt", "bee", &bID}} {
+		c, err := db.CreateComment(store.NewComment{
+			Scope: spec.key, Mode: "two-dot", Kind: spec.kind, Base: spec.base,
+			Path: item.path, New: 1, Quote: item.quote, Blob: repo.Fingerprint("", item.path), Body: "note on " + item.path,
+		}, store.Actor{Name: "ann", Source: comment.SourceHuman})
+		if err != nil {
+			t.Fatal(err)
+		}
+		*item.dst = c.ID
+	}
+	db.Close()
+
+	state := func(id string) bool {
+		t.Helper()
+		code, out, errs := r.run(t, "", "show", id, "--json")
+		if code != 0 {
+			t.Fatalf("show %s: code=%d errs=%q", id, code, errs)
+		}
+		var cm cliComment
+		if err := json.Unmarshal([]byte(out), &cm); err != nil {
+			t.Fatalf("show json: %v", err)
+		}
+		return cm.Resolved
+	}
+	// --path dir resolves only the directory comment, normalizing the form.
+	code, out, errs := r.run(t, "", "resolve", "--all", "--path", "./dir/", "--json", "--as", "Claude")
+	if code != 0 {
+		t.Fatalf("resolve --all --path dir: code=%d stderr=%q", code, errs)
+	}
+	var res cliBulkResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil || res.Count != 1 || len(res.IDs) != 1 || res.IDs[0] != bID {
+		t.Fatalf("bulk resolve path json = %+v err=%v", res, err)
+	}
+	if !state(bID) || state(aID) {
+		t.Fatalf("resolve --path dir state: a=%v b=%v", state(aID), state(bID))
+	}
+	// Reopen with comma-separated paths only touches the open-target set.
+	code, out, errs = r.run(t, "", "reopen", "--all", "--path", "a.txt,dir", "--as", "Claude")
+	if code != 0 || !strings.Contains(out, bID+" reopened by Claude") {
+		t.Fatalf("reopen --all --path a.txt,dir: code=%d out=%q errs=%q", code, out, errs)
+	}
+	if state(bID) {
+		t.Fatalf("reopen --path should reopen dir comment")
+	}
+	// No match: no change, empty message and empty JSON ids.
+	code, out, _ = r.run(t, "", "resolve", "--all", "--path", "missing.go", "--as", "Claude")
+	if code != 0 || !strings.Contains(out, "no open comments") {
+		t.Fatalf("no-match resolve: code=%d out=%q", code, out)
+	}
+	if state(aID) || state(bID) {
+		t.Fatalf("no-match resolve changed state")
+	}
+	// reopen --all --path missing prints its own empty message and JSON.
+	code, out, _ = r.run(t, "", "reopen", "--all", "--path", "missing.go", "--as", "Claude")
+	if code != 0 || !strings.Contains(out, "no resolved comments") {
+		t.Fatalf("reopen no-match: code=%d out=%q", code, out)
+	}
+	code, out, _ = r.run(t, "", "reopen", "--all", "--path", "missing.go", "--json", "--as", "Claude")
+	var emptyRes cliBulkResult
+	if code != 0 || json.Unmarshal([]byte(out), &emptyRes) != nil || emptyRes.Count != 0 || len(emptyRes.IDs) != 0 || emptyRes.Action != "reopened" {
+		t.Fatalf("reopen no-match json: code=%d out=%q", code, out)
+	}
+	// Reopen --all filtered to dir reopens only the dir comment via JSON.
+	if code, _, _ := r.run(t, "", "resolve", bID, "--as", "Claude"); code != 0 {
+		t.Fatal("resolve b failed")
+	}
+	code, out, errs = r.run(t, "", "reopen", "--all", "--path", "dir", "--json", "--as", "Claude")
+	if code != 0 || json.Unmarshal([]byte(out), &res) != nil || res.Count != 1 || len(res.IDs) != 1 || res.IDs[0] != bID {
+		t.Fatalf("reopen path json: code=%d out=%q errs=%q", code, out, errs)
+	}
+	// Empty --path= and explicit-id mode reject --path (flags validated first).
+	code, _, errs = r.run(t, "", "resolve", "--all", "--path=", "--as", "Claude")
+	if code != 2 || !strings.Contains(errs, "--path needs a value") {
+		t.Fatalf("--path=: code=%d stderr=%q", code, errs)
+	}
+	for _, args := range [][]string{{"resolve", aID, "--path", "dir"}, {"resolve", aID, "--path="}, {"resolve", "--path", "dir"}} {
+		code, _, errs = r.run(t, "", append(args, "--as", "Claude")...)
+		if code != 2 || !strings.Contains(errs, "--path only applies with --all") {
+			t.Fatalf("%v: code=%d stderr=%q", args, code, errs)
+		}
+	}
+}

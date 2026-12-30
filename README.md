@@ -766,8 +766,8 @@ diffwalk comment export [--out FILE] [--status open|resolved|outdated]... [--pat
 diffwalk comment scopes [--json]
 diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen]
-diffwalk comment resolve <id>... [--all] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
-diffwalk comment reopen <id>... [--all] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
+diffwalk comment resolve <id>... [--all] [--path PATH]... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
+diffwalk comment reopen <id>... [--all] [--path PATH]... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment delete <id> --as Claude
 ```
 
@@ -776,9 +776,10 @@ diffwalk comment delete <id> --as Claude
   the whole batch and exits 1. `--all` resolves every open comment (or
   reopens every resolved non-outdated comment) in the evaluated scope, needs
   a derivable scope so outdated state is known, is mutually exclusive with
-  explicit ids, and prints `no open comments` / `no resolved comments` when
-  nothing matches. Explicit-id mode rejects scope flags (`--scope`/`--base`/
-  `--head`/`--compare`) with exit code 2, and a missing id is named in the
+  explicit ids, accepts the same `--path` filter as `list`/`export`, and
+  prints `no open comments` / `no resolved comments` when nothing matches.
+  Explicit-id mode rejects scope flags (`--scope`/`--base`/`--head`/
+  `--compare`/`--path`) with exit code 2, and a missing id is named in the
   error. `--json` outputs `{action, scope, ids, count}` (scope is the common
   scope of the ids in explicit-id mode when they all share one).
 - Every write command requires `--as <name>`; the author is that name and the

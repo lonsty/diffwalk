@@ -23,13 +23,13 @@ const commentUsage = `usage:
   diffwalk comment scopes [--json]
   diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen]
-  diffwalk comment resolve <id>... [--all] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
-  diffwalk comment reopen <id>... [--all] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
+  diffwalk comment resolve <id>... [--all] [--path PATH]... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
+  diffwalk comment reopen <id>... [--all] [--path PATH]... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment delete <id> --as NAME
 
 All write commands require --as NAME (agents pass e.g. --as Claude).
 resolve/reopen take one or more ids (comma-separated too) atomically, or
---all to act on every open/resolved comment in the scope.
+--all [--path PATH]... to act on every open/resolved comment in the scope.
 --message - reads the reply body from standard input.
 scopes lists stored scope keys for this repository (discover --scope values);
 it changes no comments, scopes or marks.
@@ -546,6 +546,9 @@ func (c *commentCLI) resolveCommentScope(sub string, pf parsedFlags) (repo *git.
 func cleanPathFilter(f string) string {
 	for strings.HasPrefix(f, "./") {
 		f = f[2:]
+	}
+	if f == "." {
+		return ""
 	}
 	out := make([]byte, 0, len(f))
 	prevSlash := false
@@ -1110,20 +1113,14 @@ func (c *commentCLI) cmdResolve(args []string, resolved bool) int {
 		sub = "reopen"
 		action = "reopened"
 	}
-	pf, err := parseFlagsMulti(args, []string{"as", "scope", "base", "head", "compare"}, []string{"all", "json"}, nil)
+	pf, err := parseFlagsMulti(args, []string{"as", "scope", "base", "head", "compare"}, []string{"all", "json"}, []string{"path"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
 		return 2
 	}
 	ids := splitIDArgs(pf.pos)
-	if pf.bools["all"] && len(ids) > 0 {
-		fmt.Fprintf(c.stderr, "diffwalk comment %s: --all and explicit comment ids are mutually exclusive\n", sub)
-		return 2
-	}
-	if !pf.bools["all"] && len(ids) == 0 {
-		fmt.Fprintf(c.stderr, "diffwalk comment %s: need at least one comment id (or --all)\n", sub)
-		return 2
-	}
+	// Validate flag combinations before value checks so a caller who forgot
+	// --all is told so instead of getting a value/unexpected-id error.
 	if !pf.bools["all"] {
 		for _, f := range []string{"scope", "base", "head", "compare"} {
 			if _, ok := pf.values[f]; ok {
@@ -1131,6 +1128,22 @@ func (c *commentCLI) cmdResolve(args []string, resolved bool) int {
 				return 2
 			}
 		}
+		if pf.bools["__seen_path"] {
+			fmt.Fprintf(c.stderr, "diffwalk comment %s: --path only applies with --all\n", sub)
+			return 2
+		}
+	}
+	if pf.bools["__seen_path"] && len(pf.multi["path"]) == 0 {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: --path needs a value\n", sub)
+		return 2
+	}
+	if pf.bools["all"] && len(ids) > 0 {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: --all and explicit comment ids are mutually exclusive\n", sub)
+		return 2
+	}
+	if !pf.bools["all"] && len(ids) == 0 {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: need at least one comment id (or --all)\n", sub)
+		return 2
 	}
 	actor, ok := requireActor(c, pf)
 	if !ok {
@@ -1196,6 +1209,7 @@ func (c *commentCLI) cmdResolveAll(sub, action string, pf parsedFlags, resolved 
 		}
 		return 1
 	}
+	comments = filterCommentsByPath(comments, pf.multi["path"])
 	var ids []string
 	for path, byID := range comments {
 		for id, cm := range byID {
