@@ -126,6 +126,20 @@ func TestRenderRepoRowMatchesReference(t *testing.T) {
 							for _, r := range rows {
 								got := m.renderRepoRow(r, sel, hov, w)
 								want := refRenderRepoRow(m, r, sel, hov, w)
+								// Filter-active rows with a name match highlight the
+								// query in the name: compare visible text and width,
+								// and require the emphasis to be present. Rows without
+								// a match stay byte-identical to the reference.
+								if filter != "" && !r.Node.IsDir && subtreeMatch(r.Node.Name, filter) {
+									if !strings.Contains(got, matchHighlightSeq(m)) {
+										t.Fatalf("renderRepoRow w=%d filter=%q row=%+v missing match emphasis: %q", w, filter, r.Node, got)
+									}
+									if stripANSI(got) != stripANSI(want) || vw(got) != vw(want) {
+										t.Fatalf("renderRepoRow visible w=%d icons=%v filter=%q sel=%v hov=%v row=%+v th=%+v:\ngot  %q\nwant %q",
+											w, icons, filter, sel, hov, r.Node, th, stripANSI(got), stripANSI(want))
+									}
+									continue
+								}
 								if got != want {
 									t.Fatalf("renderRepoRow w=%d icons=%v filter=%q sel=%v hov=%v row=%+v th=%+v:\ngot  %q\nwant %q",
 										w, icons, filter, sel, hov, r.Node, th, got, want)

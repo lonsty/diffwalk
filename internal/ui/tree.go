@@ -1185,7 +1185,10 @@ func (m model) buildRow(b *lineBuilder, r diff.Row, width int) {
 		if avail < vw(dirName) {
 			dirName = clip(dirName, max(1, avail))
 		}
-		if allReviewed {
+		if m.filter != "" {
+			spans := substringMatchSpans(dirName, m.filter)
+			b.writeMatchText(dirColor, !allReviewed, m.theme.Accent, dirName, spans)
+		} else if allReviewed {
 			b.addColored(dirColor, dirName)
 		} else {
 			b.addBoldColored(dirColor, dirName)
@@ -1290,7 +1293,11 @@ func (m model) buildRow(b *lineBuilder, r diff.Row, width int) {
 				zone, zoneW = statusZoneJoin(tokens, from, sep, sepW)
 			}
 		}
-		b.addColored(nameColor, name)
+		if m.filter != "" {
+			b.writeMatchText(nameColor, false, m.theme.Accent, name, substringMatchSpans(name, m.filter))
+		} else {
+			b.addColored(nameColor, name)
+		}
 		if zone != "" {
 			if avail := zoneLimit - b.displayWidth() - 1; avail > 0 {
 				if zoneW > avail {

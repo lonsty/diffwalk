@@ -748,7 +748,11 @@ func (m model) renderRepoRow(r repoRow, selected, hovered bool, width int) strin
 			b.add(" " + fg(m.theme.Body, n.Name))
 		} else {
 			b.add(" ")
-			b.addColored(m.theme.Body, n.Name)
+			if q := strings.TrimSpace(m.rps.filter); q != "" {
+				b.writeMatchText(m.theme.Body, false, m.theme.Accent, n.Name, substringMatchSpans(n.Name, q))
+			} else {
+				b.addColored(m.theme.Body, n.Name)
+			}
 		}
 		b.add("  ")
 		b.add(m.repoBranchLabel(st))

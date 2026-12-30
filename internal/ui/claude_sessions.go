@@ -337,7 +337,13 @@ func (m model) renderClaudeRow(sess claude.Session, selected, hovered bool, widt
 	if bg != "" {
 		b.highlighted(bg)
 	}
-	b.addColored(m.theme.Accent, " "+sess.DisplayName())
+	q := strings.TrimSpace(m.claudePage.filter)
+	if q != "" {
+		b.add(" ")
+		b.writeMatchText(m.theme.Accent, false, m.theme.Accent, sess.DisplayName(), substringMatchSpans(sess.DisplayName(), q))
+	} else {
+		b.addColored(m.theme.Accent, " "+sess.DisplayName())
+	}
 	b.add("  ")
 	status := sess.Status
 	if status == "" {
@@ -353,7 +359,11 @@ func (m model) renderClaudeRow(sess claude.Session, selected, hovered bool, widt
 			b.add("  " + fg(m.theme.Faint, cwd))
 		} else {
 			b.add("  ")
-			b.addColored(m.theme.Faint, cwd)
+			if q != "" {
+				b.writeMatchText(m.theme.Faint, false, m.theme.Accent, cwd, substringMatchSpans(cwd, q))
+			} else {
+				b.addColored(m.theme.Faint, cwd)
+			}
 		}
 	}
 	return b.StringPadded(width)

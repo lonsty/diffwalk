@@ -249,7 +249,9 @@ The loop is: open a file, read it, go to the next one.
   reloads without being stored.
 - **Review-state filter**: `u` cycles the tree between all files, unreviewed
   files only, reviewed files only, and commented files only (files with any
-  comment, open/resolved/outdated; `U` cycles backwards). The path filter and
+  comment, open/resolved/outdated; `U` cycles backwards). While a path filter
+  is typed, the matched characters in directory and file names are shown in
+  bold accent colour. The path filter and
   the low-attention toggle combine with it; the title and footer name the
   active filter, directory counts and `n`/`N` follow the filtered rows, and an
   empty filtered tree says how to clear it (`u show all files`). The filter is
@@ -790,7 +792,8 @@ branches on the left, the commits of the selected branch on the right.
   state, not a ref. Choosing it returns that side to the default.
 - `/` fuzzy-searches the branches: `rtw` finds
   `origin/feature/retro_review-workflow`. Matches are ranked by how early and how
-  tightly the characters line up. While searching, any printable character
+  tightly the characters line up, and the matched characters in each branch
+  row are shown in bold accent colour. While searching, any printable character
   (including `?`, `b`, `h`, digits and non-ASCII) goes into the query instead of
   triggering shortcuts; `Backspace` deletes, `Enter` accepts the query keeping
   the filtered list (a second `Enter` picks the row), and `Esc` clears the
@@ -824,8 +827,9 @@ A clean repository in sync with its upstream shows no status marks after the
 branch name — the absence of markers is the clean signal.
 
 Press `/` to filter the list by repository name or path (case-insensitive
-substring; matching repositories keep their group directories, Enter keeps the
-filter, Esc clears it). While a filter is kept the footer shows the filtered
+substring; matching repositories keep their group directories, matched
+characters in the repository name are shown in bold accent colour, Enter keeps
+the filter, Esc clears it). While a filter is kept the footer shows the filtered
 actions (`edit filter`, `esc clear`) instead of the folded-tree hint, because
 the filtered view lays every group open. The initial scan shows
 `scanning repositories…` in the status bar until the first result arrives. Selecting a repository with `Enter` enters the normal
@@ -1054,8 +1058,9 @@ from Claude Code's session registry (`$CLAUDE_CONFIG_DIR/sessions`, default
 characters of its ID), status and working directory; sessions whose working
 directory matches the current repository are listed first, then by most recent
 activity. Press `/` to filter the list by name, working directory (typed raw or as the
-displayed `~` path) or session ID (case-insensitive substring; `Enter` keeps
-the filter, `Esc` clears it);
+displayed `~` path) or session ID (case-insensitive substring; matched
+characters in the name and displayed path are shown in bold accent colour,
+`Enter` keeps the filter, `Esc` clears it);
 `↑`/`↓`, `g`/`G`, the row count and the send target all follow the filtered
 list, the title shows `N of M` sessions and the footer badge `filter <query>`.
 `Esc`/`q` clears a kept filter first, then closes the picker; `r` rescans and

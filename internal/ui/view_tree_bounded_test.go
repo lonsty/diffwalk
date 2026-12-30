@@ -57,7 +57,14 @@ func TestViewTreeMatchesTrimmedScaffold(t *testing.T) {
 							m.rebuild()
 							got := m.viewTree()
 							want := refViewTree(m)
-							if got != want {
+							if filter != "" && treeViewHasMatch(m, filter) {
+								// Filter-active rows whose name matches emphasise
+								// the query, so only the visible text must match
+								// the reference (width is asserted below).
+								if stripANSI(got) != stripANSI(want) {
+									t.Fatalf("w=%d h=%d icons=%v statusOK=%v filter=%q showAll=%v visible mismatch\ngot:  %q\nwant: %q", w, h, icons, statusOK, filter, showAll, stripANSI(got), stripANSI(want))
+								}
+							} else if got != want {
 								t.Fatalf("w=%d h=%d icons=%v statusOK=%v filter=%q showAll=%v mismatch\ngot:  %q\nwant: %q", w, h, icons, statusOK, filter, showAll, got, want)
 							}
 							for i, ln := range strings.Split(got, "\n") {
@@ -140,4 +147,21 @@ func TestTreeRootLineNoStatusCJKBounded(t *testing.T) {
 	if vw(got) > 4 {
 		t.Fatalf("root line overflows: vw=%d > 4: %q", vw(got), stripANSI(got))
 	}
+}
+
+// subtreeMatch reports whether name has a match for filter under the tree
+// filter semantics.
+func subtreeMatch(name, filter string) bool {
+	return substringMatchSpans(name, filter) != nil
+}
+
+// treeViewHasMatch reports whether any rendered tree row's name matches
+// filter.
+func treeViewHasMatch(m model, filter string) bool {
+	for _, r := range m.rows {
+		if r.Node != nil && subtreeMatch(r.Node.Name, filter) {
+			return true
+		}
+	}
+	return false
 }

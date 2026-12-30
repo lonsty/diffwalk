@@ -821,8 +821,52 @@ func (m model) pickerBranchRow(it refItem, width int) string {
 	default:
 		b.addColored(m.theme.Dim, "  ")
 	}
+	if q := m.picker.filter; q != "" {
+		m.writeBranchLabelSpans(&b, it.ref.Branch, it.ref.Branch == m.currentSideBranch(), fuzzyMatchSpans(it.ref.Branch, q))
+		return b.String()
+	}
 	m.writeBranchLabel(&b, it.ref.Branch, it.ref.Branch == m.currentSideBranch())
 	return b.String()
+}
+
+// writeBranchLabelSpans writes branchLabel(name, current) with the query's
+// fuzzy match spans emphasised in bold accent. With no spans it is identical
+// to writeBranchLabel; the remote prefix stays italic faint either way.
+func (m model) writeBranchLabelSpans(b *lineBuilder, name string, current bool, spans [][2]int) {
+	if len(spans) == 0 {
+		m.writeBranchLabel(b, name, current)
+		return
+	}
+	nameColor := m.theme.Body
+	if current {
+		nameColor = m.theme.Accent
+	}
+	italic := func(write func()) {
+		b.sb.WriteString("\033[3m")
+		write()
+		b.sb.WriteString("\033[23m")
+	}
+	if remote, rest, ok := strings.Cut(name, "/"); ok && m.isRemote(remote) {
+		prefix := remote + "/"
+		offset := len([]rune(prefix))
+		// Split the spans between the italic faint prefix and the rest.
+		var pSpans, rSpans [][2]int
+		for _, sp := range spans {
+			if sp[0] < offset {
+				end := min(sp[1], offset)
+				pSpans = append(pSpans, [2]int{sp[0], end})
+				if sp[1] > offset {
+					rSpans = append(rSpans, [2]int{0, sp[1] - offset})
+				}
+				continue
+			}
+			rSpans = append(rSpans, [2]int{sp[0] - offset, sp[1] - offset})
+		}
+		italic(func() { b.writeMatchText(m.theme.Faint, false, m.theme.Accent, prefix, pSpans) })
+		b.writeMatchText(nameColor, false, m.theme.Accent, rest, rSpans)
+		return
+	}
+	b.writeMatchText(nameColor, false, m.theme.Accent, name, spans)
 }
 
 // writeBranchLabel writes branchLabel(name, current) into b: a remote prefix

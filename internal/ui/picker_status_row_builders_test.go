@@ -210,7 +210,20 @@ func TestPickerRowsMatchReference(t *testing.T) {
 						m.picker.editing = editBase
 						visFiltered := branches[:3]
 						for _, it := range branches {
-							if got, want := m.pickerBranchRow(it, w), refPickerBranchRow(m, it); got != want {
+							got, want := m.pickerBranchRow(it, w), refPickerBranchRow(m, it)
+							if filter != "" && fuzzyMatchSpans(it.ref.Branch, filter) != nil {
+								// Filter-active rows highlight the fuzzy match spans, so
+								// compare visible text, width and require emphasis; the
+								// remote italics stay.
+								if !strings.Contains(got, matchHighlightSeq(m)) {
+									t.Fatalf("pickerBranchRow(%+v) filter=%q missing emphasis: %q", it, filter, got)
+								}
+								if stripANSI(got) != stripANSI(want) || vw(got) != vw(want) {
+									t.Fatalf("pickerBranchRow(%+v) col=%d filter=%q w=%d th=%+v text mismatch:\ngot  %q\nwant %q", it, col, filter, w, th, stripANSI(got), stripANSI(want))
+								}
+								continue
+							}
+							if got != want {
 								t.Fatalf("pickerBranchRow(%+v) col=%d filter=%q w=%d th=%+v:\ngot  %q\nwant %q", it, col, filter, w, th, got, want)
 							}
 						}
