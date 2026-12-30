@@ -248,8 +248,9 @@ The loop is: open a file, read it, go to the next one.
   review-state filter, hidden low-attention toggle and persists across
   reloads without being stored.
 - **Review-state filter**: `u` cycles the tree between all files, unreviewed
-  files only, reviewed files only, and commented files only (files with any
-  comment, open/resolved/outdated; `U` cycles backwards). While a path filter
+  files only, reviewed files only, commented files only (files with any
+  comment, open/resolved/outdated) and outdated files only (files with at
+  least one outdated comment; `U` cycles backwards). While a path filter
   is typed, the matched characters in directory and file names are shown in
   bold accent colour. The path filter and
   the low-attention toggle combine with it; the title and footer name the
@@ -616,7 +617,7 @@ the file to read when a terminal refuses OSC 52.
 | `Shift+↓` / `Shift+↑` | expand all / collapse all |
 | `g` / `G` | first / last row |
 | `a` | include low-attention files |
-| `u` / `U` | filter files by review state: all / unreviewed / reviewed / commented (U cycles backwards) |
+| `u` / `U` | filter files by review state: all / unreviewed / reviewed / commented / outdated (U cycles backwards) |
 | `o` | cycle file sort: name / changes / status |
 | `/` | filter files by path (type to filter, Enter keeps, Esc clears) |
 | `n` / `N` | jump to the next / previous unreviewed file (wraps) |

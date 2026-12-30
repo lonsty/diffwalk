@@ -228,7 +228,10 @@ func (m *model) rereadComments() {
 	m.comments = fresh
 	m.loadedIDs = dbIDs
 	m.invalidateAnchorIndex()
-	if changed {
+	if changed || m.revFilter == filterOutdated {
+		// The outdated filter depends on which comments are outdated, not
+		// only on whether a file has comments, so it rebuilds on every
+		// re-read (outdated state may have shifted externally).
 		m.rebuildIfCommentedFilter()
 	}
 }
@@ -610,6 +613,8 @@ func (m *model) applyOutdated(next map[string]map[string]bool) {
 func (m *model) applyReloadOutdated(next map[string]map[string]bool, baseBefore, baseAfter string, total int) {
 	added := comment.NewlyOutdated(m.outdatedComments, next, m.comments)
 	m.outdatedComments = next
+	// Visibility under the outdated tree filter depends on this snapshot.
+	m.rebuildIfCommentedFilter()
 	outdatedNotice := ""
 	if added > 0 {
 		noun := "comments"

@@ -36,7 +36,12 @@ func commentedFilterModel() model {
 
 func TestTreeCommentedFilter(t *testing.T) {
 	m := commentedFilterModel()
-	// Cycle to commented with one U press from all.
+	// Cycle to commented with two U presses from all (outdated is the new
+	// step before commented in the backwards order).
+	m = pressKey(m, "U")
+	if m.revFilter != filterOutdated {
+		t.Fatalf("revFilter = %v, want outdated", m.revFilter)
+	}
 	m = pressKey(m, "U")
 	if m.revFilter != filterWithComments {
 		t.Fatalf("revFilter = %v, want commented", m.revFilter)
@@ -72,12 +77,16 @@ func TestTreeCommentedFilter(t *testing.T) {
 	if len(treeRowPaths(m)) != 0 {
 		t.Fatalf("no-match rows = %v", treeRowPaths(m))
 	}
-	// u continues commented -> all after a full cycle.
+	// u continues commented -> outdated -> all.
 	m.filter = ""
 	m.rebuild()
 	m = pressKey(m, "u")
+	if m.revFilter != filterOutdated {
+		t.Fatalf("u from commented revFilter = %v, want outdated", m.revFilter)
+	}
+	m = pressKey(m, "u")
 	if m.revFilter != filterAll {
-		t.Fatalf("u from commented revFilter = %v, want all", m.revFilter)
+		t.Fatalf("u from outdated revFilter = %v, want all", m.revFilter)
 	}
 }
 

@@ -811,4 +811,6 @@ func (m *model) applyAnchorUpdate(id string, c Comment) {
 		}
 	}
 	delete(m.foldedComments, foldKey(m.diffPath, id))
+	// The outdated tree filter's visible rows follow the snapshot.
+	m.rebuildIfCommentedFilter()
 }

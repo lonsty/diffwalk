@@ -89,7 +89,8 @@ type fetchMsg struct {
 }
 
 // reviewedFilter selects which files the tree shows by review state (or by
-// comment presence: filterWithComments keeps files with any comment).
+// comment presence: filterWithComments keeps files with any comment,
+// filterOutdated keeps files with at least one outdated comment).
 type reviewedFilter int
 
 const (
@@ -97,14 +98,17 @@ const (
 	filterUnreviewed
 	filterReviewed
 	filterWithComments
+	filterOutdated
 )
 
-// next cycles all -> unreviewed -> reviewed -> commented -> all; dir -1
-// reverses the order.
+// next cycles all -> unreviewed -> reviewed -> commented -> outdated -> all;
+// dir -1 reverses the order.
 func (f reviewedFilter) next(dir int) reviewedFilter {
 	if dir < 0 {
 		switch f {
 		case filterAll:
+			return filterOutdated
+		case filterOutdated:
 			return filterWithComments
 		case filterWithComments:
 			return filterReviewed
@@ -121,6 +125,8 @@ func (f reviewedFilter) next(dir int) reviewedFilter {
 		return filterReviewed
 	case filterReviewed:
 		return filterWithComments
+	case filterWithComments:
+		return filterOutdated
 	default:
 		return filterAll
 	}
@@ -134,6 +140,8 @@ func (f reviewedFilter) label() string {
 		return "reviewed"
 	case filterWithComments:
 		return "commented"
+	case filterOutdated:
+		return "outdated"
 	}
 	return "all"
 }
@@ -163,7 +171,7 @@ type changeListState struct {
 	cursor       int
 	offset       int
 	showAll      bool
-	revFilter    reviewedFilter    // tree filter: all / unreviewed / reviewed / commented
+	revFilter    reviewedFilter    // tree filter: all / unreviewed / reviewed / commented / outdated
 	filterMode   bool              // tree path filter input is active
 	filter       string            // tree path filter query (case-insensitive substring)
 	filterCursor int               // rune cursor in the tree filter input
@@ -803,6 +811,9 @@ func (m *model) reload() error {
 		m.status, m.statusOK = git.RepoStatus{}, false
 	}
 	m.outdatedComments = res.outdated
+	// applyReloadResult rebuilt the tree with the previous snapshot; rebuild
+	// again for the fresh outdated state so the outdated filter's rows match.
+	m.rebuildIfCommentedFilter()
 	// Startup/synchronous reload has no prior outdated snapshot to compare
 	// against, so it reports only a baseline move, never "newly outdated".
 	if notice := baseMovedNotice(res.baseBefore, res.baseCommit, commentTotal(res.comments), ""); notice != "" {
@@ -932,6 +943,10 @@ func (m *model) rebuild() {
 			if m.fileCommentCounts(f.Path).Total() == 0 {
 				return false
 			}
+		case filterOutdated:
+			if m.fileCommentCounts(f.Path).Outdated == 0 {
+				return false
+			}
 		}
 		if q != "" {
 			lp, ok := m.lowerPaths[f.Path]
@@ -963,10 +978,11 @@ func (m *model) rebuild() {
 }
 
 // rebuildIfCommentedFilter re-prunes the tree after a comment change when
-// the commented filter is active: the filter decides visibility from the
-// comment set, so newly added or removed threads must re-select the rows.
+// the commented or outdated filter is active: both decide visibility from the
+// comment set, so newly added, removed, resolved or re-anchored threads must
+// re-select the rows.
 func (m *model) rebuildIfCommentedFilter() {
-	if m.revFilter == filterWithComments {
+	if m.revFilter == filterWithComments || m.revFilter == filterOutdated {
 		m.rebuild()
 	}
 }
