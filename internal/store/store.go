@@ -269,6 +269,17 @@ func (d *DB) ensureScope(tx *sql.Tx, scope, mode, kind, baseCommit string) error
 	return err
 }
 
+// touchScopeTx advances the scope's updated_at for the scope owning comment
+// id inside tx, so comment activity (reply, resolve, edit, reattach, delete)
+// moves that scope to the top of ListScopes. A missing comment/scope is a
+// no-op; the caller reports not-found separately.
+func (d *DB) touchScopeTx(tx *sql.Tx, id string) error {
+	_, err := tx.Exec(`UPDATE scopes SET updated_at=?
+		WHERE repo_key=? AND scope_key=(SELECT scope_key FROM comments WHERE repo_key=? AND id=?)`,
+		nowMillis(), d.repoKey, d.repoKey, id)
+	return err
+}
+
 // ensureScopeDS is the non-transaction variant used by read paths that record
 // a scope row lazily.
 func (d *DB) ensureScopeDS(scope, mode, kind, baseCommit string) error {
@@ -688,8 +699,10 @@ func (d *DB) UpdateRoot(id, body string) (comment.Comment, error) {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrCommentNotFound
 		}
-		_, err = tx.Exec(`UPDATE messages SET body=? WHERE comment_id=? AND seq=1`, body, id)
-		return err
+		if _, err = tx.Exec(`UPDATE messages SET body=? WHERE comment_id=? AND seq=1`, body, id); err != nil {
+			return err
+		}
+		return d.touchScopeTx(tx, id)
 	})
 	if err != nil {
 		return comment.Comment{}, err
@@ -709,7 +722,7 @@ func (d *DB) UpdateAnchor(id, path string, old, new int, quote, blob string) (co
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrCommentNotFound
 		}
-		return nil
+		return d.touchScopeTx(tx, id)
 	})
 	if err != nil {
 		return comment.Comment{}, err
@@ -755,7 +768,7 @@ func (d *DB) AddReply(id, body string, actor Actor, resolve, reopen bool) (comme
 		} else if _, err := tx.Exec(`UPDATE comments SET updated_at=? WHERE id=?`, now, id); err != nil {
 			return err
 		}
-		return nil
+		return d.touchScopeTx(tx, id)
 	})
 	if err != nil {
 		return comment.Comment{}, err
@@ -783,7 +796,7 @@ func (d *DB) SetResolved(id string, resolved bool, actor Actor) (comment.Comment
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrCommentNotFound
 		}
-		return nil
+		return d.touchScopeTx(tx, id)
 	})
 	if err != nil {
 		return comment.Comment{}, err
@@ -794,6 +807,9 @@ func (d *DB) SetResolved(id string, resolved bool, actor Actor) (comment.Comment
 // DeleteComment removes the comment thread and all its messages.
 func (d *DB) DeleteComment(id string) error {
 	return d.inTx(func(tx *sql.Tx) error {
+		if err := d.touchScopeTx(tx, id); err != nil {
+			return err
+		}
 		res, err := tx.Exec(`DELETE FROM comments WHERE repo_key=? AND id=?`, d.repoKey, id)
 		if err != nil {
 			return err
@@ -823,7 +839,7 @@ func (d *DB) ListScopes() []ScopeInfo {
 	}
 	rows, err := d.sql.Query(`SELECT s.scope_key, s.mode, s.kind, s.base_commit, s.updated_at,
 		(SELECT COUNT(1) FROM comments c WHERE c.repo_key=s.repo_key AND c.scope_key=s.scope_key)
-		FROM scopes s WHERE s.repo_key=? ORDER BY s.updated_at DESC`, d.repoKey)
+		FROM scopes s WHERE s.repo_key=? ORDER BY s.updated_at DESC, s.scope_key ASC`, d.repoKey)
 	if err != nil {
 		_ = err
 		return out

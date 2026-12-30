@@ -763,6 +763,7 @@ through the same SQLite database the TUI uses, while the TUI is running:
 ```bash
 diffwalk comment list [--json] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment export [--out FILE] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment scopes [--json]
 diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen]
 diffwalk comment resolve <id> --as Claude
@@ -790,6 +791,15 @@ diffwalk comment delete <id> --as Claude
   standard output. Exporting a `--scope` whose outdated state is unknown (a
   scope passed by key rather than derived from the current work tree) warns on
   standard error and skips outdated filtering unless `--status` is given.
+- `scopes` lists the comment scopes stored for this repository, newest
+  update first, so a script can discover valid `--scope` keys: text output
+  prints one line per scope (key, kind, mode, baseline short hash, comment
+  count, update time) and `--json` outputs `key`/`mode`/`kind`/`base`/
+  `comments`/`updatedAt` fields (`[]` when none, text says
+  `no stored scopes`). `updatedAt` follows comment activity (create, reply,
+  resolve, reopen, edit, reattach, delete, mark or baseline changes); like the
+  other read commands it changes no comment, scope or mark rows (opening the
+  shared database may create and register it on first use).
 - `list` and `show` without `--scope` derive the current MR or range from the
   work tree exactly like the TUI; `--scope` selects another stored scope key.
   `show` reports the comment's scope and its derived outdated state when the

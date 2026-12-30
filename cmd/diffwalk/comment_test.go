@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lonsty/diffwalk/internal/comment"
 	"github.com/lonsty/diffwalk/internal/store"
@@ -643,5 +644,135 @@ func TestCommentCLIExportScopeHeaderRefsAndOutDir(t *testing.T) {
 	code, _, errs = r.run(t, "", "export", "--scope", "master...feature", "--status", "open")
 	if code != 1 || !strings.Contains(errs, "outdated state") {
 		t.Fatalf("status with unknown outdated: code=%d stderr=%q", code, errs)
+	}
+}
+
+func TestCommentCLIScopesEmptyAndArgs(t *testing.T) {
+	r := newCLIRepo(t)
+	code, out, errs := r.run(t, "", "scopes")
+	if code != 0 || !strings.Contains(out, "no stored scopes") {
+		t.Fatalf("empty scopes text: code=%d out=%q errs=%q", code, out, errs)
+	}
+	code, out, errs = r.run(t, "", "scopes", "--json")
+	if code != 0 || strings.TrimSpace(out) != "[]" {
+		t.Fatalf("empty scopes json: code=%d out=%q errs=%q", code, out, errs)
+	}
+	code, _, errs = r.run(t, "", "scopes", "--bogus")
+	if code != 2 || !strings.Contains(errs, "unknown flag") {
+		t.Fatalf("bogus flag: code=%d stderr=%q", code, errs)
+	}
+	code, _, errs = r.run(t, "", "scopes", "extra")
+	if code != 2 || !strings.Contains(errs, "unexpected argument") {
+		t.Fatalf("extra arg: code=%d stderr=%q", code, errs)
+	}
+}
+
+func TestCommentCLIScopesListsOrderedScopes(t *testing.T) {
+	r := newCLIRepo(t)
+	firstID := r.seedComment(t, "first")
+	t.Setenv("DIFFWALK_HOME", r.home)
+	repo, err := discoverIn(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := deriveScope(repo, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondKey := "3dot:" + spec.key
+	if _, err := db.CreateComment(store.NewComment{
+		Scope: secondKey, Mode: "three-dot", Kind: "mr", Base: spec.base,
+		Path: "a.txt", New: 2, Quote: "TWO", Blob: repo.Fingerprint("", "a.txt"), Body: "second",
+	}, store.Actor{Name: "ann", Source: comment.SourceHuman}); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	// Same-millisecond writes order by key; sleep briefly so the 3dot scope
+	// is deterministically the most recently updated one.
+	time.Sleep(5 * time.Millisecond)
+	code, out, errs := r.run(t, "", "scopes")
+	if code != 0 {
+		t.Fatalf("scopes text: code=%d stderr=%q", code, errs)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("scopes text lines = %d: %q", len(lines), out)
+	}
+	// Newest update first: the 3dot scope was inserted last.
+	if !strings.HasPrefix(lines[0], secondKey) || !strings.Contains(lines[0], "[mr]") || !strings.Contains(lines[0], "three-dot") || !strings.Contains(lines[0], "1 comment") {
+		t.Fatalf("first scope line = %q", lines[0])
+	}
+	if !strings.HasPrefix(lines[1], spec.key) {
+		t.Fatalf("second scope line = %q", lines[1])
+	}
+	if !strings.Contains(lines[0], "base "+spec.base[:8]) || !strings.Contains(lines[0], "updated ") {
+		t.Fatalf("scope line missing base/updated: %q", lines[0])
+	}
+
+	code, out, errs = r.run(t, "", "scopes", "--json")
+	if code != 0 {
+		t.Fatalf("scopes json: code=%d stderr=%q", code, errs)
+	}
+	var items []cliScope
+	if err := json.Unmarshal([]byte(out), &items); err != nil {
+		t.Fatalf("scopes json invalid: %v\n%s", err, out)
+	}
+	if len(items) != 2 || items[0].Key != secondKey || items[0].Mode != "three-dot" || items[0].Kind != "mr" || items[0].Base != spec.base || items[0].Comments != 1 || items[0].UpdatedAt == "" {
+		t.Fatalf("scopes json = %+v", items)
+	}
+	if items[1].Key != spec.key || items[1].Mode != "two-dot" || items[1].Kind != "mr" || items[1].Comments != 1 {
+		t.Fatalf("second scopes json = %+v", items[1])
+	}
+	// JSON keys match the documented contract and updatedAt is RFC3339 UTC.
+	var raw []map[string]any
+	if err := json.Unmarshal([]byte(out), &raw); err != nil {
+		t.Fatalf("scopes json shape: %v", err)
+	}
+	wantKeys := []string{"key", "mode", "kind", "base", "comments", "updatedAt"}
+	if len(raw[0]) != len(wantKeys) {
+		t.Fatalf("scopes json keys = %v, want %v", raw[0], wantKeys)
+	}
+	for _, k := range wantKeys {
+		if _, ok := raw[0][k]; !ok {
+			t.Fatalf("scopes json missing key %q: %v", k, raw[0])
+		}
+	}
+	if _, err := time.Parse(time.RFC3339, raw[0]["updatedAt"].(string)); err != nil {
+		t.Fatalf("updatedAt not RFC3339: %v", err)
+	}
+	if _, err := time.Parse(time.RFC3339, raw[1]["updatedAt"].(string)); err != nil {
+		t.Fatalf("updatedAt not RFC3339: %v", err)
+	}
+	// Read-only: listing twice keeps the same output and leaves the database
+	// file untouched.
+	dbFile := filepath.Join(r.home, "diffwalk.db")
+	before, err := os.ReadFile(dbFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeInfo, _ := os.Stat(dbFile)
+	code, out2, _ := r.run(t, "", "scopes", "--json")
+	if code != 0 || out2 != out {
+		t.Fatalf("scopes changed after listing:\nfirst: %s\nsecond: %s", out, out2)
+	}
+	after, _ := os.ReadFile(dbFile)
+	afterInfo, _ := os.Stat(dbFile)
+	if !bytes.Equal(before, after) && afterInfo.ModTime() != beforeInfo.ModTime() {
+		t.Fatal("scopes changed the database")
+	}
+	// Comment activity bumps the owning scope's updatedAt: reply to the older
+	// two-dot scope and it moves to the top.
+	if code, _, errs := r.run(t, "", "reply", firstID, "--as", "Claude", "--message", "ping"); code != 0 {
+		t.Fatalf("reply failed: %d %q", code, errs)
+	}
+	time.Sleep(5 * time.Millisecond)
+	code, out, errs = r.run(t, "", "scopes")
+	if code != 0 || !strings.HasPrefix(out, spec.key+"  ") {
+		t.Fatalf("scope order after reply: code=%d stderr=%q out=%q", code, errs, out)
 	}
 }

@@ -19,6 +19,7 @@ import (
 const commentUsage = `usage:
   diffwalk comment list [--json] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment export [--out FILE] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment scopes [--json]
   diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen]
   diffwalk comment resolve <id> --as NAME
@@ -27,6 +28,8 @@ const commentUsage = `usage:
 
 All write commands require --as NAME (agents pass e.g. --as Claude).
 --message - reads the reply body from standard input.
+scopes lists stored scope keys for this repository (discover --scope values);
+it changes no comments, scopes or marks.
 Without --scope, list/export derive the current scope from the work tree the
 same way the TUI does. --status filters list/export to open, resolved or
 outdated comments (repeatable or comma-separated). export prints the same
@@ -82,6 +85,15 @@ type cliComment struct {
 	Outdated        bool         `json:"outdated"`
 	OutdatedUnknown bool         `json:"outdatedUnknown,omitempty"`
 	Messages        []cliMessage `json:"messages"`
+}
+
+type cliScope struct {
+	Key       string `json:"key"`
+	Mode      string `json:"mode"`
+	Kind      string `json:"kind"`
+	Base      string `json:"base"`
+	Comments  int    `json:"comments"`
+	UpdatedAt string `json:"updatedAt"`
 }
 
 func timeStr(t *time.Time) string {
@@ -322,6 +334,8 @@ func (c *commentCLI) run(args []string) int {
 		return c.cmdList(rest)
 	case "export":
 		return c.cmdExport(rest)
+	case "scopes":
+		return c.cmdScopes(rest)
 	case "show":
 		return c.cmdShow(rest)
 	case "reply":
@@ -757,6 +771,65 @@ func nonEmpty(s, fallback string) string {
 		return fallback
 	}
 	return s
+}
+
+// cmdScopes lists the scope keys stored for the current repository, newest
+// update first, so callers can discover valid --scope values.
+func (c *commentCLI) cmdScopes(args []string) int {
+	pf, err := parseFlags(args, nil, []string{"json"})
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment scopes: %v\n", err)
+		return 2
+	}
+	if len(pf.pos) > 0 {
+		fmt.Fprintf(c.stderr, "diffwalk comment scopes: unexpected argument %q\n", pf.pos[0])
+		return 2
+	}
+	_, db, ok := c.openRepoDB()
+	if !ok {
+		return 1
+	}
+	defer db.Close()
+	scopes := db.ListScopes()
+	if pf.bools["json"] {
+		out := make([]cliScope, 0, len(scopes))
+		for _, si := range scopes {
+			out = append(out, cliScope{
+				Key: si.Key, Mode: si.Mode, Kind: si.Kind, Base: si.BaseCommit,
+				Comments: si.Comments, UpdatedAt: timeVal(si.UpdatedAt),
+			})
+		}
+		enc := json.NewEncoder(c.stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(out); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk comment scopes: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	if len(scopes) == 0 {
+		fmt.Fprintln(c.stdout, "no stored scopes")
+		return 0
+	}
+	for _, si := range scopes {
+		kind := nonEmpty(si.Kind, "-")
+		mode := nonEmpty(si.Mode, "-")
+		base := "-"
+		if isHexRef(si.BaseCommit) {
+			base = si.BaseCommit[:min(8, len(si.BaseCommit))]
+		}
+		updated := timeVal(si.UpdatedAt)
+		if updated == "" {
+			updated = "-"
+		}
+		noun := "comments"
+		if si.Comments == 1 {
+			noun = "comment"
+		}
+		fmt.Fprintf(c.stdout, "%s  [%s]  %s  base %s  %d %s  updated %s\n",
+			si.Key, kind, mode, base, si.Comments, noun, updated)
+	}
+	return 0
 }
 
 func (c *commentCLI) cmdShow(args []string) int {
