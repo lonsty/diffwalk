@@ -762,6 +762,7 @@ through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
 diffwalk comment list [--json] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment export [--out FILE] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen]
 diffwalk comment resolve <id> --as Claude
@@ -779,6 +780,16 @@ diffwalk comment delete <id> --as Claude
   comma-separated) to filter by the same three mutually exclusive types the
   counts use; an unknown value exits with code 2, and filtering requires a
   derivable scope so outdated state is known.
+- `export` prints the same compact Markdown the TUI copies with `y` (scope
+  header with `list`/`reply`/`resolve` hints, comments grouped by path and
+  line, all thread messages); resolved threads are always skipped, and without
+  `--status` it exports the open (not outdated) threads like the TUI.
+  `--status` selects another class (`--status resolved` therefore prints the
+  header with no bodies). `--out FILE` writes the text to a file atomically
+  (creating parent directories) and still prints the confirmation line on
+  standard output. Exporting a `--scope` whose outdated state is unknown (a
+  scope passed by key rather than derived from the current work tree) warns on
+  standard error and skips outdated filtering unless `--status` is given.
 - `list` and `show` without `--scope` derive the current MR or range from the
   work tree exactly like the TUI; `--scope` selects another stored scope key.
   `show` reports the comment's scope and its derived outdated state when the

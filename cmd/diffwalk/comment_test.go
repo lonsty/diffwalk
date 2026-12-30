@@ -489,3 +489,159 @@ func TestCommentCLIListStatusEmptyValueRejected(t *testing.T) {
 		t.Fatalf("blank --status: code=%d errs=%q", code, errs)
 	}
 }
+
+func TestCommentCLIExportMatchesFormat(t *testing.T) {
+	r := newCLIRepo(t)
+	id := r.seedComment(t, "please fix")
+	// Add a resolved comment that must be skipped by the default export.
+	repo, err := discoverIn(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := deriveScope(repo, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := db.CreateComment(store.NewComment{
+		Scope: spec.key, Mode: "two-dot", Kind: spec.kind, Base: spec.base,
+		Path: "a.txt", New: 1, Quote: "one", Blob: repo.Fingerprint("", "a.txt"), Body: "done",
+	}, store.Actor{Name: "ann", Source: comment.SourceHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetResolved(resolved.ID, true, store.Actor{Name: "ann", Source: comment.SourceHuman}); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	code, out, errs := r.run(t, "", "export")
+	if code != 0 {
+		t.Fatalf("export: code=%d stderr=%q", code, errs)
+	}
+	if !strings.Contains(out, "# diffwalk review comments") || !strings.Contains(out, "["+id+"]") {
+		t.Fatalf("export output missing header/id: %q", out)
+	}
+	if strings.Contains(out, "["+resolved.ID+"]") {
+		t.Fatalf("resolved comment exported: %q", out)
+	}
+	if !strings.Contains(out, "list with: diffwalk comment list --scope "+spec.key) {
+		t.Fatalf("export header missing list hint: %q", out)
+	}
+
+	// --out writes the same text to a file and confirms on stdout.
+	outPath := filepath.Join(t.TempDir(), "comments.md")
+	code, out2, errs := r.run(t, "", "export", "--out", outPath)
+	if code != 0 {
+		t.Fatalf("export --out: code=%d stderr=%q", code, errs)
+	}
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != out {
+		t.Fatalf("file export differs from stdout:\nfile: %q\nstdout: %q", string(data), out)
+	}
+	if !strings.Contains(out2, outPath) {
+		t.Fatalf("--out confirmation missing path: %q", out2)
+	}
+
+	// Unknown status -> exit 2.
+	code, _, errs = r.run(t, "", "export", "--status", "bogus")
+	if code != 2 || !strings.Contains(errs, "unknown --status") {
+		t.Fatalf("bogus status: code=%d stderr=%q", code, errs)
+	}
+	// --status= (empty) -> exit 2.
+	code, _, errs = r.run(t, "", "export", "--status=")
+	if code != 2 || !strings.Contains(errs, "needs a value") {
+		t.Fatalf("empty status: code=%d stderr=%q", code, errs)
+	}
+	// Export does not modify the database.
+	db, err = store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if got := len(db.LoadComments(spec.key)["a.txt"]); got != 2 {
+		t.Fatalf("export changed comment count: %d, want 2", got)
+	}
+}
+
+func TestCommentCLIExportStatusFilterAndEmpty(t *testing.T) {
+	r := newCLIRepo(t)
+	// No comments: export prints the header and no bodies.
+	code, out, errs := r.run(t, "", "export")
+	if code != 0 {
+		t.Fatalf("empty export: code=%d stderr=%q", code, errs)
+	}
+	if !strings.Contains(out, "comments: 0") {
+		t.Fatalf("empty export output: %q", out)
+	}
+	id := r.seedComment(t, "fix")
+	// --status resolved yields no bodies (resolved threads are skipped).
+	code, out, errs = r.run(t, "", "export", "--status", "resolved")
+	if code != 0 {
+		t.Fatalf("resolved export: code=%d stderr=%q", code, errs)
+	}
+	if strings.Contains(out, "["+id+"]") {
+		t.Fatalf("open comment exported under --status resolved: %q", out)
+	}
+	code, out, errs = r.run(t, "", "export", "--status", "open")
+	if code != 0 || !strings.Contains(out, "["+id+"]") {
+		t.Fatalf("open export: code=%d stderr=%q out=%q", code, errs, out)
+	}
+	// --scope from another repository still writes header with no comments.
+	code, out, errs = r.run(t, "", "export", "--scope", "master...other")
+	if code != 0 || !strings.Contains(out, "comments: 0") {
+		t.Fatalf("other scope export: code=%d stderr=%q out=%q", code, errs, out)
+	}
+}
+
+func TestCommentCLIExportScopeHeaderRefsAndOutDir(t *testing.T) {
+	r := newCLIRepo(t)
+	r.seedComment(t, "note")
+	// --scope branch-pair key keeps the branch labels in the header.
+	code, out, errs := r.run(t, "", "export", "--scope", "master...feature")
+	if code != 0 {
+		t.Fatalf("scope export: code=%d stderr=%q", code, errs)
+	}
+	if !strings.Contains(errs, "outdated state is unknown") {
+		t.Fatalf("expected unknown-outdated warning, stderr=%q", errs)
+	}
+	if !strings.Contains(out, "base: master") || !strings.Contains(out, "head: feature") {
+		t.Fatalf("scope header refs wrong: %q", out)
+	}
+	// 3dot prefix is stripped from the key before deriving labels.
+	code, out, errs = r.run(t, "", "export", "--scope", "3dot:master...feature")
+	if code != 0 {
+		t.Fatalf("3dot scope export: code=%d stderr=%q", code, errs)
+	}
+	if !strings.Contains(out, "base: master") || !strings.Contains(out, "head: feature") {
+		t.Fatalf("3dot scope header refs wrong: %q", out)
+	}
+	// Pinned commit range key uses short hashes.
+	code, out, errs = r.run(t, "", "export", "--scope", "0123456789abcdef..abcdef0123456789")
+	if code != 0 {
+		t.Fatalf("range scope export: code=%d stderr=%q", code, errs)
+	}
+	if !strings.Contains(out, "base: 01234567") || !strings.Contains(out, "head: abcdef01") {
+		t.Fatalf("range scope header refs wrong: %q", out)
+	}
+	// --out creates missing parent directories.
+	nested := filepath.Join(t.TempDir(), "sub", "dir", "comments.md")
+	code, _, errs = r.run(t, "", "export", "--out", nested)
+	if code != 0 {
+		t.Fatalf("nested --out: code=%d stderr=%q", code, errs)
+	}
+	if _, err := os.Stat(nested); err != nil {
+		t.Fatalf("nested export file missing: %v", err)
+	}
+	// --status with unknown outdated state is rejected.
+	code, _, errs = r.run(t, "", "export", "--scope", "master...feature", "--status", "open")
+	if code != 1 || !strings.Contains(errs, "outdated state") {
+		t.Fatalf("status with unknown outdated: code=%d stderr=%q", code, errs)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 
 const commentUsage = `usage:
   diffwalk comment list [--json] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment export [--out FILE] [--status open|resolved|outdated]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen]
   diffwalk comment resolve <id> --as NAME
@@ -25,9 +27,11 @@ const commentUsage = `usage:
 
 All write commands require --as NAME (agents pass e.g. --as Claude).
 --message - reads the reply body from standard input.
-Without --scope, list derives the current scope from the work tree the same
-way the TUI does. --status filters list to open, resolved or outdated comments
-(repeatable or comma-separated).
+Without --scope, list/export derive the current scope from the work tree the
+same way the TUI does. --status filters list/export to open, resolved or
+outdated comments (repeatable or comma-separated). export prints the same
+compact Markdown the TUI copies with y; without --status it exports open
+comments (not outdated), with --out FILE it writes the text to that file.
 `
 
 // commentCLI holds the injectable environment for testing.
@@ -122,6 +126,7 @@ type scopeSpec struct {
 	kind    string
 	base    string
 	baseRev string  // base rev used for the derived identity
+	baseRef git.Ref // resolved base ref (display label for export headers)
 	head    git.Ref // resolved head ref (zero value = working tree)
 	derived bool
 }
@@ -164,7 +169,7 @@ func deriveScope(repo *git.Repository, baseFlag, headFlag, compareFlag string) (
 		kind = "mr"
 	}
 	baseCommit := store.BaselineCommit(repo, mode, baseRef, head)
-	return scopeSpec{repo: repo, key: key, mode: mode, kind: kind, base: baseCommit, baseRev: baseRef.Rev(), head: head, derived: true}, nil
+	return scopeSpec{repo: repo, key: key, mode: mode, kind: kind, base: baseCommit, baseRev: baseRef.Rev(), baseRef: baseRef, head: head, derived: true}, nil
 }
 
 // scopeFromFlag builds a scopeSpec for an explicitly passed --scope key,
@@ -180,7 +185,54 @@ func scopeFromFlag(repo *git.Repository, db *store.DB, sc string) scopeSpec {
 			spec.kind = si.Kind
 		}
 	}
+	if strings.HasPrefix(sc, "3dot:") {
+		spec.mode = git.CompareThreeDot
+	}
+	spec.baseRef, spec.head = scopeRefsFromKey(sc, spec.mode)
 	return spec
+}
+
+// scopeRefsFromKey parses the display refs out of a stored scope key:
+// "PREFIX branch...feature" is a branch-pair MR (base branch, head feature),
+// "PREFIX baseCommit..headKey" is a range (base pinned commit, head branch or
+// pinned short hash; "WT" means the working tree).
+func scopeRefsFromKey(key string, mode git.CompareMode) (baseRef, head git.Ref) {
+	k := key
+	if mode == git.CompareThreeDot || strings.HasPrefix(k, "3dot:") {
+		k = strings.TrimPrefix(k, "3dot:")
+	}
+	if i := strings.Index(k, "..."); i >= 0 {
+		return git.Ref{Branch: k[:i]}, git.Ref{Branch: k[i+3:]}
+	}
+	if i := strings.Index(k, ".."); i >= 0 {
+		b, h := k[:i], k[i+2:]
+		baseRef = git.Ref{Branch: b}
+		if isHexRef(b) {
+			baseRef = git.Ref{Commit: b, Short: b[:min(8, len(b))]}
+		}
+		switch {
+		case h == "WT" || h == "":
+			head = git.Ref{}
+		case isHexRef(h):
+			head = git.Ref{Commit: h, Short: h[:min(8, len(h))]}
+		default:
+			head = git.Ref{Branch: h}
+		}
+	}
+	return baseRef, head
+}
+
+func isHexRef(s string) bool {
+	if len(s) < 7 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return false
+		}
+	}
+	return true
 }
 
 // resolveRefArg turns a CLI ref argument into a git.Ref matching what the
@@ -268,6 +320,8 @@ func (c *commentCLI) run(args []string) int {
 		return 0
 	case "list":
 		return c.cmdList(rest)
+	case "export":
+		return c.cmdExport(rest)
 	case "show":
 		return c.cmdShow(rest)
 	case "reply":
@@ -435,6 +489,139 @@ func commentStatusType(resolved, outdated bool) string {
 	}
 }
 
+// resolveCommentScope opens the store for the discovered repository and
+// derives the requested scope and its comments (with the derived outdated map
+// when the scope came from the work tree). It writes the error to stderr with
+// the subcommand prefix and returns ok=false on failure.
+func (c *commentCLI) resolveCommentScope(sub string, pf parsedFlags) (repo *git.Repository, db *store.DB, spec scopeSpec, comments map[string]map[string]comment.Comment, outdated map[string]map[string]bool, known, ok bool) {
+	repo, db, ok = c.openRepoDB()
+	if !ok {
+		return nil, nil, scopeSpec{}, nil, nil, false, false
+	}
+	if sc := pf.values["scope"]; sc != "" {
+		spec = scopeFromFlag(repo, db, sc)
+	} else {
+		var err error
+		spec, err = deriveScope(repo, pf.values["base"], pf.values["head"], pf.values["compare"])
+		if err != nil {
+			db.Close()
+			fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
+			return nil, nil, scopeSpec{}, nil, nil, false, false
+		}
+	}
+	comments = db.LoadComments(spec.key)
+	outdated, known = outdatedMap(spec, comments)
+	return repo, db, spec, comments, outdated, known, true
+}
+
+// exportSelection returns the comments the export text should include. With
+// no status filter it matches the TUI y export: open (unresolved, not
+// outdated) comments only. With --status it keeps the selected three-type
+// classes (comment.Format still drops resolved entries, so resolved-only
+// exports have a header with no bodies, matching the TUI rule that resolved
+// threads are skipped).
+func exportSelection(comments map[string]map[string]comment.Comment, outdated map[string]map[string]bool, known bool, filter map[string]bool) map[string]map[string]comment.Comment {
+	out := map[string]map[string]comment.Comment{}
+	for path, byID := range comments {
+		for id, cm := range byID {
+			if cm.Resolved {
+				continue
+			}
+			isOutdated := known && outdated[path][id]
+			if len(filter) == 0 {
+				if isOutdated {
+					continue
+				}
+			} else if !filter[commentStatusType(cm.Resolved, isOutdated)] {
+				continue
+			}
+			if out[path] == nil {
+				out[path] = map[string]comment.Comment{}
+			}
+			out[path][id] = cm
+		}
+	}
+	return out
+}
+
+func (c *commentCLI) cmdExport(args []string) int {
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "out"}, nil, []string{"status"})
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment export: %v\n", err)
+		return 2
+	}
+	if pf.bools["__seen_status"] && len(pf.multi["status"]) == 0 {
+		fmt.Fprintln(c.stderr, `diffwalk comment export: --status needs a value (use open, resolved or outdated)`)
+		return 2
+	}
+	statusFilter, err := cliStatusTypes(pf.multi["status"])
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment export: %v\n", err)
+		return 2
+	}
+	if len(pf.pos) > 0 {
+		fmt.Fprintf(c.stderr, "diffwalk comment export: unexpected argument %q\n", pf.pos[0])
+		return 2
+	}
+	repo, db, spec, comments, outdated, known, ok := c.resolveCommentScope("export", pf)
+	if !ok {
+		return 1
+	}
+	defer db.Close()
+	if len(statusFilter) > 0 && !known {
+		fmt.Fprintln(c.stderr, "diffwalk comment export: --status needs the comment scope to be derived from the current work tree (pass --base/--head so outdated state is known)")
+		return 1
+	}
+	if len(statusFilter) == 0 && !known {
+		fmt.Fprintln(c.stderr, "diffwalk comment export: outdated state is unknown for this scope; exporting unresolved comments without outdated filtering")
+	}
+	filterSet := map[string]bool{}
+	for _, st := range statusFilter {
+		filterSet[st] = true
+	}
+	// Filter by status; comment.Format itself skips resolved entries, so the
+	// resolved class is excluded from the bodies the same way the TUI does.
+	selected := exportSelection(comments, outdated, known, filterSet)
+	text := comment.Format(repo.ProjectName(), spec.key, spec.baseRef, spec.head, spec.mode, selected)
+	if outPath := pf.values["out"]; outPath != "" {
+		if err := writeExportFile(outPath, text); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk comment export: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(c.stdout, "exported %d comment(s) to %s\n", countCommentsIn(selected), outPath)
+		return 0
+	}
+	fmt.Fprint(c.stdout, text)
+	return 0
+}
+
+// writeExportFile writes text to path atomically: it creates the parent
+// directory when needed and replaces the target via a temp file + rename so an
+// interrupted write never leaves a truncated export.
+func writeExportFile(path, text string) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func countCommentsIn(comments map[string]map[string]comment.Comment) int {
+	n := 0
+	for _, byID := range comments {
+		n += len(byID)
+	}
+	return n
+}
+
 func (c *commentCLI) cmdList(args []string) int {
 	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare"}, []string{"json"}, []string{"status"})
 	if err != nil {
@@ -454,23 +641,11 @@ func (c *commentCLI) cmdList(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment list: unexpected argument %q\n", pf.pos[0])
 		return 2
 	}
-	repo, db, ok := c.openRepoDB()
+	_, db, spec, comments, outdated, known, ok := c.resolveCommentScope("list", pf)
 	if !ok {
 		return 1
 	}
 	defer db.Close()
-	var spec scopeSpec
-	if sc := pf.values["scope"]; sc != "" {
-		spec = scopeFromFlag(repo, db, sc)
-	} else {
-		spec, err = deriveScope(repo, pf.values["base"], pf.values["head"], pf.values["compare"])
-		if err != nil {
-			fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
-			return 1
-		}
-	}
-	comments := db.LoadComments(spec.key)
-	outdated, known := outdatedMap(spec, comments)
 	if len(statusFilter) > 0 && !known {
 		fmt.Fprintln(c.stderr, "diffwalk comment list: --status needs the comment scope to be derived from the current work tree (pass --base/--head so outdated state is known)")
 		return 1
