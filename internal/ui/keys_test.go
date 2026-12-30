@@ -37,6 +37,28 @@ func TestDecodeExtraKeyModifiers(t *testing.T) {
 	if k, ok := decodeExtraKey(fakeUnknownCSI("\x1b[97;2;65u")); !ok || string(k.Runes) != "A" {
 		t.Fatalf("shift+a: ok=%v key=%+v", ok, k)
 	}
+	// Ctrl+Shift+Z (CSI-u "122;6u") is redo, encoded as KeyCtrlZ with Alt.
+	kz, ok := decodeExtraKey(fakeUnknownCSI("\x1b[122;6u"))
+	if !ok || kz.Type != tea.KeyCtrlZ || !kz.Alt {
+		t.Fatalf("ctrl+shift+z CSI-u: ok=%v key=%+v", ok, kz)
+	}
+	// Plain Ctrl+Z stays KeyCtrlZ without Alt.
+	kz, ok = decodeExtraKey(fakeUnknownCSI("\x1b[122;5u"))
+	if !ok || kz.Type != tea.KeyCtrlZ || kz.Alt {
+		t.Fatalf("ctrl+z CSI-u: ok=%v key=%+v", ok, kz)
+	}
+	// Ctrl+Alt+Z and Ctrl+Alt+Shift+Z must stay plain undo, never redo.
+	for _, seq := range []string{"\x1b[122;7u", "\x1b[122;8u"} {
+		if k, ok := decodeExtraKey(fakeUnknownCSI(seq)); !ok || k.Type != tea.KeyCtrlZ || k.Alt {
+			t.Fatalf("%q should decode to plain KeyCtrlZ: ok=%v key=%+v", seq, ok, k)
+		}
+	}
+	// xterm modifyOtherKeys form of Ctrl+Shift+Z (keycode 122 and 90).
+	for _, seq := range []string{"\x1b[27;6;122~", "\x1b[27;6;90~"} {
+		if k, ok := decodeExtraKey(fakeUnknownCSI(seq)); !ok || k.Type != tea.KeyCtrlZ || !k.Alt {
+			t.Fatalf("%q modifyOtherKeys redo: ok=%v key=%+v", seq, ok, k)
+		}
+	}
 	// Esc via CSI-u.
 	if k, ok := decodeExtraKey(fakeUnknownCSI("\x1b[27u")); !ok || k.Type != tea.KeyEsc {
 		t.Fatalf("esc: ok=%v key=%+v", ok, k)

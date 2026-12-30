@@ -343,7 +343,9 @@ an uncommented line — to write a multi-line comment:
   and the box grows with the comment up to a cap. Readline-style keys work
   too: `Ctrl+A`/`Ctrl+E` (line start/end), `Ctrl+←`/`Ctrl+→` or
   `Alt+←`/`Alt+→` (by word), `Ctrl+W` / `Alt+Backspace` (delete previous
-  word), `Ctrl+U` / `Ctrl+K` (kill to line start/end) and `Ctrl+Y` (yank).
+  word), `Ctrl+U` / `Ctrl+K` (kill to line start/end), `Ctrl+Y` (yank),
+  and `Ctrl+Z` / `Ctrl+Shift+Z` (undo / redo; consecutive typing is one undo
+  step, ended by cursor moves, newlines, deletes and undo/redo).
   Pasted multi-line text is inserted as typed.
 - Saving empty or whitespace-only text deletes the comment for that line.
 - While the editor is open, every printable character goes into the comment —
@@ -629,6 +631,8 @@ the file to read when a terminal refuses OSC 52.
 | `Ctrl+W` / `Alt+Backspace` | delete the previous word (alt+backspace / alt+delete also work) |
 | `Ctrl+U` / `Ctrl+K` | delete to line start / end |
 | `Ctrl+Y` | paste the last deleted text |
+| `Ctrl+Z` | undo the last edit (consecutive typing is one step) |
+| `Ctrl+Shift+Z` | redo the undone edit (needs a terminal that reports Ctrl+Shift+Z separately) |
 | `Esc` | cancel without saving (press twice when the text was modified) |
 | `Ctrl+C` | quit diffwalk (press twice when the text was modified) |
 

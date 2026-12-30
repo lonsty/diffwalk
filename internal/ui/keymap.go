@@ -229,6 +229,8 @@ var keymap = []keyEntry{
 	{ID: "editor-delete-word", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "ctrl+w", ReadmeKeys: "`Ctrl+W` / `Alt+Backspace`", Long: "delete the previous word (alt+backspace / alt+delete also work)", Usage: true},
 	{ID: "editor-kill-line", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "ctrl+u k", ReadmeKeys: "`Ctrl+U` / `Ctrl+K`", Long: "delete to line start / end", Usage: true},
 	{ID: "editor-yank", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "ctrl+y", ReadmeKeys: "`Ctrl+Y`", Long: "paste the last deleted text", Usage: true},
+	{ID: "editor-undo", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "ctrl+z", ReadmeKeys: "`Ctrl+Z`", Long: "undo the last edit (consecutive typing is one step)", Usage: true},
+	{ID: "editor-redo", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "ctrl+shift+z", ReadmeKeys: "`Ctrl+Shift+Z`", Long: "redo the undone edit (needs a terminal that reports Ctrl+Shift+Z separately)", Usage: true},
 	{ID: "editor-cancel", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "esc", ReadmeKeys: "`Esc`", HintKey: "esc", Short: "cancel", Long: "cancel without saving (press twice when the text was modified)", Usage: true},
 	{ID: "editor-quit", ReadmeSec: rmEditor, Keys: "ctrl+c", ReadmeKeys: "`Ctrl+C`", Long: "quit diffwalk (press twice when the text was modified)", Usage: false},
 

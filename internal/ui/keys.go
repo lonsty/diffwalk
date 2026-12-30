@@ -221,6 +221,17 @@ func keyFromCSI(code, mods int, text string) (tea.KeyMsg, bool) {
 		return tea.KeyMsg{}, false
 	}
 	if ctrl {
+		// Ctrl+Shift+Z is redo: bubbletea has no KeyCtrlShiftZ, so encode it
+		// as KeyCtrlZ with Alt set (the same synthetic-Alt trick used for
+		// Shift+Enter). Only plain Ctrl+Shift+Z gets that marker; real
+		// Alt combinations keep their own meaning (Ctrl+Alt+Z still undoes,
+		// never redoes).
+		if code == 'z' || code == 'Z' {
+			if shift && !alt {
+				return tea.KeyMsg{Type: tea.KeyCtrlZ, Alt: true}, true
+			}
+			return tea.KeyMsg{Type: tea.KeyCtrlZ}, true
+		}
 		if code >= 'a' && code <= 'z' {
 			return tea.KeyMsg{Type: tea.KeyType(code - 'a' + 1), Alt: alt}, true
 		}

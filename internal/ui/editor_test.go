@@ -322,6 +322,264 @@ func TestEditorReadlineKeys(t *testing.T) {
 	}
 }
 
+func TestEditorUndoRedo(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.width = 100
+	m.diffCur = 1
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+	m = nm.(model)
+	key := func(k tea.KeyType, alt bool) {
+		t.Helper()
+		nm, _ = m.Update(tea.KeyMsg{Type: k, Alt: alt})
+		m = nm.(model)
+	}
+	typ := func(s string) {
+		t.Helper()
+		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)})
+		m = nm.(model)
+	}
+	undo := func() { key(tea.KeyCtrlZ, false) }
+	redo := func() { key(tea.KeyCtrlZ, true) }
+
+	// Consecutive typing is one undo step.
+	typ("hello")
+	if m.editor.text() != "hello" {
+		t.Fatalf("typed %q", m.editor.text())
+	}
+	undo()
+	if m.editor.text() != "" {
+		t.Fatalf("undo grouped typing = %q, want empty", m.editor.text())
+	}
+	// Redo restores the text, then undo again and type a new edit: redo is cleared.
+	redo()
+	if m.editor.text() != "hello" {
+		t.Fatalf("redo = %q, want hello", m.editor.text())
+	}
+	undo()
+	typ("hi")
+	redo()
+	if m.editor.text() != "hi" {
+		t.Fatalf("redo after new edit must be a no-op, got %q", m.editor.text())
+	}
+
+	// Moving the cursor ends the typing group, so the next run is a new step.
+	typ("!")
+	key(tea.KeyLeft, false)
+	typ("?")
+	if m.editor.text() != "hi?!" {
+		t.Fatalf("text after move+type = %q", m.editor.text())
+	}
+	undo()
+	if m.editor.text() != "hi!" {
+		t.Fatalf("undo second typing run = %q, want hi!", m.editor.text())
+	}
+	undo()
+	if m.editor.text() != "hi" {
+		t.Fatalf("undo first typing run = %q, want hi", m.editor.text())
+	}
+
+	// Newline, backspace, delete, kill and yank are each their own undo step.
+	m.editor.setText("abc")
+	key(tea.KeyEnter, true) // Shift+Enter inserts a newline
+	if len(m.editor.lines) != 2 {
+		t.Fatalf("newline lines=%q", m.editor.lines)
+	}
+	undo()
+	if m.editor.text() != "abc" || len(m.editor.lines) != 1 {
+		t.Fatalf("undo newline lines=%q", m.editor.lines)
+	}
+	key(tea.KeyBackspace, false)
+	if m.editor.text() != "ab" {
+		t.Fatalf("backspace = %q", m.editor.text())
+	}
+	undo()
+	if m.editor.text() != "abc" {
+		t.Fatalf("undo backspace = %q", m.editor.text())
+	}
+	key(tea.KeyHome, false)
+	key(tea.KeyDelete, false)
+	if m.editor.text() != "bc" {
+		t.Fatalf("delete = %q", m.editor.text())
+	}
+	undo()
+	if m.editor.text() != "abc" {
+		t.Fatalf("undo delete = %q", m.editor.text())
+	}
+	key(tea.KeyCtrlE, false)
+	key(tea.KeyCtrlW, false)
+	if m.editor.text() != "" {
+		t.Fatalf("ctrl+w = %q", m.editor.text())
+	}
+	undo()
+	if m.editor.text() != "abc" {
+		t.Fatalf("undo ctrl+w = %q", m.editor.text())
+	}
+	key(tea.KeyCtrlA, false)
+	key(tea.KeyCtrlK, false)
+	if m.editor.text() != "" {
+		t.Fatalf("ctrl+k = %q", m.editor.text())
+	}
+	key(tea.KeyCtrlY, false)
+	if m.editor.text() != "abc" {
+		t.Fatalf("ctrl+y = %q", m.editor.text())
+	}
+	undo()
+	if m.editor.text() != "" {
+		t.Fatalf("undo yank = %q", m.editor.text())
+	}
+	undo()
+	if m.editor.text() != "abc" {
+		t.Fatalf("undo ctrl+k = %q", m.editor.text())
+	}
+
+	// Undo restores the cursor position too.
+	m.editor.setText("line one\nline two")
+	m.editor.curLine = 1
+	m.editor.curCol = 4
+	key(tea.KeyCtrlU, false) // removes "line", cursor to col 0
+	undo()
+	if m.editor.curLine != 1 || m.editor.curCol != 4 || m.editor.lines[1] != "line two" {
+		t.Fatalf("undo cursor = line %d col %d lines %q", m.editor.curLine, m.editor.curCol, m.editor.lines)
+	}
+
+	// Empty stack is a no-op; setText resets history.
+	m.editor.setText("fresh")
+	undo()
+	if m.editor.text() != "fresh" {
+		t.Fatalf("undo after setText changed text to %q", m.editor.text())
+	}
+	redo()
+	if m.editor.text() != "fresh" {
+		t.Fatalf("redo after setText changed text to %q", m.editor.text())
+	}
+}
+
+func TestEditorUndoRedoCSIKeys(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.width = 100
+	m.diffCur = 1
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+	m = nm.(model)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("draft")})
+	m = nm.(model)
+	// Ctrl+Z decoded from CSI-u ("122;5u") undoes.
+	nm, _ = m.Update(fakeUnknownCSI("\x1b[122;5u"))
+	m = nm.(model)
+	if m.editor.text() != "" {
+		t.Fatalf("ctrl+z CSI-u text = %q, want empty", m.editor.text())
+	}
+	// Ctrl+Shift+Z decoded from CSI-u ("122;6u") redoes.
+	nm, _ = m.Update(fakeUnknownCSI("\x1b[122;6u"))
+	m = nm.(model)
+	if m.editor.text() != "draft" {
+		t.Fatalf("ctrl+shift+z CSI-u text = %q, want draft", m.editor.text())
+	}
+}
+
+func TestEditorUndoBoundaryAfterConfirmCancel(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.width = 100
+	m.diffCur = 1
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+	m = nm.(model)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("hello")})
+	m = nm.(model)
+	// Esc on a dirty editor arms discard confirmation; the next key cancels it
+	// without editing and must end the typing group.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	if !m.editor.confirmDiscard {
+		t.Fatal("first Esc should arm confirmDiscard")
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	m = nm.(model)
+	if m.editor.text() != "hello" {
+		t.Fatalf("cancel key must not edit: %q", m.editor.text())
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("world")})
+	m = nm.(model)
+	// One undo removes "world" only; another removes "hello".
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlZ})
+	m = nm.(model)
+	if m.editor.text() != "hello" {
+		t.Fatalf("undo after confirm cancel = %q, want hello", m.editor.text())
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlZ})
+	m = nm.(model)
+	if m.editor.text() != "" {
+		t.Fatalf("second undo = %q, want empty", m.editor.text())
+	}
+}
+
+func TestEditorUndoEmptyStackEndsTypingGroup(t *testing.T) {
+	e := commentEditor{open: true, lines: []string{""}}
+	e.insertRunes([]rune("abc"))
+	// Redo on an empty redo stack is a no-op but must close the typing run.
+	e.redo()
+	e.insertRunes([]rune("xy"))
+	if len(e.undoStack) != 2 {
+		t.Fatalf("undo stack after empty redo + typing = %d, want 2", len(e.undoStack))
+	}
+	e.undo()
+	if e.text() != "abc" {
+		t.Fatalf("undo should remove only the post-redo run, got %q", e.text())
+	}
+	// Undo on an empty undo stack is also a no-op that closes the run.
+	e.undo()
+	e.insertRunes([]rune("q"))
+	if len(e.undoStack) != 1 {
+		t.Fatalf("undo stack after empty undo + typing = %d, want 1", len(e.undoStack))
+	}
+	e.undo()
+	if e.text() != "" {
+		t.Fatalf("undo after empty undo = %q, want empty", e.text())
+	}
+}
+
+func TestEditorUndoLimitAndDirty(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.width = 100
+	m.diffCur = 1
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+	m = nm.(model)
+	e := &m.editor
+	// Typing into the empty editor and undoing returns to the original text,
+	// so the editor is no longer dirty.
+	e.insertRunes([]rune("a"))
+	if !e.dirty() {
+		t.Fatal("editor should be dirty after typing")
+	}
+	e.undo()
+	if e.dirty() || e.text() != "" {
+		t.Fatalf("undo to original should clear dirty: text=%q dirty=%v", e.text(), e.dirty())
+	}
+	// Each edit records its own snapshot; the stack is capped at
+	// editorUndoLimit entries, dropping the oldest snapshots.
+	e.setText("base")
+	for i := 0; i < editorUndoLimit+20; i++ {
+		e.insertRunes([]rune{'x'})
+		e.endTyping()
+	}
+	if len(e.undoStack) != editorUndoLimit {
+		t.Fatalf("undo stack len = %d, want %d", len(e.undoStack), editorUndoLimit)
+	}
+	for i := 0; i < editorUndoLimit; i++ {
+		e.undo()
+	}
+	if len(e.undoStack) != 0 {
+		t.Fatalf("undo stack not drained: %d", len(e.undoStack))
+	}
+	want := "base" + strings.Repeat("x", 20)
+	if e.text() != want {
+		t.Fatalf("oldest retained text = %q, want %q", e.text(), want)
+	}
+	// A further undo is a no-op.
+	e.undo()
+	if e.text() != want {
+		t.Fatalf("extra undo changed text to %q", e.text())
+	}
+}
+
 func TestEditorGrowsWithTextAndKeepsFrameHeight(t *testing.T) {
 	m := diffModelWithLines(t, unifiedLines())
 	m.width, m.height = 60, 24 // body = 20

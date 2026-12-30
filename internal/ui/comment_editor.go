@@ -57,6 +57,89 @@ type commentEditor struct {
 	// a second Ctrl+C quits diffwalk, any other key cancels the confirmation
 	// and keeps editing without reaching the editor.
 	confirmQuit bool
+
+	// Undo/redo history: snapshots of the text lines and cursor taken before
+	// edits. Consecutive typing merges into one undo step (typingGroup);
+	// undoStack is capped at editorUndoLimit entries.
+	undoStack   []editorSnapshot
+	redoStack   []editorSnapshot
+	typingGroup bool
+}
+
+// editorUndoLimit bounds the undo history depth.
+const editorUndoLimit = 200
+
+// editorSnapshot is one saved editor state for undo/redo.
+type editorSnapshot struct {
+	lines           []string
+	curLine, curCol int
+}
+
+func (e *commentEditor) snapshot() editorSnapshot {
+	return editorSnapshot{lines: append([]string(nil), e.lines...), curLine: e.curLine, curCol: e.curCol}
+}
+
+func (e *commentEditor) restore(s editorSnapshot) {
+	e.lines = append([]string(nil), s.lines...)
+	if len(e.lines) == 0 {
+		e.lines = []string{""}
+	}
+	e.curLine = clamp(s.curLine, 0, len(e.lines)-1)
+	e.curCol = clamp(s.curCol, 0, utf8.RuneCountInString(e.lines[e.curLine]))
+	e.goalCol = -1
+}
+
+// pushUndo records the current state before an edit. groupTyping marks edits
+// that belong to the current typing run (merged into the previous snapshot
+// when typingGroup is set); every other edit starts its own undo step. A new
+// edit always clears the redo stack.
+func (e *commentEditor) pushUndo(groupTyping bool) {
+	if groupTyping && e.typingGroup {
+		e.redoStack = e.redoStack[:0]
+		return
+	}
+	e.undoStack = append(e.undoStack, e.snapshot())
+	if len(e.undoStack) > editorUndoLimit {
+		copy(e.undoStack, e.undoStack[len(e.undoStack)-editorUndoLimit:])
+		e.undoStack = e.undoStack[:editorUndoLimit]
+	}
+	e.redoStack = e.redoStack[:0]
+	e.typingGroup = groupTyping
+}
+
+// endTyping closes the current typing run so the next edit records its own
+// undo step.
+func (e *commentEditor) endTyping() { e.typingGroup = false }
+
+// undo restores the previous snapshot and moves the current state to the
+// redo stack. It is a no-op when the undo stack is empty.
+func (e *commentEditor) undo() {
+	e.endTyping()
+	if len(e.undoStack) == 0 {
+		return
+	}
+	e.redoStack = append(e.redoStack, e.snapshot())
+	last := e.undoStack[len(e.undoStack)-1]
+	e.undoStack = e.undoStack[:len(e.undoStack)-1]
+	e.restore(last)
+	e.typingGroup = false
+}
+
+// redo re-applies the most recently undone snapshot.
+func (e *commentEditor) redo() {
+	e.endTyping()
+	if len(e.redoStack) == 0 {
+		return
+	}
+	e.undoStack = append(e.undoStack, e.snapshot())
+	if len(e.undoStack) > editorUndoLimit {
+		copy(e.undoStack, e.undoStack[len(e.undoStack)-editorUndoLimit:])
+		e.undoStack = e.undoStack[:editorUndoLimit]
+	}
+	top := e.redoStack[len(e.redoStack)-1]
+	e.redoStack = e.redoStack[:len(e.redoStack)-1]
+	e.restore(top)
+	e.typingGroup = false
 }
 
 // editorHistoryWrap caches commentCardBodyRows for the reply editor's thread
@@ -115,6 +198,9 @@ func (e *commentEditor) setText(s string) {
 	e.off = 0
 	e.goalCol = -1
 	e.kill = ""
+	e.undoStack = nil
+	e.redoStack = nil
+	e.typingGroup = false
 }
 
 // dirty reports whether the editor text differs from the text it opened
@@ -292,6 +378,8 @@ func (e *commentEditor) ensureVisible(inputRows, width int) {
 //   - Ctrl+Left/Right or Alt+Left/Right move by word
 //   - Ctrl+W or Alt+Backspace deletes the previous word, Alt+Delete the next
 //   - Ctrl+U / Ctrl+K kill to line start / end, Ctrl+Y yanks the last kill
+//   - Ctrl+Z undoes the last edit (consecutive typing merges into one step);
+//     Ctrl+Shift+Z redoes
 func (e *commentEditor) handleKey(msg tea.KeyMsg, width int) (saved, cancelled bool) {
 	switch msg.Type {
 	case tea.KeyCtrlC:
@@ -302,6 +390,14 @@ func (e *commentEditor) handleKey(msg tea.KeyMsg, width int) (saved, cancelled b
 	case tea.KeyCtrlS:
 		e.open = false
 		return true, false
+	case tea.KeyCtrlZ:
+		// Ctrl+Z undoes; Ctrl+Shift+Z (synthesized as Ctrl+Z with Alt, like
+		// Shift+Enter) redoes.
+		if msg.Alt {
+			e.redo()
+		} else {
+			e.undo()
+		}
 	case tea.KeyCtrlJ:
 		// Ctrl+J is LF; terminals without Shift+Enter reporting use it to
 		// type a newline.
@@ -339,14 +435,18 @@ func (e *commentEditor) handleKey(msg tea.KeyMsg, width int) (saved, cancelled b
 		e.yank()
 	case tea.KeyCtrlA, tea.KeyHome:
 		e.curCol = 0
+		e.endTyping()
 	case tea.KeyCtrlE, tea.KeyEnd:
 		e.curCol = utf8.RuneCountInString(e.lines[e.curLine])
+		e.endTyping()
 	case tea.KeyCtrlHome:
 		e.curLine = 0
 		e.curCol = 0
+		e.endTyping()
 	case tea.KeyCtrlEnd:
 		e.curLine = len(e.lines) - 1
 		e.curCol = utf8.RuneCountInString(e.lines[e.curLine])
+		e.endTyping()
 	case tea.KeyCtrlB:
 		e.moveLeft()
 	case tea.KeyCtrlF:
@@ -407,6 +507,14 @@ func (e *commentEditor) insertRunes(rs []rune) {
 	if len(rs) == 0 {
 		return
 	}
+	e.pushUndo(true)
+	e.insertRunesRaw(rs)
+}
+
+func (e *commentEditor) insertRunesRaw(rs []rune) {
+	if len(rs) == 0 {
+		return
+	}
 	if e.curLine < 0 || e.curLine >= len(e.lines) {
 		e.lines = []string{""}
 		e.curLine, e.curCol = 0, 0
@@ -423,6 +531,11 @@ func (e *commentEditor) insertRunes(rs []rune) {
 }
 
 func (e *commentEditor) insertNewline() {
+	e.pushUndo(false)
+	e.insertNewlineRaw()
+}
+
+func (e *commentEditor) insertNewlineRaw() {
 	cur := e.runes()
 	at := clamp(e.curCol, 0, len(cur))
 	before := string(cur[:at])
@@ -437,17 +550,33 @@ func (e *commentEditor) insertNewline() {
 
 func (e *commentEditor) insertString(s string) {
 	s = cleanEditorInput(s)
+	if s == "" {
+		return
+	}
+	e.pushUndo(true)
+	e.insertStringRaw(s)
+}
+
+func (e *commentEditor) insertStringRaw(s string) {
 	for i, part := range strings.Split(s, "\n") {
 		if i > 0 {
-			e.insertNewline()
+			e.insertNewlineRaw()
 		}
 		if part != "" {
-			e.insertRunes([]rune(part))
+			e.insertRunesRaw([]rune(part))
 		}
 	}
 }
 
 func (e *commentEditor) backspace() {
+	if e.curCol == 0 && e.curLine == 0 {
+		return
+	}
+	e.pushUndo(false)
+	e.backspaceRaw()
+}
+
+func (e *commentEditor) backspaceRaw() {
 	if e.curCol > 0 {
 		cur := e.runes()
 		at := clamp(e.curCol, 0, len(cur))
@@ -468,6 +597,15 @@ func (e *commentEditor) backspace() {
 }
 
 func (e *commentEditor) deleteForward() {
+	cur := e.runes()
+	if e.curCol >= len(cur) && e.curLine >= len(e.lines)-1 {
+		return
+	}
+	e.pushUndo(false)
+	e.deleteForwardRaw()
+}
+
+func (e *commentEditor) deleteForwardRaw() {
 	cur := e.runes()
 	if e.curCol < len(cur) {
 		out := append(append([]rune{}, cur[:e.curCol]...), cur[e.curCol+1:]...)
@@ -582,11 +720,13 @@ func (e *commentEditor) nextWordPos() (int, int) {
 }
 
 func (e *commentEditor) moveWordLeft() {
+	e.endTyping()
 	e.curLine, e.curCol = e.prevWordPos()
 	e.goalCol = -1
 }
 
 func (e *commentEditor) moveWordRight() {
+	e.endTyping()
 	e.curLine, e.curCol = e.nextWordPos()
 	e.goalCol = -1
 }
@@ -596,6 +736,7 @@ func (e *commentEditor) deleteWordBackward() {
 	if fl == e.curLine && fc == e.curCol {
 		return
 	}
+	e.pushUndo(false)
 	if removed := e.deleteRange(fl, fc, e.curLine, e.curCol); removed != "" {
 		e.kill = removed
 	}
@@ -606,6 +747,7 @@ func (e *commentEditor) deleteWordForward() {
 	if tl == e.curLine && tc == e.curCol {
 		return
 	}
+	e.pushUndo(false)
 	if removed := e.deleteRange(e.curLine, e.curCol, tl, tc); removed != "" {
 		e.kill = removed
 	}
@@ -615,6 +757,7 @@ func (e *commentEditor) killToLineStart() {
 	if e.curCol <= 0 {
 		return
 	}
+	e.pushUndo(false)
 	if removed := e.deleteRange(e.curLine, 0, e.curLine, e.curCol); removed != "" {
 		e.kill = removed
 	}
@@ -623,12 +766,14 @@ func (e *commentEditor) killToLineStart() {
 func (e *commentEditor) killToLineEnd() {
 	rs := e.runes()
 	if e.curCol < len(rs) {
+		e.pushUndo(false)
 		if removed := e.deleteRange(e.curLine, e.curCol, e.curLine, len(rs)); removed != "" {
 			e.kill = removed
 		}
 		return
 	}
 	if e.curLine < len(e.lines)-1 {
+		e.pushUndo(false)
 		if removed := e.deleteRange(e.curLine, e.curCol, e.curLine+1, 0); removed != "" {
 			e.kill = removed
 		}
@@ -639,10 +784,12 @@ func (e *commentEditor) yank() {
 	if e.kill == "" {
 		return
 	}
-	e.insertString(e.kill)
+	e.pushUndo(false)
+	e.insertStringRaw(e.kill)
 }
 
 func (e *commentEditor) moveLeft() {
+	e.endTyping()
 	if e.curCol > 0 {
 		e.curCol--
 	} else if e.curLine > 0 {
@@ -653,6 +800,7 @@ func (e *commentEditor) moveLeft() {
 }
 
 func (e *commentEditor) moveRight() {
+	e.endTyping()
 	if n := utf8.RuneCountInString(e.lines[e.curLine]); e.curCol < n {
 		e.curCol++
 	} else if e.curLine < len(e.lines)-1 {
@@ -665,6 +813,7 @@ func (e *commentEditor) moveRight() {
 // moveVertical moves the cursor one visual row up or down, preserving the
 // preferred screen column across wrapped rows and logical line breaks.
 func (e *commentEditor) moveVertical(dir, width int) {
+	e.endTyping()
 	rows := wrapEditorRows(e.lines, width)
 	if len(rows) == 0 {
 		return
@@ -893,6 +1042,7 @@ func (m model) updateCommentEditor(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// stray Ctrl+C cannot throw away an unsaved comment. A second Ctrl+C
 	// confirms the quit, any other key returns to editing.
 	if msg.Type == tea.KeyCtrlC {
+		m.editor.endTyping()
 		return m.editorCtrlC()
 	}
 	// A dirty editor asks before discarding: the first Esc arms the
@@ -900,6 +1050,7 @@ func (m model) updateCommentEditor(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// key cancels the confirmation and is consumed without editing the text.
 	if m.editor.confirmDiscard {
 		m.editor.confirmDiscard = false
+		m.editor.endTyping()
 		if msg.Type != tea.KeyEsc {
 			return m, nil
 		}
@@ -910,9 +1061,11 @@ func (m model) updateCommentEditor(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.editor.confirmQuit {
 		m.editor.confirmQuit = false
+		m.editor.endTyping()
 		return m, nil
 	}
 	if msg.Type == tea.KeyEsc && m.editor.dirty() {
+		m.editor.endTyping()
 		m.editor.confirmDiscard = true
 		return m, nil
 	}
