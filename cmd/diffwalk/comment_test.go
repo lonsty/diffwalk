@@ -2028,3 +2028,166 @@ func TestCommentCLIExportIncludeResolved(t *testing.T) {
 		t.Fatalf("resolved-only with ### [ body: code=%d errs=%q out=%q", code, errs, out)
 	}
 }
+
+func TestCommentCLIBulkDryRun(t *testing.T) {
+	r := newCLIRepo(t)
+	ann := store.Actor{Name: "ann", Source: comment.SourceHuman}
+	claude := store.Actor{Name: "Claude", Source: comment.SourceClaude}
+	id1 := r.seedComment(t, "one")
+	id2 := r.seedCommentAs(t, claude, "a.txt", "two")
+	resolvedID := r.seedCommentAs(t, claude, "a.txt", "already resolved")
+	if code, _, _ := r.run(t, "", "resolve", resolvedID, "--as", "Claude"); code != 0 {
+		t.Fatal("seed resolve failed")
+	}
+	// resolve --all --dry-run: text preview, nothing changes.
+	code, out, errs := r.run(t, "", "resolve", "--all", "--dry-run", "--as", "Claude")
+	if code != 0 {
+		t.Fatalf("dry-run resolve --all: code=%d errs=%q", code, errs)
+	}
+	if got := strings.Split(strings.TrimSpace(out), "\n"); len(got) != 2 || !strings.Contains(out, "would be resolved by Claude") {
+		t.Fatalf("dry-run text = %q", out)
+	}
+	_, out, _ = r.run(t, "", "list", "--json", "--status", "open")
+	var items []cliComment
+	if err := json.Unmarshal([]byte(out), &items); err != nil || len(items) != 2 {
+		t.Fatalf("open comments after dry-run = %d (%v)", len(items), err)
+	}
+
+	// --json preview carries dryRun: true and the target ids.
+	code, out, errs = r.run(t, "", "resolve", "--all", "--dry-run", "--json", "--as", "Claude")
+	if code != 0 {
+		t.Fatalf("dry-run json: code=%d errs=%q", code, errs)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(out), &raw); err != nil {
+		t.Fatalf("dry-run json invalid: %v\n%s", err, out)
+	}
+	if raw["dryRun"] != true || raw["action"] != "resolved" || raw["count"].(float64) != 2 {
+		t.Fatalf("dry-run json = %v", raw)
+	}
+	var bulk cliBulkResult
+	if err := json.Unmarshal([]byte(out), &bulk); err != nil {
+		t.Fatal(err)
+	}
+	if len(bulk.IDs) != 2 || !containsID(bulk.IDs, id1) || !containsID(bulk.IDs, id2) {
+		t.Fatalf("dry-run ids = %v", bulk.IDs)
+	}
+	// Normal-mode JSON has no dryRun key and real past-tense text.
+	code, out, _ = r.run(t, "", "resolve", "--all", "--json", "--as", "Claude")
+	if code != 0 {
+		t.Fatalf("real resolve json: code=%d", code)
+	}
+	if strings.Contains(out, `"dryRun"`) {
+		t.Fatalf("normal JSON must not include dryRun: %s", out)
+	}
+	// reopen --all --dry-run --author Claude: only Claude's resolved comment.
+	code, out, errs = r.run(t, "", "reopen", "--all", "--dry-run", "--author", "Claude", "--as", "Claude")
+	if code != 0 || !strings.Contains(out, resolvedID) || !strings.Contains(out, "would be reopened by Claude") {
+		t.Fatalf("reopen dry-run --author: code=%d out=%q errs=%q", code, out, errs)
+	}
+	_, out, _ = r.run(t, "", "show", resolvedID, "--json")
+	var one cliComment
+	if err := json.Unmarshal([]byte(out), &one); err != nil || !one.Resolved {
+		t.Fatalf("reopen dry-run changed state: %+v err=%v", one, err)
+	}
+
+	// Empty selection preview: text says no open comments, JSON has dryRun.
+	if code, _, _ := r.run(t, "", "resolve", "--all", "--as", "Claude"); code != 0 {
+		t.Fatal("resolve --all failed")
+	}
+	code, out, errs = r.run(t, "", "resolve", "--all", "--dry-run", "--as", "Claude")
+	if code != 0 || strings.TrimSpace(out) != "no open comments" {
+		t.Fatalf("empty dry-run: code=%d out=%q errs=%q", code, out, errs)
+	}
+	code, out, errs = r.run(t, "", "resolve", "--all", "--dry-run", "--json", "--as", "Claude")
+	if code != 0 {
+		t.Fatalf("empty dry-run json: code=%d errs=%q", code, errs)
+	}
+	var rawEmpty map[string]any
+	if err := json.Unmarshal([]byte(out), &rawEmpty); err != nil {
+		t.Fatalf("empty dry-run json invalid: %v\n%s", err, out)
+	}
+	if rawEmpty["dryRun"] != true || rawEmpty["count"].(float64) != 0 || rawEmpty["ids"] == nil {
+		t.Fatalf("empty dry-run json = %v", rawEmpty)
+	}
+	if !strings.Contains(out, `"ids": []`) {
+		t.Fatalf("empty dry-run ids must be []: %s", out)
+	}
+
+	// Explicit ids: preview lists each id, writes nothing.
+	if code, _, _ := r.run(t, "", "reopen", id1, "--as", "Claude"); code != 0 {
+		t.Fatal("reopen id1 failed")
+	}
+	code, out, errs = r.run(t, "", "resolve", id1, id2, "--dry-run", "--as", "Claude")
+	if code != 0 || !strings.Contains(out, id1+" would be resolved by Claude") || !strings.Contains(out, id2+" would be resolved by Claude") {
+		t.Fatalf("explicit dry-run: code=%d out=%q errs=%q", code, out, errs)
+	}
+	_, out, _ = r.run(t, "", "show", id1, "--json")
+	json.Unmarshal([]byte(out), &one)
+	if one.Resolved {
+		t.Fatalf("explicit dry-run resolved id1: %+v", one)
+	}
+	// A missing explicit id fails the preview with code 1 and names the id.
+	code, _, errs = r.run(t, "", "resolve", id1, "cmissing1", "--dry-run", "--as", "Claude")
+	if code != 1 || !strings.Contains(errs, "not found") || !strings.Contains(errs, "cmissing1") {
+		t.Fatalf("explicit dry-run missing id: code=%d errs=%q", code, errs)
+	}
+	_, out, _ = r.run(t, "", "show", id1, "--json")
+	json.Unmarshal([]byte(out), &one)
+	if one.Resolved {
+		t.Fatalf("missing-id dry-run changed id1: %+v", one)
+	}
+
+	// Dry-run does not touch scope updatedAt: create a newer scope first and
+	// confirm the dry-run does not reorder the scopes list.
+	t.Setenv("DIFFWALK_HOME", r.home)
+	repo, err := discoverIn(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := deriveScope(repo, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherKey := "3dot:" + spec.key
+	if _, err := db.CreateComment(store.NewComment{
+		Scope: otherKey, Mode: "three-dot", Kind: "mr", Base: spec.base,
+		Path: "a.txt", New: 2, Quote: "TWO", Blob: repo.Fingerprint("", "a.txt"), Body: "other",
+	}, ann); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if _, orderOut, _ := r.run(t, "", "scopes"); !strings.HasPrefix(strings.TrimSpace(orderOut), otherKey) {
+		t.Fatalf("setup: other scope should be first: %q", orderOut)
+	}
+	// Compare the JSON updatedAt values directly (no sleep needed: a dry-run
+	// write would bump the scope's updatedAt beyond the other scope's).
+	_, beforeJSON, _ := r.run(t, "", "scopes", "--json")
+	var beforeScopes []cliScope
+	if err := json.Unmarshal([]byte(beforeJSON), &beforeScopes); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := r.run(t, "", "reopen", "--all", "--dry-run", "--as", "Claude"); code != 0 {
+		t.Fatal("dry-run reopen failed")
+	}
+	_, afterJSON, _ := r.run(t, "", "scopes", "--json")
+	var afterScopes []cliScope
+	if err := json.Unmarshal([]byte(afterJSON), &afterScopes); err != nil {
+		t.Fatal(err)
+	}
+	if len(beforeScopes) != 2 || len(afterScopes) != 2 {
+		t.Fatalf("scopes before=%+v after=%+v", beforeScopes, afterScopes)
+	}
+	for i := range beforeScopes {
+		if beforeScopes[i] != afterScopes[i] {
+			t.Fatalf("dry-run changed scope %q: before=%+v after=%+v", beforeScopes[i].Key, beforeScopes[i], afterScopes[i])
+		}
+	}
+	if _, orderOut, _ := r.run(t, "", "scopes"); !strings.HasPrefix(strings.TrimSpace(orderOut), otherKey) {
+		t.Fatalf("dry-run touched scope updatedAt: %q", orderOut)
+	}
+}

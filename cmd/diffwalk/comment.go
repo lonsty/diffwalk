@@ -25,14 +25,15 @@ const commentUsage = `usage:
   diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen]
   diffwalk comment edit <id> --as NAME --message TEXT|-
-  diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]...] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
-  diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]...] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
+  diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
+  diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment delete <id> --as NAME
 
 All write commands require --as NAME (agents pass e.g. --as Claude).
 resolve/reopen take one or more ids (comma-separated too) atomically, or
 --all [--path PATH]... [--author NAME]... to act on every open/resolved comment in the scope
-(--path and --author apply only with --all).
+(--path and --author apply only with --all). --dry-run previews the batch
+(prints would-be changes) without modifying the database.
 --message - reads the message body from standard input (reply or edit).
 edit replaces the root message of a comment in place (id, replies and resolved
 state stay); replies cannot be edited, add a reply instead.
@@ -111,6 +112,7 @@ type cliBulkResult struct {
 	Scope  string   `json:"scope"`
 	IDs    []string `json:"ids"`
 	Count  int      `json:"count"`
+	DryRun bool     `json:"dryRun,omitempty"`
 }
 
 type cliExportResult struct {
@@ -1447,7 +1449,7 @@ func (c *commentCLI) cmdResolve(args []string, resolved bool) int {
 		sub = "reopen"
 		action = "reopened"
 	}
-	pf, err := parseFlagsMulti(args, []string{"as", "scope", "base", "head", "compare"}, []string{"all", "json"}, []string{"path", "author"})
+	pf, err := parseFlagsMulti(args, []string{"as", "scope", "base", "head", "compare"}, []string{"all", "json", "dry-run"}, []string{"path", "author"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
 		return 2
@@ -1493,20 +1495,36 @@ func (c *commentCLI) cmdResolve(args []string, resolved bool) int {
 	if pf.bools["all"] {
 		return c.cmdResolveAll(sub, action, pf, resolved, actor)
 	}
+	dryRun := pf.bools["dry-run"]
 	_, db, ok := c.openRepoDB()
 	if !ok {
 		return 1
 	}
 	defer db.Close()
-	cms, err := db.SetResolvedMany(ids, resolved, actor)
-	if err != nil {
-		var missing *store.MissingCommentError
-		if errors.As(err, &missing) {
-			fmt.Fprintf(c.stderr, "diffwalk comment %s: comment %q not found in this repository (a missing id rolls back the whole batch)\n", sub, missing.ID)
-		} else {
-			fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
+	var cms []comment.Comment
+	if dryRun {
+		// Preview only: verify every id exists (one missing id fails the
+		// whole preview, like the atomic batch) without writing anything.
+		cms = make([]comment.Comment, 0, len(ids))
+		for _, id := range ids {
+			cm, err := db.GetComment(id)
+			if err != nil {
+				return c.failLookup(err, id)
+			}
+			cms = append(cms, cm)
 		}
-		return 1
+	} else {
+		var err error
+		cms, err = db.SetResolvedMany(ids, resolved, actor)
+		if err != nil {
+			var missing *store.MissingCommentError
+			if errors.As(err, &missing) {
+				fmt.Fprintf(c.stderr, "diffwalk comment %s: comment %q not found in this repository (a missing id rolls back the whole batch)\n", sub, missing.ID)
+			} else {
+				fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
+			}
+			return 1
+		}
 	}
 	if pf.bools["json"] {
 		commented := make([]string, 0, len(cms))
@@ -1525,12 +1543,21 @@ func (c *commentCLI) cmdResolve(args []string, resolved bool) int {
 				}
 			}
 		}
-		return c.writeBulkJSON(action, commonScope, commented)
+		return c.writeBulkJSONMode(action, commonScope, commented, dryRun)
 	}
 	for _, cm := range cms {
-		fmt.Fprintf(c.stdout, "%s %s by %s\n", cm.ID, action, actor.Name)
+		fmt.Fprintf(c.stdout, "%s %s by %s\n", cm.ID, bulkVerb(action, dryRun), actor.Name)
 	}
 	return 0
+}
+
+// bulkVerb returns the output verb for a bulk action: the past-tense result
+// for a real write or the future preview wording for --dry-run.
+func bulkVerb(action string, dryRun bool) string {
+	if dryRun {
+		return "would be " + action
+	}
+	return action
 }
 
 // cmdResolveAll resolves (or reopens) every open (or resolved) comment in the
@@ -1566,43 +1593,48 @@ func (c *commentCLI) cmdResolveAll(sub, action string, pf parsedFlags, resolved 
 		}
 	}
 	sort.Strings(ids)
+	dryRun := pf.bools["dry-run"]
 	if len(ids) == 0 {
 		empty := "no open comments"
 		if !resolved {
 			empty = "no resolved comments"
 		}
 		if pf.bools["json"] {
-			return c.writeBulkJSON(action, spec.key, ids)
+			return c.writeBulkJSONMode(action, spec.key, ids, dryRun)
 		}
 		fmt.Fprintln(c.stdout, empty)
 		return 0
 	}
-	cms, err := db.SetResolvedMany(ids, resolved, actor)
-	if err != nil {
-		fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
-		return 1
-	}
-	done := make([]string, 0, len(cms))
-	for _, cm := range cms {
-		done = append(done, cm.ID)
+	done := ids
+	if !dryRun {
+		cms, err := db.SetResolvedMany(ids, resolved, actor)
+		if err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
+			return 1
+		}
+		done = make([]string, 0, len(cms))
+		for _, cm := range cms {
+			done = append(done, cm.ID)
+		}
 	}
 	if pf.bools["json"] {
-		return c.writeBulkJSON(action, spec.key, done)
+		return c.writeBulkJSONMode(action, spec.key, done, dryRun)
 	}
-	for _, cm := range cms {
-		fmt.Fprintf(c.stdout, "%s %s by %s\n", cm.ID, action, actor.Name)
+	for _, id := range done {
+		fmt.Fprintf(c.stdout, "%s %s by %s\n", id, bulkVerb(action, dryRun), actor.Name)
 	}
 	return 0
 }
 
-// writeBulkJSON encodes the bulk resolve/reopen result object.
-func (c *commentCLI) writeBulkJSON(action, scope string, ids []string) int {
+// writeBulkJSONMode is writeBulkJSON with the optional dry-run flag (omitted
+// from JSON when false, so normal-mode output is unchanged).
+func (c *commentCLI) writeBulkJSONMode(action, scope string, ids []string, dryRun bool) int {
 	if ids == nil {
 		ids = []string{}
 	}
 	enc := json.NewEncoder(c.stdout)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(cliBulkResult{Action: action, Scope: scope, IDs: ids, Count: len(ids)}); err != nil {
+	if err := enc.Encode(cliBulkResult{Action: action, Scope: scope, IDs: ids, Count: len(ids), DryRun: dryRun}); err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment: %v\n", err)
 		return 1
 	}
