@@ -23,11 +23,13 @@ const commentUsage = `usage:
   diffwalk comment scopes [--json]
   diffwalk comment show <id> [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen]
-  diffwalk comment resolve <id> --as NAME
-  diffwalk comment reopen <id> --as NAME
+  diffwalk comment resolve <id>... [--all] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
+  diffwalk comment reopen <id>... [--all] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment delete <id> --as NAME
 
 All write commands require --as NAME (agents pass e.g. --as Claude).
+resolve/reopen take one or more ids (comma-separated too) atomically, or
+--all to act on every open/resolved comment in the scope.
 --message - reads the reply body from standard input.
 scopes lists stored scope keys for this repository (discover --scope values);
 it changes no comments, scopes or marks.
@@ -87,6 +89,13 @@ type cliComment struct {
 	Outdated        bool         `json:"outdated"`
 	OutdatedUnknown bool         `json:"outdatedUnknown,omitempty"`
 	Messages        []cliMessage `json:"messages"`
+}
+
+type cliBulkResult struct {
+	Action string   `json:"action"`
+	Scope  string   `json:"scope"`
+	IDs    []string `json:"ids"`
+	Count  int      `json:"count"`
 }
 
 type cliScope struct {
@@ -1076,37 +1085,171 @@ func (c *commentCLI) cmdReply(args []string) int {
 	return 0
 }
 
+// splitIDArgs expands positional id arguments and comma-separated ids into a
+// deduplicated id list preserving first-seen order.
+func splitIDArgs(args []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, a := range args {
+		for _, part := range strings.Split(a, ",") {
+			id := strings.TrimSpace(part)
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 func (c *commentCLI) cmdResolve(args []string, resolved bool) int {
 	sub := "resolve"
+	action := "resolved"
 	if !resolved {
 		sub = "reopen"
+		action = "reopened"
 	}
-	pf, err := parseFlags(args, []string{"as"}, nil)
+	pf, err := parseFlagsMulti(args, []string{"as", "scope", "base", "head", "compare"}, []string{"all", "json"}, nil)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
 		return 2
 	}
-	if len(pf.pos) != 1 {
-		fmt.Fprintf(c.stderr, "diffwalk comment %s: need exactly one comment id\n", sub)
+	ids := splitIDArgs(pf.pos)
+	if pf.bools["all"] && len(ids) > 0 {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: --all and explicit comment ids are mutually exclusive\n", sub)
 		return 2
+	}
+	if !pf.bools["all"] && len(ids) == 0 {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: need at least one comment id (or --all)\n", sub)
+		return 2
+	}
+	if !pf.bools["all"] {
+		for _, f := range []string{"scope", "base", "head", "compare"} {
+			if _, ok := pf.values[f]; ok {
+				fmt.Fprintf(c.stderr, "diffwalk comment %s: --%s only applies with --all\n", sub, f)
+				return 2
+			}
+		}
 	}
 	actor, ok := requireActor(c, pf)
 	if !ok {
 		return 2
+	}
+	if pf.bools["all"] {
+		return c.cmdResolveAll(sub, action, pf, resolved, actor)
 	}
 	_, db, ok := c.openRepoDB()
 	if !ok {
 		return 1
 	}
 	defer db.Close()
-	cm, err := db.SetResolved(pf.pos[0], resolved, actor)
+	cms, err := db.SetResolvedMany(ids, resolved, actor)
 	if err != nil {
-		return c.failLookup(err, pf.pos[0])
+		var missing *store.MissingCommentError
+		if errors.As(err, &missing) {
+			fmt.Fprintf(c.stderr, "diffwalk comment %s: comment %q not found in this repository (a missing id rolls back the whole batch)\n", sub, missing.ID)
+		} else {
+			fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
+		}
+		return 1
 	}
-	if resolved {
-		fmt.Fprintf(c.stdout, "%s resolved by %s\n", cm.ID, actor.Name)
-	} else {
-		fmt.Fprintf(c.stdout, "%s reopened by %s\n", cm.ID, actor.Name)
+	if pf.bools["json"] {
+		commented := make([]string, 0, len(cms))
+		commonScope := ""
+		for _, cm := range cms {
+			commented = append(commented, cm.ID)
+		}
+		if len(cms) > 0 {
+			if sc, err := db.CommentScope(cms[0].ID); err == nil {
+				commonScope = sc
+				for _, cm := range cms[1:] {
+					if other, err := db.CommentScope(cm.ID); err != nil || other != sc {
+						commonScope = ""
+						break
+					}
+				}
+			}
+		}
+		return c.writeBulkJSON(action, commonScope, commented)
+	}
+	for _, cm := range cms {
+		fmt.Fprintf(c.stdout, "%s %s by %s\n", cm.ID, action, actor.Name)
+	}
+	return 0
+}
+
+// cmdResolveAll resolves (or reopens) every open (or resolved) comment in the
+// evaluated scope, skipping outdated comments. It requires a derivable scope
+// so outdated state is known, matching list/export --status.
+func (c *commentCLI) cmdResolveAll(sub, action string, pf parsedFlags, resolved bool, actor store.Actor) int {
+	_, db, spec, comments, outdated, known, ok := c.resolveCommentScope(sub, pf)
+	if !ok {
+		return 1
+	}
+	defer db.Close()
+	if !known {
+		if pf.values["scope"] != "" {
+			fmt.Fprintf(c.stderr, "diffwalk comment %s: --all cannot tell outdated state for an explicit --scope; drop --scope or pass --base/--head instead\n", sub)
+		} else {
+			fmt.Fprintf(c.stderr, "diffwalk comment %s: --all needs the comment scope to be derived from the current work tree (pass --base/--head so outdated state is known)\n", sub)
+		}
+		return 1
+	}
+	var ids []string
+	for path, byID := range comments {
+		for id, cm := range byID {
+			if outdated[path][id] {
+				continue
+			}
+			// Act only on comments whose current state differs from the
+			// target: resolve targets open comments, reopen targets resolved.
+			if cm.Resolved == resolved {
+				continue
+			}
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	if len(ids) == 0 {
+		empty := "no open comments"
+		if !resolved {
+			empty = "no resolved comments"
+		}
+		if pf.bools["json"] {
+			return c.writeBulkJSON(action, spec.key, ids)
+		}
+		fmt.Fprintln(c.stdout, empty)
+		return 0
+	}
+	cms, err := db.SetResolvedMany(ids, resolved, actor)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
+		return 1
+	}
+	done := make([]string, 0, len(cms))
+	for _, cm := range cms {
+		done = append(done, cm.ID)
+	}
+	if pf.bools["json"] {
+		return c.writeBulkJSON(action, spec.key, done)
+	}
+	for _, cm := range cms {
+		fmt.Fprintf(c.stdout, "%s %s by %s\n", cm.ID, action, actor.Name)
+	}
+	return 0
+}
+
+// writeBulkJSON encodes the bulk resolve/reopen result object.
+func (c *commentCLI) writeBulkJSON(action, scope string, ids []string) int {
+	if ids == nil {
+		ids = []string{}
+	}
+	enc := json.NewEncoder(c.stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(cliBulkResult{Action: action, Scope: scope, IDs: ids, Count: len(ids)}); err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment: %v\n", err)
+		return 1
 	}
 	return 0
 }

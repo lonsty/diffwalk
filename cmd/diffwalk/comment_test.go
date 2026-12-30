@@ -989,3 +989,108 @@ func TestCommentCLIPathFilter(t *testing.T) {
 		t.Fatalf("json no-match path: code=%d out=%q", code, out)
 	}
 }
+
+func TestCommentCLIResolveManyAndAll(t *testing.T) {
+	r := newCLIRepo(t)
+	id1 := r.seedComment(t, "one")
+	id2 := r.seedComment(t, "two")
+	t.Logf("ids: %q %q", id1, id2)
+	// Missing id rolls the whole batch back.
+	code, _, errs := r.run(t, "", "resolve", id1, "missing", "--as", "Claude")
+	if code != 1 || !strings.Contains(errs, "not found") || !strings.Contains(errs, "missing") || !strings.Contains(errs, "rolls back") {
+		t.Fatalf("missing batch: code=%d stderr=%q", code, errs)
+	}
+	code, out, _ := r.run(t, "", "list", "--json")
+	if code != 0 || strings.Contains(out, `"resolved": true`) {
+		t.Fatalf("rollback failed: %q", out)
+	}
+	// Multiple ids (one comma-separated pair) resolve together.
+	code, out, errs = r.run(t, "", "resolve", id1+","+id2, "--as", "Claude")
+	if code != 0 {
+		t.Fatalf("resolve many: code=%d stderr=%q", code, errs)
+	}
+	for _, id := range []string{id1, id2} {
+		if !strings.Contains(out, id+" resolved by Claude") {
+			t.Fatalf("resolve output missing %s: %q", id, out)
+		}
+	}
+	// Check the derived outdated state of the seeded comments first; if the
+	// fixture's comments are outdated, reopen --all would skip them by design.
+	code, out, _ = r.run(t, "", "list", "--json", "--status", "outdated")
+	if code != 0 || strings.TrimSpace(out) != "[]" {
+		t.Fatalf("seeded comments unexpectedly outdated: %q", out)
+	}
+	code, out, _ = r.run(t, "", "list", "--json", "--status", "resolved")
+	t.Logf("resolved before reopen: %s", out)
+	code, out, _ = r.run(t, "", "list", "--json")
+	t.Logf("all before reopen: %s", out)
+	// --all reopen brings both back, JSON shape included.
+	code, out, errs = r.run(t, "", "reopen", "--all", "--json", "--as", "Claude")
+	if code != 0 {
+		t.Fatalf("reopen all: code=%d stderr=%q", code, errs)
+	}
+	var res cliBulkResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("bulk json invalid: %v\n%s", err, out)
+	}
+	if res.Action != "reopened" || res.Count != 2 || len(res.IDs) != 2 || res.Scope == "" {
+		t.Fatalf("bulk json = %+v", res)
+	}
+	// Running reopen --all again finds nothing.
+	code, out, _ = r.run(t, "", "reopen", "--all", "--as", "Claude")
+	if code != 0 || !strings.Contains(out, "no resolved comments") {
+		t.Fatalf("reopen all empty: code=%d out=%q", code, out)
+	}
+	// resolve --all resolves the open comments and prints one line each.
+	code, out, errs = r.run(t, "", "resolve", "--all", "--as", "Claude")
+	if code != 0 || strings.Count(out, "resolved by Claude") != 2 {
+		t.Fatalf("resolve all: code=%d out=%q stderr=%q", code, out, errs)
+	}
+	code, out, _ = r.run(t, "", "resolve", "--all", "--as", "Claude")
+	if code != 0 || !strings.Contains(out, "no open comments") {
+		t.Fatalf("resolve all empty: code=%d out=%q", code, out)
+	}
+	// --all with --json on empty scope returns an empty id list.
+	code, out, _ = r.run(t, "", "resolve", "--all", "--json", "--as", "Claude")
+	if code != 0 {
+		t.Fatalf("resolve all empty json: code=%d", code)
+	}
+	var empty cliBulkResult
+	if err := json.Unmarshal([]byte(out), &empty); err != nil || empty.Count != 0 || len(empty.IDs) != 0 || empty.Action != "resolved" {
+		t.Fatalf("empty bulk json = %+v err=%v", empty, err)
+	}
+	// Mutually exclusive flags and missing ids/actor are usage errors.
+	code, _, errs = r.run(t, "", "resolve", id1, "--all", "--as", "Claude")
+	if code != 2 || !strings.Contains(errs, "mutually exclusive") {
+		t.Fatalf("all+id: code=%d stderr=%q", code, errs)
+	}
+	code, _, errs = r.run(t, "", "resolve", "--as", "Claude")
+	if code != 2 || !strings.Contains(errs, "at least one comment id") {
+		t.Fatalf("no id: code=%d stderr=%q", code, errs)
+	}
+	code, _, errs = r.run(t, "", "resolve", id1)
+	if code != 2 || !strings.Contains(errs, "--as") {
+		t.Fatalf("no actor: code=%d stderr=%q", code, errs)
+	}
+	// --all with an explicit --scope has unknown outdated state and fails.
+	code, _, errs = r.run(t, "", "resolve", "--all", "--scope", "master...other", "--as", "Claude")
+	if code != 1 || !strings.Contains(errs, "explicit --scope") {
+		t.Fatalf("all explicit scope: code=%d stderr=%q", code, errs)
+	}
+	// Explicit-id mode rejects scope flags instead of silently ignoring them.
+	for _, flag := range []string{"--scope=x", "--base=master", "--head=feature/x", "--compare=three-dot"} {
+		code, _, errs = r.run(t, "", "resolve", id1, flag, "--as", "Claude")
+		if code != 2 || !strings.Contains(errs, "only applies with --all") {
+			t.Fatalf("explicit id + %s: code=%d stderr=%q", flag, code, errs)
+		}
+	}
+	// Explicit-id --json reports the common scope when all ids share one.
+	code, out, errs = r.run(t, "", "resolve", id1, id2, "--json", "--as", "Claude")
+	if code != 0 {
+		t.Fatalf("resolve json: code=%d stderr=%q", code, errs)
+	}
+	var res2 cliBulkResult
+	if err := json.Unmarshal([]byte(out), &res2); err != nil || res2.Scope == "" || res2.Count != 2 || res2.Action != "resolved" {
+		t.Fatalf("explicit bulk json = %+v err=%v", res2, err)
+	}
+}

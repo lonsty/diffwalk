@@ -546,7 +546,12 @@ func (d *DB) messagesForScope(scope string) (map[string][]comment.Message, error
 }
 
 func (d *DB) messages(commentID string) ([]comment.Message, error) {
-	rows, err := d.sql.Query(`SELECT seq, author, source, body, created_at FROM messages WHERE comment_id=? ORDER BY seq`, commentID)
+	return d.messagesQ(d.sql, commentID)
+}
+
+// messagesQ is messages against an explicit querier (*sql.DB or *sql.Tx).
+func (d *DB) messagesQ(q querier, commentID string) ([]comment.Message, error) {
+	rows, err := q.Query(`SELECT seq, author, source, body, created_at FROM messages WHERE comment_id=? ORDER BY seq`, commentID)
 	if err != nil {
 		return nil, err
 	}
@@ -575,7 +580,17 @@ func (d *DB) GetComment(id string) (comment.Comment, error) {
 	if d == nil || d.sql == nil {
 		return comment.Comment{}, ErrCommentNotFound
 	}
-	rows, err := d.sql.Query(`SELECT `+commentColumns+` FROM comments WHERE repo_key=? AND id=?`, d.repoKey, id)
+	return d.queryComment(d.sql, id)
+}
+
+// querier is the shared QueryContext surface of *sql.DB and *sql.Tx, so the
+// read-back helper works both outside and inside a transaction.
+type querier interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}
+
+func (d *DB) queryComment(q querier, id string) (comment.Comment, error) {
+	rows, err := q.Query(`SELECT `+commentColumns+` FROM comments WHERE repo_key=? AND id=?`, d.repoKey, id)
 	if err != nil {
 		return comment.Comment{}, err
 	}
@@ -587,13 +602,19 @@ func (d *DB) GetComment(id string) (comment.Comment, error) {
 	if len(list) == 0 {
 		return comment.Comment{}, ErrCommentNotFound
 	}
-	msgs, err := d.messages(id)
+	msgs, err := d.messagesQ(q, id)
 	if err != nil {
 		return comment.Comment{}, err
 	}
 	c := *list[0]
 	c.Messages = msgs
 	return c, nil
+}
+
+// getCommentTx reads one comment inside tx so the batch write and its
+// read-back share the same snapshot.
+func (d *DB) getCommentTx(tx *sql.Tx, id string) (comment.Comment, error) {
+	return d.queryComment(tx, id)
 }
 
 // CommentScope returns the scope key of comment id, limited to this
@@ -774,6 +795,66 @@ func (d *DB) AddReply(id, body string, actor Actor, resolve, reopen bool) (comme
 		return comment.Comment{}, err
 	}
 	return d.GetComment(id)
+}
+
+// MissingCommentError reports which id was missing when a batch comment
+// operation rolled back because one id does not exist in this repository.
+type MissingCommentError struct {
+	ID string
+}
+
+func (e *MissingCommentError) Error() string {
+	return "comment " + e.ID + " not found"
+}
+
+// Unwrap makes errors.Is(err, ErrCommentNotFound) hold for a missing id.
+func (e *MissingCommentError) Unwrap() error { return ErrCommentNotFound }
+
+// SetResolvedMany marks every id resolved (recording actor and time) or
+// reopened (clearing the resolver fields) in one transaction. A missing or
+// foreign-repository id returns a *MissingCommentError naming it and rolls the
+// whole batch back, so either all ids change or none do. The updated comments
+// are read back inside the transaction, so a concurrent delete cannot turn a
+// committed batch into an error.
+func (d *DB) SetResolvedMany(ids []string, resolved bool, actor Actor) ([]comment.Comment, error) {
+	out := make([]comment.Comment, 0, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	err := d.inTx(func(tx *sql.Tx) error {
+		out = out[:0]
+		now := nowMillis()
+		for _, id := range ids {
+			var res sql.Result
+			var err error
+			if resolved {
+				res, err = tx.Exec(`UPDATE comments SET resolved=1, resolved_by=?, resolved_source=?, resolved_at=?, updated_at=? WHERE repo_key=? AND id=?`,
+					actor.Name, string(actor.Source), now, now, d.repoKey, id)
+			} else {
+				res, err = tx.Exec(`UPDATE comments SET resolved=0, resolved_by='', resolved_source='', resolved_at=NULL, updated_at=? WHERE repo_key=? AND id=?`,
+					now, d.repoKey, id)
+			}
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				return &MissingCommentError{ID: id}
+			}
+			if err := d.touchScopeTx(tx, id); err != nil {
+				return err
+			}
+			cm, err := d.getCommentTx(tx, id)
+			if err != nil {
+				return err
+			}
+			out = append(out, cm)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // SetResolved marks id resolved (recording actor and time) or reopened

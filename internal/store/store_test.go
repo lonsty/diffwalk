@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -606,5 +607,46 @@ func TestRecordBaseSingleUpsertSemantics(t *testing.T) {
 	db.RecordBase("s", "")
 	if got := db.MetaBase("s"); got != "base2" {
 		t.Fatalf("empty base overwrote: %q", got)
+	}
+}
+
+func TestSetResolvedManyAtomic(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	repo, _ := testRepo(t)
+	db, _ := Open(repo)
+	defer db.Close()
+	scope := "master...feature/x"
+	mk := func(body string) string {
+		c, err := db.CreateComment(NewComment{Scope: scope, Mode: "two-dot", Kind: "mr", Base: "b",
+			Path: "a.txt", New: 2, Quote: "two", Blob: "blob1", Body: body}, actorHuman())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.ID
+	}
+	a, b := mk("a"), mk("b")
+	// Missing id rolls the whole batch back and names the missing id.
+	var missing *MissingCommentError
+	if _, err := db.SetResolvedMany([]string{a, "missing-id", b}, true, actorClaude()); !errors.As(err, &missing) || missing.ID != "missing-id" {
+		t.Fatalf("missing id error = %v", err)
+	}
+	for _, id := range []string{a, b} {
+		c, _ := db.GetComment(id)
+		if c.Resolved {
+			t.Fatalf("%s changed despite failed batch", id)
+		}
+	}
+	cms, err := db.SetResolvedMany([]string{a, b}, true, actorClaude())
+	if err != nil || len(cms) != 2 {
+		t.Fatalf("SetResolvedMany = %+v err=%v", cms, err)
+	}
+	for _, c := range cms {
+		if !c.Resolved || c.ResolvedBy != "Claude" {
+			t.Fatalf("not resolved: %+v", c)
+		}
+	}
+	// Empty list is a no-op.
+	if out, err := db.SetResolvedMany(nil, true, actorClaude()); err != nil || len(out) != 0 {
+		t.Fatalf("empty batch = %v err=%v", out, err)
 	}
 }
