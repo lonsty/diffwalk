@@ -492,6 +492,7 @@ repo: scheduler | scope: master...feature/renewal | base: master | head: feature
 list with: diffwalk comment list --scope master...feature/renewal
 reply with: diffwalk comment reply <id> --as Claude --message <text> [--resolve]
 edit with: diffwalk comment edit <id> [--seq N] --as Claude --message <text>
+delete with: diffwalk comment delete <id> --seq N --as Claude
 resolve with: diffwalk comment resolve <id> --as Claude
 leave open: no command needed; reply without --resolve keeps the thread open
 
@@ -790,6 +791,7 @@ diffwalk comment move <id> --path PATH (--new N | --old N) --as Claude
 diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment delete <id>... [--all [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
+diffwalk comment delete <id> --seq N --as Claude [--json]
 ```
 
 - `resolve` and `reopen` take one or more comment ids (space or comma
@@ -844,7 +846,18 @@ diffwalk comment delete <id>... [--all [--status open|resolved|outdated]... [--p
   `--scope`/`--base`/`--head`/`--compare` and the filter flags with exit
   code 2 (`only applies with --all`). `--dry-run` previews the selection as
   `<id> would be deleted by <actor>` without deleting; `--json` outputs
-  `{action, scope, ids, count}` with `"dryRun": true` for a preview.
+  `{action, scope, ids, count}` with `"dryRun": true` for a preview. `delete
+  <id> --seq N` (N >= 2) removes one reply message instead: the root message,
+  the other replies, authors, timestamps and resolved state stay, and the
+  remaining messages keep their original seq (no renumbering). `--seq 1` is
+  rejected with exit code 2 (`cannot delete the root message`); a non-positive,
+  non-numeric, missing or empty `--seq` exits 2, and a seq past the thread
+  exits 2 naming the missing message and the thread's message count; an
+  unknown id exits 1. `--seq` needs exactly one id, `--as`, and rejects
+  `--all`, `--dry-run`, `--scope`/`--base`/`--head`/`--compare` and the
+  `--all`-only filters with exit code 2. Text output is
+  `deleted <id> message N (<K> messages)` (K = remaining messages) and
+  `--json` prints the remaining comment object in the `show --json` shape.
 - `reply` appends a message to the thread (`--message -` reads standard input
   for multi-line replies) and may resolve or reopen in the same transaction;
   without those flags the comment stays in its current state. `edit` replaces

@@ -435,8 +435,14 @@ func (m *model) addReply(id, body string) (Comment, bool) {
 	}
 	if len(c.Messages) == len(m.comments[m.diffPath][id].Messages) {
 		now := time.Now().UTC()
+		nextSeq := len(c.Messages) + 1
+		if len(c.Messages) > 0 {
+			// Deleted replies leave seq gaps; the next seq continues after the
+			// highest one instead of colliding with a gap slot.
+			nextSeq = c.Messages[len(c.Messages)-1].Seq + 1
+		}
 		c.Messages = append(append([]Message(nil), c.Messages...), Message{
-			Seq: len(c.Messages) + 1, Author: m.actor.Name, Source: m.actor.Source, Body: body, CreatedAt: now,
+			Seq: nextSeq, Author: m.actor.Name, Source: m.actor.Source, Body: body, CreatedAt: now,
 		})
 		c.UpdatedAt = now
 	}

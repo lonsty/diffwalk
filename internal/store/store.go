@@ -785,14 +785,20 @@ func (d *DB) UpdateAnchor(id, path string, old, new int, quote, blob string) (co
 }
 
 // MessageNotFoundError reports that a comment thread has no message with the
-// requested seq. Count is the thread's current message count.
+// requested seq. Count is the thread's current message count and MaxSeq its
+// highest seq (equal to Count while seqs are contiguous; higher after a reply
+// deletion left gaps).
 type MessageNotFoundError struct {
-	ID    string
-	Seq   int
-	Count int
+	ID     string
+	Seq    int
+	Count  int
+	MaxSeq int
 }
 
 func (e *MessageNotFoundError) Error() string {
+	if e.MaxSeq > e.Count {
+		return fmt.Sprintf("comment %s has no message %d (thread has %d messages, highest seq %d)", e.ID, e.Seq, e.Count, e.MaxSeq)
+	}
 	return fmt.Sprintf("comment %s has no message %d (thread has %d messages)", e.ID, e.Seq, e.Count)
 }
 
@@ -816,11 +822,69 @@ func (d *DB) UpdateMessage(id string, seq int, body string) (comment.Comment, er
 			return err
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
-			var count int
-			if err := tx.QueryRow(`SELECT COUNT(1) FROM messages WHERE comment_id=?`, id).Scan(&count); err != nil {
+			var count, maxSeq int
+			if err := tx.QueryRow(`SELECT COUNT(1), COALESCE(MAX(seq),0) FROM messages WHERE comment_id=?`, id).Scan(&count, &maxSeq); err != nil {
 				return err
 			}
-			return &MessageNotFoundError{ID: id, Seq: seq, Count: count}
+			return &MessageNotFoundError{ID: id, Seq: seq, Count: count, MaxSeq: maxSeq}
+		}
+		if _, err := tx.Exec(`UPDATE comments SET updated_at=? WHERE repo_key=? AND id=?`, nowMillis(), d.repoKey, id); err != nil {
+			return err
+		}
+		if err := d.touchScopeTx(tx, id); err != nil {
+			return err
+		}
+		out, err = d.getCommentTx(tx, id)
+		return err
+	})
+	if err != nil {
+		return comment.Comment{}, err
+	}
+	return out, nil
+}
+
+// RootMessageDeleteError reports an attempt to delete message seq 1 through
+// DeleteMessage: the root message can only be removed by deleting the whole
+// comment thread.
+type RootMessageDeleteError struct {
+	ID string
+}
+
+func (e *RootMessageDeleteError) Error() string {
+	return fmt.Sprintf("comment %s message 1 is the root message; delete the comment instead", e.ID)
+}
+
+// DeleteMessage removes reply message seq (seq >= 2) from thread id, keeping
+// the root message, every other reply, their authors and timestamps, the
+// comment's id, anchor and resolved state. Remaining messages keep their
+// original seq (no renumbering). It refreshes the comment's updated_at and the
+// scope activity time and returns the remaining thread read back inside the
+// transaction. A missing comment returns ErrCommentNotFound, seq <= 1 returns
+// *RootMessageDeleteError and a seq past the thread's messages returns
+// *MessageNotFoundError.
+func (d *DB) DeleteMessage(id string, seq int) (comment.Comment, error) {
+	var out comment.Comment
+	err := d.inTx(func(tx *sql.Tx) error {
+		var exists int
+		if err := tx.QueryRow(`SELECT COUNT(1) FROM comments WHERE repo_key=? AND id=?`, d.repoKey, id).Scan(&exists); err != nil {
+			return err
+		}
+		if exists == 0 {
+			return ErrCommentNotFound
+		}
+		if seq <= 1 {
+			return &RootMessageDeleteError{ID: id}
+		}
+		res, err := tx.Exec(`DELETE FROM messages WHERE comment_id=? AND seq=?`, id, seq)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			var count, maxSeq int
+			if err := tx.QueryRow(`SELECT COUNT(1), COALESCE(MAX(seq),0) FROM messages WHERE comment_id=?`, id).Scan(&count, &maxSeq); err != nil {
+				return err
+			}
+			return &MessageNotFoundError{ID: id, Seq: seq, Count: count, MaxSeq: maxSeq}
 		}
 		if _, err := tx.Exec(`UPDATE comments SET updated_at=? WHERE repo_key=? AND id=?`, nowMillis(), d.repoKey, id); err != nil {
 			return err

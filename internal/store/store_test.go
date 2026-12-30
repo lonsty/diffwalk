@@ -743,3 +743,129 @@ func TestSetResolvedManyAtomic(t *testing.T) {
 		t.Fatalf("empty batch = %v err=%v", out, err)
 	}
 }
+
+func TestDeleteMessage(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	repo, _ := testRepo(t)
+	db, _ := Open(repo)
+	defer db.Close()
+	c, err := db.CreateComment(NewComment{Scope: "s", Path: "a", New: 1, Body: "root"}, actorHuman())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{"first reply", "second reply", "third reply"} {
+		if _, err := db.AddReply(c.ID, body, actorClaude(), false, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Resolve to check state survives.
+	if _, err := db.SetResolved(c.ID, true, actorHuman()); err != nil {
+		t.Fatal(err)
+	}
+	// Delete a middle reply: remaining seq values do not renumber.
+	got, err := db.DeleteMessage(c.ID, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Messages) != 3 {
+		t.Fatalf("messages after delete = %+v, want 3 (root, 2, 4)", got.Messages)
+	}
+	if got.Messages[0].Seq != 1 || got.Messages[1].Seq != 2 || got.Messages[2].Seq != 4 {
+		t.Fatalf("seq renumbered: %+v", got.Messages)
+	}
+	if got.Messages[1].Body != "first reply" || got.Messages[2].Body != "third reply" {
+		t.Fatalf("wrong messages kept: %+v", got.Messages)
+	}
+	if !got.Resolved || got.ResolvedBy != "ann" || got.ResolvedAt == nil {
+		t.Fatalf("resolved state lost: %+v", got)
+	}
+	if got.Messages[0].Author != "ann" || got.Messages[0].Body != "root" {
+		t.Fatalf("root message changed: %+v", got.Messages[0])
+	}
+	// Delete last reply leaves root + one reply.
+	got, err = db.DeleteMessage(c.ID, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Messages) != 2 || got.Messages[1].Seq != 2 {
+		t.Fatalf("after deleting last reply: %+v", got.Messages)
+	}
+	// Deleting message 2 leaves only the root.
+	got, err = db.DeleteMessage(c.ID, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Messages) != 1 || got.Messages[0].Seq != 1 {
+		t.Fatalf("after deleting all replies: %+v", got.Messages)
+	}
+	// Root delete is rejected with the dedicated error, even though the
+	// comment exists; unknown ids stay ErrCommentNotFound.
+	var rootErr *RootMessageDeleteError
+	if _, err := db.DeleteMessage(c.ID, 1); !errors.As(err, &rootErr) || rootErr.ID != c.ID {
+		t.Fatalf("delete root err = %v", err)
+	}
+	if _, err := db.DeleteMessage(c.ID, 0); !errors.As(err, &rootErr) {
+		t.Fatalf("delete seq 0 err = %v", err)
+	}
+	if _, err := db.DeleteMessage("cnotexist", 2); !errors.Is(err, ErrCommentNotFound) {
+		t.Fatalf("delete missing comment err = %v", err)
+	}
+	// Out-of-range seq reports the thread's message count (root only now).
+	var missing *MessageNotFoundError
+	if _, err := db.DeleteMessage(c.ID, 9); !errors.As(err, &missing) || missing.Seq != 9 || missing.Count != 1 {
+		t.Fatalf("missing seq err = %v", err)
+	}
+	// updated_at and scope activity refresh on delete.
+	if _, err := db.AddReply(c.ID, "again", actorClaude(), false, false); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := db.GetComment(c.ID)
+	time.Sleep(5 * time.Millisecond)
+	after, err := db.DeleteMessage(c.ID, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.UpdatedAt.After(before.UpdatedAt) {
+		t.Fatalf("updated_at not refreshed: before %v after %v", before.UpdatedAt, after.UpdatedAt)
+	}
+}
+
+func TestMessageNotFoundAfterDeleteGap(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	repo, _ := testRepo(t)
+	db, _ := Open(repo)
+	defer db.Close()
+	c, err := db.CreateComment(NewComment{Scope: "s", Path: "a", New: 1, Body: "root"}, actorHuman())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{"r1", "r2"} {
+		if _, err := db.AddReply(c.ID, body, actorClaude(), false, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.DeleteMessage(c.ID, 2); err != nil {
+		t.Fatal(err)
+	}
+	// Thread now has seq 1 and 3 (count 2, max 3): delete --seq 4 reports the
+	// gap-aware message naming the highest seq.
+	var missing *MessageNotFoundError
+	if _, err := db.DeleteMessage(c.ID, 4); !errors.As(err, &missing) || missing.Count != 2 || missing.MaxSeq != 3 {
+		t.Fatalf("gap missing err = %#v", missing)
+	}
+	if msg := missing.Error(); !strings.Contains(msg, "2 messages") || !strings.Contains(msg, "highest seq 3") {
+		t.Fatalf("gap missing message = %q", msg)
+	}
+	// UpdateMessage at a gap seq reports the same shape.
+	if _, err := db.UpdateMessage(c.ID, 2, "x"); !errors.As(err, &missing) || missing.MaxSeq != 3 {
+		t.Fatalf("update gap err = %v", err)
+	}
+	// Next reply continues after the highest seq (4), not the count (3).
+	got, err := db.AddReply(c.ID, "r3", actorClaude(), false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Messages) != 3 || got.Messages[2].Seq != 4 {
+		t.Fatalf("reply after gap seq = %+v", got.Messages)
+	}
+}

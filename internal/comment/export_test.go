@@ -43,6 +43,7 @@ repo: svc | scope: master..WT | base: master | head: working tree | compare: two
 list with: diffwalk comment list --scope master..WT
 reply with: diffwalk comment reply <id> --as Claude --message <text> [--resolve]
 edit with: diffwalk comment edit <id> [--seq N] --as Claude --message <text>
+delete with: diffwalk comment delete <id> --seq N --as Claude
 resolve with: diffwalk comment resolve <id> --as Claude
 leave open: no command needed; reply without --resolve keeps the thread open
 

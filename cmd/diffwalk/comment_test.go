@@ -3625,3 +3625,168 @@ func TestCommentCLIEditReply(t *testing.T) {
 		t.Fatalf("reply edit did not touch scope activity: %q", out)
 	}
 }
+
+func TestCommentCLIDeleteMessage(t *testing.T) {
+	r := newCLIRepo(t)
+	id := r.seedComment(t, "root note")
+	for _, msg := range []string{"first reply", "second reply", "third reply"} {
+		if code, _, errs := r.run(t, "", "reply", id, "--as", "Claude", "--message", msg); code != 0 {
+			t.Fatalf("seed reply: %d %q", code, errs)
+		}
+	}
+	// Delete a middle reply: text output and seq stability.
+	code, out, errs := r.run(t, "", "delete", id, "--seq", "2", "--as", "Claude")
+	if code != 0 || out != "deleted "+id+" message 2 (3 messages)\n" {
+		t.Fatalf("delete seq 2: code=%d out=%q errs=%q", code, out, errs)
+	}
+	_, showOut, _ := r.run(t, "", "show", id, "--json")
+	var obj cliComment
+	if code != 0 || json.Unmarshal([]byte(showOut), &obj) != nil {
+		t.Fatalf("show json: code=%d out=%q", code, showOut)
+	}
+	if len(obj.Messages) != 3 || obj.Messages[0].Seq != 1 || obj.Messages[1].Seq != 3 || obj.Messages[2].Seq != 4 {
+		t.Fatalf("messages after delete = %+v", obj.Messages)
+	}
+	if obj.Messages[0].Body != "root note" || obj.Messages[1].Body != "second reply" || obj.Messages[2].Body != "third reply" {
+		t.Fatalf("wrong messages: %+v", obj.Messages)
+	}
+	// Delete the last reply with --json; object matches show --json shape.
+	code, out, errs = r.run(t, "", "delete", id, "--seq", "4", "--as", "Claude", "--json")
+	if code != 0 {
+		t.Fatalf("delete seq 4 json: code=%d errs=%q", code, errs)
+	}
+	var jobj cliComment
+	if err := json.Unmarshal([]byte(out), &jobj); err != nil {
+		t.Fatalf("delete json invalid: %v\n%s", err, out)
+	}
+	if jobj.ID != id || jobj.Scope == "" || jobj.Path != "a.txt" || len(jobj.Messages) != 2 || jobj.Messages[1].Seq != 3 {
+		t.Fatalf("delete json obj = %+v", jobj)
+	}
+	if jobj.OutdatedUnknown {
+		t.Fatalf("derived outdated unknown: %+v", jobj)
+	}
+	// Root, zero, non-numeric, empty and out-of-range seq are usage errors.
+	for _, args := range [][]string{
+		{"delete", id, "--seq", "1", "--as", "Claude"},
+		{"delete", id, "--seq", "0", "--as", "Claude"},
+		{"delete", id, "--seq", "-2", "--as", "Claude"},
+		{"delete", id, "--seq", "abc", "--as", "Claude"},
+		{"delete", id, "--seq=", "--as", "Claude"},
+		{"delete", id, "--seq", "9", "--as", "Claude"},
+	} {
+		code, _, errs = r.run(t, "", args...)
+		if code != 2 || errs == "" {
+			t.Fatalf("%v: code=%d errs=%q", args, code, errs)
+		}
+	}
+	code, _, errs = r.run(t, "", "delete", id, "--seq", "1", "--as", "Claude")
+	if !strings.Contains(errs, "root message") {
+		t.Fatalf("root delete message: %q", errs)
+	}
+	code, _, errs = r.run(t, "", "delete", id, "--seq", "9", "--as", "Claude")
+	if !strings.Contains(errs, "no message 9") || !strings.Contains(errs, "2 messages") {
+		t.Fatalf("out of range message: %q", errs)
+	}
+	// Missing --as, unknown id and batch/mode conflicts.
+	code, _, errs = r.run(t, "", "delete", id, "--seq", "3")
+	if code != 2 || !strings.Contains(errs, "--as") {
+		t.Fatalf("missing --as: code=%d errs=%q", code, errs)
+	}
+	code, _, errs = r.run(t, "", "delete", id, "--seq", "3", "--as", "Claude", "--all")
+	if code != 2 {
+		t.Fatalf("--seq --all: code=%d errs=%q", code, errs)
+	}
+	code, _, errs = r.run(t, "", "delete", id, "cother", "--seq", "3", "--as", "Claude")
+	if code != 2 {
+		t.Fatalf("--seq two ids: code=%d errs=%q", code, errs)
+	}
+	code, _, errs = r.run(t, "", "delete", id, "--seq", "3", "--as", "Claude", "--dry-run")
+	if code != 2 {
+		t.Fatalf("--seq --dry-run: code=%d errs=%q", code, errs)
+	}
+	code, _, errs = r.run(t, "", "delete", id, "--seq", "3", "--as", "Claude", "--status", "open")
+	if code != 2 || !strings.Contains(errs, "only applies with --all") {
+		t.Fatalf("--seq --status: code=%d errs=%q", code, errs)
+	}
+	code, _, errs = r.run(t, "", "delete", "cnotexist", "--seq", "2", "--as", "Claude")
+	if code != 1 || !strings.Contains(errs, "not found") {
+		t.Fatalf("unknown id: code=%d errs=%q", code, errs)
+	}
+	// Resolved state survives deleting a reply; scope activity time refreshes.
+	code, _, _ = r.run(t, "", "resolve", id, "--as", "Claude")
+	if code != 0 {
+		t.Fatal("resolve failed")
+	}
+	code, out, errs = r.run(t, "", "delete", id, "--seq", "3", "--as", "Claude", "--json")
+	if code != 0 {
+		t.Fatalf("delete resolved thread reply: code=%d errs=%q", code, errs)
+	}
+	if err := json.Unmarshal([]byte(out), &obj); err != nil || !obj.Resolved || len(obj.Messages) != 1 {
+		t.Fatalf("resolved thread after delete = %+v err=%v", obj, err)
+	}
+	t.Setenv("DIFFWALK_HOME", r.home)
+	repo, err := discoverIn(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := deriveScope(repo, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherKey := "3dot:" + spec.key
+	if _, err := db.CreateComment(store.NewComment{
+		Scope: otherKey, Mode: "three-dot", Kind: "mr", Base: spec.base,
+		Path: "a.txt", New: 2, Quote: "TWO", Blob: repo.Fingerprint("", "a.txt"), Body: "other",
+	}, store.Actor{Name: "ann", Source: comment.SourceHuman}); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if code, _, _ := r.run(t, "", "reply", id, "--as", "Claude", "--message", "again"); code != 0 {
+		t.Fatal("seed reply for activity check failed")
+	}
+	// Scope activity moves the edited scope to the front of the scope list.
+	time.Sleep(5 * time.Millisecond)
+	if code, _, errs := r.run(t, "", "delete", id, "--seq", "2", "--as", "Claude"); code != 0 {
+		t.Fatalf("delete for activity check: code=%d errs=%q", code, errs)
+	}
+	_, out, _ = r.run(t, "", "scopes")
+	if lines := strings.Split(strings.TrimSpace(out), "\n"); len(lines) != 2 || !strings.HasPrefix(lines[0], spec.key) {
+		t.Fatalf("reply delete did not touch scope activity: %q", out)
+	}
+}
+
+func TestCommentCLIReplySeqAfterDelete(t *testing.T) {
+	r := newCLIRepo(t)
+	id := r.seedComment(t, "root note")
+	for _, msg := range []string{"first", "second"} {
+		if code, _, errs := r.run(t, "", "reply", id, "--as", "Claude", "--message", msg); code != 0 {
+			t.Fatalf("seed reply: %d %q", code, errs)
+		}
+	}
+	if code, _, errs := r.run(t, "", "delete", id, "--seq", "2", "--as", "Claude"); code != 0 {
+		t.Fatalf("delete seq 2: %d %q", code, errs)
+	}
+	// The next reply gets seq 4 (after the highest seq 3), and the text output
+	// reports that seq, not the message count.
+	code, out, errs := r.run(t, "", "reply", id, "--as", "Claude", "--message", "third")
+	if code != 0 || out != "replied to "+id+" (message 4, open)\n" {
+		t.Fatalf("reply after gap: code=%d out=%q errs=%q", code, out, errs)
+	}
+	// Duplicate/blank ids are rejected in --seq mode.
+	for _, args := range [][]string{
+		{"delete", id, id, "--seq", "3", "--as", "Claude"},
+		{"delete", " ", "--seq", "3", "--as", "Claude"},
+	} {
+		if code, _, _ := r.run(t, "", args...); code != 2 {
+			t.Fatalf("%v: code=%d", args, code)
+		}
+	}
+	// Out-of-range message reports the gap-aware max seq too.
+	if _, _, errs := r.run(t, "", "delete", id, "--seq", "9", "--as", "Claude"); !strings.Contains(errs, "no message 9") || !strings.Contains(errs, "3 messages") {
+		t.Fatalf("out of range after gap: %q", errs)
+	}
+}

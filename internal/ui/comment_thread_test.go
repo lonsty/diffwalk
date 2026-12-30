@@ -1007,3 +1007,22 @@ func TestReplyEditorResolvedHeaderMatchesCard(t *testing.T) {
 		t.Fatalf("resolved reply editor header = %q", header)
 	}
 }
+
+func TestAddReplyAfterSeqGapContinuesMaxSeq(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.comments = map[string]map[string]Comment{
+		"a.txt": {"c1": {
+			ID: "c1", Path: "a.txt", Old: 0, New: 2, Quote: "TWO", Author: "ann",
+			Messages: []Message{
+				{Seq: 1, Author: "ann", Body: "root"},
+				{Seq: 3, Author: "Claude", Body: "kept reply"},
+			},
+		}},
+	}
+	// Store-less model: optimistic reply must continue after the highest seq.
+	if got, ok := m.addReply("c1", "new reply"); !ok {
+		t.Fatal("addReply failed")
+	} else if len(got.Messages) != 3 || got.Messages[2].Seq != 4 {
+		t.Fatalf("reply after gap seq = %+v, want seq 4", got.Messages)
+	}
+}

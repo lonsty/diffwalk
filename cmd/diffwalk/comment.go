@@ -31,6 +31,7 @@ const commentUsage = `usage:
   diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment delete <id>... [--all [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
+  diffwalk comment delete <id> --seq N --as NAME [--json]
 
 All write commands require --as NAME (agents pass e.g. --as Claude).
 Explicitly empty flag values (for example --scope= or --as "") are usage
@@ -55,6 +56,8 @@ with the same --path/--new/--old rules (the path may differ from the
 comment's file), refreshing its quote and blob while keeping its id, messages
 and resolved state; the comment must belong to the derived scope, and a target
 line already carrying another comment is rejected.
+delete <id> --seq N deletes reply message N (N >= 2) keeping the root message,
+the other replies and the resolved state; remaining messages keep their seq.
 delete takes one or more ids (space or comma separated) atomically, or
 --all [--status ...] [--path ...] [--author ...] [--text ...] to delete every
 matching comment in the derived scope; --dry-run previews without deleting,
@@ -2247,7 +2250,11 @@ func (c *commentCLI) cmdReply(args []string) int {
 	if cm.Resolved {
 		status = "resolved"
 	}
-	fmt.Fprintf(c.stdout, "replied to %s (message %d, %s)\n", cm.ID, len(cm.Messages), status)
+	seq := len(cm.Messages)
+	if len(cm.Messages) > 0 {
+		seq = cm.Messages[len(cm.Messages)-1].Seq
+	}
+	fmt.Fprintf(c.stdout, "replied to %s (message %d, %s)\n", cm.ID, seq, status)
 	return 0
 }
 
@@ -2516,10 +2523,13 @@ func (c *commentCLI) writeBulkJSONMode(action, scope string, ids []string, dryRu
 func (c *commentCLI) cmdDelete(args []string) int {
 	sub := "delete"
 	action := "deleted"
-	pf, err := parseFlagsMulti(args, []string{"as", "scope", "base", "head", "compare"}, []string{"all", "json", "dry-run"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"as", "seq", "scope", "base", "head", "compare"}, []string{"all", "json", "dry-run"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment delete: %v\n", err)
 		return 2
+	}
+	if rawSeq, hasSeq := pf.values["seq"]; hasSeq {
+		return c.cmdDeleteMessage(pf, rawSeq)
 	}
 	ids := splitIDArgs(pf.pos)
 	if !pf.bools["all"] {
@@ -2622,6 +2632,74 @@ func (c *commentCLI) cmdDelete(args []string) int {
 			fmt.Fprintf(c.stdout, "%s %s\n", cm.ID, action)
 		}
 	}
+	return 0
+}
+
+// cmdDeleteMessage handles delete <id> --seq N: it removes one reply message
+// from the thread, keeping the root message, other replies and the resolved
+// state. It shares the explicit-id flag restrictions of the thread delete
+// mode and rejects the batch-only flags.
+func (c *commentCLI) cmdDeleteMessage(pf parsedFlags, rawSeq string) int {
+	ids := splitIDArgs(pf.pos)
+	if pf.bools["all"] {
+		fmt.Fprintln(c.stderr, "diffwalk comment delete: --seq cannot be combined with --all")
+		return 2
+	}
+	if pf.bools["dry-run"] {
+		fmt.Fprintln(c.stderr, "diffwalk comment delete: --seq does not support --dry-run")
+		return 2
+	}
+	for _, f := range []string{"scope", "base", "head", "compare"} {
+		if _, ok := pf.values[f]; ok {
+			fmt.Fprintf(c.stderr, "diffwalk comment delete: --%s only applies with --all\n", f)
+			return 2
+		}
+	}
+	for _, f := range []string{"status", "path", "author", "text"} {
+		if pf.bools["__seen_"+f] {
+			fmt.Fprintf(c.stderr, "diffwalk comment delete: --%s only applies with --all\n", f)
+			return 2
+		}
+	}
+	if len(pf.pos) != 1 || len(ids) != 1 {
+		fmt.Fprintln(c.stderr, "diffwalk comment delete: --seq needs exactly one comment id")
+		return 2
+	}
+	if _, ok := requireActor(c, pf); !ok {
+		return 2
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(rawSeq))
+	if err != nil || n < 1 {
+		fmt.Fprintf(c.stderr, "diffwalk comment delete: --seq must be a positive message number (got %q)\n", rawSeq)
+		return 2
+	}
+	if n == 1 {
+		fmt.Fprintln(c.stderr, "diffwalk comment delete: cannot delete the root message (delete the whole comment instead)")
+		return 2
+	}
+	repo, db, ok := c.openRepoDB()
+	if !ok {
+		return 1
+	}
+	defer db.Close()
+	cm, err := db.DeleteMessage(ids[0], n)
+	if err != nil {
+		var rootErr *store.RootMessageDeleteError
+		var msgMissing *store.MessageNotFoundError
+		switch {
+		case errors.As(err, &rootErr):
+			fmt.Fprintf(c.stderr, "diffwalk comment delete: cannot delete the root message (delete the whole comment instead)\n")
+			return 2
+		case errors.As(err, &msgMissing):
+			fmt.Fprintf(c.stderr, "diffwalk comment delete: %v\n", msgMissing)
+			return 2
+		}
+		return c.failLookup(err, ids[0])
+	}
+	if pf.bools["json"] {
+		return c.encodeCLIComment(repo, db, cm, "delete")
+	}
+	fmt.Fprintf(c.stdout, "deleted %s message %d (%d messages)\n", cm.ID, n, len(cm.Messages))
 	return 0
 }
 
