@@ -318,6 +318,26 @@ func statKindOf(f *diff.FileEntry) statKind {
 	return statNone
 }
 
+// appendStatDigits appends "+N", "-M" or "+N -M" for a counts-kind file
+// into buf using stack-buffered strconv.AppendInt (no temporary strings) and
+// returns the extended slice.
+func appendStatDigits(buf []byte, f *diff.FileEntry) []byte {
+	wrote := false
+	if f.Added > 0 {
+		buf = append(buf, '+')
+		buf = strconv.AppendInt(buf, int64(f.Added), 10)
+		wrote = true
+	}
+	if f.Deleted > 0 {
+		if wrote {
+			buf = append(buf, ' ')
+		}
+		buf = append(buf, '-')
+		buf = strconv.AppendInt(buf, int64(f.Deleted), 10)
+	}
+	return buf
+}
+
 // statOfPlain returns the unstyled stat text for a file and its visible
 // width: "bin", "A", "D", "?", "+N", "-M", or "+N -M" (empty for a file with
 // no stat). It is the plain form statOf wraps in colour, so callers that
@@ -336,20 +356,34 @@ func statOfPlain(f *diff.FileEntry) (string, int) {
 	case statUntracked:
 		return "?", 1
 	}
-	var p strings.Builder
-	if f.Added > 0 {
-		p.WriteByte('+')
-		p.WriteString(itoa(f.Added))
+	var buf [32]byte
+	out := appendStatDigits(buf[:0], f)
+	return string(out), len(out)
+}
+
+// statFaint returns the dimmed plain stat ("\033[2m+3 -1\033[22m") and its
+// visible width in one allocation, without building an intermediate plain
+// string or calling faint.
+func statFaint(f *diff.FileEntry) (string, int) {
+	switch statKindOf(f) {
+	case statNone:
+		return "", 0
+	case statBin:
+		return faint("bin"), 3
+	case statAdded:
+		return faint("A"), 1
+	case statDeleted:
+		return faint("D"), 1
+	case statUntracked:
+		return faint("?"), 1
 	}
-	if f.Deleted > 0 {
-		if p.Len() > 0 {
-			p.WriteByte(' ')
-		}
-		p.WriteByte('-')
-		p.WriteString(itoa(f.Deleted))
-	}
-	plain := p.String()
-	return plain, len(plain)
+	var buf [48]byte
+	out := append(buf[:0], sgrFaint...)
+	digits := len(out)
+	out = appendStatDigits(out, f)
+	w := len(out) - digits
+	out = append(out, sgrUnfaint...)
+	return string(out), w
 }
 
 // statOf returns (coloured stat, visible width).
@@ -368,34 +402,36 @@ func statOf(f *diff.FileEntry, th Theme) (string, int) {
 	}
 	// Single pre-sized builder instead of a []string and per-segment fg
 	// concatenations: the stat is at most sign+digits, space, sign+digits,
-	// plus two truecolor SGR opens and their resets.
+	// plus two truecolor SGR opens and their resets. Digits are written from
+	// a stack buffer so no temporary itoa strings are allocated.
 	var b strings.Builder
 	b.Grow(64)
+	var dbuf [24]byte
 	plain := 0
-	writeSeg := func(sign byte, digits, color string) {
+	writeSeg := func(sign byte, n int, color string) {
 		open := sgrFgOpen(color)
 		if open != "" {
 			b.WriteString(open)
 		}
 		b.WriteByte(sign)
-		b.WriteString(digits)
+		digits := strconv.AppendInt(dbuf[:0], int64(n), 10)
+		b.Write(digits)
 		if open != "" {
 			b.WriteString("\033[39m")
 		}
-	}
-	if f.Added > 0 {
-		digits := itoa(f.Added)
-		writeSeg('+', digits, th.Added)
 		plain += 1 + len(digits)
 	}
+	wrote := false
+	if f.Added > 0 {
+		writeSeg('+', f.Added, th.Added)
+		wrote = true
+	}
 	if f.Deleted > 0 {
-		if b.Len() > 0 {
+		if wrote {
 			b.WriteByte(' ')
 			plain++
 		}
-		digits := itoa(f.Deleted)
-		writeSeg('-', digits, th.Deleted)
-		plain += 1 + len(digits)
+		writeSeg('-', f.Deleted, th.Deleted)
 	}
 	return b.String(), plain
 }

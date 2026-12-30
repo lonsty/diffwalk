@@ -329,8 +329,16 @@ func bgc(c, s string) string {
 	}
 	return open + s + "\033[49m"
 }
-func bold(s string) string      { return "\033[1m" + s + "\033[22m" }
-func faint(s string) string     { return "\033[2m" + s + "\033[22m" }
+
+const (
+	sgrBold    = "\033[1m"
+	sgrUnbold  = "\033[22m"
+	sgrFaint   = "\033[2m"
+	sgrUnfaint = "\033[22m"
+)
+
+func bold(s string) string      { return sgrBold + s + sgrUnbold }
+func faint(s string) string     { return sgrFaint + s + sgrUnfaint }
 func underline(s string) string { return "\033[4m" + s + "\033[24m" }
 func italic(s string) string    { return "\033[3m" + s + "\033[23m" }
 

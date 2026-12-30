@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strconv"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -729,8 +730,8 @@ func (m model) appendStatusTokens(dst []statusToken, f *diff.FileEntry) []status
 		// Dimmed rows faint the plain stat directly instead of colouring and
 		// stripping it back out. The plain stat is printable ASCII, so its
 		// width is its byte length and it takes the simple width path.
-		if plain, _ := statOfPlain(f); plain != "" {
-			dst = append(dst, makeStatusTokenKnown(faint(plain), len(plain), true))
+		if st, w := statFaint(f); st != "" {
+			dst = append(dst, makeStatusTokenKnown(st, w, true))
 		}
 	} else if stat, w := statOf(f, m.theme); stat != "" {
 		dst = append(dst, makeStatusTokenKnown(stat, w, true))
@@ -869,6 +870,51 @@ func (m model) fitTokens(tokens []string, avail int) []string {
 	return tokens
 }
 
+// dirCountLabel renders a directory row's right-hand count label ("N" when
+// untouched, "R/N" while in progress, "N/N" when complete) and its visible
+// width in one allocation from stack-buffered digits, with the same bytes as
+// fg(color, plain) or bold(fg(color, plain)).
+func dirCountLabel(n *diff.TreeNode, th Theme) (string, int) {
+	allReviewed := n.Files > 0 && n.Reviewed == n.Files
+	var nbuf [32]byte
+	out := nbuf[:0]
+	color := th.Dim
+	boldLabel := false
+	switch {
+	case allReviewed:
+		out = strconv.AppendInt(out, int64(n.Files), 10)
+		out = append(out, '/')
+		out = strconv.AppendInt(out, int64(n.Files), 10)
+		color = th.Reviewed
+	case n.Reviewed > 0:
+		out = strconv.AppendInt(out, int64(n.Reviewed), 10)
+		out = append(out, '/')
+		out = strconv.AppendInt(out, int64(n.Files), 10)
+		color = th.Body
+		boldLabel = true
+	default:
+		out = strconv.AppendInt(out, int64(n.Files), 10)
+	}
+	w := len(out)
+	open := sgrFgOpen(color)
+	var sb strings.Builder
+	sb.Grow(len(open)*2 + w + 16)
+	if boldLabel {
+		sb.WriteString(sgrBold)
+	}
+	if open != "" {
+		sb.WriteString(open)
+	}
+	sb.Write(out)
+	if open != "" {
+		sb.WriteString("\033[39m")
+	}
+	if boldLabel {
+		sb.WriteString(sgrUnbold)
+	}
+	return sb.String(), w
+}
+
 // renderRow draws one tree line.
 func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 	var b lineBuilder
@@ -916,23 +962,7 @@ func (m model) renderRow(r diff.Row, selected, hovered bool, width int) string {
 			// Neutral progression: weak when untouched, bold body while in
 			// progress, reviewed-dim when complete. No accent colour: the
 			// count is state, not a clickable entry.
-			color := m.theme.Dim
-			label = itoa(n.Files)
-			boldLabel := false
-			switch {
-			case allReviewed:
-				label = fmt.Sprintf("%d/%d", n.Files, n.Files)
-				color = m.theme.Reviewed
-			case n.Reviewed > 0:
-				label = fmt.Sprintf("%d/%d", n.Reviewed, n.Files)
-				color = m.theme.Body
-				boldLabel = true
-			}
-			label = fg(color, label)
-			if boldLabel {
-				label = bold(label)
-			}
-			labelW = vw(label)
+			label, labelW = dirCountLabel(n, m.theme)
 		}
 		// The directory count shares the file rows' text right edge: when a
 		// file row at this width keeps the change-bar slot, reserve the same
