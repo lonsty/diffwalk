@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strconv"
 	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -20,6 +21,7 @@ const (
 	inputRepoFilter
 	inputHelpSearch
 	inputClaudeFilter
+	inputDiffJump
 )
 
 // textInputKind returns the active text input, or inputNone. The help overlay
@@ -38,6 +40,9 @@ func (m model) textInputKind() textInputKind {
 			return inputTreeFilter
 		}
 	case pageDiff:
+		if m.jumpOpen {
+			return inputDiffJump
+		}
 		if m.searchMode {
 			return inputDiffSearch
 		}
@@ -67,6 +72,9 @@ func (m *model) blurTextInput() {
 	switch m.textInputKind() {
 	case inputTreeFilter:
 		m.filterMode = false
+	case inputDiffJump:
+		m.jumpOpen = false
+		m.jumpInput = ""
 	case inputDiffSearch:
 		m.searchMode = false
 	case inputPickerSearch:
@@ -342,6 +350,8 @@ func (m model) applyTextInput(k string) (tea.Model, tea.Cmd) {
 	switch m.textInputKind() {
 	case inputTreeFilter:
 		return m.applyTreeFilterKey(k)
+	case inputDiffJump:
+		return m.applyDiffJumpKey(k)
 	case inputDiffSearch:
 		return m.applyDiffSearchKey(k)
 	case inputPickerSearch:
@@ -479,6 +489,51 @@ func (m model) applyDiffSearchKey(k string) (tea.Model, tea.Cmd) {
 		li.insertRunes([]rune{r})
 		cmd := m.setPageLineInput(li, true)
 		return m, cmd
+	}
+	return m, nil
+}
+
+// applyDiffJumpKey applies a key to the diff page's line-number jump input:
+// digits build the number, Enter jumps, Esc cancels, Backspace deletes the
+// last digit; other keys are consumed without editing or firing page
+// shortcuts.
+func (m model) applyDiffJumpKey(k string) (tea.Model, tea.Cmd) {
+	switch k {
+	case "esc":
+		m.jumpOpen = false
+		m.jumpInput = ""
+		return m, nil
+	case "enter":
+		raw := m.jumpInput
+		m.jumpOpen = false
+		m.jumpInput = ""
+		if raw == "" {
+			return m, nil
+		}
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			m.setNotice("line " + raw + " is not in this diff")
+			return m, nil
+		}
+		m.jumpToLine(n)
+		return m, nil
+	case "backspace", "ctrl+h":
+		if m.jumpInput != "" {
+			m.jumpInput = m.jumpInput[:len(m.jumpInput)-1]
+		}
+		return m, nil
+	case "ctrl+u", "ctrl+w", "alt+backspace":
+		m.jumpInput = ""
+		return m, nil
+	case "delete", "ctrl+d":
+		// The cursor sits at the end while typing digits, so forward delete is
+		// a no-op that is still consumed as an input editing key.
+		return m, nil
+	}
+	if r, ok := printableInputRune(k); ok && r >= '0' && r <= '9' {
+		if len(m.jumpInput) < 6 {
+			m.jumpInput += string(r)
+		}
 	}
 	return m, nil
 }

@@ -469,6 +469,8 @@ func (m *model) leaveHeaderMode() {
 // resetTransient clears every transient interaction state; page transitions and
 // opening a modal call it so no mode can leak into the new context.
 func (m *model) resetTransient() {
+	m.jumpOpen = false
+	m.jumpInput = ""
 	m.leaveHeaderMode()
 	m.quickClick.reset()
 	m.pendingConfirm = confirmNone

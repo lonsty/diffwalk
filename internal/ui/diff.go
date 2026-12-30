@@ -129,6 +129,8 @@ func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
 	m.searchHits = nil
 	m.searchIdx = 0
 	m.searchSpans = nil
+	m.jumpOpen = false
+	m.jumpInput = ""
 	// Marking a file reviewed happens once the load confirms its content
 	// fingerprint; see applyDiffFingerprint. A file whose content changed
 	// since it was marked reviewed is invalidated instead of re-marked.
@@ -593,7 +595,49 @@ func (m model) diffFileNav(k string) (tea.Model, tea.Cmd) {
 	return m, m.gotoAdjacentFile(-1)
 }
 
+// diffStartJump opens the line-number jump input on the diff page.
+func (m model) diffStartJump(k string) (tea.Model, tea.Cmd) {
+	m.jumpOpen = true
+	m.jumpInput = ""
+	m.searchMode = false
+	return m, nil
+}
+
+// jumpToLine moves the diff cursor to the first non-continuation line whose
+// new-side line number is n, falling back to the old-side number. It shows a
+// notice when no line matches.
+func (m *model) jumpToLine(n int) {
+	if n <= 0 || len(m.diffLines) == 0 {
+		m.setNotice("line " + itoa(n) + " is not in this diff")
+		return
+	}
+	match := -1
+	for i, mt := range m.diffMeta {
+		if !mt.continuation && mt.new == n {
+			match = i
+			break
+		}
+	}
+	if match < 0 {
+		for i, mt := range m.diffMeta {
+			if !mt.continuation && mt.old == n {
+				match = i
+				break
+			}
+		}
+	}
+	if match < 0 {
+		m.setNotice("line " + itoa(n) + " is not in this diff")
+		return
+	}
+	m.setNotice("")
+	m.diffCur = m.logicalLine(match)
+	m.ensureDiffCursorVisible(m.diffVisibleRows())
+}
+
 func (m model) diffStartSearch(k string) (tea.Model, tea.Cmd) {
+	m.jumpOpen = false
+	m.jumpInput = ""
 	m.searchMode = true
 	m.searchQuery = ""
 	m.searchCursor = 0
@@ -710,6 +754,8 @@ func (m model) diffReload(k string) (tea.Model, tea.Cmd) {
 	m.searchHits = nil
 	m.searchIdx = 0
 	m.searchSpans = nil
+	m.jumpOpen = false
+	m.jumpInput = ""
 	m.hoverRow, m.hoverCol, m.hoverChip, m.hoverQuick = 0, 0, 0, 0
 	m.diffLoading = true
 	return m, m.loadCmd(m.diffPath)

@@ -139,15 +139,24 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		z := m.refChipLayout()
 		srcLo, srcHi, dstLo, dstHi = z.srcLo, z.srcHi, z.dstLo, z.dstHi
 	}
+	// A left-click while a text input is active blurs the input (keeping the
+	// query and its filtered result) and is consumed instead of reaching the
+	// list row under the pointer. Wheel events still scroll the page and keep
+	// the diff jump input open.
+	jumpOpen, jumpInput := m.jumpOpen, m.jumpInput
 	if isPress {
 		m.resetTransient()
 	}
-	// A left-click while a text input is active blurs the input (keeping the
-	// query and its filtered result) and is consumed instead of reaching the
-	// list row under the pointer. Wheel events still scroll the page.
 	wasTextInput := isPress && msg.Button == tea.MouseButtonLeft && m.textInputActive()
 	if wasTextInput {
 		m.blurTextInput()
+	}
+	if isPress && jumpOpen {
+		if msg.Button == tea.MouseButtonWheelUp || msg.Button == tea.MouseButtonWheelDown {
+			m.jumpOpen, m.jumpInput = true, jumpInput
+		} else {
+			wasTextInput = true
+		}
 	}
 	// The ref chips are on the title bar of every page that declares them, so
 	// a click on them is handled before any page-specific logic.

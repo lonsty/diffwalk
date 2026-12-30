@@ -341,6 +341,11 @@ func init() {
 					return "pre-attach " + m.reattachSummary()
 				}
 				return "outdated " + m.reattachSummary()
+			case m.jumpOpen:
+				if m.jumpInput == "" {
+					return "line"
+				}
+				return "line " + m.jumpInput
 			case m.diffSearching():
 				return "search"
 			case m.diffEditorOpen():
@@ -360,6 +365,9 @@ func init() {
 		},
 		Quick: func(m model) []quickAction { return nil },
 		Hint: func(m model) string {
+			if m.jumpOpen {
+				return m.hintGroupItems(hint("jump-type"), hint("jump-backspace"), hint("jump-apply"), hint("jump-cancel"))
+			}
 			if m.diffEditorOpen() {
 				return m.hintGroupItems(hint("editor-save"), hint("editor-newline"), hint("editor-cancel"))
 			}

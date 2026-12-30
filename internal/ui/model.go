@@ -326,6 +326,8 @@ type diffState struct {
 	diffLoading         bool
 	diffErr             string // last diff load failure, shown in the diff body and status bar
 	diffOpened          bool   // the pending diff load was triggered by opening a file
+	jumpOpen            bool   // diff line-number jump input is active
+	jumpInput           string // digits typed in the jump input
 	diffGen             int    // guards against stale async results
 	resizeGen           int    // coalesces terminal resize events into one deferred re-render
 }

@@ -159,7 +159,7 @@ func TestKeymapDispatchResolvesEveryContextKeyViaRealInput(t *testing.T) {
 	}
 	for ctx, keys := range map[keyContext][]string{
 		ctxTree:   {"up", "k", "down", "j", "enter", "l", "right", "left", " ", "tab", "shift+tab", "shift+up", "shift+down", "g", "G", "a", "/", "n", "N", "I", "b", "h", "c", "y", "Y", "r", "R", "V", "ctrl+d", "pgdown", "ctrl+u", "pgup"},
-		ctxDiff:   {"down", "j", "up", "k", "ctrl+d", "pgdown", " ", "ctrl+u", "pgup", "g", "G", "n", "N", "J", "K", "/", "]", "[", "f", "c", "b", "h", "i", "m", "r", "}", "{", "z", "x", "d", "y", "Y"},
+		ctxDiff:   {"down", "j", "up", "k", "ctrl+d", "pgdown", " ", "ctrl+u", "pgup", "g", "G", "n", "N", "J", "K", "/", "]", "[", "f", "c", "b", "h", "i", "m", "r", "}", "{", "z", "x", "d", "y", "Y", ":"},
 		ctxPicker: {"b", "h", "tab", "left", "right", "l", "up", "k", "down", "j", "g", "G", "/", "enter", "r", "ctrl+d", "pgdown", "ctrl+u", "pgup"},
 		ctxRepo:   {"up", "k", "down", "j", "enter", "l", "right", "h", "left", "tab", " ", "shift+down", "shift+up", "r", "g", "G", "ctrl+d", "pgdown", "ctrl+u", "pgup"},
 		ctxClaude: {"up", "k", "down", "j", "g", "G", "enter", "l", "right", "r", "ctrl+d", "pgdown", "ctrl+u", "pgup"},

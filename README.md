@@ -311,6 +311,10 @@ status bar) instead of a blank pane; a reload whose file left the change set
 closes the diff and returns to the tree with
 `<path> is no longer in the change set`.
 
+Press `:` on the diff page to jump to a file line number: type the number
+(new side first, then old side) and press `Enter`; `Esc` cancels and an
+unknown line reports `line N is not in this diff`.
+
 `f` switches between **changed hunks only** (three lines of context) and the
 **whole file**, which shows how an edit sits in its surroundings. Press `s`
 on the diff page to cycle the layout `auto → unified → split → auto`: `auto`
@@ -608,6 +612,7 @@ the file to read when a terminal refuses OSC 52.
 | `Space` / `Ctrl+D` / `PgDn` | half page down |
 | `Ctrl+U` / `PgUp` | half page up |
 | `g` / `G` | top / bottom |
+| `:` | jump to a line by file line number (new side first, then old side) |
 | `[` / `]` | previous / next hunk |
 | `/` | search in diff (type to search, Enter keeps, Esc clears) |
 | `n` / `N` | next / previous search match (no-op without an active search match) |
@@ -1241,7 +1246,8 @@ pointer's column, never by the keyboard focus column.
 
 ## Limitations
 
-- **No jumping to a line or symbol** — this is a reviewer, not an editor.
+- **No jumping to a symbol** — line numbers work (`:` on the diff page),
+  but this is a reviewer, not an editor.
 - Comments can be marked resolved or deleted locally, and resolved and
   outdated comments are skipped by export/send, but they are not synced to a
   remote service.
