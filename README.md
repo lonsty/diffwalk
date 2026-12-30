@@ -791,6 +791,10 @@ diffwalk comment delete <id> --as Claude
   standard output. Exporting a `--scope` whose outdated state is unknown (a
   scope passed by key rather than derived from the current work tree) warns on
   standard error and skips outdated filtering unless `--status` is given.
+- When `list` finds no comments in text mode and the repository has stored
+  scopes, it adds a `stored scopes: ... · run diffwalk comment scopes` line
+  (up to three keys, then `…`) after `no comments` so the valid `--scope`
+  keys are discoverable without leaving the command; `--json` stays `[]`.
 - `scopes` lists the comment scopes stored for this repository, newest
   update first, so a script can discover valid `--scope` keys: text output
   prints one line per scope (key, kind, mode, baseline short hash, comment

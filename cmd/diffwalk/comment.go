@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -731,6 +732,35 @@ func (c *commentCLI) cmdList(args []string) int {
 	fmt.Fprintf(c.stdout, "scope: %s\n", spec.key)
 	if len(items) == 0 {
 		fmt.Fprintln(c.stdout, "no comments")
+		// Only suggest other scopes when the scope itself has nothing; a
+		// filtered-out non-empty scope is not helped by re-listing it.
+		if len(statusFilter) == 0 && len(comments) == 0 {
+			var keys []string
+			total := 0
+			for _, si := range db.ListScopes() {
+				if si.Comments == 0 || si.Key == spec.key {
+					continue
+				}
+				total++
+				if len(keys) < 3 {
+					keys = append(keys, si.Key)
+				}
+			}
+			if len(keys) > 0 {
+				// Quote keys containing a comma or space (legal in branch
+				// names) so the key list stays unambiguous.
+				for i, k := range keys {
+					if strings.ContainsAny(k, ", ") {
+						keys[i] = strconv.Quote(k)
+					}
+				}
+				line := strings.Join(keys, ", ")
+				if total > 3 {
+					line += ", …"
+				}
+				fmt.Fprintf(c.stdout, "stored scopes: %s · run diffwalk comment scopes\n", line)
+			}
+		}
 		return 0
 	}
 	for _, it := range items {

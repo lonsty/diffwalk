@@ -323,7 +323,8 @@ func TestCommentCLICompareEnvAndTargetAndRefValidation(t *testing.T) {
 	defer run("checkout", "-q", "feature/x")
 	masterHash := strings.TrimSpace(gitOut(t, r.dir, "rev-parse", "master"))
 	code, out, _ = r.run(t, "", "list")
-	if code != 0 || !strings.Contains(out, "scope: "+masterHash+"..WT") || strings.Contains(out, "...") {
+	scopeLine, _, _ := strings.Cut(out, "\n")
+	if code != 0 || scopeLine != "scope: "+masterHash+"..WT" {
 		t.Fatalf("detached HEAD scope must be a commit range: code=%d out=%q", code, out)
 	}
 	if strings.Contains(out, id) {
@@ -774,5 +775,104 @@ func TestCommentCLIScopesListsOrderedScopes(t *testing.T) {
 	code, out, errs = r.run(t, "", "scopes")
 	if code != 0 || !strings.HasPrefix(out, spec.key+"  ") {
 		t.Fatalf("scope order after reply: code=%d stderr=%q out=%q", code, errs, out)
+	}
+}
+
+func TestCommentCLIListEmptyHintsStoredScopes(t *testing.T) {
+	r := newCLIRepo(t)
+	// New repo, no scopes: only "no comments".
+	code, out, errs := r.run(t, "", "list")
+	if code != 0 || !strings.Contains(out, "no comments") || strings.Contains(out, "stored scopes") {
+		t.Fatalf("empty repo list: code=%d out=%q errs=%q", code, out, errs)
+	}
+	id := r.seedComment(t, "note")
+	code, out, errs = r.run(t, "", "list", "--scope", "master...missing")
+	if code != 0 || !strings.Contains(out, "no comments") {
+		t.Fatalf("missing scope list: code=%d out=%q errs=%q", code, out, errs)
+	}
+	if !strings.Contains(out, "stored scopes: ") || !strings.Contains(out, "master...feature/x") || !strings.Contains(out, "diffwalk comment scopes") {
+		t.Fatalf("missing stored scopes hint: %q", out)
+	}
+	// A status filter that empties a non-empty scope must not hint scopes.
+	code, out, errs = r.run(t, "", "list", "--status", "outdated")
+	if code != 0 || strings.Contains(out, "stored scopes") {
+		t.Fatalf("filtered empty list should not hint: code=%d out=%q errs=%q", code, out, errs)
+	}
+	// The current scope itself (which has comments) is never echoed back.
+	if code, _, _ := r.run(t, "", "resolve", id, "--as", "Claude"); code != 0 {
+		t.Fatal("resolve failed")
+	}
+	code, out, _ = r.run(t, "", "list", "--scope", "master...missing")
+	if code != 0 || !strings.Contains(out, "master...feature/x") {
+		t.Fatalf("other scope with comment should be hinted: %q", out)
+	}
+	// JSON output stays [] for an empty selection.
+	code, out, errs = r.run(t, "", "list", "--json", "--scope", "master...missing")
+	if code != 0 || strings.TrimSpace(out) != "[]" {
+		t.Fatalf("empty json list: code=%d out=%q errs=%q", code, out, errs)
+	}
+	// Non-empty list has no hint line.
+	code, out, _ = r.run(t, "", "list")
+	if code != 0 || strings.Contains(out, "stored scopes") {
+		t.Fatalf("non-empty list should not hint: %q", out)
+	}
+	// More than three stored scopes truncates the hint with an ellipsis.
+	t.Setenv("DIFFWALK_HOME", r.home)
+	repo, err := discoverIn(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"master...z1", "master...z2", "master...z3"} {
+		if _, err := db.CreateComment(store.NewComment{
+			Scope: k, Mode: "two-dot", Kind: "mr", Base: "b",
+			Path: "a.txt", New: 2, Quote: "TWO", Blob: repo.Fingerprint("", "a.txt"), Body: k,
+		}, store.Actor{Name: "ann", Source: comment.SourceHuman}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	code, out, errs = r.run(t, "", "list", "--scope", "master...missing")
+	if code != 0 {
+		t.Fatalf("many scopes list: code=%d errs=%q", code, errs)
+	}
+	var hint string
+	for _, ln := range strings.Split(out, "\n") {
+		if strings.HasPrefix(ln, "stored scopes:") {
+			hint = ln
+		}
+	}
+	if hint == "" || !strings.HasSuffix(strings.TrimSuffix(hint, " · run diffwalk comment scopes"), ", …") {
+		t.Fatalf("hint should truncate after three keys: %q", hint)
+	}
+	if got := strings.Count(strings.SplitN(hint, " · run", 2)[0], "master..."); got != 3 {
+		t.Fatalf("hint should list 3 keys, got %d: %q", got, hint)
+	}
+}
+
+func TestCommentCLIListHintQuotesCommaScopeKeys(t *testing.T) {
+	r := newCLIRepo(t)
+	t.Setenv("DIFFWALK_HOME", r.home)
+	repo, err := discoverIn(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateComment(store.NewComment{
+		Scope: "master...a,b", Mode: "two-dot", Kind: "mr", Base: "b",
+		Path: "a.txt", New: 2, Quote: "TWO", Blob: repo.Fingerprint("", "a.txt"), Body: "x",
+	}, store.Actor{Name: "ann", Source: comment.SourceHuman}); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	code, out, errs := r.run(t, "", "list")
+	if code != 0 || !strings.Contains(out, `stored scopes: "master...a,b" · run`) {
+		t.Fatalf("comma scope hint not quoted: code=%d out=%q errs=%q", code, out, errs)
 	}
 }
