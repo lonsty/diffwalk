@@ -110,6 +110,14 @@ func applyBg(line, bg string) string {
 		return line
 	}
 	var b strings.Builder
+	if strings.IndexByte(line, '\033') < 0 {
+		// The scan below only special-cases CSI sequences introduced by
+		// ESC '[' (0x1b); without any 0x1b byte it copies every byte of line
+		// verbatim and appends the reset, so build open+line+reset directly.
+		// All ANSI escape sequences start with ESC (0x1b), so a line with no
+		// 0x1b cannot contain one.
+		return open + line + "\033[49m"
+	}
 	b.Grow(len(line) + 16)
 	b.WriteString(open)
 	for i := 0; i < len(line); {
