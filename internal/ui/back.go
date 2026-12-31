@@ -57,7 +57,7 @@ func (m model) backStep(k string) (tea.Model, tea.Cmd, bool) {
 		nm, cmd := m.closeClaudePicker()
 		return nm, cmd, true
 	case pageComments:
-		if m.commentsPage.filterMode || m.commentsPage.filter != "" {
+		if m.commentsPage.filterMode || m.commentFilterActive() {
 			m.clearCommentsFilter()
 			return m, nil, true
 		}
@@ -68,7 +68,7 @@ func (m model) backStep(k string) (tea.Model, tea.Cmd, bool) {
 		m.closeCommentsOverview()
 		return m, nil, true
 	case pageTree:
-		if m.filterMode || m.filter != "" {
+		if m.filterMode || treeFilterActive(m) {
 			m.clearTreeFilter()
 			return m, nil, true
 		}

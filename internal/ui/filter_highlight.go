@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/rivo/uniseg"
@@ -11,6 +12,75 @@ import (
 // list page keeps its own matching semantics (case-insensitive substring for
 // tree/repo/Claude filters, ordered fuzzy match for the ref picker); the
 // highlight only marks where the existing matcher hit.
+
+// queryTerms splits a filter query into its lowercased, deduplicated
+// whitespace-separated terms, preserving order. An empty or blank query
+// returns nil (no filter).
+func queryTerms(q string) []string {
+	fields := strings.Fields(q)
+	if len(fields) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(fields))
+	seen := make(map[string]bool, len(fields))
+	for _, f := range fields {
+		t := strings.ToLower(f)
+		if t == "" || seen[t] {
+			continue
+		}
+		seen[t] = true
+		out = append(out, t)
+	}
+	return out
+}
+
+// matchesQueryTerms reports whether every term is a substring of text.
+// text must already be lowercased by the caller. An empty term list matches
+// everything (no filter).
+func matchesQueryTerms(text string, terms []string) bool {
+	for _, t := range terms {
+		if !strings.Contains(text, t) {
+			return false
+		}
+	}
+	return true
+}
+
+// queryMatchSpans returns the rune ranges of every query term's match in s
+// (substringMatchSpans per term), sorted and merged so overlapping or
+// adjacent ranges form one span. A single-term query yields the same spans
+// as substringMatchSpans for that term.
+func queryMatchSpans(s, q string) [][2]int {
+	terms := queryTerms(q)
+	if len(terms) == 0 || s == "" {
+		return nil
+	}
+	var spans [][2]int
+	for _, t := range terms {
+		spans = append(spans, substringMatchSpans(s, t)...)
+	}
+	if len(spans) < 2 {
+		return spans
+	}
+	sort.Slice(spans, func(i, j int) bool {
+		if spans[i][0] != spans[j][0] {
+			return spans[i][0] < spans[j][0]
+		}
+		return spans[i][1] < spans[j][1]
+	})
+	merged := spans[:1]
+	for _, sp := range spans[1:] {
+		last := &merged[len(merged)-1]
+		if sp[0] <= last[1] {
+			if sp[1] > last[1] {
+				last[1] = sp[1]
+			}
+			continue
+		}
+		merged = append(merged, sp)
+	}
+	return merged
+}
 
 // substringMatchSpans returns the rune ranges [start,end) of every
 // non-overlapping case-insensitive substring match of query in s. An empty

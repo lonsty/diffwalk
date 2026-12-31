@@ -623,7 +623,7 @@ the file to read when a terminal refuses OSC 52.
 | `a` | include low-attention files |
 | `u` / `U` | filter files by review state: all / unreviewed / reviewed / commented / outdated (U cycles backwards) |
 | `o` | cycle file sort: name / changes / status |
-| `/` | filter files by path (type to filter, Enter keeps, Esc clears) |
+| `/` | filter files by path: space-separated terms all match (AND; type to filter, Enter keeps, Esc clears) |
 | `n` / `N` | jump to the next / previous unreviewed file (wraps) |
 | `I` | generate default ignore config (press twice to confirm; never overwrites an existing one) |
 | `1`–`2` | tree header quick buttons: baseline to working tree, last n commits |
@@ -695,7 +695,7 @@ the file to read when a terminal refuses OSC 52.
 | `Ctrl+D` / `PgDn` | half page down |
 | `Ctrl+U` / `PgUp` | half page up |
 | `Enter` / `l` / `→` | jump to the comment's diff line |
-| `/` | filter comments by path, text or author (type to filter, Enter keeps, Esc clears) |
+| `/` | filter comments by path, text or author: space-separated terms all match (AND, each term may hit any field; type to filter, Enter keeps, Esc clears) |
 | `o` / `O` | cycle comment sort: path / status / updated (O cycles backwards) |
 | `s` / `S` | cycle comment state filter: all / open / resolved / outdated / unresolved (S cycles backwards) |
 | `x` | mark the selected comment resolved / reopened (with a text or state filter active: every visible comment) |
@@ -870,7 +870,8 @@ current range, ordered by path and line: each row shows `path:line`, its
 status (`open`, `resolved` or `outdated`), the root author, a one-line summary
 and the message count. `↑`/`↓` (or `k`/`j`), `Ctrl+D`/`PgDn`, `Ctrl+U`/`PgUp`
 and `g`/`G` move through the list; `/` filters by path, summary text or author
-(matched characters are highlighted; `Enter` keeps the query, `Esc` clears
+(space-separated terms all match — AND — with each term hitting any field;
+matched characters are highlighted; `Enter` keeps the query, `Esc` clears
 it), and `s`/`S` cycle a state filter (all / open / resolved / outdated /
 unresolved, where unresolved is open + outdated); the two filters combine,
 the title appends `<state> only`, the footer badge shows `state: <state>`, and

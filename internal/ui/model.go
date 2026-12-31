@@ -902,7 +902,7 @@ func (m *model) rebuild() {
 	}
 	walk(m.tree)
 
-	q := strings.ToLower(m.filter)
+	terms := queryTerms(m.filter)
 	if len(m.lowerPaths) != len(m.files) {
 		// Rebuild the lowercase-path cache when the change list changed or a
 		// model was built without a load; repeated filter keystrokes then skip
@@ -958,13 +958,13 @@ func (m *model) rebuild() {
 				return false
 			}
 		}
-		if q != "" {
+		if len(terms) > 0 {
 			lp, ok := m.lowerPaths[f.Path]
 			if !ok {
 				lp = strings.ToLower(f.Path)
 				m.lowerPaths[f.Path] = lp
 			}
-			if !strings.Contains(lp, q) {
+			if !matchesQueryTerms(lp, terms) {
 				return false
 			}
 		}

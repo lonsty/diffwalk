@@ -265,6 +265,13 @@ func (m *model) restoreFilterAnchor() {
 	m.filterAnchorOK = false
 }
 
+// treeFilterActive reports whether a non-blank path filter is in effect. A
+// whitespace-only query matches every path and is treated like no filter by
+// badges, empty states and the Esc ladder as well as rebuild().
+func treeFilterActive(m model) bool {
+	return strings.TrimSpace(m.filter) != ""
+}
+
 // clearTreeFilter clears the active path filter and restores the cursor
 // position remembered when the filter opened.
 func (m *model) clearTreeFilter() {
@@ -490,10 +497,10 @@ func (m model) emptyRangeSummary() string {
 }
 
 func (m model) emptyTreeLines() []string {
-	if m.filter != "" && len(m.rows) == 0 {
+	if treeFilterActive(m) && len(m.rows) == 0 {
 		return []string{
 			fg(m.theme.Body, "no files match \""+m.filter+"\""),
-			fg(m.theme.Dim, "path filter is case-insensitive and matches any path substring"),
+			fg(m.theme.Dim, "path filter is case-insensitive; space-separated terms must all match"),
 			fg(m.theme.Faint, "esc clear filter · / edit filter"),
 		}
 	}
@@ -1200,8 +1207,8 @@ func (m model) buildRow(b *lineBuilder, r diff.Row, width int) {
 		if avail < vw(dirName) {
 			dirName = clip(dirName, max(1, avail))
 		}
-		if m.filter != "" {
-			spans := substringMatchSpans(dirName, m.filter)
+		if treeFilterActive(m) {
+			spans := queryMatchSpans(dirName, m.filter)
 			b.writeMatchText(dirColor, !allReviewed, m.theme.Accent, dirName, spans)
 		} else if allReviewed {
 			b.addColored(dirColor, dirName)
@@ -1308,8 +1315,8 @@ func (m model) buildRow(b *lineBuilder, r diff.Row, width int) {
 				zone, zoneW = statusZoneJoin(tokens, from, sep, sepW)
 			}
 		}
-		if m.filter != "" {
-			b.writeMatchText(nameColor, false, m.theme.Accent, name, substringMatchSpans(name, m.filter))
+		if treeFilterActive(m) {
+			b.writeMatchText(nameColor, false, m.theme.Accent, name, queryMatchSpans(name, m.filter))
 		} else {
 			b.addColored(nameColor, name)
 		}

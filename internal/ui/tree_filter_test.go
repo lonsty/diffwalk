@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/lonsty/diffwalk/internal/diff"
 )
 
 func treeRowPaths(m model) []string {
@@ -334,5 +336,90 @@ func TestTreeFilterRestoresCursorAfterClear(t *testing.T) {
 	m = pressKey(m, "esc")
 	if m.cursor < 0 || m.cursor >= len(m.rows) {
 		t.Fatalf("cursor not clamped after anchor removal: cursor=%d rows=%d", m.cursor, len(m.rows))
+	}
+}
+
+func TestTreeFilterMultiTermAND(t *testing.T) {
+	m := testModel(0)
+	m.opts.Icons = false
+	// Four files across two directories.
+	m.files = []diff.FileEntry{
+		{Path: "alpha/file_1.go", Status: diff.Modified, Added: 1},
+		{Path: "alpha/other.go", Status: diff.Modified, Added: 1},
+		{Path: "beta/file_2.go", Status: diff.Modified, Added: 1},
+		{Path: "beta/file_1.go", Status: diff.Modified, Added: 1},
+	}
+	m.rebuild()
+	// Terms combine with AND: "file_1" matches two files, adding "alpha"
+	// narrows to the one in alpha.
+	m.filter = "file_1"
+	m.rebuild()
+	if paths := treeRowPaths(m); len(paths) != 2 {
+		t.Fatalf("single-term paths = %v", paths)
+	}
+	m.filter = "alpha file_1"
+	m.rebuild()
+	paths := treeRowPaths(m)
+	if len(paths) != 1 || paths[0] != "alpha/file_1.go" {
+		t.Fatalf("multi-term paths = %v", paths)
+	}
+	// Reverse order and mixed case behave the same.
+	m.filter = "FILE_1 ALPHA"
+	m.rebuild()
+	if paths := treeRowPaths(m); len(paths) != 1 || paths[0] != "alpha/file_1.go" {
+		t.Fatalf("reverse multi-term paths = %v", paths)
+	}
+	// Terms that only match different files yield no rows and the raw query
+	// in the empty-state message.
+	m.filter = "alpha file_2"
+	m.rebuild()
+	if len(m.rows) != 0 {
+		t.Fatalf("disjoint terms rows = %d", len(m.rows))
+	}
+	if view := stripANSI(m.View()); !strings.Contains(view, `no files match "alpha file_2"`) {
+		t.Fatalf("empty state missing raw query:\n%s", view)
+	}
+	// Whitespace-only filter behaves like no filter.
+	m.filter = "   "
+	m.rebuild()
+	if paths := treeRowPaths(m); len(paths) != 4 {
+		t.Fatalf("blank filter rows = %v", paths)
+	}
+}
+
+func TestTreeFilterMultiTermHighlight(t *testing.T) {
+	m := testModel(0)
+	m.opts.Icons = false
+	m.width = 100
+	m.files = []diff.FileEntry{
+		{Path: "alpha/file_1.go", Status: diff.Modified, Added: 1},
+		{Path: "alpha/other.go", Status: diff.Modified, Added: 1},
+	}
+	m.rebuild()
+	m.filter = "alpha file_1"
+	m.rebuild()
+	var fileRow, dirRow diff.Row
+	for _, r := range m.rows {
+		if r.Node == nil {
+			continue
+		}
+		if r.Node.IsDir && r.Node.Name == "alpha" {
+			dirRow = r
+		}
+		if !r.Node.IsDir && r.Node.Name == "file_1.go" {
+			fileRow = r
+		}
+	}
+	if fileRow.Node == nil || dirRow.Node == nil {
+		t.Fatalf("filtered rows missing: %+v", m.rows)
+	}
+	hl := matchHighlightSeq(m)
+	fileLine := m.renderRow(fileRow, false, false, 100)
+	if !strings.Contains(fileLine, hl+"file_1") {
+		t.Fatalf("file term not highlighted: %q", fileLine)
+	}
+	dirLine := m.renderRow(dirRow, false, false, 100)
+	if !strings.Contains(dirLine, hl+"alpha") {
+		t.Fatalf("dir term not highlighted: %q", dirLine)
 	}
 }

@@ -269,16 +269,29 @@ func (m model) commentFilterActive() bool {
 	return strings.TrimSpace(m.commentsPage.filter) != ""
 }
 
-// commentRowMatches reports whether row matches the filter query (path, root
-// body or author, case-insensitive substring).
+// commentRowMatches reports whether row matches the filter query: the query
+// is split into whitespace-separated terms (AND) and each term must be a
+// case-insensitive substring of the path, root body or author (a term may hit
+// any of the three fields). An empty or blank query matches every row.
 func commentRowMatches(row commentRow, q string) bool {
-	if q == "" {
+	return commentRowMatchesTerms(row, queryTerms(q))
+}
+
+// commentRowMatchesTerms is commentRowMatches with the query already split
+// into terms, so a filtered list parses its query once instead of per row.
+func commentRowMatchesTerms(row commentRow, terms []string) bool {
+	if len(terms) == 0 {
 		return true
 	}
-	lq := strings.ToLower(q)
-	return strings.Contains(strings.ToLower(row.path), lq) ||
-		strings.Contains(strings.ToLower(commentRowSummary(row.c)), lq) ||
-		strings.Contains(strings.ToLower(row.c.RootAuthor()), lq)
+	path := strings.ToLower(row.path)
+	summary := strings.ToLower(commentRowSummary(row.c))
+	author := strings.ToLower(row.c.RootAuthor())
+	for _, t := range terms {
+		if !strings.Contains(path, t) && !strings.Contains(summary, t) && !strings.Contains(author, t) {
+			return false
+		}
+	}
+	return true
 }
 
 // commentsVisible returns the displayed rows: all rows when no filter is kept,
@@ -290,12 +303,13 @@ func (m model) commentsVisible() []commentRow {
 	if q == "" && sf == commentsFilterAll {
 		return rows
 	}
+	terms := queryTerms(q)
 	out := make([]commentRow, 0, len(rows))
 	for _, row := range rows {
 		if !sf.matches(m.commentRowStatus(row)) {
 			continue
 		}
-		if commentRowMatches(row, q) {
+		if commentRowMatchesTerms(row, terms) {
 			out = append(out, row)
 		}
 	}
@@ -602,7 +616,7 @@ func (m model) renderCommentRow(row commentRow, selected, hovered bool, width in
 	clippedLabel := clipPlain(label, labelBudget)
 	var labelSpans [][2]int
 	if q != "" {
-		labelSpans = substringMatchSpans(clippedLabel, q)
+		labelSpans = queryMatchSpans(clippedLabel, q)
 	}
 	writeField(m.theme.Body, clippedLabel, labelSpans)
 	b.add("  ")
@@ -624,8 +638,8 @@ func (m model) renderCommentRow(row commentRow, selected, hovered bool, width in
 		prefix := author + ": "
 		prefix = clipPlain(prefix, max(1, rest-4))
 		b.add("  ")
-		if q != "" {
-			writeField(m.theme.Dim, prefix, substringMatchSpans(prefix, q))
+		if q != "" && row.c.RootAuthor() != "" {
+			writeField(m.theme.Dim, prefix, queryMatchSpans(prefix, q))
 		} else {
 			b.addColored(m.theme.Dim, prefix)
 		}
@@ -636,7 +650,7 @@ func (m model) renderCommentRow(row commentRow, selected, hovered bool, width in
 			if budget > 0 {
 				clipped := clipPlain(summary, budget)
 				if q != "" {
-					writeField(m.theme.Body, clipped, substringMatchSpans(clipped, q))
+					writeField(m.theme.Body, clipped, queryMatchSpans(clipped, q))
 				} else {
 					b.addColored(m.theme.Body, clipped)
 				}
@@ -760,7 +774,10 @@ func (m model) handleCommentsMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 // commentsNoMatchText is the centred no-match message: the query, the status
 // filter or both.
 func (m model) commentsNoMatchText() string {
-	q := strings.TrimSpace(m.commentsPage.filter)
+	q := m.commentsPage.filter
+	if strings.TrimSpace(q) == "" {
+		q = ""
+	}
 	state := ""
 	if m.commentsStateFiltered() {
 		state = "state: " + m.commentsPage.stateFilter.label()

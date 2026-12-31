@@ -223,8 +223,8 @@ func init() {
 			switch {
 			case m.headerEditing():
 				return "input"
-			case m.filterMode || m.filter != "":
-				if m.filter == "" {
+			case m.filterMode || treeFilterActive(m):
+				if strings.TrimSpace(m.filter) == "" {
 					return "filter"
 				}
 				return "filter " + m.filter
@@ -690,7 +690,7 @@ func init() {
 		Badge: func(m model) string {
 			var parts []string
 			if m.commentFilterActive() {
-				parts = append(parts, "filter "+strings.TrimSpace(m.commentsPage.filter))
+				parts = append(parts, "filter "+m.commentsPage.filter)
 			} else if m.commentsPage.filterMode {
 				parts = append(parts, "filter")
 			}
