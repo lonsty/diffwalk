@@ -115,6 +115,7 @@ var completionGroups = []completionGroup{
 			"check": {"--stdin", "--null", "--json", "--jsonl", "--quiet"},
 			"rules": {"--json"},
 			"path":  {"--json"},
+			"init":  {"--repo"},
 		},
 	},
 	{

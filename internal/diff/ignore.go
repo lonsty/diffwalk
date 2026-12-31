@@ -159,6 +159,33 @@ func DefaultIgnoreFile() string { return defaultIgnoreHeader }
 // rule can override a built-in or global one.
 const RepoIgnoreName = ".diffwalkignore"
 
+// defaultRepoIgnoreTemplate is the commented template written to a
+// repository-local .diffwalkignore by `diffwalk ignore init --repo`. It is
+// all comments (no active rules), so creating it never changes which files are
+// low-attention until the user uncomments or adds a pattern.
+const defaultRepoIgnoreTemplate = `# diffwalk repository ignore rules (.diffwalkignore)
+# Low-attention files hidden from the change tree for this repository only.
+# These rules are appended after the global config (or the built-in defaults),
+# so a rule here wins over an earlier one and !pattern re-enables a file.
+# The syntax follows .gitignore:
+#   - one pattern per line; lines starting with # are comments
+#   - !pattern negates an earlier match
+#   - a trailing / matches directories and everything inside them
+#   - a pattern containing / is anchored to the repository root
+#   - a pattern without / matches a file or directory at any depth
+#   - *, ? and ** are wildcards; the last matching rule wins
+#
+# Examples (uncomment to use):
+# !go.sum
+# *.min.js
+# generated/
+# vendor/
+`
+
+// RepoIgnoreTemplate returns the commented template written to a repository
+// .diffwalkignore file.
+func RepoIgnoreTemplate() string { return defaultRepoIgnoreTemplate }
+
 // RepoIgnorePath returns the per-repository ignore file path for repoDir, or
 // "" when repoDir is empty.
 func RepoIgnorePath(repoDir string) string {
@@ -358,35 +385,58 @@ func (r *IgnoreRules) Merge(other *IgnoreRules) *IgnoreRules {
 	return out
 }
 
-// LoadEffectiveIgnoreRules returns the rules that apply in repoDir: the
-// global config rules (or the built-in defaults when globalPath is missing)
-// followed by the repository-local .diffwalkignore rules when that file
-// exists. A missing local file contributes nothing; an unreadable local file
-// (or one that is a directory) is reported as an error while the base rules
-// stay usable. When the global file is unreadable its error is returned
-// together with the base defaults, matching LoadIgnoreRules.
-func LoadEffectiveIgnoreRules(globalPath, repoDir string) (*IgnoreRules, error) {
+// IgnoreLayers is the result of loading the layered ignore configuration:
+// the global layer (the user config file, or the built-in defaults when that
+// file is missing), the repository-local .diffwalkignore layer when present,
+// and the effective rules (Global followed by Repo).
+type IgnoreLayers struct {
+	Global    *IgnoreRules
+	Repo      *IgnoreRules // nil when no repository-local file exists
+	Effective *IgnoreRules
+}
+
+// LoadIgnoreLayers reads both ignore layers for repoDir: the global rules from
+// globalPath (falling back to the built-in defaults when globalPath is missing)
+// and, when repoDir is non-empty and .diffwalkignore exists there, the local
+// rules tagged with source "repo". Effective is always Global merged with Repo
+// so callers can keep working even when an error is reported. Global read
+// errors are returned together with the base defaults, matching
+// LoadIgnoreRules; an unreadable local file or a directory at its path is
+// joined into the returned error and leaves Repo nil.
+func LoadIgnoreLayers(globalPath, repoDir string) (IgnoreLayers, error) {
 	base, gerr := LoadIgnoreRules(globalPath)
+	layers := IgnoreLayers{Global: base, Effective: base}
 	repoPath := RepoIgnorePath(repoDir)
 	if repoPath == "" {
-		return base, gerr
+		return layers, gerr
 	}
 	info, serr := os.Stat(repoPath)
 	if serr != nil {
 		if errors.Is(serr, os.ErrNotExist) {
-			return base, gerr
+			return layers, gerr
 		}
-		return base, errors.Join(gerr, serr)
+		return layers, errors.Join(gerr, serr)
 	}
 	if info.IsDir() {
-		return base, errors.Join(gerr, fmt.Errorf("%s is a directory", repoPath))
+		return layers, errors.Join(gerr, fmt.Errorf("repo ignore config %s is a directory", repoPath))
 	}
 	data, rerr := os.ReadFile(repoPath)
 	if rerr != nil {
-		return base, errors.Join(gerr, rerr)
+		return layers, errors.Join(gerr, rerr)
 	}
 	local := ParseIgnoreRulesWithSource(string(data), "repo")
-	return base.Merge(local), gerr
+	layers.Repo = local
+	layers.Effective = base.Merge(local)
+	return layers, gerr
+}
+
+// LoadEffectiveIgnoreRules returns the rules that apply in repoDir: the
+// global config rules (or the built-in defaults when globalPath is missing)
+// followed by the repository-local .diffwalkignore rules when that file
+// exists. It is LoadIgnoreLayers reduced to the merged effective rules.
+func LoadEffectiveIgnoreRules(globalPath, repoDir string) (*IgnoreRules, error) {
+	layers, err := LoadIgnoreLayers(globalPath, repoDir)
+	return layers.Effective, err
 }
 
 // WriteDefaultIgnoreFile writes the commented default rules to path, creating
@@ -411,4 +461,32 @@ func WriteDefaultIgnoreFile(path string) error {
 		return err
 	}
 	return f.Close()
+}
+
+// WriteRepoIgnoreFile writes the commented repository ignore template to
+// repoDir/.diffwalkignore. It never overwrites an existing file: a conflict
+// is reported as an error wrapping os.ErrExist. The repository directory must
+// already exist; no parent directories are created.
+func WriteRepoIgnoreFile(repoDir string) error {
+	path := RepoIgnorePath(repoDir)
+	if path == "" {
+		return fmt.Errorf("cannot determine the repository ignore config path")
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("%w: %s", os.ErrExist, path)
+		}
+		return err
+	}
+	if _, err := f.WriteString(RepoIgnoreTemplate()); err != nil {
+		f.Close()
+		os.Remove(path) // do not leave a partial file that blocks a retry
+		return err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(path)
+		return err
+	}
+	return nil
 }

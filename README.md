@@ -1555,7 +1555,7 @@ config files without starting the TUI:
 diffwalk ignore check [PATH...] [--stdin] [--null] [--json|--jsonl] [--quiet]  # is a path low-attention, and why
 diffwalk ignore rules [--json]          # list the active rules with line numbers
 diffwalk ignore path [--json]           # print the config path and whether it exists
-diffwalk ignore init                     # write the commented default rules
+diffwalk ignore init [--repo]           # write the commented default rules (or repo .diffwalkignore)
 ```
 
 - `check` resolves each path (relative to the current directory or the
@@ -1586,6 +1586,12 @@ diffwalk ignore init                     # write the commented default rules
   built-in one reports `repo`.
 - `init` writes the commented default rules to the global config file; it
   never overwrites an existing file and exits 1 naming it instead.
+  `init --repo` writes a commented `.diffwalkignore` template (examples only,
+  no active rules) to the current repository root, never overwrites an
+  existing file, and exits 2 when run outside a repository.
+- `rules` lists the rules from a single `LoadIgnoreLayers` read of the global
+  and repository layers, and reports `repo exists` from that same result;
+  `check` evaluates through the same layered loader.
 
 ## Design
 

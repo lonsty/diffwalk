@@ -26,7 +26,7 @@ const ignoreUsage = `usage:
   diffwalk ignore check [PATH...] [--stdin] [--null] [--json|--jsonl] [--quiet]
   diffwalk ignore rules [--json]
   diffwalk ignore path [--json]
-  diffwalk ignore init
+  diffwalk ignore init [--repo]
 
 check reports whether each path is a low-attention file under the active
 ignore rules and which rule line matched (exit 0 when at least one path is
@@ -41,14 +41,17 @@ rules lists the active rules (the user config file when present, otherwise
 the built-in defaults) with their source line numbers.
 path prints the global ignore config path and whether it exists.
 init writes the commented default rules to the global ignore config; it never
-overwrites an existing file and exits 1 when one is already there.
+overwrites an existing file and exits 1 when one is already there. With --repo
+it writes the commented repository template to .diffwalkignore in the current
+repository root instead (exit 2 outside a repository; it never overwrites an
+existing file).
 
 The global ignore config path is $XDG_CONFIG_HOME/diffwalk/ignore, or
 ~/.config/diffwalk/ignore when XDG_CONFIG_HOME is unset. A .diffwalkignore
 file at the repository root is layered on top of it: its rules are appended
 after the global (or built-in default) rules, so a local rule can override a
 global one with !pattern. checks, rules and path report the local file when
-run inside a repository; init only writes the global config.
+run inside a repository; init without --repo only writes the global config.
 
 `
 
@@ -437,33 +440,21 @@ func (c *ignoreCLI) cmdRules(args []string) int {
 	}
 	var repoPath string
 	var repoExists *bool
-	var repoRules []diff.IgnoreRuleInfo
-	rules, err := diff.LoadIgnoreRules(src.Path)
+	layers, err := diff.LoadIgnoreLayers(src.Path, repoDir)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk ignore rules: %v\n", err)
 		return 1
 	}
 	if repoDir != "" {
-		rsrc, rserr := repoIgnoreSourceDir(repoDir)
-		if rserr != nil {
-			fmt.Fprintf(c.stderr, "diffwalk ignore rules: %v\n", rserr)
-			return 1
-		}
-		repoPath = rsrc.Path
-		exists := rsrc.Exists
+		repoPath = diff.RepoIgnorePath(repoDir)
+		exists := layers.Repo != nil
 		repoExists = &exists
-		if exists {
-			data, rerr := os.ReadFile(repoPath)
-			if rerr != nil {
-				fmt.Fprintf(c.stderr, "diffwalk ignore rules: %v\n", rerr)
-				return 1
-			}
-			local := diff.ParseIgnoreRulesWithSource(string(data), "repo")
-			repoRules = local.Rules()
-			rules = rules.Merge(local)
-		}
 	}
-	infos := rules.Rules()
+	var repoRules []diff.IgnoreRuleInfo
+	if layers.Repo != nil {
+		repoRules = layers.Repo.Rules()
+	}
+	infos := layers.Effective.Rules()
 	if infos == nil {
 		infos = []diff.IgnoreRuleInfo{}
 	}
@@ -560,7 +551,7 @@ func (c *ignoreCLI) cmdPath(args []string) int {
 }
 
 func (c *ignoreCLI) cmdInit(args []string) int {
-	pf, err := parseFlags(args, nil, nil)
+	pf, err := parseFlags(args, nil, []string{"repo"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk ignore init: %v\n", err)
 		return 2
@@ -568,6 +559,9 @@ func (c *ignoreCLI) cmdInit(args []string) int {
 	if len(pf.pos) > 0 {
 		fmt.Fprintf(c.stderr, "diffwalk ignore init: unexpected argument %q\n", pf.pos[0])
 		return 2
+	}
+	if pf.bools["repo"] {
+		return c.cmdInitRepo()
 	}
 	path := diff.IgnoreConfigPath()
 	if path == "" {
@@ -577,6 +571,27 @@ func (c *ignoreCLI) cmdInit(args []string) int {
 	if err := diff.WriteDefaultIgnoreFile(path); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			fmt.Fprintf(c.stderr, "diffwalk ignore init: ignore config already exists: %s\n", path)
+			return 1
+		}
+		fmt.Fprintf(c.stderr, "diffwalk ignore init: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(c.stdout, "wrote %s\n", path)
+	return 0
+}
+
+// cmdInitRepo writes the commented repository template to .diffwalkignore in
+// the current repository root. Outside a repository it is a usage error.
+func (c *ignoreCLI) cmdInitRepo() int {
+	repo, derr := discoverFromDir(c.dir)
+	if derr != nil {
+		fmt.Fprintf(c.stderr, "diffwalk ignore init: %v\n", derr)
+		return 2
+	}
+	path := diff.RepoIgnorePath(repo.Dir)
+	if err := diff.WriteRepoIgnoreFile(repo.Dir); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			fmt.Fprintf(c.stderr, "diffwalk ignore init: ignore repo config already exists: %s\n", path)
 			return 1
 		}
 		fmt.Fprintf(c.stderr, "diffwalk ignore init: %v\n", err)
