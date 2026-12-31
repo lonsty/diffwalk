@@ -1363,6 +1363,26 @@ diffwalk mark clear [--dry-run] [--json] [--base REF] [--head REF] [--compare MO
   (plus `dryRun: true` under `--dry-run`); `--dry-run` writes nothing; a
   failed store write exits 1 without printing success rows.
 
+## Shell completion
+
+`diffwalk completion <bash|zsh|fish>` prints a static completion script built
+from the same subcommand/flag table as the CLIs:
+
+```bash
+eval "$(diffwalk completion bash)"                    # current bash session
+diffwalk completion zsh > "${fpath[1]}/_diffwalk"     # zsh
+diffwalk completion fish > ~/.config/fish/completions/diffwalk.fish
+```
+
+It completes the top-level options and subcommands (`comment`, `ignore`,
+`mark`, `completion`), each subcommand's sub-subcommands and flags, and the
+fixed values of `--compare` (`two-dot`/`three-dot`) and `--status`
+(`open`/`resolved`/`outdated`) at every level where they apply. The zsh
+script registers itself with `compdef`, so `eval "$(diffwalk completion zsh)"`
+works as well as dropping it on `fpath`. The command is read-only and never touches a
+repository or the database; `completion help` prints usage (exit 0) and an
+unknown shell exits 2.
+
 ## Ignore CLI
 
 `diffwalk ignore` exposes the low-attention rule engine and the

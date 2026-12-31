@@ -29,6 +29,7 @@ usage:
   diffwalk comment <list|export|scopes|summary|show|add|move|reply|edit|resolve|reopen|delete> [options]
   diffwalk ignore <check|rules|path|init> [options]
   diffwalk mark <list|add|remove|clear> [options]
+  diffwalk completion <bash|zsh|fish>
 
   With no argument the base ref is detected:
   origin/main, origin/master, origin/HEAD, the upstream branch,
@@ -85,6 +86,9 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "mark" {
 		os.Exit(runMarkCLI(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "completion" {
+		os.Exit(runCompletionCLI(os.Args[2:]))
 	}
 	debugArgs := make([]string, 0, len(os.Args))
 	for _, a := range os.Args[1:] {

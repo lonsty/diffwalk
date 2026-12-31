@@ -1,0 +1,51 @@
+# cli-completion Specification
+
+## Purpose
+
+记录 diffwalk 的 shell 补全脚本（bash/zsh/fish）输出契约：脚本覆盖的子命令、选项与固定取值，以及用法、错误与只读约束。
+
+## Requirements
+
+### Requirement: diffwalk completion 输出 shell 补全脚本
+
+`diffwalk completion <bash|zsh|fish>` SHALL 在标准输出打印对应 shell 的补全脚本并退出 0，且 MUST 只读，不访问仓库或数据库。bash 脚本 MUST 定义补全函数并以 `complete -F` 注册 diffwalk；zsh 脚本 MUST 以 `#compdef diffwalk` 开头；fish 脚本 MUST 含 `complete -c diffwalk` 行。
+
+#### Scenario: bash 补全
+- **WHEN** 用户运行 `diffwalk completion bash`
+- **THEN** 退出码 0，stdout 含 `complete -F` 与 `diffwalk`
+
+#### Scenario: zsh 与 fish 补全
+- **WHEN** 用户运行 `diffwalk completion zsh` 或 `diffwalk completion fish`
+- **THEN** 退出码分别为 0；zsh 输出以 `#compdef diffwalk` 开头，fish 输出含 `complete -c diffwalk` 行
+
+#### Scenario: 只读
+- **WHEN** 在非 git 目录且 DIFFWALK_HOME 为空运行 `diffwalk completion bash`
+- **THEN** 退出码 0，不创建任何目录或数据库
+
+### Requirement: 补全脚本覆盖子命令与常用选项
+
+三种 shell 的补全脚本 MUST 列出顶层子命令 `comment`、`ignore`、`mark`、`completion` 及前三者的全部子命令（comment 的 16 个、ignore 的 5 个、mark 的 5 个）以及各子命令的选项（`--json`/`--status`/`--base`/`--head`/`--compare`/`--scope`/`--dry-run`/`--stale`/`--markdown`/`--check` 等）。子命令层级 MUST 只补全子命令名，不把顶层选项当作子命令名推荐；zsh 的 `compadd` MUST 以 `--` 保护连字符开头的选项词，并在脚本末尾注册 `compdef _diffwalk diffwalk`；fish 脚本 MUST 不禁用文件补全。
+
+#### Scenario: 覆盖子命令与选项
+- **WHEN** 用户运行 `diffwalk completion bash`、`zsh` 或 `fish`
+- **THEN** 输出均含 `comment`/`ignore`/`mark` 及其子命令名与 `--json`/`--status`/`--stale`/`--markdown`/`--check` 等选项
+
+#### Scenario: 子命令层级不推荐顶层选项
+- **WHEN** 用户查看 script 中 `comment` 子命令层的候选词
+- **THEN** 候选只含 list/export/.../delete/help 等子命令名，不含 `--json` 或 `--version`
+
+#### Scenario: 用法与错误
+- **WHEN** 用户运行 `diffwalk completion`、`diffwalk completion powershell`、`diffwalk completion help`
+- **THEN** 前两者退出码 2 且 stderr 含 `usage:`；help 退出码 0 且 stdout 含 `usage:`
+
+### Requirement: 补全脚本给出值型选项的固定取值
+
+三种 shell 的补全脚本 MUST 为值型选项给出固定取值提示：顶层与子命令层的 `--compare` 给出 `two-dot`/`three-dot`，`--status` 给出 `open`/`resolved`/`outdated`；`--sort` 在 list 给出 `path|line|created|updated|status`、在 summary 给出 `path|total|updated`。bash 的平铺候选 MUST 包含这些取值词；zsh/fish MUST 能单独补全这些取值。
+
+#### Scenario: 顶层 --compare 取值
+- **WHEN** 用户运行 `diffwalk completion bash|zsh|fish`
+- **THEN** 输出含 `two-dot` 与 `three-dot`，且顶层 `--compare` 位置有取值候选
+
+#### Scenario: --status 取值
+- **WHEN** 用户运行 `diffwalk completion bash`
+- **THEN** 输出含 `open`、`resolved`、`outdated` 取值词
