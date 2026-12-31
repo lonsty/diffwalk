@@ -22,7 +22,7 @@ also works in the current shell.
 The scripts complete the top-level options and subcommands (comment, ignore,
 mark, completion, doctor, stats), each subcommand's sub-subcommands and flags, and the
 fixed values of --compare (two-dot|three-dot) and --status
-(open|resolved|outdated).
+(open|resolved|outdated|unresolved).
 `
 
 func runCompletionCLI(args []string) int {
@@ -91,13 +91,13 @@ var completionGroups = []completionGroup{
 		name: "comment",
 		subs: []string{"list", "export", "sessions", "send", "scopes", "summary", "review", "show", "reply", "edit", "add", "move", "resolve", "reopen", "delete", "help"},
 		subFlags: map[string][]string{
-			"list":     {"--json", "--jsonl", "--count", "--sort(path|line|created|updated|status|replies)", "--reverse", "--limit", "--offset", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"export":   {"--json", "--include-resolved", "--include-patch", "--out", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
+			"list":     {"--json", "--jsonl", "--count", "--sort(path|line|created|updated|status|replies)", "--reverse", "--limit", "--offset", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
+			"export":   {"--json", "--include-resolved", "--include-patch", "--out", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"sessions": {"--json", "--match"},
-			"send":     {"--to", "--dry-run", "--json", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
+			"send":     {"--to", "--dry-run", "--json", "--status(open)", "--path", "--author", "--text", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"scopes":   {"--json", "--empty", "--sort(updated|comments|key)", "--reverse", "--prune", "--dry-run", "--as"},
-			"summary":  {"--json", "--jsonl", "--by-dir", "--depth", "--sort(path|total|open|resolved|outdated|updated)", "--reverse", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"review":   {"--json", "--jsonl", "--markdown", "--out", "--check", "--sort(path|size|added|deleted|status|low|reviewed|unreviewed|comments)", "--reverse", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--base", "--head", "--compare(two-dot|three-dot)"},
+			"summary":  {"--json", "--jsonl", "--by-dir", "--depth", "--sort(path|total|open|resolved|outdated|updated)", "--reverse", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
+			"review":   {"--json", "--jsonl", "--markdown", "--out", "--check", "--sort(path|size|added|deleted|status|low|reviewed|unreviewed|comments)", "--reverse", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"show":     {"--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"reply":    {"--as", "--message", "--stdin", "--resolve", "--reopen", "--json"},
 			"edit":     {"--seq", "--as", "--message", "--stdin", "--json"},
@@ -105,7 +105,7 @@ var completionGroups = []completionGroup{
 			"move":     {"--path", "--new", "--old", "--stdin", "--as", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"resolve":  {"--all", "--stdin", "--path", "--author", "--text", "--since", "--until", "--dry-run", "--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)", "--as"},
 			"reopen":   {"--all", "--stdin", "--path", "--author", "--text", "--since", "--until", "--dry-run", "--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)", "--as"},
-			"delete":   {"--all", "--seq", "--stdin", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--dry-run", "--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)", "--as"},
+			"delete":   {"--all", "--seq", "--stdin", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--dry-run", "--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)", "--as"},
 		},
 	},
 	{

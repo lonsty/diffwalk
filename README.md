@@ -910,13 +910,13 @@ list.
 through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
-diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status|replies] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment export [--json] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status|replies] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment export [--json] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment sessions [--json] [--match QUERY]
-diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--prune [KEY]... [--dry-run] --as Claude]
-diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--json]
 diffwalk comment reply --stdin --as Claude [--resolve|--reopen] [--json]  # batch JSONL {"id","message"}
@@ -929,7 +929,7 @@ diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--t
 diffwalk comment resolve --stdin --as Claude [--json]  # batch JSONL {"id","resolve"}
 diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment reopen --stdin --as Claude [--json]  # batch JSONL {"id","resolve"}
-diffwalk comment delete <id>... [--all [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
+diffwalk comment delete <id>... [--all [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment delete <id> --seq N --as Claude [--json]
 diffwalk comment delete --stdin --as Claude [--json]  # batch JSONL {"id","seq"}
 ```
@@ -1090,10 +1090,13 @@ diffwalk comment delete --stdin --as Claude [--json]  # batch JSONL {"id","seq"}
   exits 2 naming the missing message and the thread's message count.
   `reply --json` and `edit --json` print the updated comment object in the
   same shape as `show --json`.
-- `list` accepts `--status open|resolved|outdated` (repeatable or
+- `list` accepts `--status open|resolved|outdated|unresolved` (repeatable or
   comma-separated) to filter by the same three mutually exclusive types the
-  counts use; an unknown value exits with code 2, and filtering requires a
-  derivable scope so outdated state is known. `list` and `export` also accept
+  counts use; `unresolved` is a convenience expansion to `open` + `outdated`
+  (the same pair `review --check` counts as pending), so `--status unresolved
+  --status resolved` covers all comments; `send` still accepts only `open`
+  and rejects `unresolved`; an unknown value exits with code 2, and filtering
+  requires a derivable scope so outdated state is known. `list` and `export` also accept
   a repeatable or comma-separated `--path PATH` that keeps only comments whose
   path equals PATH or sits under that directory prefix (`dir`, `dir/`,
   `dir//` and `./dir` match `dir/b.txt`, not `dirty.txt`); `--path` combines with `--status`, an empty

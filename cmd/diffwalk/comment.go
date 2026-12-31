@@ -21,13 +21,13 @@ import (
 )
 
 const commentUsage = `usage:
-  diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status|replies] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment export [--json] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status|replies] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment export [--json] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment sessions [--json] [--match QUERY]
-  diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--prune [KEY]... [--dry-run] --as NAME]
-  diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--json]
   diffwalk comment reply --stdin --as NAME [--resolve|--reopen] [--json]
@@ -41,7 +41,7 @@ const commentUsage = `usage:
   diffwalk comment resolve --stdin --as NAME [--json]
   diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment reopen --stdin --as NAME [--json]
-  diffwalk comment delete <id>... [--all [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
+  diffwalk comment delete <id>... [--all [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment delete <id> --seq N --as NAME [--json]
   diffwalk comment delete --stdin --as NAME [--json]
 
@@ -170,7 +170,7 @@ Without --scope, list/export/summary/show derive the current scope from the
 work tree the same way the TUI does. show accepts one or more comment ids
 (space or comma separated); one id prints one comment, several print each in
 input order (--json becomes an array).
---status filters list/export/summary to open, resolved or outdated comments
+--status filters list/export/summary/review/delete to open, resolved, outdated or unresolved (open+outdated) comments
 (repeatable or comma-separated); --path filters to a file or directory prefix
 (repeatable or comma-separated); --since/--until filter by creation time
 (window, see below); --author filters by root message author
@@ -771,22 +771,32 @@ func discoverIn(dir string) (*git.Repository, error) {
 	return git.Discover()
 }
 
-// cliStatusTypes validates and normalizes --status values: open, resolved and
-// outdated, the mutually exclusive three-type vocabulary. Unknown values are
-// returned as an error naming the first offender.
+// cliStatusTypes validates and normalizes --status values: the mutually
+// exclusive three-type vocabulary open, resolved and outdated, plus the
+// convenience value unresolved, which expands to open + outdated. Unknown
+// values are returned as an error naming the first offender.
 func cliStatusTypes(raw []string) ([]string, error) {
 	seen := map[string]bool{}
 	var out []string
-	for _, v := range raw {
-		v = strings.ToLower(strings.TrimSpace(v))
+	add := func(v string) {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	for _, rawV := range raw {
+		v := strings.ToLower(strings.TrimSpace(rawV))
 		switch v {
 		case "open", "resolved", "outdated":
-			if !seen[v] {
-				seen[v] = true
-				out = append(out, v)
-			}
+			add(v)
+		case "unresolved":
+			// unresolved is a convenience expansion of the open and outdated
+			// exclusive types (the same pair review --check counts as
+			// pending), not a fourth exclusive state.
+			add("open")
+			add("outdated")
 		default:
-			return nil, fmt.Errorf("unknown --status %q (use open, resolved or outdated)", v)
+			return nil, fmt.Errorf("unknown --status %q (use open, resolved, outdated or unresolved)", v)
 		}
 	}
 	return out, nil
@@ -1094,7 +1104,7 @@ func (c *commentCLI) cmdExport(args []string) int {
 		return 2
 	}
 	if pf.bools["__seen_status"] && len(pf.multi["status"]) == 0 {
-		fmt.Fprintln(c.stderr, `diffwalk comment export: --status needs a value (use open, resolved or outdated)`)
+		fmt.Fprintln(c.stderr, `diffwalk comment export: --status needs a value (use open, resolved, outdated or unresolved)`)
 		return 2
 	}
 	if pf.bools["__seen_path"] && len(pf.multi["path"]) == 0 {
@@ -1448,7 +1458,7 @@ func (c *commentCLI) cmdList(args []string) int {
 		return 2
 	}
 	if pf.bools["__seen_status"] && len(pf.multi["status"]) == 0 {
-		fmt.Fprintln(c.stderr, `diffwalk comment list: --status needs a value (use open, resolved or outdated)`)
+		fmt.Fprintln(c.stderr, `diffwalk comment list: --status needs a value (use open, resolved, outdated or unresolved)`)
 		return 2
 	}
 	if pf.bools["__seen_path"] && len(pf.multi["path"]) == 0 {
@@ -1716,7 +1726,7 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		return 2
 	}
 	if pf.bools["__seen_status"] && len(pf.multi["status"]) == 0 {
-		fmt.Fprintln(c.stderr, `diffwalk comment summary: --status needs a value (use open, resolved or outdated)`)
+		fmt.Fprintln(c.stderr, `diffwalk comment summary: --status needs a value (use open, resolved, outdated or unresolved)`)
 		return 2
 	}
 	if pf.bools["__seen_path"] && len(pf.multi["path"]) == 0 {
@@ -4270,7 +4280,7 @@ func (c *commentCLI) cmdDelete(args []string) int {
 		}
 	}
 	if pf.bools["__seen_status"] && len(pf.multi["status"]) == 0 {
-		fmt.Fprintln(c.stderr, `diffwalk comment delete: --status needs a value (use open, resolved or outdated)`)
+		fmt.Fprintln(c.stderr, `diffwalk comment delete: --status needs a value (use open, resolved, outdated or unresolved)`)
 		return 2
 	}
 	if pf.bools["__seen_path"] && len(pf.multi["path"]) == 0 {

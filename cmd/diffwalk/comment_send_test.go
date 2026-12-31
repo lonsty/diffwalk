@@ -244,11 +244,15 @@ func TestCommentCLISendErrors(t *testing.T) {
 	fix := newSendConfigDir(t, "aaaaaaaa-1111-2222-3333-444444444444", "alpha", r.dir, "idle", "tok-a")
 	t.Setenv("CLAUDE_CONFIG_DIR", fix.dir)
 
-	// Only --status open is accepted (resolved/outdated cannot be sent).
-	for _, st := range []string{"resolved", "outdated"} {
+	// Only --status open is accepted (resolved/outdated/unresolved cannot be sent).
+	for _, st := range []string{"resolved", "outdated", "unresolved"} {
 		if code, _, errs := r.run(t, "", "send", "--to", "alpha", "--status", st); code != 2 || !strings.Contains(errs, "--status "+st+" is not supported") {
 			t.Fatalf("--status %s: code=%d errs=%q", st, code, errs)
 		}
+	}
+	// Unknown --status still reports the accepted vocabulary.
+	if code, _, errs := r.run(t, "", "send", "--to", "alpha", "--status", "bogus"); code != 2 || !strings.Contains(errs, "use open, resolved, outdated or unresolved") {
+		t.Fatalf("--status bogus: code=%d errs=%q", code, errs)
 	}
 	// Missing --to and positional arguments are usage errors.
 	if code, _, errs := r.run(t, "", "send"); code != 2 || !strings.Contains(errs, "--to") {

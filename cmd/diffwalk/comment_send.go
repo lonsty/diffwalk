@@ -186,7 +186,7 @@ func (c *commentCLI) cmdSend(args []string) int {
 		return 2
 	}
 	if pf.bools["__seen_status"] && len(pf.multi["status"]) == 0 {
-		fmt.Fprintln(c.stderr, `diffwalk comment send: --status needs a value (use open, resolved or outdated)`)
+		fmt.Fprintln(c.stderr, `diffwalk comment send: --status needs a value (use open, resolved, outdated or unresolved)`)
 		return 2
 	}
 	if pf.bools["__seen_path"] && len(pf.multi["path"]) == 0 {
@@ -199,10 +199,21 @@ func (c *commentCLI) cmdSend(args []string) int {
 	if !c.validateTextFilters("send", pf) {
 		return 2
 	}
+	// Validate the --status vocabulary first (unknown values list the
+	// accepted set), then reject anything but open under its own name; the
+	// raw words are checked so "unresolved" is named rather than the
+	// expanded "open"/"outdated" pair.
 	statusFilter, err := cliStatusTypes(pf.multi["status"])
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment send: %v\n", err)
 		return 2
+	}
+	for _, raw := range pf.multi["status"] {
+		st := strings.ToLower(strings.TrimSpace(raw))
+		if st != "open" {
+			fmt.Fprintf(c.stderr, "diffwalk comment send: --status %s is not supported: only open comments can be sent\n", st)
+			return 2
+		}
 	}
 	for _, st := range statusFilter {
 		if st != "open" {

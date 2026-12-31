@@ -110,7 +110,7 @@ func (c *commentCLI) cmdReview(args []string) int {
 		return 2
 	}
 	if pf.bools["__seen_status"] && len(pf.multi["status"]) == 0 {
-		fmt.Fprintln(c.stderr, `diffwalk comment review: --status needs a value (use open, resolved or outdated)`)
+		fmt.Fprintln(c.stderr, `diffwalk comment review: --status needs a value (use open, resolved, outdated or unresolved)`)
 		return 2
 	}
 	if pf.bools["__seen_path"] && len(pf.multi["path"]) == 0 {
