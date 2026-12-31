@@ -147,7 +147,6 @@ func TestCommentResolveBatchErrorsAndRollback(t *testing.T) {
 	for _, args := range [][]string{
 		{"resolve", "--stdin", c1, "--as", "Claude"},
 		{"resolve", "--stdin", "--all", "--as", "Claude"},
-		{"resolve", "--stdin", "--dry-run", "--as", "Claude"},
 		{"resolve", "--stdin", "--text", "x", "--as", "Claude"},
 		{"resolve", "--stdin", "--path", "a.txt", "--as", "Claude"},
 		{"resolve", "--stdin", "--scope", "x", "--as", "Claude"},

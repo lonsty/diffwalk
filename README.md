@@ -944,9 +944,9 @@ diffwalk comment add --stdin [--message TEXT] --as Claude [--dry-run] [--json]  
 diffwalk comment move <id> --path PATH (--new N | --old N) --as Claude [--dry-run] [--json]
 diffwalk comment move --stdin --as Claude [--dry-run] [--json]
 diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
-diffwalk comment resolve --stdin --as Claude [--json]  # batch JSONL {"id","resolve"}
+diffwalk comment resolve --stdin --as Claude [--dry-run] [--json]  # batch JSONL {"id","resolve"}
 diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
-diffwalk comment reopen --stdin --as Claude [--json]  # batch JSONL {"id","resolve"}
+diffwalk comment reopen --stdin --as Claude [--dry-run] [--json]  # batch JSONL {"id","resolve"}
 diffwalk comment delete <id>... [--all [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment delete <id> --seq N --as Claude [--json]
 diffwalk comment delete --stdin --as Claude [--json]  # batch JSONL {"id","seq"}
@@ -1017,10 +1017,13 @@ diffwalk comment delete --stdin --as Claude [--json]  # batch JSONL {"id","seq"}
   required, `resolve` a boolean when present, unique ids, no unknown fields,
   empty input exits 2) and a missing or foreign id rolls the whole batch back
   with exit code 1 naming the input line and `batch rolled back, nothing
-  changed`. `--stdin` rejects positional ids, `--all`, `--dry-run` and the
-  `--all`-only flags with exit code 2; text prints `<id> resolved by <actor>`
-  or `<id> reopened by <actor>` per row and `--json` prints the array of
-  comment objects.
+  changed`. `--stdin` rejects positional ids, `--all` and the `--all`-only
+  flags with exit code 2; text prints `<id> resolved by <actor>` or
+  `<id> reopened by <actor>` per row and `--json` prints the array of comment
+  objects. `--dry-run` with `--stdin` opens the store read-only, checks every
+  row (a missing id exits 1 naming the line (`nothing changed`) and changes nothing) and prints
+  `<id> would be resolved|would be reopened by <actor>` per row (with
+  `--json`, the array of current comment objects).
 - Every write command requires `--as <name>`; for `reply`, `resolve` and
   `reopen` that name becomes the message/resolver author with source `claude`,
   while `edit` keeps the root message's original author and source (it only

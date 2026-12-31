@@ -125,6 +125,15 @@
 - **WHEN** 用户运行 `diffwalk completion bash|zsh|fish`
 - **THEN** stats 选项列表出现 `--jsonl`，`--sort` 取值提示包含 `avg` 与 `attention`
 
+### Requirement: 补全脚本保留 resolve/reopen --stdin 的 --dry-run
+
+三种 shell 的补全脚本 MUST 继续为 `comment resolve`/`comment reopen` 提供 `--dry-run`（`--stdin` 也可使用）。
+
+#### Scenario: 补全含 dry-run
+
+- **WHEN** 用户运行 `diffwalk completion bash|zsh|fish`
+- **THEN** `comment:resolve` 与 `comment:reopen` 的选项列表中出现 `--dry-run`
+
 ### Requirement: 补全脚本包含 comment add --dry-run
 
 三种 shell 的补全脚本 MUST 为 `comment add` 提供 `--dry-run`。

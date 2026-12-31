@@ -38,9 +38,9 @@ const commentUsage = `usage:
   diffwalk comment move <id> --path PATH (--new N | --old N) --as NAME [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment move --stdin --as NAME [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
-  diffwalk comment resolve --stdin --as NAME [--json]
+  diffwalk comment resolve --stdin --as NAME [--dry-run] [--json]
   diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
-  diffwalk comment reopen --stdin --as NAME [--json]
+  diffwalk comment reopen --stdin --as NAME [--dry-run] [--json]
   diffwalk comment delete <id>... [--all [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment delete <id> --seq N --as NAME [--json]
   diffwalk comment delete --stdin --as NAME [--json]
@@ -57,7 +57,10 @@ reopen --stdin read JSONL rows {"id"} (apply the subcommand's action) or
 transaction: a bad row, duplicate id, missing id or unknown field rejects or
 rolls back the whole batch naming the input line; text prints one
 "<id> resolved by <as>" / "<id> reopened by <as>" line per row and --json
-prints an array of comment objects.
+prints an array of comment objects. --dry-run runs every row check with the
+store opened read-only and changes nothing: text prints "<id> would be
+resolved|would be reopened by <as>" per row and --json prints the array of
+current comment objects.
 --message - reads the message body from standard input (reply or edit).
 reply --stdin reads JSONL rows {"id","message"} from standard input (blank
 lines skipped; a row id and non-empty message are required; the same id may
@@ -4532,10 +4535,6 @@ func (c *commentCLI) cmdResolveBatch(sub string, resolved bool, pf parsedFlags) 
 		fmt.Fprintf(c.stderr, "diffwalk comment %s: --stdin cannot be combined with --all\n", sub)
 		return 2
 	}
-	if pf.bools["dry-run"] {
-		fmt.Fprintf(c.stderr, "diffwalk comment %s: --stdin does not support --dry-run\n", sub)
-		return 2
-	}
 	for _, f := range []string{"scope", "base", "head", "compare", "since", "until"} {
 		if _, ok := pf.values[f]; ok {
 			fmt.Fprintf(c.stderr, "diffwalk comment %s: --%s only applies with --all\n", sub, f)
@@ -4566,7 +4565,14 @@ func (c *commentCLI) cmdResolveBatch(sub string, resolved bool, pf parsedFlags) 
 		fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
 		return 2
 	}
-	repo, db, ok := c.openRepoDB()
+	dryRun := pf.bools["dry-run"]
+	var repo *git.Repository
+	var db *store.DB
+	if dryRun {
+		repo, db, ok = c.openRepoDBReadOnly()
+	} else {
+		repo, db, ok = c.openRepoDB()
+	}
 	if !ok {
 		return 1
 	}
@@ -4584,6 +4590,41 @@ func (c *commentCLI) cmdResolveBatch(sub string, resolved bool, pf parsedFlags) 
 		} else {
 			verbs = append(verbs, "reopened")
 		}
+	}
+	if dryRun {
+		// Preview only: every row is validated (all ids must exist) without
+		// changing any comment's resolved state.
+		updated := make([]comment.Comment, 0, len(rows))
+		scopes := make([]string, 0, len(rows))
+		for _, row := range rows {
+			cm, err := db.GetComment(row.ID)
+			if err != nil {
+				if errors.Is(err, store.ErrCommentNotFound) {
+					fmt.Fprintf(c.stderr, "diffwalk comment %s: line %d: comment %q not found in this repository; nothing changed\n", sub, row.Line, row.ID)
+				} else {
+					fmt.Fprintf(c.stderr, "diffwalk comment %s: line %d: %v\n", sub, row.Line, err)
+				}
+				return 1
+			}
+			scope, err := db.CommentScope(cm.ID)
+			if err != nil {
+				if errors.Is(err, store.ErrCommentNotFound) {
+					fmt.Fprintf(c.stderr, "diffwalk comment %s: line %d: comment %q not found in this repository; nothing changed\n", sub, row.Line, row.ID)
+				} else {
+					fmt.Fprintf(c.stderr, "diffwalk comment %s: line %d: %v\n", sub, row.Line, err)
+				}
+				return 1
+			}
+			updated = append(updated, cm)
+			scopes = append(scopes, scope)
+		}
+		if pf.bools["json"] {
+			return c.encodeCLICommentsScoped(repo, db, updated, scopes, sub)
+		}
+		for i, cm := range updated {
+			fmt.Fprintf(c.stdout, "%s %s by %s\n", cm.ID, bulkVerb(verbs[i], true), actor.Name)
+		}
+		return 0
 	}
 	updated, scopes, err := db.SetResolvedEach(inputs, actor)
 	if err != nil {
