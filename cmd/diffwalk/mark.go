@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 
 	"github.com/lonsty/diffwalk/internal/diff"
 	"github.com/lonsty/diffwalk/internal/git"
@@ -20,6 +21,8 @@ type markCLI struct {
 
 const markUsage = `usage:
   diffwalk mark list [--json] [--reviewed|--unreviewed] [--low-attention] [--base REF] [--head REF] [--compare MODE]
+  diffwalk mark list --stale [--json] [--base REF] [--head REF] [--compare MODE]
+  diffwalk mark list --scope KEY [--json]
   diffwalk mark add PATH... [--all] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark remove PATH... [--all] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark clear [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
@@ -32,7 +35,12 @@ list prints every changed file of the current comparison with its review
 state (text: "<reviewed|unreviewed>  <status>  <path>  +A -D"); --reviewed and
 --unreviewed narrow the list (mutually exclusive), --low-attention keeps only
 low-attention files, and --json prints one object with scope/base/head/compare,
-counts and the files array.
+counts and the files array. --stale lists the stored marks that no longer
+verify (fingerprint changed or path left the change list) as "<path>  stale"
+(--json: stale:true and paths); --scope KEY lists every stored mark of an
+explicit scope as "<path>  stored" without deriving the comparison (--json:
+stored:true and paths). --stale and --scope are mutually exclusive with the
+filters above.
 
 add marks the named changed files reviewed, remove unmarks them, and clear
 drops every stored mark of the scope (including stale marks of files no
@@ -42,7 +50,7 @@ the current comparison. --dry-run prints what would change without writing the
 store; list and --dry-run never create the database.
 
 The comparison is derived from the work tree like the TUI and the comment CLI
-(DIFFWALK_BASE and DIFFWALK_COMPARE provide defaults); mark commands do not
+(DIFFWALK_BASE and DIFFWALK_COMPARE provide defaults); add/remove/clear do not
 take --scope because they need the current change list and fingerprints.
 `
 
@@ -109,6 +117,28 @@ type markSetResult struct {
 	DryRun bool     `json:"dryRun,omitempty"`
 }
 
+// markStaleResult is `mark list --stale --json`: the stored marks of the
+// current scope that no longer verify (fingerprint changed or path left the
+// change list).
+type markStaleResult struct {
+	Scope   string   `json:"scope"`
+	Base    string   `json:"base"`
+	Head    string   `json:"head"`
+	Compare string   `json:"compare"`
+	Total   int      `json:"total"`
+	Stale   bool     `json:"stale"`
+	Paths   []string `json:"paths"`
+}
+
+// markStoredResult is `mark list --scope KEY --json`: every path with a stored
+// mark in the explicit scope, without fingerprint verification.
+type markStoredResult struct {
+	Scope  string   `json:"scope"`
+	Stored bool     `json:"stored"`
+	Total  int      `json:"total"`
+	Paths  []string `json:"paths"`
+}
+
 // markState is the resolved comparison plus the changed files and their
 // current review marks, shared by all mark subcommands.
 type markState struct {
@@ -122,6 +152,26 @@ type markState struct {
 	// stale fingerprints and paths no longer in the change list), read from
 	// the same read-only snapshot as marked.
 	stored []string
+}
+
+// changedFilesForSpec loads the changed files of spec with the same ignore
+// rules the TUI uses and computes their two-sided review fingerprints. An
+// unreadable ignore config is reported to stderr (prefixed with sub) and
+// falls back to the defaults, matching the TUI.
+func changedFilesForSpec(sub string, stderr io.Writer, repo *git.Repository, spec scopeSpec) ([]diff.FileEntry, map[string]string, error) {
+	rules, ierr := diff.LoadIgnoreRules(diff.IgnoreConfigPath())
+	if ierr != nil {
+		fmt.Fprintf(stderr, "%s: ignore config: %v\n", sub, ierr)
+	}
+	files, err := repo.ListChangedOpts(spec.mode, spec.baseRef.Rev(), spec.head.Rev(), rules.Match, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	paths := make([]string, 0, len(files))
+	for i := range files {
+		paths = append(paths, files[i].Path)
+	}
+	return files, store.PathFingerprints(repo, spec.base, spec.head, paths), nil
 }
 
 // resolveMarkState derives the current comparison, lists the changed files
@@ -150,13 +200,7 @@ func (c *markCLI) resolveMarkState(sub string, pf parsedFlags) (*markState, int)
 		return nil, 1
 	}
 	defer db.Close()
-	rules, ierr := diff.LoadIgnoreRules(diff.IgnoreConfigPath())
-	if ierr != nil {
-		// Match the TUI: an unreadable ignore config falls back to defaults
-		// and reports the problem, but the file list still loads.
-		fmt.Fprintf(c.stderr, "diffwalk mark %s: ignore config: %v\n", sub, ierr)
-	}
-	files, err := repo.ListChangedOpts(spec.mode, spec.baseRef.Rev(), spec.head.Rev(), rules.Match, false)
+	files, fps, err := changedFilesForSpec("diffwalk mark "+sub, c.stderr, repo, spec)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk mark %s: %v\n", sub, err)
 		return nil, 1
@@ -165,14 +209,13 @@ func (c *markCLI) resolveMarkState(sub string, pf parsedFlags) (*markState, int)
 	for i := range files {
 		paths = append(paths, files[i].Path)
 	}
-	fps := store.PathFingerprints(repo, spec.base, spec.head, paths)
 	marked := db.LoadMarks(spec.key, paths, fps)
 	stored := db.MarkedPaths(spec.key)
 	return &markState{repo: repo, spec: spec, baseCommit: spec.base, files: files, fps: fps, marked: marked, stored: stored}, 0
 }
 
 func (c *markCLI) cmdList(args []string) int {
-	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare"}, []string{"json", "reviewed", "unreviewed", "low-attention"})
+	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare"}, []string{"json", "reviewed", "unreviewed", "low-attention", "stale"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", err)
 		return 2
@@ -184,6 +227,31 @@ func (c *markCLI) cmdList(args []string) int {
 	if pf.bools["reviewed"] && pf.bools["unreviewed"] {
 		fmt.Fprintln(c.stderr, "diffwalk mark list: --reviewed and --unreviewed are mutually exclusive")
 		return 2
+	}
+	_, hasScope := pf.values["scope"]
+	if pf.bools["stale"] {
+		if hasScope {
+			fmt.Fprintln(c.stderr, "diffwalk mark list: --stale cannot be combined with --scope")
+			return 2
+		}
+		if pf.bools["reviewed"] || pf.bools["unreviewed"] || pf.bools["low-attention"] {
+			fmt.Fprintln(c.stderr, "diffwalk mark list: --stale cannot be combined with --reviewed, --unreviewed or --low-attention")
+			return 2
+		}
+		return c.cmdListStale(pf)
+	}
+	if hasScope {
+		if pf.bools["reviewed"] || pf.bools["unreviewed"] || pf.bools["low-attention"] {
+			fmt.Fprintln(c.stderr, "diffwalk mark list: --scope cannot be combined with --reviewed, --unreviewed or --low-attention")
+			return 2
+		}
+		for _, f := range []string{"base", "head", "compare"} {
+			if _, ok := pf.values[f]; ok {
+				fmt.Fprintf(c.stderr, "diffwalk mark list: --scope cannot be combined with --%s\n", f)
+				return 2
+			}
+		}
+		return c.cmdListScope(pf)
 	}
 	st, code := c.resolveMarkState("list", pf)
 	if st == nil {
@@ -242,6 +310,93 @@ func (c *markCLI) cmdList(args []string) int {
 			low = "  low"
 		}
 		fmt.Fprintf(c.stdout, "%s  %s  %s  +%d -%d%s\n", state, f.Status, f.Path, f.Added, f.Deleted, low)
+	}
+	return 0
+}
+
+// cmdListStale prints the stored marks of the current scope that no longer
+// verify: fingerprint changed, or the path left the change list. Those are
+// the rows `mark clear` would drop without them showing up in a normal list.
+func (c *markCLI) cmdListStale(pf parsedFlags) int {
+	st, code := c.resolveMarkState("list", pf)
+	if st == nil {
+		return code
+	}
+	res := markStaleResult{
+		Scope: st.spec.key, Base: st.spec.baseRef.Label(), Head: st.spec.head.Label(),
+		Compare: st.spec.mode.String(), Stale: true, Paths: staleMarkPaths(st.stored, st.marked),
+	}
+	res.Total = len(res.Paths)
+	if pf.bools["json"] {
+		enc := json.NewEncoder(c.stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(res); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	if len(res.Paths) == 0 {
+		fmt.Fprintln(c.stdout, "no files")
+		return 0
+	}
+	for _, p := range res.Paths {
+		fmt.Fprintf(c.stdout, "%s  stale\n", p)
+	}
+	return 0
+}
+
+// staleMarkPaths returns the stored paths whose mark no longer verifies
+// (not in the current reviewed set), in ascending order.
+func staleMarkPaths(stored []string, marked map[string]bool) []string {
+	out := make([]string, 0, len(stored))
+	for _, p := range stored {
+		if !marked[p] {
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// cmdListScope prints every path with a stored mark in the explicit scope
+// key. It does not derive the comparison (the key may name an older range or
+// MR), so fingerprints are not verified and paths are reported as stored.
+func (c *markCLI) cmdListScope(pf parsedFlags) int {
+	key := pf.values["scope"]
+	repo, err := discoverFromDir(c.dir)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", err)
+		return 1
+	}
+	db, err := store.OpenReadOnly(repo)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", err)
+		return 1
+	}
+	defer db.Close()
+	paths := db.MarkedPaths(key)
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	res := markStoredResult{Scope: key, Stored: true, Total: len(out), Paths: out}
+	if pf.bools["json"] {
+		enc := json.NewEncoder(c.stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(res); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	if len(out) == 0 {
+		fmt.Fprintln(c.stdout, "no files")
+		return 0
+	}
+	for _, p := range out {
+		fmt.Fprintf(c.stdout, "%s  stored\n", p)
 	}
 	return 0
 }

@@ -886,6 +886,7 @@ diffwalk comment sessions [--json] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json] [--empty] [--prune [KEY]... [--dry-run] --as Claude]
 diffwalk comment summary [--json|--jsonl] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment review [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--json]
 diffwalk comment edit <id> [--seq N] --as Claude --message "clarified wording" [--json]
@@ -1104,6 +1105,24 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   `--status` exit 2, `--status` needs a known outdated state or exits 1) and
   counts only the matching comments; without filters it counts the whole
   scope. It modifies nothing.
+- `review` prints a read-only combined panel of the range derived from the
+  work tree, for scripts that want comment and review-mark state in one call:
+  four scope header lines (`scope   : <key> (<mr|range>)`, `base    : <label>`,
+  `head    : <label>`, `compare : <two-dot|three-dot>`), the comment summary
+  `comments: <total> (open O, resolved R, outdated X)`, the mark summary
+  `marks   : <files> files · <reviewed> reviewed · <unreviewed> unreviewed · <low> low`,
+  then one row per changed file in path order:
+  `<reviewed|unreviewed>  <status>  <path>  comments: O open, R resolved, X outdated`
+  (low-attention files append `  low`); an empty change list prints `no files`
+  after the headers. `--json` outputs `scope`/`base`/`head`/`compare`/
+  `comments{total,open,resolved,outdated}`/`marks{files,reviewed,unreviewed,lowAttention}`/
+  `files[{path,status,reviewed,lowAttention,comments{open,resolved,outdated}}]`.
+  The same `--status`/`--path`/`--author`/`--text`/`--since`/`--until` filters
+  as `list` narrow the comment counts only; file rows and mark counts always
+  cover every changed file. `--scope` is rejected (exit 2) because `review`
+  derives the comparison from the work tree; the store is opened read-only,
+  so a missing database means zero comments and zero marks and is never
+  created.
 - `list`, `show` and `summary` without `--scope` derive the current MR or range
   from the work tree exactly like the TUI; `--scope` selects another stored scope key.
   `show` reports the comment's scope and its derived outdated state when the
@@ -1278,6 +1297,8 @@ the file tree) outside the TUI:
 
 ```bash
 diffwalk mark list [--json] [--reviewed|--unreviewed] [--low-attention] [--base REF] [--head REF] [--compare MODE]
+diffwalk mark list --stale [--json] [--base REF] [--head REF] [--compare MODE]
+diffwalk mark list --scope KEY [--json]
 diffwalk mark add PATH... [--all] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark remove PATH... [--all] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark clear [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
@@ -1292,6 +1313,17 @@ diffwalk mark clear [--dry-run] [--json] [--base REF] [--head REF] [--compare MO
 - `list`, `--dry-run` and empty writes open the store read-only: they never
   create the data directory or database file and write nothing (a missing
   database means no marks).
+- `list --stale` shows the stored marks of the current scope that no longer
+  verify (fingerprint changed or the path left the change list): text rows
+  `<path>  stale` in path order (`no files` when none), `--json` outputs
+  `{scope,base,head,compare,total,stale:true,paths}`. `list --scope KEY` lists
+  every stored mark of an explicit scope key as `<path>  stored` (path order,
+  `no files` when none) without deriving the comparison or verifying
+  fingerprints; `--json` outputs `{scope,stored:true,total,paths}`. Both
+  options are mutually exclusive with `--reviewed`/`--unreviewed`/
+  `--low-attention` and with each other (exit 2); `--scope` also rejects
+  `--base`/`--head`/`--compare` (exit 2); `add`/`remove`/`clear` still
+  reject `--scope`.
 - `list` prints every changed file of the range: text rows are
   `<reviewed|unreviewed>  <status>  <path>  +A -D` (low-attention files append
   `  low`); `--reviewed` and `--unreviewed` narrow the rows (mutually

@@ -25,6 +25,7 @@ const commentUsage = `usage:
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json] [--empty] [--prune [KEY]... [--dry-run] --as NAME]
   diffwalk comment summary [--json|--jsonl] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment review [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--json]
   diffwalk comment edit <id> [--seq N] --as NAME --message TEXT|- [--json]
@@ -78,6 +79,11 @@ comments rejects the whole batch with exit code 2);
 summary prints the scope overall counts (total/open/resolved/outdated) and
 per-path counts (optionally narrowed by --status/--path/--author/--text like list);
 summary changes no comments, scopes or marks (only scopes --prune deletes).
+review prints a read-only combined panel of the current range derived from
+the work tree: scope/base/head/compare, comment counts, review-mark counts and
+one row per changed file with its reviewed state and (filtered) comment
+counts; the filters apply to the comment counts only, the store is opened
+read-only and never created, and --scope is rejected.
 Without --scope, list/export/summary/show derive the current scope from the
 work tree the same way the TUI does. show accepts one or more comment ids
 (space or comma separated); one id prints one comment, several print each in
@@ -469,6 +475,8 @@ func (c *commentCLI) run(args []string) int {
 		return c.cmdScopes(rest)
 	case "summary":
 		return c.cmdSummary(rest)
+	case "review":
+		return c.cmdReview(rest)
 	case "show":
 		return c.cmdShow(rest)
 	case "reply":

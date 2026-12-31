@@ -1,0 +1,228 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+
+	"github.com/lonsty/diffwalk/internal/store"
+)
+
+// reviewCommentsJSON is the comment counts object of `comment review --json`
+// and of each file entry.
+type reviewCommentsJSON struct {
+	Open     int `json:"open"`
+	Resolved int `json:"resolved"`
+	Outdated int `json:"outdated"`
+}
+
+type reviewSummaryJSON struct {
+	Total    int `json:"total"`
+	Open     int `json:"open"`
+	Resolved int `json:"resolved"`
+	Outdated int `json:"outdated"`
+}
+
+type reviewMarksJSON struct {
+	Files        int `json:"files"`
+	Reviewed     int `json:"reviewed"`
+	Unreviewed   int `json:"unreviewed"`
+	LowAttention int `json:"lowAttention"`
+}
+
+type reviewFileJSON struct {
+	Path         string             `json:"path"`
+	Status       string             `json:"status"`
+	Reviewed     bool               `json:"reviewed"`
+	LowAttention bool               `json:"lowAttention"`
+	Comments     reviewCommentsJSON `json:"comments"`
+}
+
+type reviewResult struct {
+	Scope    string            `json:"scope"`
+	Base     string            `json:"base"`
+	Head     string            `json:"head"`
+	Compare  string            `json:"compare"`
+	Comments reviewSummaryJSON `json:"comments"`
+	Marks    reviewMarksJSON   `json:"marks"`
+	Files    []reviewFileJSON  `json:"files"`
+}
+
+// cmdReview implements `diffwalk comment review`: a read-only combined view
+// of the current range's comments and review marks (one row per changed
+// file). It derives the comparison from the work tree like list/summary/mark
+// and opens the store read-only, so it never creates the database.
+func (c *commentCLI) cmdReview(args []string) int {
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "since", "until"}, []string{"json"}, []string{"status", "path", "author", "text"})
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
+		return 2
+	}
+	if _, ok := pf.values["scope"]; ok {
+		fmt.Fprintf(c.stderr, "diffwalk comment review: --scope is not supported; review derives the current comparison from the work tree (use --base/--head)\n")
+		return 2
+	}
+	if pf.bools["__seen_status"] && len(pf.multi["status"]) == 0 {
+		fmt.Fprintln(c.stderr, `diffwalk comment review: --status needs a value (use open, resolved or outdated)`)
+		return 2
+	}
+	if pf.bools["__seen_path"] && len(pf.multi["path"]) == 0 {
+		fmt.Fprintln(c.stderr, `diffwalk comment review: --path needs a value`)
+		return 2
+	}
+	if !c.validateAuthorFilters("review", pf) {
+		return 2
+	}
+	if !c.validateTextFilters("review", pf) {
+		return 2
+	}
+	timeWin, ok := c.validateTimeFilters("review", pf)
+	if !ok {
+		return 2
+	}
+	statusFilter, err := cliStatusTypes(pf.multi["status"])
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
+		return 2
+	}
+	if len(pf.pos) > 0 {
+		fmt.Fprintf(c.stderr, "diffwalk comment review: unexpected argument %q\n", pf.pos[0])
+		return 2
+	}
+	repo, err := discoverFromDir(c.dir)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
+		return 1
+	}
+	spec, err := deriveScope(repo, pf.values["base"], pf.values["head"], pf.values["compare"])
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
+		return 1
+	}
+	db, err := store.OpenReadOnly(repo)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
+		return 1
+	}
+	defer db.Close()
+	files, fps, err := changedFilesForSpec("diffwalk comment review", c.stderr, repo, spec)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
+		return 1
+	}
+	sort.SliceStable(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	paths := make([]string, 0, len(files))
+	for i := range files {
+		paths = append(paths, files[i].Path)
+	}
+	marked := db.LoadMarks(spec.key, paths, fps)
+	comments := db.LoadComments(spec.key)
+	outdated, known := outdatedMap(spec, comments)
+	if len(statusFilter) > 0 && !known {
+		fmt.Fprintf(c.stderr, "diffwalk comment review: cannot determine outdated state for this scope as derived from the work tree\n")
+		return 1
+	}
+	changedSet := make(map[string]bool, len(files))
+	for i := range files {
+		changedSet[files[i].Path] = true
+	}
+	filterSet := map[string]bool{}
+	for _, st := range statusFilter {
+		filterSet[st] = true
+	}
+	filtered := filterCommentsByTime(filterCommentsByText(filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"]), pf.multi["text"]), timeWin)
+
+	res := reviewResult{
+		Scope: spec.key, Base: spec.baseRef.Label(), Head: spec.head.Label(),
+		Compare: spec.mode.String(), Files: make([]reviewFileJSON, 0, len(files)),
+	}
+	byPath := map[string]reviewCommentsJSON{}
+	for path, byID := range filtered {
+		// Only comments on files in the current change list are counted, so
+		// the header total always equals the sum of the file rows.
+		if !changedSet[path] {
+			continue
+		}
+		for id, cm := range byID {
+			st := commentStatusType(cm.Resolved, known && outdated[path][id])
+			if len(filterSet) > 0 && !filterSet[st] {
+				continue
+			}
+			cnt := byPath[path]
+			switch st {
+			case "outdated":
+				cnt.Outdated++
+			case "resolved":
+				cnt.Resolved++
+			default:
+				cnt.Open++
+			}
+			byPath[path] = cnt
+			res.Comments.Total++
+			switch st {
+			case "outdated":
+				res.Comments.Outdated++
+			case "resolved":
+				res.Comments.Resolved++
+			default:
+				res.Comments.Open++
+			}
+		}
+	}
+	for _, f := range files {
+		rv := marked[f.Path]
+		res.Marks.Files++
+		if rv {
+			res.Marks.Reviewed++
+		} else {
+			res.Marks.Unreviewed++
+		}
+		if f.LowAttention {
+			res.Marks.LowAttention++
+		}
+		status := byte('M')
+		if f.Status != 0 {
+			status = byte(f.Status)
+		}
+		res.Files = append(res.Files, reviewFileJSON{
+			Path: f.Path, Status: string(status), Reviewed: rv, LowAttention: f.LowAttention,
+			Comments: byPath[f.Path],
+		})
+	}
+	if pf.bools["json"] {
+		enc := json.NewEncoder(c.stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(res); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	kind := "range"
+	if spec.kind == "mr" {
+		kind = "mr"
+	}
+	fmt.Fprintf(c.stdout, "scope   : %s (%s)\n", spec.key, kind)
+	fmt.Fprintf(c.stdout, "base    : %s\n", spec.baseRef.Label())
+	fmt.Fprintf(c.stdout, "head    : %s\n", spec.head.Label())
+	fmt.Fprintf(c.stdout, "compare : %s\n", spec.mode.String())
+	fmt.Fprintf(c.stdout, "comments: %d (open %d, resolved %d, outdated %d)\n", res.Comments.Total, res.Comments.Open, res.Comments.Resolved, res.Comments.Outdated)
+	fmt.Fprintf(c.stdout, "marks   : %d files · %d reviewed · %d unreviewed · %d low\n", res.Marks.Files, res.Marks.Reviewed, res.Marks.Unreviewed, res.Marks.LowAttention)
+	if len(res.Files) == 0 {
+		fmt.Fprintln(c.stdout, "no files")
+		return 0
+	}
+	for _, f := range res.Files {
+		state := "unreviewed"
+		if f.Reviewed {
+			state = "reviewed"
+		}
+		low := ""
+		if f.LowAttention {
+			low = "  low"
+		}
+		fmt.Fprintf(c.stdout, "%s  %s  %s  comments: %d open, %d resolved, %d outdated%s\n",
+			state, f.Status, f.Path, f.Comments.Open, f.Comments.Resolved, f.Comments.Outdated, low)
+	}
+	return 0
+}

@@ -130,8 +130,8 @@ func TestMarkListInitialAndFilters(t *testing.T) {
 	if code, _, errs := runMark(t, r.dir, "list", "extra"); code != 2 || !strings.Contains(errs, "unexpected argument") {
 		t.Fatalf("extra arg: code=%d stderr=%q", code, errs)
 	}
-	if code, _, errs := runMark(t, r.dir, "list", "--scope", "master...feature/x"); code != 2 || !strings.Contains(errs, "--scope is not supported") {
-		t.Fatalf("--scope: code=%d stderr=%q", code, errs)
+	if code, _, errs := runMark(t, r.dir, "list", "--scope", "master...feature/x", "--reviewed"); code != 2 || errs == "" {
+		t.Fatalf("--scope+--reviewed: code=%d stderr=%q", code, errs)
 	}
 }
 
