@@ -526,6 +526,12 @@ func (m *model) applyCommits(msg commitsLoadedMsg) tea.Cmd {
 // openPicker switches to the picker for one side and starts any async commit
 // load it needs.
 func (m model) openPicker(side pickTarget) (tea.Model, tea.Cmd) {
+	// Opening the ref picker from the diff page leaves the diff for the tree
+	// (cancel or pick); clear the committed diff search so reopening a file
+	// from the tree starts clean instead of resurrecting the old query.
+	if m.cur == pageDiff {
+		m.clearDiffSearch()
+	}
 	m.resetTransient()
 	m.listClick.reset()
 	m.picker = newPicker(m, side)

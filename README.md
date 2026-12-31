@@ -1486,7 +1486,7 @@ git command.
 
 ## Stats
 
-`diffwalk stats [--json] [--by-dir] [--base REF] [--head REF] [--compare MODE]`
+`diffwalk stats [--json] [--by-dir] [--sort path|files|added|deleted] [--reverse] [--base REF] [--head REF] [--compare MODE]`
 prints a read-only size summary of the current change set, derived from the
 work tree with the same comparison and ignore rules as the TUI and the
 mark/comment CLIs:
@@ -1500,7 +1500,10 @@ low       : 1 file  (+1 -0)
 ```
 
 `--by-dir` appends a table grouped by the first path segment of each changed
-file (root files under `.`, directories in ascending order):
+file (root files under `.`). Rows are ordered by directory name by default;
+`--sort files|added|deleted` orders by that count descending (ties by name)
+and `--reverse` flips the final order (the same order applies to the text
+table and the `--json` `dirs` array; an unknown `--sort` value exits 2):
 
 ```
 dir    files  added  deleted    low

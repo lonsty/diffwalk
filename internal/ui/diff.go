@@ -124,7 +124,7 @@ func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
 	m.preAttachOld, m.preAttachNew = 0, 0
 	m.diffLoading = true
 	m.editor = commentEditor{}
-	m.clearDiffSearch()
+	m.prepareDiffOpenSearch()
 	m.jumpOpen = false
 	m.jumpInput = ""
 	m.diffHOff = 0
@@ -1112,9 +1112,27 @@ func (m *model) resetDiffSearch() {
 }
 
 // clearDiffSearch clears the search state and invalidates the whole-file line
-// cache: used when leaving, reloading or switching the diff file.
+// cache: used when leaving or reloading the diff.
 func (m *model) clearDiffSearch() {
 	m.resetDiffSearch()
+	m.resetFileSearchCache()
+}
+
+// prepareDiffOpenSearch keeps an active search query across a file switch
+// (J/K or reopening a file from the tree): the committed query stays, the
+// input mode closes, and the per-file hits/spans and whole-file fallback
+// cache are dropped so the new file's load recomputes them. Without a query
+// this is clearDiffSearch.
+func (m *model) prepareDiffOpenSearch() {
+	if m.searchQuery == "" {
+		m.clearDiffSearch()
+		return
+	}
+	m.searchMode = false
+	m.searchHits = nil
+	m.searchIdx = 0
+	m.searchSpans = nil
+	m.fallbackOnReady = false
 	m.resetFileSearchCache()
 }
 

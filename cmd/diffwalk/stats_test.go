@@ -332,3 +332,75 @@ func TestStatsOutsideRepo(t *testing.T) {
 	}
 	_ = outside
 }
+
+func statsDirOrder(t *testing.T, dir string, args ...string) []string {
+	t.Helper()
+	code, out, errs := runStats(t, dir, args...)
+	if code != 0 {
+		t.Fatalf("stats %v: code=%d stderr=%q", args, code, errs)
+	}
+	var res statsResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil || res.Dirs == nil {
+		t.Fatalf("stats %v json: %v\n%s", args, err, out)
+	}
+	order := make([]string, len(*res.Dirs))
+	for i, d := range *res.Dirs {
+		order[i] = d.Dir
+	}
+	return order
+}
+
+// --sort orders the --by-dir rows by the chosen count (descending) with the
+// name ascending tie break; --reverse flips the result in text and JSON.
+func TestStatsSortAndReverse(t *testing.T) {
+	dir, _ := newStatsRepo(t)
+	// Fixture: "." has 4 files (+3 -2), pkg 1 file (+1 -0), sub 1 file
+	// (+1 -0). files: "." first, pkg/sub tie -> name ascending.
+	if got := statsDirOrder(t, dir, "--by-dir", "--json", "--sort", "files"); strings.Join(got, ",") != ".,pkg,sub" {
+		t.Fatalf("sort files = %v", got)
+	}
+	if got := statsDirOrder(t, dir, "--by-dir", "--json", "--sort", "added"); strings.Join(got, ",") != ".,pkg,sub" {
+		t.Fatalf("sort added = %v", got)
+	}
+	// deleted: "." has 2 deleted, pkg/sub 0 -> "." first, tie by name.
+	if got := statsDirOrder(t, dir, "--by-dir", "--json", "--sort", "deleted"); strings.Join(got, ",") != ".,pkg,sub" {
+		t.Fatalf("sort deleted = %v", got)
+	}
+	// Default path order is the same here; reverse flips it.
+	if got := statsDirOrder(t, dir, "--by-dir", "--json", "--reverse"); strings.Join(got, ",") != "sub,pkg,." {
+		t.Fatalf("reverse default = %v", got)
+	}
+	// Reverse after files sort: pkg/sub tie reversed -> sub then pkg, then ".".
+	if got := statsDirOrder(t, dir, "--by-dir", "--json", "--sort", "files", "--reverse"); strings.Join(got, ",") != "sub,pkg,." {
+		t.Fatalf("sort files reverse = %v", got)
+	}
+	// Text table rows follow the same order.
+	code, out, errs := runStats(t, dir, "--by-dir", "--sort", "path", "--reverse")
+	if code != 0 {
+		t.Fatalf("text reverse: code=%d stderr=%q", code, errs)
+	}
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	var names []string
+	for _, ln := range lines {
+		f := strings.Fields(ln)
+		if len(f) > 0 && (f[0] == "." || f[0] == "pkg" || f[0] == "sub") {
+			names = append(names, f[0])
+		}
+	}
+	if strings.Join(names, ",") != "sub,pkg,." {
+		t.Fatalf("text reverse order = %v\n%s", names, out)
+	}
+	// --sort without --by-dir is accepted and changes nothing visible.
+	if code, out2, errs := runStats(t, dir, "--sort", "files"); code != 0 || !strings.Contains(out2, "files     :") {
+		t.Fatalf("sort without by-dir: code=%d stderr=%q", code, errs)
+	}
+	// Unknown sort exits 2.
+	for _, args := range [][]string{{"--sort", "bogus"}, {"--sort", "path", "--reverse", "--bogus"}} {
+		if code, _, errs := runStats(t, dir, args...); code != 2 || !strings.Contains(errs, "diffwalk stats") {
+			t.Fatalf("args %v: code=%d errs=%q", args, code, errs)
+		}
+	}
+	if code, _, errs := runStats(t, dir, "--sort", "bogus"); code != 2 || !strings.Contains(errs, "unknown --sort") {
+		t.Fatalf("unknown sort message: code=%d errs=%q", code, errs)
+	}
+}

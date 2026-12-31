@@ -22,7 +22,7 @@ type statsCLI struct {
 }
 
 const statsUsage = `usage:
-  diffwalk stats [--json] [--by-dir] [--base REF] [--head REF] [--compare MODE]
+  diffwalk stats [--json] [--by-dir] [--sort path|files|added|deleted] [--reverse] [--base REF] [--head REF] [--compare MODE]
 
 Prints a read-only size summary of the current change set: total files and
 low-attention files, added/deleted lines, and the split between normal
@@ -32,6 +32,9 @@ provide defaults); the same ignore rules as the TUI decide low-attention files.
 
   --by-dir        append a table grouped by the first path segment of each
                   changed file (root files are grouped under ".")
+  --sort KEY      order the --by-dir rows: path (default, name ascending),
+                  files, added or deleted (counts descending; ties by name)
+  --reverse       flip the final row order
   --json          print one JSON object with the same numbers instead of text
                   (base/head are display labels, baseRev/headRev the commit
                   revs); the dirs array is included only with --by-dir
@@ -88,7 +91,7 @@ func runStatsCLI(args []string) int {
 }
 
 func (c *statsCLI) run(args []string) int {
-	pf, err := parseFlags(args, []string{"base", "head", "compare", "scope"}, []string{"json", "by-dir", "help"})
+	pf, err := parseFlags(args, []string{"base", "head", "compare", "scope", "sort"}, []string{"json", "by-dir", "reverse", "help"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
 		return 2
@@ -112,6 +115,11 @@ func (c *statsCLI) run(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk stats: unexpected argument %q\n", pf.pos[0])
 		return 2
 	}
+	sortKey, err := parseStatsSort(pf.values["sort"])
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
+		return 2
+	}
 	repo, err := discoverFromDir(c.dir)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
@@ -128,6 +136,9 @@ func (c *statsCLI) run(args []string) int {
 		return 1
 	}
 	res := buildStatsResult(spec, files, pf.bools["by-dir"])
+	if res.Dirs != nil {
+		sortStatsDirs(*res.Dirs, sortKey, pf.bools["reverse"])
+	}
 	if pf.bools["json"] {
 		enc := json.NewEncoder(c.stdout)
 		enc.SetIndent("", "  ")
@@ -194,6 +205,53 @@ func buildStatsResult(spec scopeSpec, files []diff.FileEntry, byDir bool) statsR
 		res.Dirs = &list
 	}
 	return res
+}
+
+// statsSortKeys are the accepted --sort values for stats.
+var statsSortKeys = []string{"path", "files", "added", "deleted"}
+
+// parseStatsSort validates stats' --sort value; an empty value means the
+// default path order.
+func parseStatsSort(raw string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if v == "" {
+		return "path", nil
+	}
+	for _, k := range statsSortKeys {
+		if v == k {
+			return k, nil
+		}
+	}
+	return "", fmt.Errorf("unknown --sort %q (use %s)", raw, strings.Join(statsSortKeys, ", "))
+}
+
+// sortStatsDirs orders the --by-dir rows in place: path ascending by name
+// (default) or files/added/deleted descending with name ascending as the tie
+// break; reverse flips the final order (ties included).
+func sortStatsDirs(dirs []statsDirJSON, key string, reverse bool) {
+	sort.SliceStable(dirs, func(i, j int) bool {
+		a, b := dirs[i], dirs[j]
+		switch key {
+		case "files":
+			if a.Files != b.Files {
+				return a.Files > b.Files
+			}
+		case "added":
+			if a.Added != b.Added {
+				return a.Added > b.Added
+			}
+		case "deleted":
+			if a.Deleted != b.Deleted {
+				return a.Deleted > b.Deleted
+			}
+		}
+		return a.Dir < b.Dir
+	})
+	if reverse {
+		for i, j := 0, len(dirs)-1; i < j; i, j = i+1, j-1 {
+			dirs[i], dirs[j] = dirs[j], dirs[i]
+		}
+	}
 }
 
 // deriveStatsScope is deriveScope with the TUI's empty-base fallback: in a
