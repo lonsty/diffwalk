@@ -35,8 +35,8 @@ const commentUsage = `usage:
   diffwalk comment edit --stdin --as NAME [--json]
   diffwalk comment add --path PATH (--new N | --old N) --as NAME --message TEXT|- [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment add --stdin [--message TEXT] --as NAME [--json] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment move <id> --path PATH (--new N | --old N) --as NAME [--json] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment move --stdin --as NAME [--json] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment move <id> --path PATH (--new N | --old N) --as NAME [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment move --stdin --as NAME [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment resolve --stdin --as NAME [--json]
   diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
@@ -100,6 +100,10 @@ with the same --path/--new/--old rules (the path may differ from the
 comment's file), refreshing its quote and blob while keeping its id, messages
 and resolved state; the comment must belong to the derived scope, and a target
 line already carrying another comment is rejected.
+move --dry-run runs every check (actor, comment/scope, target line, anchor
+conflict) without writing: the store is opened read-only and the anchor stays
+put; text prints "would move <id> ..." per comment (batch in input order) and
+--json prints the original comment or, for a batch, an array of comments.
 move --stdin reads JSONL rows {"id","path","new"|"old"} from standard input
 (blank lines skipped; comment ids are rejected as arguments and --path/--new/
 --old/--scope are rejected with --stdin, exit 2), validates every row before writing
@@ -142,7 +146,7 @@ adding byDir/depth/dirs to --json; --depth needs --by-dir, --by-dir cannot
 combine with --sort updated);
 summary changes no comments, scopes or marks (only scopes --prune deletes).
 Read-only subcommands (list, export, summary, show, scopes without --prune) and
-all --dry-run previews (resolve/reopen/delete, scopes --prune, send) open the
+all --dry-run previews (resolve/reopen/delete, move, scopes --prune, send) open the
 store read-only: a missing database reads as empty and is never created, no
 WAL sidecar files are left, and a corrupt store exits 1 (write commands create
 the database on first use).
@@ -3303,7 +3307,7 @@ func (c *commentCLI) reportAnchorConflict(sub, action string, id string, outdate
 // diff line, keeping its id, messages and resolved state.
 func (c *commentCLI) cmdMove(args []string) int {
 	const sub = "move"
-	pf, err := parseFlags(args, []string{"path", "new", "old", "as", "scope", "base", "head", "compare"}, []string{"json", "stdin"})
+	pf, err := parseFlags(args, []string{"path", "new", "old", "as", "scope", "base", "head", "compare"}, []string{"json", "stdin", "dry-run"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment move: %v\n", err)
 		return 2
@@ -3326,7 +3330,14 @@ func (c *commentCLI) cmdMove(args []string) int {
 	if c.rejectExplicitScope(sub, pf) {
 		return 1
 	}
-	repo, db, ok := c.openRepoDB()
+	dryRun := pf.bools["dry-run"]
+	var repo *git.Repository
+	var db *store.DB
+	if dryRun {
+		repo, db, ok = c.openRepoDBReadOnly()
+	} else {
+		repo, db, ok = c.openRepoDB()
+	}
 	if !ok {
 		return 1
 	}
@@ -3360,6 +3371,16 @@ func (c *commentCLI) cmdMove(args []string) int {
 	if cid, outdated, resolved, loc, conflict := anchorConflict(spec, existing, path, hit.old, hit.new, id); conflict {
 		c.reportAnchorConflict("move", "", cid, outdated, resolved, loc)
 		return 1
+	}
+	if dryRun {
+		// Preview only: all validation passed; output the current comment
+		// (anchor still at its old place, outdated state as show --json
+		// reports it) without writing.
+		if pf.bools["json"] {
+			return c.encodeCLIComment(repo, db, cm, sub)
+		}
+		fmt.Fprintf(c.stdout, "would move %s (%s %s)\n", cm.ID, cm.Path, comment.LocationShort(&cm))
+		return 0
 	}
 	updated, err := db.UpdateAnchor(id, path, hit.old, hit.new, hit.quote, hit.blob)
 	if err != nil {
@@ -3466,7 +3487,15 @@ func (c *commentCLI) cmdMoveBatch(pf parsedFlags) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment move: %v\n", err)
 		return 2
 	}
-	repo, db, ok := c.openRepoDB()
+	dryRun := pf.bools["dry-run"]
+	var repo *git.Repository
+	var db *store.DB
+	var ok bool
+	if dryRun {
+		repo, db, ok = c.openRepoDBReadOnly()
+	} else {
+		repo, db, ok = c.openRepoDB()
+	}
 	if !ok {
 		return 1
 	}
@@ -3488,6 +3517,7 @@ func (c *commentCLI) cmdMoveBatch(pf parsedFlags) int {
 	}
 	batch := &batchAnchors{repo: repo, spec: spec, files: files, anchors: map[string][]diffLineAnchor{}, blobs: map[string]string{}}
 	updates := make([]store.AnchorUpdate, 0, len(rows))
+	preview := make([]comment.Comment, 0, len(rows))
 	// seen keys every batch target by its physical anchor (path + AnchorKey);
 	// two rows moving to the same anchor conflict with each other.
 	seen := map[string]int{}
@@ -3533,6 +3563,19 @@ func (c *commentCLI) cmdMoveBatch(pf parsedFlags) int {
 			return 1
 		}
 		updates = append(updates, store.AnchorUpdate{ID: row.ID, Path: row.Path, Old: hit.old, New: hit.new, Quote: hit.quote, Blob: hit.blob})
+		preview = append(preview, cm)
+	}
+	if dryRun {
+		// Preview only: every row validated above; report the comments in
+		// input order (anchors still at their old place, outdated state as
+		// show --json reports it) without writing.
+		if pf.bools["json"] {
+			return c.encodeCLIComments(repo, db, preview, sub)
+		}
+		for _, cm := range preview {
+			fmt.Fprintf(c.stdout, "would move %s (%s %s)\n", cm.ID, cm.Path, comment.LocationShort(&cm))
+		}
+		return 0
 	}
 	lineOf := make(map[string]int, len(updates))
 	for i, u := range updates {

@@ -940,8 +940,8 @@ diffwalk comment reply --stdin --as Claude [--resolve|--reopen] [--json]  # batc
 diffwalk comment edit <id> [--seq N] --as Claude --message "clarified wording" [--json]
 diffwalk comment edit --stdin --as Claude [--json]  # batch JSONL {"id","seq","message"}
 diffwalk comment add --path PATH (--new N | --old N) --as Claude --message "missing error check"
-diffwalk comment move <id> --path PATH (--new N | --old N) --as Claude
-diffwalk comment move --stdin --as Claude
+diffwalk comment move <id> --path PATH (--new N | --old N) --as Claude [--dry-run] [--json]
+diffwalk comment move --stdin --as Claude [--dry-run] [--json]
 diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment resolve --stdin --as Claude [--json]  # batch JSONL {"id","resolve"}
 diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
@@ -1062,7 +1062,12 @@ diffwalk comment delete --stdin --as Claude [--json]  # batch JSONL {"id","seq"}
   (`--path`/`--new`/`--old`/`--scope` and positional ids are rejected with
   `--stdin` with exit 2; input errors exit 2 and id/scope/conflict errors
   exit 1 naming the input line). Text prints one `moved <id> (<path> <loc>)` line per
-  comment and `--json` prints an array of comment objects.
+  comment and `--json` prints an array of comment objects. `--dry-run` (single
+  or `--stdin`) runs every validation (actor, comment and scope, target line,
+  anchor conflict) with the store opened read-only and leaves anchors
+  unchanged: text prints one `would move <id> (<path> <loc>)` line per
+  comment (batch rows in input order) and `--json` prints the original
+  comment object or, for a batch, an array of them.
 - `delete` takes one or more ids (space or comma separated, duplicates
   dropped in order) and removes the threads atomically: a missing id rolls the
   whole batch back with exit code 1 naming it. `delete --all` deletes every
@@ -1346,7 +1351,8 @@ diffwalk comment delete --stdin --as Claude [--json]  # batch JSONL {"id","seq"}
   overwritten by the TUI's in-memory snapshot.
 - Read-only subcommands (`list`, `export`, `summary`, `show`, `scopes`
   without `--prune`) and all `--dry-run` previews (`resolve`/`reopen`/`delete`
-  including `--all`, `scopes --prune`, `send`) open the store read-only: when
+  including `--all`, `move` including `--stdin`, `scopes --prune`, `send`) open
+  the store read-only: when
   `$DIFFWALK_HOME/diffwalk.db` does not exist yet they treat it as empty and
   never create the directory or database file, they leave no `-wal`/`-shm`
   sidecar files, and a corrupt or unreadable store exits 1 instead of

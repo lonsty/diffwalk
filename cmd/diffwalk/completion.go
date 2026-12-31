@@ -102,7 +102,7 @@ var completionGroups = []completionGroup{
 			"reply":    {"--as", "--message", "--stdin", "--resolve", "--reopen", "--json"},
 			"edit":     {"--seq", "--as", "--message", "--stdin", "--json"},
 			"add":      {"--path", "--new", "--old", "--stdin", "--as", "--message", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"move":     {"--path", "--new", "--old", "--stdin", "--as", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
+			"move":     {"--path", "--new", "--old", "--stdin", "--as", "--json", "--dry-run", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"resolve":  {"--all", "--stdin", "--path", "--author", "--text", "--since", "--until", "--dry-run", "--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)", "--as"},
 			"reopen":   {"--all", "--stdin", "--path", "--author", "--text", "--since", "--until", "--dry-run", "--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)", "--as"},
 			"delete":   {"--all", "--seq", "--stdin", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--dry-run", "--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)", "--as"},
