@@ -21,7 +21,7 @@ import (
 )
 
 const commentUsage = `usage:
-  diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status|replies] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment list [--json|--jsonl|--count [--json]] [--sort path|line|created|updated|status|replies] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment export [--json|--diff] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment sessions [--json] [--match QUERY]
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
@@ -185,7 +185,9 @@ window (RFC3339 like 2026-12-30T08:00:00Z, a UTC date like 2026-12-30 where
 --until means the end of the day, a relative age like 30m/2h/7d/1w, or now);
 they combine with the other filters (AND); list/export/summary accept them
 directly, resolve/reopen/delete accept them only with --all and reject them
-with explicit ids; --count prints only the number of matching comments. list --sort orders
+with explicit ids; --count prints only the number of matching comments, and
+--count --json prints {total, open, resolved, outdated, outdatedKnown} for the
+filtered/paged entries instead. list --sort orders
 entries by path (default), line, created, updated, status (open, outdated,
 resolved) or replies (thread message count descending), and --reverse flips
 the final order; list --limit N and --offset N
@@ -354,6 +356,19 @@ func summaryAuthorKey(author string) string {
 		return "unknown"
 	}
 	return a
+}
+
+// cliListCounts is the `comment list --count --json` object: totals of the
+// filtered (and paged) entries split by their exclusive three-type state.
+// OutdatedKnown is false when the scope cannot derive outdated state (any
+// explicit --scope without work-tree derivation), in which case Outdated stays
+// 0 and only open / resolved are counted.
+type cliListCounts struct {
+	Total         int  `json:"total"`
+	Open          int  `json:"open"`
+	Resolved      int  `json:"resolved"`
+	Outdated      int  `json:"outdated"`
+	OutdatedKnown bool `json:"outdatedKnown"`
 }
 
 type cliSummary struct {
@@ -1675,10 +1690,6 @@ func (c *commentCLI) cmdList(args []string) int {
 		fmt.Fprintln(c.stderr, "diffwalk comment list: --jsonl cannot be combined with --json or --count")
 		return 2
 	}
-	if pf.bools["json"] && pf.bools["count"] {
-		fmt.Fprintln(c.stderr, "diffwalk comment list: --json and --count are mutually exclusive")
-		return 2
-	}
 	if pf.bools["__seen_status"] && len(pf.multi["status"]) == 0 {
 		fmt.Fprintln(c.stderr, `diffwalk comment list: --status needs a value (use open, resolved, outdated or unresolved)`)
 		return 2
@@ -1755,7 +1766,7 @@ func (c *commentCLI) cmdList(args []string) int {
 	}
 	items = pageCommentEntries(items, offset, limit)
 
-	if pf.bools["json"] {
+	if pf.bools["json"] && !pf.bools["count"] {
 		out := make([]cliComment, 0, len(items))
 		for _, it := range items {
 			out = append(out, toCLIComment(it.c, spec.key, known && outdated[it.path][it.c.ID], !known))
@@ -1779,6 +1790,29 @@ func (c *commentCLI) cmdList(args []string) int {
 		return 0
 	}
 	if pf.bools["count"] {
+		if pf.bools["json"] {
+			// --count --json reports the filtered/paged entries split by their
+			// exclusive three-type state; outdated stays 0 (and OutdatedKnown
+			// false) when the scope cannot derive it.
+			cnt := cliListCounts{Total: len(items), OutdatedKnown: known}
+			for _, it := range items {
+				switch commentStatusType(it.c.Resolved, known && outdated[it.path][it.c.ID]) {
+				case "outdated":
+					cnt.Outdated++
+				case "resolved":
+					cnt.Resolved++
+				default:
+					cnt.Open++
+				}
+			}
+			enc := json.NewEncoder(c.stdout)
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(cnt); err != nil {
+				fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
+				return 1
+			}
+			return 0
+		}
 		noun := "comments"
 		if len(items) == 1 {
 			noun = "comment"

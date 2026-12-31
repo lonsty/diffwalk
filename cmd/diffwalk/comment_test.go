@@ -1221,10 +1221,11 @@ func TestCommentCLIListCount(t *testing.T) {
 	if code != 0 || strings.TrimSpace(out) != "2 comments" {
 		t.Fatalf("count two: code=%d out=%q errs=%q", code, out, errs)
 	}
-	// Mutually exclusive with --json.
-	code, _, errs = r.run(t, "", "list", "--count", "--json")
-	if code != 2 || !strings.Contains(errs, "mutually exclusive") {
-		t.Fatalf("count+json: code=%d stderr=%q", code, errs)
+	// --count --json prints the status breakdown object (see
+	// comment_list_count_json_test.go); --jsonl stays mutually exclusive.
+	code, out, errs = r.run(t, "", "list", "--count", "--json")
+	if code != 0 || !strings.Contains(out, `"total": 2`) || !strings.Contains(out, `"open": 2`) {
+		t.Fatalf("count+json: code=%d out=%q errs=%q", code, out, errs)
 	}
 	// 1 comment singular after resolving one and filtering by status.
 	if code, _, _ := r.run(t, "", "resolve", id1, "--as", "Claude"); code != 0 {

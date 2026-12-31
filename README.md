@@ -927,7 +927,7 @@ list.
 through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
-diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status|replies] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment list [--json|--jsonl|--count [--json]] [--sort path|line|created|updated|status|replies] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment export [--json|--diff] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment sessions [--json] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
@@ -1223,10 +1223,13 @@ diffwalk comment delete --stdin --as Claude [--json]  # batch JSONL {"id","seq"}
   `--json` `files` array, and with `--check` a trailing `{"type":"check",...}`
   line (exit code follows `--check`). `--jsonl` is rejected with exit code 2
   when combined with `--json`, `--markdown` or (for `list`) `--count`.
+- `list --count --json` prints one JSON object `{total, open, resolved,
+  outdated, outdatedKnown}` counting the filtered (and paged) entries by
+  their exclusive three-type state; `outdated` is 0 and `outdatedKnown` false
+  when the scope cannot derive outdated state (any explicit `--scope`, not
+  derived from the work tree). `--count --jsonl` stays rejected (exit 2).
 - `list --count` prints only the matching comment count (`0 comments`/`1
-  comment`/`N comments`) after the same `--status`/`--path`/`--author`/`--text`/`--since`/`--until` filters; it is
-  mutually exclusive with `--json` (exit code 2) and never prints the
-  stored-scopes hint. `export --json` prints a structured object with
+  comment`/`N comments`) after the same `--status`/`--path`/`--author`/`--text`/`--since`/`--until` filters; with `--json` it prints the state breakdown object above (`--jsonl` stays mutually exclusive, exit code 2) and it never prints the stores-scopes hint. `export --json` prints a structured object with
   `repo`/`scope`/`base`/`head`/`compare`/`comments`/`ids`/`count`/`text`,
   where `comments`/`ids`/`count` are the `--status`/`--path`/`--author`/`--text` filtered set
   (including resolved/outdated entries when that status is asked for) and
