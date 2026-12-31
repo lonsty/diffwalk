@@ -29,6 +29,7 @@ const markUsage = `usage:
   diffwalk mark add [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark remove [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark clear [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
+  diffwalk mark prune [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
 
 Review marks (the "reviewed" state shown in the tree) are stored per scope
 with both-sided content fingerprints, the same way the TUI stores them: a
@@ -54,6 +55,11 @@ filters above.
 add marks the named changed files reviewed, remove unmarks them, and clear
 drops every stored mark of the scope (including stale marks of files no
 longer in the change list); --all applies add/remove to every changed file.
+prune drops only the scope's stale marks (fingerprint changed or path left
+the change list, the same set as list --stale) and keeps still-valid marks;
+--dry-run prints "<path>  would be pruned" without writing, --json prints
+{action:"pruned", scope, paths, count} (with dryRun when previewing), and
+with no stale marks it prints "no files" and writes nothing.
 Paths are resolved against the working directory and must be changed files of
 the current comparison. --stdin appends paths read from standard input
 (newline-separated, trimmed; with --null NUL-separated and verbatim, for
@@ -63,8 +69,8 @@ and --stdin. --dry-run prints what would change without writing the store;
 list and --dry-run never create the database.
 
 The comparison is derived from the work tree like the TUI and the comment CLI
-(DIFFWALK_BASE and DIFFWALK_COMPARE provide defaults); add/remove/clear do not
-take --scope because they need the current change list and fingerprints.
+(DIFFWALK_BASE and DIFFWALK_COMPARE provide defaults); add/remove/clear/prune
+do not take --scope because they need the current change list and fingerprints.
 `
 
 func runMarkCLI(args []string) int {
@@ -95,6 +101,8 @@ func (c *markCLI) run(args []string) int {
 		return c.cmdSet(rest, false)
 	case "clear":
 		return c.cmdClear(rest)
+	case "prune":
+		return c.cmdPrune(rest)
 	default:
 		fmt.Fprintf(c.stderr, "diffwalk mark: unknown subcommand %q\n\n%s", sub, markUsage)
 		return 2
@@ -668,6 +676,99 @@ func (c *markCLI) cmdClear(args []string) int {
 	// whose file left the change list or whose fingerprint changed, so old
 	// marks can never reappear later.
 	return c.applyMarks(false, pf, st, st.stored)
+}
+
+// cmdPrune drops the scope's stale review marks (fingerprint changed or path
+// left the change list) while keeping every mark that still verifies. With
+// --dry-run it only previews; with no stale marks nothing is written and the
+// database is not created.
+func (c *markCLI) cmdPrune(args []string) int {
+	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare"}, []string{"json", "dry-run"})
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk mark prune: %v\n", err)
+		return 2
+	}
+	if len(pf.pos) > 0 {
+		fmt.Fprintf(c.stderr, "diffwalk mark prune: unexpected argument %q\n", pf.pos[0])
+		return 2
+	}
+	if _, ok := pf.values["scope"]; ok {
+		fmt.Fprintf(c.stderr, "diffwalk mark prune: --scope is not supported; mark commands derive the current comparison from the work tree (use --base/--head)\n")
+		return 2
+	}
+	st, code := c.resolveMarkState("prune", pf)
+	if st == nil {
+		return code
+	}
+	paths, serr := c.staleMarksChecked(st)
+	if serr != nil {
+		fmt.Fprintf(c.stderr, "diffwalk mark prune: %v\n", serr)
+		return 1
+	}
+	dryRun := pf.bools["dry-run"]
+	if !dryRun && len(paths) > 0 {
+		db, err := store.Open(st.repo)
+		if err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk mark: %v\n", err)
+			return 1
+		}
+		kind := "range"
+		if st.spec.kind == "mr" {
+			kind = "mr"
+		}
+		err = db.SaveMarks(st.spec.key, st.spec.mode.String(), kind, st.baseCommit, map[string]bool{}, paths, nil, st.fps)
+		db.Close()
+		if err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk mark: prune marks: %v\n", err)
+			return 1
+		}
+	}
+	if pf.bools["json"] {
+		if paths == nil {
+			paths = []string{}
+		}
+		enc := json.NewEncoder(c.stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(markSetResult{Action: "pruned", Scope: st.spec.key, Paths: paths, Count: len(paths), DryRun: dryRun}); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk mark: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	if len(paths) == 0 {
+		if _, err := fmt.Fprintln(c.stdout, "no files"); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk mark: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	label := "pruned"
+	if dryRun {
+		label = "would be pruned"
+	}
+	for _, p := range paths {
+		if _, err := fmt.Fprintf(c.stdout, "%s  %s\n", p, label); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk mark: %v\n", err)
+			return 1
+		}
+	}
+	return 0
+}
+
+// staleMarksChecked returns the stale marks of st's scope through the
+// error-reporting StaleMarks query, so a failed read aborts prune instead of
+// treating every stored path as stale.
+func (c *markCLI) staleMarksChecked(st *markState) ([]string, error) {
+	db, err := store.OpenReadOnly(st.repo)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	paths := make([]string, 0, len(st.files))
+	for i := range st.files {
+		paths = append(paths, st.files[i].Path)
+	}
+	return db.StaleMarks(st.spec.key, paths, st.fps)
 }
 
 // applyMarks writes the review-mark change for targets and prints the

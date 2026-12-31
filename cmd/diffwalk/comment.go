@@ -19,7 +19,7 @@ import (
 )
 
 const commentUsage = `usage:
-  diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment export [--json] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment sessions [--json] [--match QUERY]
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
@@ -138,7 +138,10 @@ they combine with the other filters (AND); list/export/summary accept them
 directly, resolve/reopen/delete accept them only with --all and reject them
 with explicit ids; --count prints only the number of matching comments. list --sort orders
 entries by path (default), line, created, updated or status (open, outdated,
-resolved), and --reverse flips the final order; summary --sort orders its path
+resolved), and --reverse flips the final order; list --limit N and --offset N
+page the ordered result (offset skips the first N entries, limit keeps at most
+N; both apply to text, --json, --jsonl and --count; invalid values exit 2);
+summary --sort orders its path
 lines by path (default), total or updated (latest comment). export keeps the
 fixed path-grouped Markdown order. export prints the same
 compact Markdown the TUI copies with y; without --status it exports open
@@ -1317,6 +1320,43 @@ func writeExportFile(path, text string) error {
 	return nil
 }
 
+// parseCommentListPage validates list's --limit/--offset values. An absent
+// --limit means no limit (0), absent --offset means 0.
+func (c *commentCLI) parseCommentListPage(pf parsedFlags) (limit, offset int, ok bool) {
+	if raw, has := pf.values["limit"]; has {
+		n, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil || n <= 0 {
+			fmt.Fprintln(c.stderr, "diffwalk comment list: --limit needs a positive integer")
+			return 0, 0, false
+		}
+		limit = n
+	}
+	if raw, has := pf.values["offset"]; has {
+		n, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil || n < 0 {
+			fmt.Fprintln(c.stderr, "diffwalk comment list: --offset needs a non-negative integer")
+			return 0, 0, false
+		}
+		offset = n
+	}
+	return limit, offset, true
+}
+
+// pageCommentEntries applies offset/limit to the ordered list (limit 0 means
+// no limit). Out-of-range pages return an empty non-nil slice.
+func pageCommentEntries(items []commentEntry, offset, limit int) []commentEntry {
+	if offset >= len(items) {
+		return []commentEntry{}
+	}
+	if offset > 0 {
+		items = items[offset:]
+	}
+	if limit > 0 && limit < len(items) {
+		items = items[:limit]
+	}
+	return items
+}
+
 func countCommentsIn(comments map[string]map[string]comment.Comment) int {
 	n := 0
 	for _, byID := range comments {
@@ -1326,7 +1366,7 @@ func countCommentsIn(comments map[string]map[string]comment.Comment) int {
 }
 
 func (c *commentCLI) cmdList(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort", "since", "until"}, []string{"json", "jsonl", "count", "reverse"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort", "since", "until", "limit", "offset"}, []string{"json", "jsonl", "count", "reverse"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
 		return 2
@@ -1365,6 +1405,10 @@ func (c *commentCLI) cmdList(args []string) int {
 	sortKey, err := cliSortKey(pf.values["sort"], cliSortKeys)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
+		return 2
+	}
+	limit, offset, ok := c.parseCommentListPage(pf)
+	if !ok {
 		return 2
 	}
 	if len(pf.pos) > 0 {
@@ -1409,6 +1453,7 @@ func (c *commentCLI) cmdList(args []string) int {
 	if pf.bools["reverse"] {
 		reverseCommentEntries(items)
 	}
+	items = pageCommentEntries(items, offset, limit)
 
 	if pf.bools["json"] {
 		out := make([]cliComment, 0, len(items))

@@ -91,7 +91,7 @@ var completionGroups = []completionGroup{
 		name: "comment",
 		subs: []string{"list", "export", "sessions", "send", "scopes", "summary", "review", "show", "reply", "edit", "add", "move", "resolve", "reopen", "delete", "help"},
 		subFlags: map[string][]string{
-			"list":     {"--json", "--jsonl", "--count", "--sort(path|line|created|updated|status)", "--reverse", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
+			"list":     {"--json", "--jsonl", "--count", "--sort(path|line|created|updated|status)", "--reverse", "--limit", "--offset", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"export":   {"--json", "--include-resolved", "--include-patch", "--out", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"sessions": {"--json", "--match"},
 			"send":     {"--to", "--dry-run", "--json", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
@@ -119,12 +119,13 @@ var completionGroups = []completionGroup{
 	},
 	{
 		name: "mark",
-		subs: []string{"list", "add", "remove", "clear", "help"},
+		subs: []string{"list", "add", "remove", "clear", "prune", "help"},
 		subFlags: map[string][]string{
 			"list":   {"--json", "--jsonl", "--reviewed", "--unreviewed", "--low-attention", "--stale", "--scope", "--sort(path|size|added|deleted|status)", "--reverse", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"add":    {"--all", "--stdin", "--null", "--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"remove": {"--all", "--stdin", "--null", "--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"clear":  {"--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
+			"prune":  {"--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
 		},
 	},
 }

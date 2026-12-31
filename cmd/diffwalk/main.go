@@ -28,7 +28,7 @@ usage:
   diffwalk [options] [base-ref] [head-ref]
   diffwalk comment <list|export|scopes|summary|show|add|move|reply|edit|resolve|reopen|delete> [options]
   diffwalk ignore <check|rules|path|init> [options]
-  diffwalk mark <list|add|remove|clear> [options]
+  diffwalk mark <list|add|remove|clear|prune> [options]
   diffwalk completion <bash|zsh|fish>
   diffwalk doctor [--json]
   diffwalk stats [--json] [--by-dir] [--base REF] [--head REF] [--compare MODE]

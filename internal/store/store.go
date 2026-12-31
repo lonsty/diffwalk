@@ -445,6 +445,41 @@ func (d *DB) LoadMarks(scope string, files []string, fps map[string]string) map[
 	return out
 }
 
+// StaleMarks returns the stored review-mark paths for scope whose fingerprint
+// no longer verifies (the path left files or its fingerprint changed), in
+// ascending path order. Unlike LoadMarks it reports read errors instead of
+// returning an empty result, so `diffwalk mark prune` can never delete
+// still-valid marks because a read failed.
+func (d *DB) StaleMarks(scope string, files []string, fps map[string]string) ([]string, error) {
+	if d == nil || d.sql == nil || scope == "" {
+		return nil, nil
+	}
+	changed := make(map[string]bool, len(files))
+	for _, p := range files {
+		changed[p] = true
+	}
+	rows, err := d.sql.Query(`SELECT path, fingerprint FROM marks WHERE repo_key=? AND scope_key=? ORDER BY path`, d.repoKey, scope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p, fp string
+		if err := rows.Scan(&p, &fp); err != nil {
+			return nil, err
+		}
+		if changed[p] && fp == fps[p] {
+			continue
+		}
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // MarkedPaths returns every path with a stored review mark for scope,
 // regardless of its current fingerprint or whether it is still a changed
 // file. `diffwalk mark clear` uses it to drop stale marks too.

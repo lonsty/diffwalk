@@ -902,7 +902,7 @@ list.
 through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
-diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment export [--json] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment sessions [--json] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
@@ -1101,7 +1101,10 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   explicit `--scope` exits 1 like `--status`). `list --reverse` flips the
   final order; text output and the `--json` array always share the same order,
   `--count` ignores sorting, and an unknown `--sort` value prints the accepted
-  keys and exits 2. `export` keeps the fixed path-grouped Markdown order.
+  keys and exits 2. `--limit N` and `--offset N` page the ordered result
+  (`--offset` skips the first N entries, `--limit` keeps at most N; both apply
+  to text, `--json`, `--jsonl` and `--count`; `--limit` must be a positive
+  integer and `--offset` a non-negative integer, other values exit 2). `export` keeps the fixed path-grouped Markdown order.
 - `summary --sort KEY` orders the per-path lines by `path` (default),
   `total` (comment count descending) or `updated` (latest update among the
   comments included by `--status`/filters, descending), ties broken by path;
@@ -1391,6 +1394,7 @@ diffwalk mark list --scope KEY [--json|--jsonl]
 diffwalk mark add [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark remove [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark clear [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
+diffwalk mark prune [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
 ```
 
 - The comparison is derived from the work tree the same way the TUI and the
@@ -1415,7 +1419,7 @@ diffwalk mark clear [--dry-run] [--json] [--base REF] [--head REF] [--compare MO
   with `--stale` and `--scope` (exit 2). `--sort path|size|added|deleted|status`
   orders the file rows (default path; size/added/deleted descending, status
   letter ascending, ties by path) and `--reverse` flips the final order;
-  the order applies to the text rows and the `--json` `files` array. `add`/`remove`/`clear` still
+  the order applies to the text rows and the `--json` `files` array. `add`/`remove`/`clear`/`prune` still
   reject `--scope`.
 - `list` prints every changed file of the range: text rows are
   `<reviewed|unreviewed>  <status>  <path>  +A -D` (low-attention files append
@@ -1440,6 +1444,13 @@ diffwalk mark clear [--dry-run] [--json] [--base REF] [--head REF] [--compare MO
   and `--stdin`. Paths are resolved against the working directory (like git
   and `ignore check`) and must be changed files of the current comparison
   (exit 2 naming the offender otherwise).
+  `prune` drops only the scope's stale marks (the same set as
+  `list --stale`: fingerprint changed or path left the change list) and keeps
+  still-valid marks; text rows are `<path>  pruned` (`<path>  would be pruned`
+  with `--dry-run`), no stale marks print `no files`, `--json` outputs
+  `{action:"pruned", scope, paths, count}` (plus `dryRun: true` when
+  previewing), and with `--dry-run` or no stale marks the database is never
+  created or written.
   Other files' marks are left untouched. Text rows are `<path> reviewed` /
   `<path> unreviewed` (dry-run: `would be reviewed` / `would be unmarked`);
   `--json` outputs `action` (`marked`/`unmarked`)/`scope`/`paths`/`count`
