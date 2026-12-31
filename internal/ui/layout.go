@@ -43,6 +43,9 @@ func (m model) View() string {
 // (including mode/input context keycaps provided by the page declaration).
 func (m model) statusBarText() (text, color string) {
 	if m.pendingConfirm != confirmNone {
+		if m.pendingConfirm == confirmDeleteComments && len(m.commentsPage.pendingRows) > 0 {
+			return "delete " + countNoun(len(m.commentsPage.pendingRows), "comment") + "? d confirm · any other key cancel", m.theme.Body
+		}
 		return m.pendingConfirm.prompt(), m.theme.Body
 	}
 	if m.editor.confirmQuit {

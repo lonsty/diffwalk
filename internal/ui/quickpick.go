@@ -474,6 +474,8 @@ func (m *model) resetTransient() {
 	m.leaveHeaderMode()
 	m.quickClick.reset()
 	m.pendingConfirm = confirmNone
+	m.commentsPage.pendingID, m.commentsPage.pendingPath = "", ""
+	m.commentsPage.pendingRows = nil
 	m.editor.confirmDiscard = false
 	m.reattachID = ""
 	m.hasPreAttach = false

@@ -424,6 +424,7 @@ type confirmKind int
 const (
 	confirmNone confirmKind = iota
 	confirmDeleteComment
+	confirmDeleteComments
 	confirmIgnoreConfig
 )
 
@@ -432,6 +433,8 @@ func (c confirmKind) prompt() string {
 	switch c {
 	case confirmDeleteComment:
 		return "delete comment? d confirm · any other key cancel"
+	case confirmDeleteComments:
+		return "delete comments? d confirm · any other key cancel"
 	case confirmIgnoreConfig:
 		return "write default ignore config? I confirm · any other key cancel"
 	}
@@ -441,7 +444,7 @@ func (c confirmKind) prompt() string {
 // cancelNotice is the status-bar text shown when a confirmation is cancelled.
 func (c confirmKind) cancelNotice() string {
 	switch c {
-	case confirmDeleteComment:
+	case confirmDeleteComment, confirmDeleteComments:
 		return "delete cancelled"
 	case confirmIgnoreConfig:
 		return "ignore generation cancelled"
@@ -452,7 +455,7 @@ func (c confirmKind) cancelNotice() string {
 // confirmKey is the key that performs the armed action.
 func (c confirmKind) confirmKey() string {
 	switch c {
-	case confirmDeleteComment:
+	case confirmDeleteComment, confirmDeleteComments:
 		return "d"
 	case confirmIgnoreConfig:
 		return "I"
@@ -1601,6 +1604,7 @@ func (m model) handleConfirmKey(k string) (tea.Model, tea.Cmd) {
 	}
 	if k != armed.confirmKey() {
 		m.commentsPage.pendingID, m.commentsPage.pendingPath = "", ""
+		m.commentsPage.pendingRows = nil
 		m.setNotice(armed.cancelNotice())
 		return m, nil
 	}
@@ -1608,6 +1612,14 @@ func (m model) handleConfirmKey(k string) (tea.Model, tea.Cmd) {
 		m.leaveHeaderMode()
 	}
 	switch armed {
+	case confirmDeleteComments:
+		rows := m.commentsPage.pendingRows
+		m.commentsPage.pendingRows = nil
+		if m.cur == pageComments {
+			m.rereadComments()
+			m.batchDeleteComments(rows)
+		}
+		return m, nil
 	case confirmDeleteComment:
 		if m.cur == pageComments {
 			id, path := m.commentsPage.pendingID, m.commentsPage.pendingPath

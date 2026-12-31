@@ -123,6 +123,10 @@ type commentsState struct {
 	// moved during the prompt.
 	pendingID   string
 	pendingPath string
+	// pendingRows holds the visible-set snapshot a filtered d or X batch
+	// delete confirmation acts on (arm-time snapshot so cursor moves while
+	// armed do not change the target set).
+	pendingRows []commentRow
 	// jumpPath/jumpLine/jumpOld/jumpID carry the target of an Enter jump
 	// until the diff load lands in applyDiffLoaded.
 	jumpPath string
@@ -489,8 +493,21 @@ func (m model) commentsOpenSelected(k string) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// commentsResolve toggles the selected comment's resolved state.
+// commentsResolve toggles the selected comment's resolved state; with a text
+// or state filter active it resolves every visible comment (or reopens every
+// visible comment when all are already resolved).
 func (m model) commentsResolve(k string) (tea.Model, tea.Cmd) {
+	if m.commentsBatchActive() {
+		// Re-read first so external (CLI/agent) writes are merged before the
+		// visible set and direction are computed.
+		m.rereadComments()
+		vis := m.commentsVisible()
+		if len(vis) == 0 {
+			return m, nil
+		}
+		m.batchResolveComments(vis, m.batchResolveTarget(vis))
+		return m, nil
+	}
 	row, ok := m.commentsSelectedRow()
 	if !ok {
 		return m, nil
@@ -503,8 +520,17 @@ func (m model) commentsResolve(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// commentsDelete arms the delete confirmation for the selected comment.
+// commentsDelete arms the delete confirmation: with a filter active it
+// targets every visible comment (batch), otherwise the selected one.
 func (m model) commentsDelete(k string) (tea.Model, tea.Cmd) {
+	if m.commentsBatchActive() {
+		vis := m.commentsVisible()
+		if len(vis) == 0 {
+			return m, nil
+		}
+		m.armBatchDelete(vis)
+		return m, nil
+	}
 	row, ok := m.commentsSelectedRow()
 	if !ok {
 		return m, nil

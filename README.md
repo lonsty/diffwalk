@@ -698,8 +698,9 @@ the file to read when a terminal refuses OSC 52.
 | `/` | filter comments by path, text or author (type to filter, Enter keeps, Esc clears) |
 | `o` / `O` | cycle comment sort: path / status / updated (O cycles backwards) |
 | `s` / `S` | cycle comment state filter: all / open / resolved / outdated / unresolved (S cycles backwards) |
-| `x` | mark the selected comment resolved / reopened |
-| `d` | delete the selected comment (press twice to confirm) |
+| `x` | mark the selected comment resolved / reopened (with a text or state filter active: every visible comment) |
+| `d` | delete the selected comment (press twice to confirm; with a text or state filter active: every visible comment) |
+| `X` | delete every visible comment in one confirmation (press d to confirm) |
 | `y` | export open comments to clipboard and .git/diffwalk/comments.md |
 | `Y` | send open comments to a running Claude Code session |
 | `Esc` / `q` | clear a kept filter first, otherwise back to the tree |
@@ -884,8 +885,16 @@ comment) and `Esc`/`q` on that diff returns to the overview with the filters,
 state filter, sort and selected comment kept (opening a diff from the tree
 still returns to the tree); `x` resolves or reopens it in place; `d` deletes it (press twice to
 confirm); `y` and `Y` use the same export and Claude-session send paths as the
-diff page. `Esc`/`q` return to the tree; the mouse selects, double-clicks to
-jump and wheels the list.
+diff page. With a text or state filter active, `x` and `d` act on every
+visible comment instead of the selected row: `x` resolves all visible comments
+(or reopens all when every visible row is already resolved) and `d` arms a
+batch delete confirmation showing the count; `X` arms the same batch delete
+for every visible comment even without a filter. Batch resolve and delete run
+in one store transaction, so a missing or concurrently deleted comment rolls
+the whole batch back with a notice, and a successful batch shows the count
+(`resolved N comments`, `reopened N comments`, `deleted N comments`). `Esc`/`q`
+return to the tree; the mouse selects, double-clicks to jump and wheels the
+list.
 
 ## Comment CLI
 

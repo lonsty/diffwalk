@@ -150,6 +150,24 @@ func (s *ReviewStore) SetResolved(id string, resolved bool, actor store.Actor) (
 	return s.db.SetResolved(id, resolved, actor)
 }
 
+// SetResolvedMany marks every id resolved or reopened in one transaction
+// (see store.DB.SetResolvedMany); a missing id rolls the whole batch back.
+func (s *ReviewStore) SetResolvedMany(ids []string, resolved bool, actor store.Actor) ([]comment.Comment, error) {
+	if s == nil || s.db == nil {
+		return nil, errStoreUnavailable
+	}
+	return s.db.SetResolvedMany(ids, resolved, actor)
+}
+
+// DeleteCommentsMany removes every thread in ids in one transaction (see
+// store.DB.DeleteCommentsMany); a missing id rolls the whole batch back.
+func (s *ReviewStore) DeleteCommentsMany(ids []string) ([]comment.Comment, []string, error) {
+	if s == nil || s.db == nil {
+		return nil, nil, errStoreUnavailable
+	}
+	return s.db.DeleteCommentsMany(ids)
+}
+
 // DeleteComment removes the thread id and its messages.
 func (s *ReviewStore) DeleteComment(id string) error {
 	if s == nil || s.db == nil {

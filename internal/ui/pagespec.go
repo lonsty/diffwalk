@@ -390,7 +390,7 @@ func init() {
 				return m.hintGroupItems(hint("search-type"), hint("search-backspace"), keep, hint("search-clear"))
 			}
 			if m.diffOutdatedActive() {
-				if m.pendingConfirm == confirmDeleteComment {
+				if m.pendingConfirm == confirmDeleteComment || m.pendingConfirm == confirmDeleteComments {
 					return m.hintGroupItems(hint("confirm-delete"), hint("confirm-cancel"))
 				}
 				if m.hasPreAttach {
@@ -703,7 +703,7 @@ func init() {
 			if m.commentsPage.filterMode {
 				return m.hintGroupItems(hint("filter-type"), hint("filter-backspace"), hint("filter-keep"), hint("filter-clear"))
 			}
-			if m.pendingConfirm == confirmDeleteComment {
+			if m.pendingConfirm == confirmDeleteComment || m.pendingConfirm == confirmDeleteComments {
 				return m.hintGroupItems(hint("confirm-delete"), hint("confirm-cancel"))
 			}
 			return m.hintGroupItems(hint("comments-move"), hint("comments-open"), hint("comments-filter"), commentsSortHint(m), hint("comments-resolve"), hint("comments-delete"), hint("comments-cancel"))

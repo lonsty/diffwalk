@@ -68,6 +68,21 @@ func (m *model) deleteCommentByID(path, id string) bool {
 			m.setNotice("delete comment failed: " + err.Error())
 		}
 	}
+	m.deleteCommentInMemory(path, id)
+	return true
+}
+
+// deleteCommentInMemory drops the comment id from the in-memory maps and
+// derived view state without touching the store (the caller has already
+// persisted the delete, or is applying a session-only comment).
+func (m *model) deleteCommentInMemory(path, id string) bool {
+	byFile := m.comments[path]
+	if byFile == nil {
+		return false
+	}
+	if _, ok := byFile[id]; !ok {
+		return false
+	}
 	delete(byFile, id)
 	if len(byFile) == 0 {
 		delete(m.comments, path)
