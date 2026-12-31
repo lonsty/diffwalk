@@ -916,7 +916,7 @@ diffwalk comment sessions [--json] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--prune [KEY]... [--dry-run] --as Claude]
 diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--json]
 diffwalk comment reply --stdin --as Claude [--resolve|--reopen] [--json]  # batch JSONL {"id","message"}
@@ -1281,7 +1281,12 @@ diffwalk comment delete --stdin --as Claude [--json]  # batch JSONL {"id","seq"}
   nothing changes. `--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments`
   and `--reverse` order the file rows (text, `--json`/`--jsonl` `files` and the
   Markdown `## Files` checklist; the `## Comments` section keeps its path/line
-  order).
+  order). `--limit N` (positive integer) and `--offset N` (non-negative
+  integer) page the sorted file rows (text, `--json`/`--jsonl` `files` and
+  the Markdown `## Files` checklist; `## Comments`, the `marks`/`comments`
+  counts and the `--check` gate stay full); `--json` and the `--jsonl`
+  header add `limit`/`offset` when given; an out-of-range page prints no
+  file rows, invalid values exit 2.
 - `list`, `show` and `summary` without `--scope` derive the current MR or range
   from the work tree exactly like the TUI; `--scope` selects another stored scope key.
   `show` reports the comment's scope and its derived outdated state when the
@@ -1470,7 +1475,7 @@ $XDG_CONFIG_HOME/diffwalk/ignore   (fallback: ~/.config/diffwalk/ignore)
 the file tree) outside the TUI:
 
 ```bash
-diffwalk mark list [--json|--jsonl] [--reviewed|--unreviewed] [--low-attention] [--sort path|size|added|deleted|status|low|reviewed|unreviewed] [--reverse] [--base REF] [--head REF] [--compare MODE]
+diffwalk mark list [--json|--jsonl] [--reviewed|--unreviewed] [--low-attention] [--sort path|size|added|deleted|status|low|reviewed|unreviewed] [--reverse] [--limit N] [--offset N] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark list --stale [--json|--jsonl] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark list --scope KEY [--json|--jsonl]
 diffwalk mark add [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
@@ -1503,7 +1508,14 @@ diffwalk mark prune [--dry-run] [--json] [--base REF] [--head REF] [--compare MO
   letter ascending, low/reviewed/unreviewed put matching files first, ties by
   path; `comments` is only supported by `comment review` and rejected here)
   and `--reverse` flips the final order;
-  the order applies to the text rows and the `--json` `files` array. `add`/`remove`/`clear`/`prune` still
+  the order applies to the text rows and the `--json` `files` array.
+  `--limit N` (positive integer) and `--offset N` (non-negative integer) page
+  the filtered, sorted file rows (text, `--json` `files`, `--jsonl`; `total`
+  and the reviewed/unreviewed counts stay the full filtered totals, `--json`
+  adds `limit`/`offset` when given (an explicit `--offset 0` is echoed), an
+  out-of-range page prints `files: []`,
+  nothing in `--jsonl`, or `no files`), and are rejected with `--stale` and
+  `--scope` (exit 2); invalid values exit 2. `add`/`remove`/`clear`/`prune` still
   reject `--scope`.
 - `list` prints every changed file of the range: text rows are
   `<reviewed|unreviewed>  <status>  <path>  +A -D` (low-attention files append

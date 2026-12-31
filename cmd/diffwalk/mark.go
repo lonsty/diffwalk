@@ -23,7 +23,7 @@ type markCLI struct {
 }
 
 const markUsage = `usage:
-  diffwalk mark list [--json|--jsonl] [--reviewed|--unreviewed] [--low-attention] [--sort KEY] [--reverse] [--base REF] [--head REF] [--compare MODE]
+  diffwalk mark list [--json|--jsonl] [--reviewed|--unreviewed] [--low-attention] [--sort KEY] [--reverse] [--limit N] [--offset N] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark list --stale [--json|--jsonl] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark list --scope KEY [--json|--jsonl]
   diffwalk mark add [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
@@ -46,7 +46,11 @@ combined with --json; --sort path|size|added|deleted|status|low|reviewed|unrevie
 orders the file rows (size/added/deleted descending, status ascending, low /
 reviewed / unreviewed putting matching files first, ties by path; comments is
 only supported by comment review) and --reverse flips the final order (not
-with --stale or --scope). --stale lists
+with --stale or --scope). --limit N (positive integer) and --offset N
+(non-negative integer) page the filtered, sorted file rows in text, --json
+and --jsonl; the counts stay the full filtered totals and --json adds
+limit/offset when given (out-of-range pages print no rows); they are
+rejected with --stale and --scope (exit 2). --stale lists
 the stored marks that no longer
 verify (fingerprint changed or path left the change list) as "<path>  stale"
 (--json: stale:true and paths); --scope KEY lists every stored mark of an
@@ -134,6 +138,8 @@ type markListResult struct {
 	Reviewed   int            `json:"reviewed"`
 	Unreviewed int            `json:"unreviewed"`
 	Files      []markFileJSON `json:"files"`
+	Limit      *int           `json:"limit,omitempty"`
+	Offset     *int           `json:"offset,omitempty"`
 }
 
 type markSetResult struct {
@@ -261,7 +267,7 @@ func (c *markCLI) resolveMarkStateFor(sub string, pf parsedFlags, repo *git.Repo
 }
 
 func (c *markCLI) cmdList(args []string) int {
-	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare", "sort"}, []string{"json", "jsonl", "reviewed", "unreviewed", "low-attention", "stale", "reverse"})
+	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare", "sort", "limit", "offset"}, []string{"json", "jsonl", "reviewed", "unreviewed", "low-attention", "stale", "reverse"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", err)
 		return 2
@@ -288,7 +294,13 @@ func (c *markCLI) cmdList(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", err)
 		return 2
 	}
+	limit, offset, pageOK := parsePageFlags(c.stderr, "mark list", pf)
+	if !pageOK {
+		return 2
+	}
 	reverse := pf.bools["reverse"]
+	_, hasLimit := pf.values["limit"]
+	_, hasOffset := pf.values["offset"]
 	_, hasScope := pf.values["scope"]
 	if pf.bools["stale"] {
 		if hasScope {
@@ -303,6 +315,10 @@ func (c *markCLI) cmdList(args []string) int {
 			fmt.Fprintln(c.stderr, "diffwalk mark list: --stale cannot be combined with --sort or --reverse")
 			return 2
 		}
+		if hasLimit || hasOffset {
+			fmt.Fprintln(c.stderr, "diffwalk mark list: --stale cannot be combined with --limit or --offset")
+			return 2
+		}
 		return c.cmdListStale(pf)
 	}
 	if hasScope {
@@ -312,6 +328,10 @@ func (c *markCLI) cmdList(args []string) int {
 		}
 		if hasSort || reverse {
 			fmt.Fprintln(c.stderr, "diffwalk mark list: --scope cannot be combined with --sort or --reverse")
+			return 2
+		}
+		if hasLimit || hasOffset {
+			fmt.Fprintln(c.stderr, "diffwalk mark list: --scope cannot be combined with --limit or --offset")
 			return 2
 		}
 		for _, f := range []string{"base", "head", "compare"} {
@@ -373,6 +393,13 @@ func (c *markCLI) cmdList(args []string) int {
 		res.Files = sorted
 	}
 	res.Total = len(res.Files)
+	res.Files = pageRows(res.Files, offset, limit)
+	if hasLimit {
+		res.Limit = &limit
+	}
+	if hasOffset {
+		res.Offset = &offset
+	}
 	if pf.bools["json"] {
 		enc := json.NewEncoder(c.stdout)
 		enc.SetIndent("", "  ")

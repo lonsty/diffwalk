@@ -97,7 +97,7 @@ var completionGroups = []completionGroup{
 			"send":     {"--to", "--dry-run", "--json", "--status(open)", "--path", "--author", "--text", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"scopes":   {"--json", "--empty", "--sort(updated|comments|key)", "--reverse", "--prune", "--dry-run", "--as"},
 			"summary":  {"--json", "--jsonl", "--by-dir", "--depth", "--sort(path|total|open|resolved|outdated|updated)", "--reverse", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"review":   {"--json", "--jsonl", "--markdown", "--out", "--check", "--sort(path|size|added|deleted|status|low|reviewed|unreviewed|comments)", "--reverse", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--base", "--head", "--compare(two-dot|three-dot)"},
+			"review":   {"--json", "--jsonl", "--markdown", "--out", "--check", "--sort(path|size|added|deleted|status|low|reviewed|unreviewed|comments)", "--reverse", "--limit", "--offset", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"show":     {"--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"reply":    {"--as", "--message", "--stdin", "--resolve", "--reopen", "--json"},
 			"edit":     {"--seq", "--as", "--message", "--stdin", "--json"},
@@ -122,7 +122,7 @@ var completionGroups = []completionGroup{
 		name: "mark",
 		subs: []string{"list", "add", "remove", "clear", "prune", "help"},
 		subFlags: map[string][]string{
-			"list":   {"--json", "--jsonl", "--reviewed", "--unreviewed", "--low-attention", "--stale", "--scope", "--sort(path|size|added|deleted|status|low|reviewed|unreviewed)", "--reverse", "--base", "--head", "--compare(two-dot|three-dot)"},
+			"list":   {"--json", "--jsonl", "--reviewed", "--unreviewed", "--low-attention", "--stale", "--scope", "--sort(path|size|added|deleted|status|low|reviewed|unreviewed)", "--reverse", "--limit", "--offset", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"add":    {"--all", "--stdin", "--null", "--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"remove": {"--all", "--stdin", "--null", "--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"clear":  {"--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},

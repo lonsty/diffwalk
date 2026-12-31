@@ -9,10 +9,12 @@ import (
 )
 
 // renderReviewMarkdown renders the `diffwalk comment review --markdown`
-// report: a title and header list, a `## Files` checklist covering every
-// changed file, and a `## Comments` section with the filtered threads. It is
-// deterministic (path order, then line/creation/id) and colour-free.
-func renderReviewMarkdown(repoName string, res reviewResult, kind string, filtered map[string]map[string]comment.Comment, outdated map[string]map[string]bool, known bool, filterSet map[string]bool) string {
+// report: a title and header list, a `## Files` checklist covering
+// res.Files (the paged rows when --limit/--offset are given), and a
+// `## Comments` section with the filtered threads of the full changed set
+// (changedSet, not only res.Files, so paging never truncates Comments). It
+// is deterministic (path order, then line/creation/id) and colour-free.
+func renderReviewMarkdown(repoName string, res reviewResult, kind string, changedSet map[string]bool, filtered map[string]map[string]comment.Comment, outdated map[string]map[string]bool, known bool, filterSet map[string]bool) string {
 	var b strings.Builder
 	if kind == "" {
 		kind = "range"
@@ -51,15 +53,12 @@ func renderReviewMarkdown(repoName string, res reviewResult, kind string, filter
 		fmt.Fprintf(&b, "- [%s] `%s` (+%d -%d)%s\n", box, f.Path, f.Added, f.Deleted, suffix)
 	}
 
-	// Comments section: only files present in the change list, matching the
-	// header counts; sorted by path, line, created time and id.
+	// Comments section: every changed file of the range (including rows
+	// outside the current page), matching the header counts; sorted by path,
+	// line, created time and id.
 	var items []commentEntry
-	changed := make(map[string]bool, len(res.Files))
-	for i := range res.Files {
-		changed[res.Files[i].Path] = true
-	}
 	for path, byID := range filtered {
-		if !changed[path] {
+		if !changedSet[path] {
 			continue
 		}
 		for id, cm := range byID {

@@ -56,6 +56,8 @@ type reviewHeaderLineJSON struct {
 	Compare  string            `json:"compare"`
 	Comments reviewSummaryJSON `json:"comments"`
 	Marks    reviewMarksJSON   `json:"marks"`
+	Limit    *int              `json:"limit,omitempty"`
+	Offset   *int              `json:"offset,omitempty"`
 }
 
 // reviewFileLineJSON is one file line of `comment review --jsonl`: the same
@@ -81,6 +83,8 @@ type reviewResult struct {
 	Marks    reviewMarksJSON   `json:"marks"`
 	Files    []reviewFileJSON  `json:"files"`
 	Check    *reviewCheckJSON  `json:"check,omitempty"`
+	Limit    *int              `json:"limit,omitempty"`
+	Offset   *int              `json:"offset,omitempty"`
 }
 
 // cmdReview implements `diffwalk comment review`: a read-only combined view
@@ -88,7 +92,7 @@ type reviewResult struct {
 // file). It derives the comparison from the work tree like list/summary/mark
 // and opens the store read-only, so it never creates the database.
 func (c *commentCLI) cmdReview(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "since", "until", "out", "sort"}, []string{"json", "jsonl", "markdown", "check", "reverse"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "since", "until", "out", "sort", "limit", "offset"}, []string{"json", "jsonl", "markdown", "check", "reverse"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
 		return 2
@@ -135,6 +139,10 @@ func (c *commentCLI) cmdReview(args []string) int {
 	sortKey, err := parseFileSort("comment review", pf.values["sort"], fileSortKeys)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
+		return 2
+	}
+	limit, offset, pageOK := parsePageFlags(c.stderr, "comment review", pf)
+	if !pageOK {
 		return 2
 	}
 	reverse := pf.bools["reverse"]
@@ -290,6 +298,13 @@ func (c *commentCLI) cmdReview(args []string) int {
 			Open: checkOpen, Outdated: checkOutdated,
 		}
 	}
+	if _, has := pf.values["limit"]; has {
+		res.Limit = &limit
+	}
+	if _, has := pf.values["offset"]; has {
+		res.Offset = &offset
+	}
+	res.Files = pageRows(res.Files, offset, limit)
 	checkExit := func() int {
 		if pf.bools["check"] && !checkOK {
 			return 1
@@ -309,7 +324,7 @@ func (c *commentCLI) cmdReview(args []string) int {
 	}
 	if pf.bools["jsonl"] {
 		enc := json.NewEncoder(c.stdout)
-		header := reviewHeaderLineJSON{Type: "header", Scope: res.Scope, Base: res.Base, Head: res.Head, Compare: res.Compare, Comments: res.Comments, Marks: res.Marks}
+		header := reviewHeaderLineJSON{Type: "header", Scope: res.Scope, Base: res.Base, Head: res.Head, Compare: res.Compare, Comments: res.Comments, Marks: res.Marks, Limit: res.Limit, Offset: res.Offset}
 		if err := enc.Encode(header); err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
 			return 1
@@ -342,7 +357,7 @@ func (c *commentCLI) cmdReview(args []string) int {
 		return checkExit()
 	}
 	if pf.bools["markdown"] {
-		md := renderReviewMarkdown(repo.ProjectName(), res, spec.kind, filtered, outdated, known, filterSet)
+		md := renderReviewMarkdown(repo.ProjectName(), res, spec.kind, changedSet, filtered, outdated, known, filterSet)
 		if outPath := pf.values["out"]; outPath != "" {
 			if err := writeExportFile(outPath, md); err != nil {
 				fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)

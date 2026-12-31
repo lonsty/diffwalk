@@ -27,7 +27,7 @@ const commentUsage = `usage:
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--prune [KEY]... [--dry-run] --as NAME]
   diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--json]
   diffwalk comment reply --stdin --as NAME [--resolve|--reopen] [--json]
@@ -164,8 +164,10 @@ otherwise exit 1; text appends "check   : ok" or
 path|size|added|deleted|status|low|reviewed|unreviewed|comments orders the
 file rows (size/added/deleted/comments descending, status ascending,
 low/reviewed/unreviewed putting matching files first, ties by path; the
-Comments section keeps its path/line order) and --reverse flips the final
-order.
+Comments section keeps its path/line order), --reverse flips the final
+order, and --limit N / --offset N page the file rows (text, --json/--jsonl
+files and the Markdown ## Files checklist; counts, --check and ## Comments
+stay full).
 Without --scope, list/export/summary/show derive the current scope from the
 work tree the same way the TUI does. show accepts one or more comment ids
 (space or comma separated); one id prints one comment, several print each in
@@ -1568,13 +1570,14 @@ func writeExportFile(path, text string) error {
 	return nil
 }
 
-// parseCommentListPage validates list's --limit/--offset values. An absent
-// --limit means no limit (0), absent --offset means 0.
-func (c *commentCLI) parseCommentListPage(pf parsedFlags) (limit, offset int, ok bool) {
+// parsePageFlags validates the shared --limit/--offset values. An absent
+// --limit means no limit (0), absent --offset means 0. Errors use the
+// subcommand prefix ("diffwalk <sub>: ...").
+func parsePageFlags(stderr io.Writer, sub string, pf parsedFlags) (limit, offset int, ok bool) {
 	if raw, has := pf.values["limit"]; has {
 		n, err := strconv.Atoi(strings.TrimSpace(raw))
 		if err != nil || n <= 0 {
-			fmt.Fprintln(c.stderr, "diffwalk comment list: --limit needs a positive integer")
+			fmt.Fprintf(stderr, "diffwalk %s: --limit needs a positive integer\n", sub)
 			return 0, 0, false
 		}
 		limit = n
@@ -1582,12 +1585,32 @@ func (c *commentCLI) parseCommentListPage(pf parsedFlags) (limit, offset int, ok
 	if raw, has := pf.values["offset"]; has {
 		n, err := strconv.Atoi(strings.TrimSpace(raw))
 		if err != nil || n < 0 {
-			fmt.Fprintln(c.stderr, "diffwalk comment list: --offset needs a non-negative integer")
+			fmt.Fprintf(stderr, "diffwalk %s: --offset needs a non-negative integer\n", sub)
 			return 0, 0, false
 		}
 		offset = n
 	}
 	return limit, offset, true
+}
+
+// parseCommentListPage validates list's --limit/--offset values.
+func (c *commentCLI) parseCommentListPage(pf parsedFlags) (limit, offset int, ok bool) {
+	return parsePageFlags(c.stderr, "comment list", pf)
+}
+
+// pageRows applies offset/limit to a page of rows (limit 0 means no limit).
+// Out-of-range pages return an empty non-nil slice.
+func pageRows[T any](rows []T, offset, limit int) []T {
+	if offset >= len(rows) {
+		return []T{}
+	}
+	if offset > 0 {
+		rows = rows[offset:]
+	}
+	if limit > 0 && limit < len(rows) {
+		rows = rows[:limit]
+	}
+	return rows
 }
 
 // pageCommentEntries applies offset/limit to the ordered list (limit 0 means
