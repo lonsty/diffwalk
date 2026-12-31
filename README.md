@@ -929,6 +929,7 @@ diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--t
 diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment delete <id>... [--all [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment delete <id> --seq N --as Claude [--json]
+diffwalk comment delete --stdin --as Claude [--json]  # batch JSONL {"id","seq"}
 ```
 
 - `edit --stdin` reads JSONL rows `{"id","seq","message"}` (blank lines
@@ -1054,6 +1055,17 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   `--all`-only filters with exit code 2. Text output is
   `deleted <id> message N (<K> messages)` (K = remaining messages) and
   `--json` prints the remaining comment object in the `show --json` shape.
+  `delete --stdin --as NAME` reads JSONL rows `{"id":"..."}` (delete the
+  whole thread) or `{"id":"...","seq":N}` (N >= 2, delete that reply
+  message) from standard input and applies them in input order in one
+  transaction: every row is validated first (id required, seq an integer
+  >= 2, duplicate `(id, seq)` rows rejected, empty input exits 2) and any
+  missing id, root-message seq or missing message rolls the whole batch back
+  with exit code 1 naming the input line and `batch rolled back, nothing
+  deleted`. `--stdin` rejects positional ids, `--all`, `--seq`, `--dry-run`
+  and the `--all`-only flags with exit code 2; text prints `<id> deleted`
+  or `deleted <id> message <seq> (<n> messages)` per row and `--json` prints
+  the array of comment objects.
 - `reply` appends a message to the thread (`--message -` reads standard input
   for multi-line replies) and may resolve or reopen in the same transaction;
   without those flags the comment stays in its current state. `edit` replaces

@@ -105,7 +105,7 @@ var completionGroups = []completionGroup{
 			"move":     {"--path", "--new", "--old", "--stdin", "--as", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"resolve":  {"--all", "--path", "--author", "--text", "--since", "--until", "--dry-run", "--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)", "--as"},
 			"reopen":   {"--all", "--path", "--author", "--text", "--since", "--until", "--dry-run", "--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)", "--as"},
-			"delete":   {"--all", "--seq", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--dry-run", "--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)", "--as"},
+			"delete":   {"--all", "--seq", "--stdin", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--dry-run", "--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)", "--as"},
 		},
 	},
 	{

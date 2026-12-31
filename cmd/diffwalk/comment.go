@@ -40,6 +40,7 @@ const commentUsage = `usage:
   diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment delete <id>... [--all [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment delete <id> --seq N --as NAME [--json]
+  diffwalk comment delete --stdin --as NAME [--json]
 
 All write commands require --as NAME (agents pass e.g. --as Claude).
 Explicitly empty flag values (for example --scope= or --as "") are usage
@@ -103,7 +104,11 @@ the other replies and the resolved state; remaining messages keep their seq.
 delete takes one or more ids (space or comma separated) atomically, or
 --all [--status ...] [--path ...] [--author ...] [--text ...] to delete every
 matching comment in the derived scope; --dry-run previews without deleting,
-and --json prints {action, scope, ids, count}.
+and --json prints {action, scope, ids, count}. delete --stdin reads JSONL rows
+{"id"} (delete the thread) or {"id","seq"} (delete reply message seq >= 2)
+from standard input in one transaction: any bad row or missing id rolls the
+whole batch back and names the input line; text prints one "deleted ..."
+line per row and --json prints an array.
 sessions lists running Claude Code sessions (same discovery as the TUI Y
 picker; --match filters by name, directory or session id, space-separated terms
 all matching; text rows quote a display name or working directory containing
@@ -3621,6 +3626,14 @@ func (c *commentCLI) cmdReplyBatch(pf parsedFlags) int {
 // differs from the derived one or that are missing from the checked snapshot
 // get outdated=false and outdatedUnknown=true, matching encodeCLIComment.
 func (c *commentCLI) encodeCLIComments(repo *git.Repository, db *store.DB, cms []comment.Comment, sub string) int {
+	return c.encodeCLICommentsScoped(repo, db, cms, nil, sub)
+}
+
+// encodeCLICommentsScoped is encodeCLIComments with the scope keys supplied by
+// the caller (nil means look each comment's scope up in the database). The
+// delete --stdin batch needs this because a deleted thread no longer has a
+// row to look up after the transaction commits.
+func (c *commentCLI) encodeCLICommentsScoped(repo *git.Repository, db *store.DB, cms []comment.Comment, scopes []string, sub string) int {
 	spec, derr := deriveScope(repo, "", "", "")
 	var snap map[string]map[string]comment.Comment
 	known := false
@@ -3635,10 +3648,20 @@ func (c *commentCLI) encodeCLIComments(repo *git.Repository, db *store.DB, cms [
 		}
 	}
 	out := make([]cliComment, 0, len(cms))
-	for _, cm := range cms {
-		scope, err := db.CommentScope(cm.ID)
-		if err != nil {
-			return c.failLookup(err, cm.ID)
+	if scopes != nil && len(scopes) != len(cms) {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: internal error: %d scope keys for %d comments\n", sub, len(scopes), len(cms))
+		return 1
+	}
+	for i, cm := range cms {
+		scope := ""
+		if scopes != nil {
+			scope = scopes[i]
+		} else {
+			var err error
+			scope, err = db.CommentScope(cm.ID)
+			if err != nil {
+				return c.failLookup(err, cm.ID)
+			}
 		}
 		outdated, unknown := false, true
 		if known && scope == spec.key {
@@ -3947,10 +3970,13 @@ func (c *commentCLI) writeBulkJSONMode(action, scope string, ids []string, dryRu
 func (c *commentCLI) cmdDelete(args []string) int {
 	sub := "delete"
 	action := "deleted"
-	pf, err := parseFlagsMulti(args, []string{"as", "seq", "scope", "base", "head", "compare", "since", "until"}, []string{"all", "json", "dry-run"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"as", "seq", "scope", "base", "head", "compare", "since", "until"}, []string{"all", "json", "dry-run", "stdin"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment delete: %v\n", err)
 		return 2
+	}
+	if pf.bools["stdin"] {
+		return c.cmdDeleteBatch(pf)
 	}
 	if rawSeq, hasSeq := pf.values["seq"]; hasSeq {
 		for _, f := range []string{"since", "until"} {
@@ -4146,6 +4172,183 @@ func (c *commentCLI) cmdDeleteMessage(pf parsedFlags, rawSeq string) int {
 		return c.encodeCLIComment(repo, db, cm, "delete")
 	}
 	fmt.Fprintf(c.stdout, "deleted %s message %d (%d messages)\n", cm.ID, n, len(cm.Messages))
+	return 0
+}
+
+// commentDeleteLine is one JSONL row of `comment delete --stdin`. Line is the
+// 1-based input line number; a nil Seq deletes the whole thread.
+type commentDeleteLine struct {
+	Line int    `json:"-"`
+	ID   string `json:"id"`
+	Seq  *int   `json:"seq,omitempty"`
+}
+
+// parseCommentDeleteBatch decodes JSONL rows, skipping blank lines, and
+// validates each row (id required; seq, when present, an integer >= 2; no
+// duplicate (id, seq) rows). Errors name the input line.
+func parseCommentDeleteBatch(data string) ([]commentDeleteLine, error) {
+	lines := strings.Split(data, "\n")
+	out := make([]commentDeleteLine, 0, len(lines))
+	seen := map[string]int{}
+	for i, raw := range lines {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		var decoded struct {
+			ID  string          `json:"id"`
+			Seq json.RawMessage `json:"seq"`
+		}
+		// Delete is destructive: reject unknown fields so a typo like
+		// {"id":"c1","sq":2} cannot silently delete the whole thread.
+		dec := json.NewDecoder(bytes.NewReader([]byte(raw)))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&decoded); err != nil {
+			return nil, fmt.Errorf("line %d: invalid JSON: %v", i+1, err)
+		}
+		if _, err := dec.Token(); err != io.EOF {
+			return nil, fmt.Errorf("line %d: invalid JSON: unexpected trailing content", i+1)
+		}
+		row := commentDeleteLine{Line: i + 1, ID: strings.TrimSpace(decoded.ID)}
+		if row.ID == "" {
+			return nil, fmt.Errorf("line %d: id is required", i+1)
+		}
+		seq := 0
+		if len(decoded.Seq) > 0 {
+			if string(decoded.Seq) == "null" {
+				return nil, fmt.Errorf("line %d: seq needs a message number >= 2", i+1)
+			}
+			var n int
+			if err := json.Unmarshal(decoded.Seq, &n); err != nil || n < 2 {
+				return nil, fmt.Errorf("line %d: seq needs a message number >= 2", i+1)
+			}
+			seq = n
+		}
+		row.Seq = &seq
+		key := row.ID + "\x00" + strconv.Itoa(seq)
+		if prev, dup := seen[key]; dup {
+			if seq == 0 {
+				return nil, fmt.Errorf("line %d: duplicate delete for %s (already on line %d)", i+1, row.ID, prev)
+			}
+			return nil, fmt.Errorf("line %d: duplicate delete for %s message %d (already on line %d)", i+1, row.ID, seq, prev)
+		}
+		seen[key] = i + 1
+		out = append(out, row)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no deletes on standard input")
+	}
+	return out, nil
+}
+
+// cmdDeleteBatch applies comment delete --stdin rows in one transaction, so a
+// bad row or a missing comment leaves nothing deleted.
+func (c *commentCLI) cmdDeleteBatch(pf parsedFlags) int {
+	const sub = "delete"
+	if len(pf.pos) > 0 {
+		fmt.Fprintln(c.stderr, "diffwalk comment delete: --stdin does not take comment ids")
+		return 2
+	}
+	if pf.bools["all"] {
+		fmt.Fprintln(c.stderr, "diffwalk comment delete: --stdin cannot be combined with --all")
+		return 2
+	}
+	if _, has := pf.values["seq"]; has {
+		fmt.Fprintln(c.stderr, "diffwalk comment delete: --stdin cannot be combined with --seq")
+		return 2
+	}
+	if pf.bools["dry-run"] {
+		fmt.Fprintln(c.stderr, "diffwalk comment delete: --stdin does not support --dry-run")
+		return 2
+	}
+	for _, f := range []string{"scope", "base", "head", "compare", "since", "until"} {
+		if _, ok := pf.values[f]; ok {
+			fmt.Fprintf(c.stderr, "diffwalk comment delete: --%s only applies with --all\n", f)
+			return 2
+		}
+	}
+	for _, f := range []string{"status", "path", "author", "text"} {
+		if pf.bools["__seen_"+f] {
+			fmt.Fprintf(c.stderr, "diffwalk comment delete: --%s only applies with --all\n", f)
+			return 2
+		}
+	}
+	if _, ok := requireActor(c, pf); !ok {
+		return 2
+	}
+	if c.stdin == nil {
+		fmt.Fprintln(c.stderr, "diffwalk comment delete: --stdin needs a standard input stream")
+		return 2
+	}
+	data, err := io.ReadAll(c.stdin)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment delete: read stdin: %v\n", err)
+		return 1
+	}
+	rows, err := parseCommentDeleteBatch(string(data))
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment delete: %v\n", err)
+		return 2
+	}
+	repo, db, ok := c.openRepoDB()
+	if !ok {
+		return 1
+	}
+	defer db.Close()
+	dels := make([]store.MessageDelete, 0, len(rows))
+	for _, row := range rows {
+		dels = append(dels, store.MessageDelete{ID: row.ID, Seq: *row.Seq})
+	}
+	updated, scopes, err := db.DeleteMessages(dels)
+	if err != nil {
+		var missing *store.MissingCommentError
+		var rootErr *store.RootMessageDeleteError
+		var msgMissing *store.MessageNotFoundError
+		lineOf := func(match func(row commentDeleteLine) bool) int {
+			for _, row := range rows {
+				if match(row) {
+					return row.Line
+				}
+			}
+			return 0
+		}
+		switch {
+		case errors.As(err, &missing):
+			line := lineOf(func(row commentDeleteLine) bool { return row.ID == missing.ID })
+			if line > 0 {
+				fmt.Fprintf(c.stderr, "diffwalk comment delete: line %d: comment %q not found in this repository; batch rolled back, nothing deleted\n", line, missing.ID)
+			} else {
+				fmt.Fprintf(c.stderr, "diffwalk comment delete: comment %q not found in this repository; batch rolled back, nothing deleted\n", missing.ID)
+			}
+		case errors.As(err, &rootErr):
+			line := lineOf(func(row commentDeleteLine) bool { return row.ID == rootErr.ID && *row.Seq > 0 && *row.Seq <= 1 })
+			if line > 0 {
+				fmt.Fprintf(c.stderr, "diffwalk comment delete: line %d: cannot delete the root message (delete the whole comment instead); batch rolled back, nothing deleted\n", line)
+			} else {
+				fmt.Fprintf(c.stderr, "diffwalk comment delete: cannot delete the root message (delete the whole comment instead); batch rolled back, nothing deleted\n")
+			}
+		case errors.As(err, &msgMissing):
+			line := lineOf(func(row commentDeleteLine) bool { return row.ID == msgMissing.ID && *row.Seq == msgMissing.Seq })
+			if line > 0 {
+				fmt.Fprintf(c.stderr, "diffwalk comment delete: line %d: %v; batch rolled back, nothing deleted\n", line, msgMissing)
+			} else {
+				fmt.Fprintf(c.stderr, "diffwalk comment delete: %v; batch rolled back, nothing deleted\n", msgMissing)
+			}
+		default:
+			fmt.Fprintf(c.stderr, "diffwalk comment delete: %v\n", err)
+		}
+		return 1
+	}
+	if pf.bools["json"] {
+		return c.encodeCLICommentsScoped(repo, db, updated, scopes, sub)
+	}
+	for i, cm := range updated {
+		if *rows[i].Seq == 0 {
+			fmt.Fprintf(c.stdout, "%s deleted\n", cm.ID)
+		} else {
+			fmt.Fprintf(c.stdout, "deleted %s message %d (%d messages)\n", cm.ID, *rows[i].Seq, len(cm.Messages))
+		}
+	}
 	return 0
 }
 

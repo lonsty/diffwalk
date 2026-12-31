@@ -1405,6 +1405,105 @@ func (d *DB) SetResolved(id string, resolved bool, actor Actor) (comment.Comment
 	return out, nil
 }
 
+// MessageDelete is one row of a batch delete: Seq 0 deletes the whole
+// thread, Seq >= 2 deletes that reply message (the root message cannot be
+// deleted on its own).
+type MessageDelete struct {
+	ID  string
+	Seq int
+}
+
+// DeleteMessages applies deletes in input order inside a single transaction.
+// Seq 0 removes the whole comment thread and its messages; Seq >= 2 removes
+// just that reply message, keeping the root message, the other replies, the
+// anchor and the resolved state. A missing comment returns a
+// *MissingCommentError, seq 1 returns a *RootMessageDeleteError and a seq past
+// the thread's messages returns a *MessageNotFoundError; any error rolls the
+// whole batch back so no partial deletes are left. It returns the comment
+// snapshots in input order (for a thread delete, the thread as it was before
+// deletion). Each touched comment refreshes updated_at and its scope activity
+// time.
+func (d *DB) DeleteMessages(deletes []MessageDelete) ([]comment.Comment, []string, error) {
+	out := make([]comment.Comment, 0, len(deletes))
+	scopes := make([]string, 0, len(deletes))
+	if len(deletes) == 0 {
+		return out, scopes, nil
+	}
+	err := d.inTx(func(tx *sql.Tx) error {
+		out = out[:0]
+		scopes = scopes[:0]
+		now := nowMillis()
+		touched := map[string]bool{}
+		for _, del := range deletes {
+			cm, err := d.getCommentTx(tx, del.ID)
+			if err != nil {
+				if errors.Is(err, ErrCommentNotFound) {
+					return &MissingCommentError{ID: del.ID}
+				}
+				return err
+			}
+			var scopeKey string
+			if err := tx.QueryRow(`SELECT scope_key FROM comments WHERE repo_key=? AND id=?`, d.repoKey, del.ID).Scan(&scopeKey); err != nil {
+				return &MissingCommentError{ID: del.ID}
+			}
+			if del.Seq == 0 {
+				// Touch the scope before deleting the comment row: touchScopeTx
+				// resolves the scope through the comment row, which no longer
+				// exists afterwards.
+				if !touched[scopeKey] {
+					touched[scopeKey] = true
+					if err := d.touchScopeTx(tx, del.ID); err != nil {
+						return err
+					}
+				}
+				if _, err := tx.Exec(`DELETE FROM messages WHERE comment_id=?`, del.ID); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`DELETE FROM comments WHERE repo_key=? AND id=?`, d.repoKey, del.ID); err != nil {
+					return err
+				}
+				out = append(out, cm)
+				scopes = append(scopes, scopeKey)
+				continue
+			}
+			if del.Seq <= 1 {
+				return &RootMessageDeleteError{ID: del.ID}
+			}
+			r, err := tx.Exec(`DELETE FROM messages WHERE comment_id=? AND seq=?`, del.ID, del.Seq)
+			if err != nil {
+				return err
+			}
+			if n, _ := r.RowsAffected(); n == 0 {
+				var count, maxSeq int
+				if err := tx.QueryRow(`SELECT COUNT(1), COALESCE(MAX(seq),0) FROM messages WHERE comment_id=?`, del.ID).Scan(&count, &maxSeq); err != nil {
+					return err
+				}
+				return &MessageNotFoundError{ID: del.ID, Seq: del.Seq, Count: count, MaxSeq: maxSeq}
+			}
+			if _, err := tx.Exec(`UPDATE comments SET updated_at=? WHERE repo_key=? AND id=?`, now, d.repoKey, del.ID); err != nil {
+				return err
+			}
+			if !touched[scopeKey] {
+				touched[scopeKey] = true
+				if err := d.touchScopeTx(tx, del.ID); err != nil {
+					return err
+				}
+			}
+			updatedCM, err := d.getCommentTx(tx, del.ID)
+			if err != nil {
+				return err
+			}
+			out = append(out, updatedCM)
+			scopes = append(scopes, scopeKey)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, scopes, nil
+}
+
 // DeleteComment removes the comment thread and all its messages.
 func (d *DB) DeleteComment(id string) error {
 	return d.inTx(func(tx *sql.Tx) error {
