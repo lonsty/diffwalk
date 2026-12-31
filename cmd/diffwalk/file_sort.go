@@ -7,30 +7,36 @@ import (
 )
 
 // fileSortKeys are the accepted --sort values for the file lists of mark list
-// and comment review.
-var fileSortKeys = []string{"path", "size", "added", "deleted", "status"}
+// and comment review. markListSortKeys leaves out comments, which only
+// comment review can count.
+var fileSortKeys = []string{"path", "size", "added", "deleted", "status", "low", "reviewed", "unreviewed", "comments"}
+
+var markListSortKeys = []string{"path", "size", "added", "deleted", "status", "low", "reviewed", "unreviewed"}
 
 // fileSortRow is the sortable view of one changed file.
 type fileSortRow struct {
-	path    string
-	status  string
-	added   int
-	deleted int
+	path     string
+	status   string
+	added    int
+	deleted  int
+	low      int // 1 for low-attention
+	reviewed int // 1 when reviewed
+	comments int // comment count (comment review only)
 }
 
-// parseFileSort validates a --sort value; an empty value means the default
-// path order.
-func parseFileSort(sub, raw string) (string, error) {
+// parseFileSort validates a --sort value against allowed; an empty value means
+// the default path order.
+func parseFileSort(sub, raw string, allowed []string) (string, error) {
 	v := strings.ToLower(strings.TrimSpace(raw))
 	if v == "" {
 		return "path", nil
 	}
-	for _, k := range fileSortKeys {
+	for _, k := range allowed {
 		if v == k {
 			return k, nil
 		}
 	}
-	return "", fmt.Errorf("unknown --sort %q (use %s)", raw, strings.Join(fileSortKeys, ", "))
+	return "", fmt.Errorf("unknown --sort %q (use %s)", raw, strings.Join(allowed, ", "))
 }
 
 // fileStatusRank orders status letters A, D, M, R, then unknown/untracked
@@ -73,6 +79,22 @@ func sortFileRows(rows []fileSortRow, key string, reverse bool) {
 			if ra != rb {
 				return ra < rb
 			}
+		case "low":
+			if a.low != b.low {
+				return a.low > b.low
+			}
+		case "reviewed":
+			if a.reviewed != b.reviewed {
+				return a.reviewed > b.reviewed
+			}
+		case "unreviewed":
+			if a.reviewed != b.reviewed {
+				return a.reviewed < b.reviewed
+			}
+		case "comments":
+			if a.comments != b.comments {
+				return a.comments > b.comments
+			}
 		}
 		return a.path < b.path
 	})
@@ -81,4 +103,12 @@ func sortFileRows(rows []fileSortRow, key string, reverse bool) {
 			rows[i], rows[j] = rows[j], rows[i]
 		}
 	}
+}
+
+// b2i turns a bool into 0/1 for the sort row comparisons.
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

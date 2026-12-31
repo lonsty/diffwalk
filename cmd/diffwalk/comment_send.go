@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/lonsty/diffwalk/internal/claude"
 	"github.com/lonsty/diffwalk/internal/comment"
@@ -99,15 +100,27 @@ func (c *commentCLI) cmdSessions(args []string) int {
 		cwd := shortHome(s.CWD)
 		if cwd == "" {
 			cwd = "-"
+		} else if hasWhitespace(cwd) {
+			cwd = strconv.Quote(cwd)
+		}
+		name := s.DisplayName()
+		if hasWhitespace(name) {
+			name = strconv.Quote(name)
 		}
 		status := nonEmpty(s.Status, "-")
-		line := fmt.Sprintf("%s  %s  %s  %s", s.DisplayName(), s.SessionID, status, cwd)
+		line := fmt.Sprintf("%s  %s  %s  %s", name, s.SessionID, status, cwd)
 		if !s.Sendable() {
 			line += "  (not sendable)"
 		}
 		fmt.Fprintln(c.stdout, line)
 	}
 	return 0
+}
+
+// hasWhitespace reports whether s contains any whitespace character; such
+// fields are quoted in the sessions text rows so columns stay unambiguous.
+func hasWhitespace(s string) bool {
+	return strings.IndexFunc(s, unicode.IsSpace) >= 0
 }
 
 // shortHome mirrors the picker's "~" shortening of a working directory.

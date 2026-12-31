@@ -907,13 +907,13 @@ list.
 through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
-diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status|replies] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment export [--json] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment sessions [--json] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--prune [KEY]... [--dry-run] --as Claude]
 diffwalk comment summary [--json|--jsonl] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--json]
 diffwalk comment reply --stdin --as Claude [--resolve|--reopen] [--json]  # batch JSONL {"id","message"}
@@ -953,7 +953,9 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   `(not sendable)` when no auth key is published (`no running Claude
   sessions` when none). `--json` outputs `pid`/`sessionId`/`name`/`cwd`/
   `status`/`sendable`; `--match QUERY` filters case-insensitively by name,
-  directory or session id (space-separated terms must all match).
+  directory or session id (space-separated terms must all match). A display
+  name or working directory containing whitespace is quoted in the text
+  rows (JSON keeps the raw values).
 - `send --to TARGET` exports the same open-comment Markdown as `export`
   (applying `--status`/`--path`/`--author`/`--text` and the scope flags) and
   delivers it to a running session: `--to` is matched against a full session
@@ -1118,8 +1120,9 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   exported without a block, and an explicit `--scope` warns on stderr that
   the diff context is unavailable and skips the blocks.
 - `list --sort KEY` orders the filtered comments by `path` (default:
-  path → line → created time → id), `line`, `created`, `updated`, or
-  `status` (open < outdated < resolved, then path → line → created → id);
+  path → line → created time → id), `line`, `created`, `updated`,
+  `status` (open < outdated < resolved, then path → line → created → id) or
+  `replies` (thread message count descending, then path order);
   `created`/`updated` sort ascending by time with the path order as
   tie-breaker. `--sort` values are matched case-insensitively after trimming;
   `--sort status` needs a derivable scope so outdated state is known (an
@@ -1229,9 +1232,10 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   `"check": {ok, unreviewed, open, outdated}`, and `--markdown` keeps its
   report unchanged while following the same exit code (with `--out` the file
   is still written when the gate fails). Without `--check`
-  nothing changes. `--sort path|size|added|deleted|status` and `--reverse`
-  order the file rows (text, `--json` `files` and the Markdown `## Files`
-  checklist; the `## Comments` section keeps its path/line order).
+  nothing changes. `--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments`
+  and `--reverse` order the file rows (text, `--json`/`--jsonl` `files` and the
+  Markdown `## Files` checklist; the `## Comments` section keeps its path/line
+  order).
 - `list`, `show` and `summary` without `--scope` derive the current MR or range
   from the work tree exactly like the TUI; `--scope` selects another stored scope key.
   `show` reports the comment's scope and its derived outdated state when the
@@ -1420,7 +1424,7 @@ $XDG_CONFIG_HOME/diffwalk/ignore   (fallback: ~/.config/diffwalk/ignore)
 the file tree) outside the TUI:
 
 ```bash
-diffwalk mark list [--json|--jsonl] [--reviewed|--unreviewed] [--low-attention] [--sort path|size|added|deleted|status] [--reverse] [--base REF] [--head REF] [--compare MODE]
+diffwalk mark list [--json|--jsonl] [--reviewed|--unreviewed] [--low-attention] [--sort path|size|added|deleted|status|low|reviewed|unreviewed] [--reverse] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark list --stale [--json|--jsonl] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark list --scope KEY [--json|--jsonl]
 diffwalk mark add [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
@@ -1448,9 +1452,11 @@ diffwalk mark prune [--dry-run] [--json] [--base REF] [--head REF] [--compare MO
   options are mutually exclusive with `--reviewed`/`--unreviewed`/
   `--low-attention` and with each other (exit 2); `--scope` also rejects
   `--base`/`--head`/`--compare` (exit 2); `--sort`/`--reverse` are rejected
-  with `--stale` and `--scope` (exit 2). `--sort path|size|added|deleted|status`
+  with `--stale` and `--scope` (exit 2). `--sort path|size|added|deleted|status|low|reviewed|unreviewed`
   orders the file rows (default path; size/added/deleted descending, status
-  letter ascending, ties by path) and `--reverse` flips the final order;
+  letter ascending, low/reviewed/unreviewed put matching files first, ties by
+  path; `comments` is only supported by `comment review` and rejected here)
+  and `--reverse` flips the final order;
   the order applies to the text rows and the `--json` `files` array. `add`/`remove`/`clear`/`prune` still
   reject `--scope`.
 - `list` prints every changed file of the range: text rows are

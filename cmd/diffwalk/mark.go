@@ -42,9 +42,11 @@ low-attention files, and --json prints one object with scope/base/head/compare,
 counts and the files array; --jsonl prints one compact JSON object per file
 row in the same order (--stale: {"path":...,"stale":true} per path, --scope:
 {"path":...,"stored":true} per path; no matches print nothing) and cannot be
-combined with --json; --sort path|size|added|deleted|status orders the
-file rows (size/added/deleted descending, status ascending, ties by path) and
---reverse flips the final order (not with --stale or --scope). --stale lists
+combined with --json; --sort path|size|added|deleted|status|low|reviewed|unreviewed
+orders the file rows (size/added/deleted descending, status ascending, low /
+reviewed / unreviewed putting matching files first, ties by path; comments is
+only supported by comment review) and --reverse flips the final order (not
+with --stale or --scope). --stale lists
 the stored marks that no longer
 verify (fingerprint changed or path left the change list) as "<path>  stale"
 (--json: stale:true and paths); --scope KEY lists every stored mark of an
@@ -273,7 +275,11 @@ func (c *markCLI) cmdList(args []string) int {
 		return 2
 	}
 	_, hasSort := pf.values["sort"]
-	sortKey, err := parseFileSort("mark list", pf.values["sort"])
+	if strings.EqualFold(strings.TrimSpace(pf.values["sort"]), "comments") {
+		fmt.Fprintln(c.stderr, "diffwalk mark list: --sort comments is only supported by comment review")
+		return 2
+	}
+	sortKey, err := parseFileSort("mark list", pf.values["sort"], markListSortKeys)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", err)
 		return 2
@@ -348,7 +354,8 @@ func (c *markCLI) cmdList(args []string) int {
 	if sortKey != "path" || reverse {
 		rows := make([]fileSortRow, len(res.Files))
 		for i, f := range res.Files {
-			rows[i] = fileSortRow{path: f.Path, status: f.Status, added: f.Added, deleted: f.Deleted}
+			rows[i] = fileSortRow{path: f.Path, status: f.Status, added: f.Added, deleted: f.Deleted,
+				low: b2i(f.LowAttention), reviewed: b2i(f.Reviewed)}
 		}
 		sortFileRows(rows, sortKey, reverse)
 		byPath := make(map[string]markFileJSON, len(res.Files))

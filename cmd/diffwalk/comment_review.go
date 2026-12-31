@@ -132,7 +132,7 @@ func (c *commentCLI) cmdReview(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
 		return 2
 	}
-	sortKey, err := parseFileSort("comment review", pf.values["sort"])
+	sortKey, err := parseFileSort("comment review", pf.values["sort"], fileSortKeys)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
 		return 2
@@ -245,7 +245,9 @@ func (c *commentCLI) cmdReview(args []string) int {
 	if sortKey != "path" || reverse {
 		rows := make([]fileSortRow, len(res.Files))
 		for i, f := range res.Files {
-			rows[i] = fileSortRow{path: f.Path, status: f.Status, added: f.Added, deleted: f.Deleted}
+			rows[i] = fileSortRow{path: f.Path, status: f.Status, added: f.Added, deleted: f.Deleted,
+				low: b2i(f.LowAttention), reviewed: b2i(f.Reviewed),
+				comments: f.Comments.Open + f.Comments.Resolved + f.Comments.Outdated}
 		}
 		sortFileRows(rows, sortKey, reverse)
 		byPath := make(map[string]reviewFileJSON, len(res.Files))

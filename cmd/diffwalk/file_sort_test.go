@@ -37,7 +37,7 @@ func TestMarkListSortAndReverse(t *testing.T) {
 		t.Fatalf("status text order wrong:\n%s", out)
 	}
 	// Unknown sort value exits 2 and lists the keys.
-	if code, _, errs := runMark(t, r.dir, "list", "--sort", "bogus"); code != 2 || !strings.Contains(errs, "path, size, added, deleted, status") {
+	if code, _, errs := runMark(t, r.dir, "list", "--sort", "bogus"); code != 2 || !strings.Contains(errs, "path, size, added, deleted, status, low, reviewed, unreviewed") {
 		t.Fatalf("unknown sort: code=%d stderr=%q", code, errs)
 	}
 	// --sort/--reverse rejected with --stale and --scope.
@@ -142,7 +142,7 @@ func TestCommentReviewSortAndReverse(t *testing.T) {
 		t.Fatalf("comments section missing:\n%s", md)
 	}
 	// Unknown sort exits 2.
-	if code, _, errs := r.run(t, "", "review", "--sort", "bogus"); code != 2 || !strings.Contains(errs, "use path, size, added, deleted, status") {
+	if code, _, errs := r.run(t, "", "review", "--sort", "bogus"); code != 2 || !strings.Contains(errs, "use path, size, added, deleted, status, low, reviewed, unreviewed, comments") {
 		t.Fatalf("unknown sort: code=%d stderr=%q", code, errs)
 	}
 	// Default output byte-identical to explicit --sort path.
@@ -155,10 +155,10 @@ func TestCommentReviewSortAndReverse(t *testing.T) {
 
 func TestSortFileRowsUnit(t *testing.T) {
 	rows := []fileSortRow{
-		{"b.txt", "M", 5, 0},
-		{"a.txt", "A", 1, 1},
-		{"c.txt", "D", 0, 9},
-		{"d.txt", "M", 5, 0},
+		{"b.txt", "M", 5, 0, 0, 0, 0},
+		{"a.txt", "A", 1, 1, 0, 0, 0},
+		{"c.txt", "D", 0, 9, 0, 0, 0},
+		{"d.txt", "M", 5, 0, 0, 0, 0},
 	}
 	cp := func() []fileSortRow { return append([]fileSortRow{}, rows...) }
 	paths := func(rs []fileSortRow) string {
@@ -197,11 +197,11 @@ func TestSortFileRowsUnit(t *testing.T) {
 
 func TestSortFileRowsUntrackedLast(t *testing.T) {
 	rows := []fileSortRow{
-		{"znew.txt", "?", 0, 0},
-		{"a.txt", "M", 1, 0},
-		{"b.txt", "A", 1, 0},
-		{"c.txt", "D", 0, 1},
-		{"d.txt", "R", 0, 0},
+		{"znew.txt", "?", 0, 0, 0, 0, 0},
+		{"a.txt", "M", 1, 0, 0, 0, 0},
+		{"b.txt", "A", 1, 0, 0, 0, 0},
+		{"c.txt", "D", 0, 1, 0, 0, 0},
+		{"d.txt", "R", 0, 0, 0, 0, 0},
 	}
 	sortFileRows(rows, "status", false)
 	got := make([]string, len(rows))

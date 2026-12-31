@@ -20,13 +20,13 @@ import (
 )
 
 const commentUsage = `usage:
-  diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status|replies] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment export [--json] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment sessions [--json] [--match QUERY]
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--prune [KEY]... [--dry-run] --as NAME]
   diffwalk comment summary [--json|--jsonl] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--json]
   diffwalk comment reply --stdin --as NAME [--resolve|--reopen] [--json]
@@ -106,7 +106,8 @@ matching comment in the derived scope; --dry-run previews without deleting,
 and --json prints {action, scope, ids, count}.
 sessions lists running Claude Code sessions (same discovery as the TUI Y
 picker; --match filters by name, directory or session id, space-separated terms
-all matching); send delivers the
+all matching; text rows quote a display name or working directory containing
+whitespace, --json keeps the raw values); send delivers the
 open-comment export to one of them (--to matches a full session id, a
 display name, a session id prefix or a PID), writes .git/diffwalk/comments.md
 first and uses the same socket protocol as the TUI; --dry-run resolves the
@@ -142,9 +143,11 @@ list; resolved outdated threads still count until deleted or reattached),
 otherwise exit 1; text appends "check   : ok" or
 "check   : pending (N unreviewed, M open, K outdated)" after the file rows and
 --json adds a "check": {ok, unreviewed, open, outdated} object. --sort
-path|size|added|deleted|status orders the file rows (size/added/deleted
-descending, status ascending, ties by path; the Comments section keeps its
-path/line order) and --reverse flips the final order.
+path|size|added|deleted|status|low|reviewed|unreviewed|comments orders the
+file rows (size/added/deleted/comments descending, status ascending,
+low/reviewed/unreviewed putting matching files first, ties by path; the
+Comments section keeps its path/line order) and --reverse flips the final
+order.
 Without --scope, list/export/summary/show derive the current scope from the
 work tree the same way the TUI does. show accepts one or more comment ids
 (space or comma separated); one id prints one comment, several print each in
@@ -163,8 +166,9 @@ window (RFC3339 like 2026-12-30T08:00:00Z, a UTC date like 2026-12-30 where
 they combine with the other filters (AND); list/export/summary accept them
 directly, resolve/reopen/delete accept them only with --all and reject them
 with explicit ids; --count prints only the number of matching comments. list --sort orders
-entries by path (default), line, created, updated or status (open, outdated,
-resolved), and --reverse flips the final order; list --limit N and --offset N
+entries by path (default), line, created, updated, status (open, outdated,
+resolved) or replies (thread message count descending), and --reverse flips
+the final order; list --limit N and --offset N
 page the ordered result (offset skips the first N entries, limit keeps at most
 N; both apply to text, --json, --jsonl and --count; invalid values exit 2);
 summary --sort orders its path lines by path (default), total, open, resolved,
@@ -1178,7 +1182,7 @@ func sortCommentEntries(items []commentEntry) {
 }
 
 // cliSortKeys are the accepted --sort values for list.
-var cliSortKeys = []string{"path", "line", "created", "updated", "status"}
+var cliSortKeys = []string{"path", "line", "created", "updated", "status", "replies"}
 
 // cliSortKey validates a --sort value against allowed (an empty value is
 // already rejected by the flag parser); an empty raw value means the default
@@ -1253,6 +1257,14 @@ func sortCommentEntriesBy(items []commentEntry, key string, outdated map[string]
 			ti, tj := items[i].c.UpdatedAt, items[j].c.UpdatedAt
 			if !ti.Equal(tj) {
 				return ti.Before(tj)
+			}
+			return commentPathLess(items[i], items[j])
+		}
+	case "replies":
+		less = func(i, j int) bool {
+			ni, nj := len(items[i].c.Messages), len(items[j].c.Messages)
+			if ni != nj {
+				return ni > nj
 			}
 			return commentPathLess(items[i], items[j])
 		}
