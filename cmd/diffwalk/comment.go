@@ -26,7 +26,7 @@ const commentUsage = `usage:
   diffwalk comment sessions [--json] [--match QUERY]
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as NAME]
-  diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--json]
@@ -194,8 +194,10 @@ N; both apply to text, --json, --jsonl and --count; invalid values exit 2);
 summary --sort orders its path lines by path (default), total, open, resolved,
 outdated (counts descending) or updated (latest comment), and --reverse flips
 the final order; --limit N and --offset N page the path lines (with --by-dir
-the dir lines) while total and the other counts stay full; --json echoes
-limit/offset when given, --jsonl lines do not carry them. scopes --limit N /
+the dir lines, or with --by-author the author lines) while total and the other
+counts stay full; --json echoes
+limit/offset when given, --jsonl lines do not carry them. --by-author groups by root-message author (empty author: unknown, --by-dir
+mutually exclusive, --sort updated rejected). scopes --limit N /
 --offset N page the listed scopes (with --empty and sort applied; an empty
 page says no scopes on this page); both are rejected with --prune. export keeps the
 fixed path-grouped Markdown order. export prints the same
@@ -335,20 +337,41 @@ type cliDirCounts struct {
 	Outdated int    `json:"outdated"`
 }
 
+type cliAuthorCounts struct {
+	Author   string `json:"author"`
+	Total    int    `json:"total"`
+	Open     int    `json:"open"`
+	Resolved int    `json:"resolved"`
+	Outdated int    `json:"outdated"`
+}
+
+// summaryAuthorKey is the by-author grouping key for a root author: trimmed,
+// blank authors become "unknown"; the first spelling seen for a case variant
+// is kept as the display name by the caller's aggregation.
+func summaryAuthorKey(author string) string {
+	a := strings.TrimSpace(author)
+	if a == "" {
+		return "unknown"
+	}
+	return a
+}
+
 type cliSummary struct {
-	Repo          string          `json:"repo"`
-	Scope         string          `json:"scope"`
-	Base          string          `json:"base"`
-	Head          string          `json:"head"`
-	Compare       string          `json:"compare"`
-	OutdatedKnown bool            `json:"outdatedKnown"`
-	Counts        cliCounts       `json:"counts"`
-	Paths         []cliPathCounts `json:"paths"`
-	ByDir         bool            `json:"byDir,omitempty"`
-	Depth         int             `json:"depth,omitempty"`
-	Dirs          *[]cliDirCounts `json:"dirs,omitempty"`
-	Limit         *int            `json:"limit,omitempty"`
-	Offset        *int            `json:"offset,omitempty"`
+	Repo          string             `json:"repo"`
+	Scope         string             `json:"scope"`
+	Base          string             `json:"base"`
+	Head          string             `json:"head"`
+	Compare       string             `json:"compare"`
+	OutdatedKnown bool               `json:"outdatedKnown"`
+	Counts        cliCounts          `json:"counts"`
+	Paths         []cliPathCounts    `json:"paths"`
+	ByDir         bool               `json:"byDir,omitempty"`
+	Depth         int                `json:"depth,omitempty"`
+	Dirs          *[]cliDirCounts    `json:"dirs,omitempty"`
+	ByAuthor      bool               `json:"byAuthor,omitempty"`
+	Authors       *[]cliAuthorCounts `json:"authors,omitempty"`
+	Limit         *int               `json:"limit,omitempty"`
+	Offset        *int               `json:"offset,omitempty"`
 }
 
 func timeStr(t *time.Time) string {
@@ -981,10 +1004,10 @@ func cliAuthorMatches(author string, filters []string) bool {
 	}
 	a := strings.TrimSpace(author)
 	for _, f := range filters {
-		if f == "" {
+		if f = strings.TrimSpace(f); f == "" {
 			continue
 		}
-		if strings.EqualFold(a, f) {
+		if strings.EqualFold(summaryAuthorKey(a), f) || strings.EqualFold(a, f) {
 			return true
 		}
 	}
@@ -1902,12 +1925,17 @@ func summaryCountLess(ca, cb int, pathA, pathB string) bool {
 // counts (optionally narrowed by the same --status/--path/--author/--text
 // filters as list) without modifying anything.
 func (c *commentCLI) cmdSummary(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort", "since", "until", "depth", "limit", "offset"}, []string{"json", "jsonl", "reverse", "by-dir"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort", "since", "until", "depth", "limit", "offset"}, []string{"json", "jsonl", "reverse", "by-dir", "by-author"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
 		return 2
 	}
 	byDir := pf.bools["by-dir"]
+	byAuthor := pf.bools["by-author"]
+	if byDir && byAuthor {
+		fmt.Fprintln(c.stderr, "diffwalk comment summary: --by-dir cannot be combined with --by-author")
+		return 2
+	}
 	depth := 1
 	if raw, ok := pf.values["depth"]; ok {
 		if !byDir {
@@ -1956,6 +1984,10 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		fmt.Fprintln(c.stderr, "diffwalk comment summary: --sort updated only applies without --by-dir")
 		return 2
 	}
+	if byAuthor && sortKey == "updated" {
+		fmt.Fprintln(c.stderr, "diffwalk comment summary: --sort updated only applies without --by-author")
+		return 2
+	}
 	limit, offset, pageOK := parsePageFlags(c.stderr, "comment summary", pf)
 	if !pageOK {
 		return 2
@@ -1982,6 +2014,7 @@ func (c *commentCLI) cmdSummary(args []string) int {
 	comments = filterCommentsByTime(filterCommentsByText(filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"]), pf.multi["text"]), timeWin)
 	var total comment.Counts
 	paths := make([]cliPathCounts, 0, len(comments))
+	authorAgg := map[string]*cliPathCounts{}
 	for _, path := range sortedCommentPaths(comments) {
 		cnt := comment.Counts{}
 		var latest time.Time
@@ -2001,6 +2034,27 @@ func (c *commentCLI) cmdSummary(args []string) int {
 			default:
 				cnt.Open++
 			}
+			if byAuthor {
+				// Group like --author filters compare (trimmed, case-insensitive);
+				// blank authors fall under "unknown", which --author unknown
+				// also selects.
+				author := summaryAuthorKey(cm.RootAuthor())
+				key := strings.ToLower(author)
+				a := authorAgg[key]
+				if a == nil {
+					a = &cliPathCounts{Path: author}
+					authorAgg[key] = a
+				}
+				a.Total++
+				switch st {
+				case "outdated":
+					a.Outdated++
+				case "resolved":
+					a.Resolved++
+				default:
+					a.Open++
+				}
+			}
 		}
 		if cnt.Total() == 0 {
 			continue
@@ -2012,6 +2066,14 @@ func (c *commentCLI) cmdSummary(args []string) int {
 			Path: path, Total: cnt.Total(), Open: cnt.Open, Resolved: cnt.Resolved, Outdated: cnt.Outdated,
 			LatestUpdated: latest,
 		})
+	}
+	var authorsPtr *[]cliAuthorCounts
+	if byAuthor {
+		aggPaths := make([]cliPathCounts, 0, len(authorAgg))
+		for _, a := range authorAgg {
+			aggPaths = append(aggPaths, *a)
+		}
+		paths = aggPaths
 	}
 	var dirsPtr *[]cliDirCounts
 	if byDir {
@@ -2046,6 +2108,16 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		// in dirs.
 		paths = []cliPathCounts{}
 	}
+	if byAuthor {
+		authors := make([]cliAuthorCounts, 0, len(paths))
+		for _, pc := range paths {
+			authors = append(authors, cliAuthorCounts{Author: pc.Path, Total: pc.Total, Open: pc.Open, Resolved: pc.Resolved, Outdated: pc.Outdated})
+		}
+		authorsPtr = &authors
+		// paths stays an empty JSON array in by-author mode; the counts live
+		// in authors.
+		paths = []cliPathCounts{}
+	}
 	var limitPtr, offsetPtr *int
 	if hasLimit {
 		limitPtr = &limit
@@ -2063,6 +2135,8 @@ func (c *commentCLI) cmdSummary(args []string) int {
 			ByDir:         byDir,
 			Depth:         byDirDepth(byDir, depth),
 			Dirs:          dirsPtr,
+			ByAuthor:      byAuthor,
+			Authors:       authorsPtr,
 			Limit:         limitPtr,
 			Offset:        offsetPtr,
 		}
@@ -2079,6 +2153,15 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		if byDir {
 			for _, dc := range *dirsPtr {
 				if err := enc.Encode(dc); err != nil {
+					fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
+					return 1
+				}
+			}
+			return 0
+		}
+		if byAuthor {
+			for _, ac := range *authorsPtr {
+				if err := enc.Encode(ac); err != nil {
 					fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
 					return 1
 				}
@@ -2103,6 +2186,12 @@ func (c *commentCLI) cmdSummary(args []string) int {
 	if byDir {
 		for _, dc := range *dirsPtr {
 			fmt.Fprintf(c.stdout, "%s  total %d · open %d · resolved %d · outdated %d\n", dc.Dir, dc.Total, dc.Open, dc.Resolved, dc.Outdated)
+		}
+		return 0
+	}
+	if byAuthor {
+		for _, ac := range *authorsPtr {
+			fmt.Fprintf(c.stdout, "%s  total %d · open %d · resolved %d · outdated %d\n", ac.Author, ac.Total, ac.Open, ac.Resolved, ac.Outdated)
 		}
 		return 0
 	}

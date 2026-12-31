@@ -932,7 +932,7 @@ diffwalk comment export [--json|--diff] [--include-resolved] [--include-patch] [
 diffwalk comment sessions [--json] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as Claude]
-diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--json]
@@ -1201,7 +1201,12 @@ diffwalk comment delete --stdin --as Claude [--json]  # batch JSONL {"id","seq"}
   stay full; `--json` echoes `limit`/`offset` when given (including
   `--offset 0`), `--jsonl` lines do not carry them, an out-of-range page
   prints no path rows (the text `scope`/`total` header stays), invalid values
-  exit 2. `comment scopes --limit N --offset N` pages the listed scopes after
+  exit 2. `--by-author` groups the same counts by the root message's author instead
+  of the path (empty author is `unknown`; text, `--json` `authors`,
+  `--jsonl` one object per author, `paths` stays `[]` and `dirs` is omitted);
+  it combines with `--sort`/`--reverse`, `--limit`/`--offset` and the
+  filters, while `--by-dir` (exit 2), `--depth` and `--sort updated` are
+  rejected. `comment scopes --limit N --offset N` pages the listed scopes after
   `--empty` and `--sort`/`--reverse` (text and `--json`), is rejected with
   `--prune` (exit 2), prints `no scopes on this page` / `no empty scopes on
   this page` when an existing list is paged past its end, and invalid values
@@ -1211,7 +1216,8 @@ diffwalk comment delete --stdin --as Claude [--json]  # batch JSONL {"id","seq"}
   no comment matches); `summary --jsonl` prints one compact line per path (or
   one per directory object with `--by-dir`)
   with `path`/`total`/`open`/`resolved`/`outdated` in the same order as
-  `summary --json`'s `paths`; `review --jsonl` prints a `{"type":"header",...}`
+  `summary --json`'s `paths` (with `--by-author` one object per author with
+  `author` instead of `path`); `review --jsonl` prints a `{"type":"header",...}`
   line (scope/base/head/compare, `comments{...}`, `marks{...}`), one
   `{"type":"file",...}` line per changed file in the same order as the
   `--json` `files` array, and with `--check` a trailing `{"type":"check",...}`
