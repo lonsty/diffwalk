@@ -1620,7 +1620,7 @@ git command.
 
 ## Stats
 
-`diffwalk stats [--json] [--by-dir [--depth N]] [--sort path|files|added|deleted|low] [--reverse] [--limit N] [--offset N] [--base REF] [--head REF] [--compare MODE]`
+`diffwalk stats [--json|--jsonl] [--by-dir [--depth N]] [--sort path|files|added|deleted|low|avg|attention] [--reverse] [--limit N] [--offset N] [--base REF] [--head REF] [--compare MODE]`
 prints a read-only size summary of the current change set, derived from the
 work tree with the same comparison and ignore rules as the TUI and the
 mark/comment CLIs:
@@ -1638,10 +1638,16 @@ file (root files under `.`). `--depth N` groups by the first N path segments
 instead (directories joined with `/`, e.g. `internal/ui`; a file with fewer
 segments uses its parent; `--depth` without `--by-dir` or a non-positive /
 non-integer value exits 2). Rows are ordered by directory name by default;
-`--sort files|added|deleted|low` orders by that count descending (ties by
-name; `low` is the low-attention file count) and `--reverse` flips the final
-order (the same order applies to the text table and the `--json` `dirs`
-array; an unknown `--sort` value exits 2). `--limit N` and `--offset N`
+`--sort files|added|deleted|low|avg|attention` orders by that count
+descending (ties by name; `low` is the low-attention file count, `avg` the
+average changed lines per file `(added+deleted)/files` compared exactly by
+cross-multiplication, `attention` the non-low-attention file count) and
+`--reverse` flips the final order (the same order applies to the text table,
+the `--json` `dirs` array and `--jsonl`; an unknown `--sort` value exits 2
+listing the accepted keys). `--by-dir --jsonl` prints one compact directory
+object (`dir`/`files`/`added`/`deleted`/`lowAttention`) per line in the
+sorted, paged order (no lines when there are no directories); `--jsonl`
+without `--by-dir` or combined with `--json` exits 2. `--limit N` and `--offset N`
 page the sorted table rows (text and the `--json` `dirs` array) while the
 `files`/`added`/`deleted`/`attention`/`low` summary stays full; `--json`
 echoes `limit`/`offset` when given (including `--offset 0`), an

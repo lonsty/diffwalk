@@ -23,7 +23,7 @@ type statsCLI struct {
 }
 
 const statsUsage = `usage:
-  diffwalk stats [--json] [--by-dir [--depth N]] [--sort path|files|added|deleted|low] [--reverse] [--limit N] [--offset N] [--base REF] [--head REF] [--compare MODE]
+  diffwalk stats [--json|--jsonl] [--by-dir [--depth N]] [--sort path|files|added|deleted|low|avg|attention] [--reverse] [--limit N] [--offset N] [--base REF] [--head REF] [--compare MODE]
 
 Prints a read-only size summary of the current change set: total files and
 low-attention files, added/deleted lines, and the split between normal
@@ -37,8 +37,9 @@ provide defaults); the same ignore rules as the TUI decide low-attention files.
                   (default 1; directories are joined with "/", root files
                   stay under "."; a file with fewer segments uses its parent)
   --sort KEY      order the --by-dir rows: path (default, name ascending),
-                  files, added, deleted or low (counts descending; ties by
-                  name)
+                  files, added, deleted, low, avg (average changed lines per
+                  file) or attention (non-low-attention files) (counts
+                  descending; ties by name)
   --reverse       flip the final row order
   --limit N       with --by-dir, keep at most the first N rows of the table
                   (positive integer)
@@ -47,6 +48,9 @@ provide defaults); the same ignore rules as the TUI decide low-attention files.
   --json          print one JSON object with the same numbers instead of text
                   (base/head are display labels, baseRev/headRev the commit
                   revs); the dirs array is included only with --by-dir
+  --jsonl         with --by-dir, print one compact JSON object per table row
+                  (dir/files/added/deleted/lowAttention) in the sorted, paged
+                  order; cannot be combined with --json
   --base REF      base ref (default: derived like the TUI)
   --head REF      head ref (default: the working tree)
   --compare MODE  two-dot (default) or three-dot
@@ -102,7 +106,7 @@ func runStatsCLI(args []string) int {
 }
 
 func (c *statsCLI) run(args []string) int {
-	pf, err := parseFlags(args, []string{"base", "head", "compare", "scope", "sort", "depth", "limit", "offset"}, []string{"json", "by-dir", "reverse", "help"})
+	pf, err := parseFlags(args, []string{"base", "head", "compare", "scope", "sort", "depth", "limit", "offset"}, []string{"json", "jsonl", "by-dir", "reverse", "help"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
 		return 2
@@ -143,6 +147,14 @@ func (c *statsCLI) run(args []string) int {
 			return 2
 		}
 		depth = n
+	}
+	if pf.bools["json"] && pf.bools["jsonl"] {
+		fmt.Fprintln(c.stderr, "diffwalk stats: --jsonl cannot be combined with --json")
+		return 2
+	}
+	if pf.bools["jsonl"] && !pf.bools["by-dir"] {
+		fmt.Fprintln(c.stderr, "diffwalk stats: --jsonl only applies with --by-dir")
+		return 2
 	}
 	for _, f := range []string{"limit", "offset"} {
 		if _, has := pf.values[f]; has && !pf.bools["by-dir"] {
@@ -187,6 +199,18 @@ func (c *statsCLI) run(args []string) int {
 		if err := enc.Encode(res); err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
 			return 1
+		}
+		return 0
+	}
+	if pf.bools["jsonl"] {
+		enc := json.NewEncoder(c.stdout)
+		if res.Dirs != nil {
+			for _, d := range *res.Dirs {
+				if err := enc.Encode(d); err != nil {
+					fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
+					return 1
+				}
+			}
 		}
 		return 0
 	}
@@ -250,7 +274,7 @@ func buildStatsResult(spec scopeSpec, files []diff.FileEntry, byDir bool, depth 
 }
 
 // statsSortKeys are the accepted --sort values for stats.
-var statsSortKeys = []string{"path", "files", "added", "deleted", "low"}
+var statsSortKeys = []string{"path", "files", "added", "deleted", "low", "avg", "attention"}
 
 // parseStatsDepth validates --depth: a positive integer.
 func parseStatsDepth(raw string) (int, error) {
@@ -277,8 +301,8 @@ func parseStatsSort(raw string) (string, error) {
 }
 
 // sortStatsDirs orders the --by-dir rows in place: path ascending by name
-// (default) or files/added/deleted/low descending with name ascending as the
-// tie break; reverse flips the final order (ties included).
+// (default) or files/added/deleted/low/avg/attention descending with name
+// ascending as the tie break; reverse flips the final order (ties included).
 func sortStatsDirs(dirs []statsDirJSON, key string, reverse bool) {
 	sort.SliceStable(dirs, func(i, j int) bool {
 		a, b := dirs[i], dirs[j]
@@ -298,6 +322,20 @@ func sortStatsDirs(dirs []statsDirJSON, key string, reverse bool) {
 		case "low":
 			if a.LowAttention != b.LowAttention {
 				return a.LowAttention > b.LowAttention
+			}
+		case "avg":
+			// Average changed lines per file: compare ca/fa vs cb/fb by
+			// cross-multiplying in int64 (each operand widened before adding)
+			// so equal averages tie exactly instead of drifting on rounding.
+			// Rows built by buildStatsResult always have Files >= 1.
+			ca, cb := int64(a.Added)+int64(a.Deleted), int64(b.Added)+int64(b.Deleted)
+			if lhs, rhs := ca*int64(b.Files), cb*int64(a.Files); lhs != rhs {
+				return lhs > rhs
+			}
+		case "attention":
+			aa, ab := a.Files-a.LowAttention, b.Files-b.LowAttention
+			if aa != ab {
+				return aa > ab
 			}
 		}
 		return a.Dir < b.Dir
