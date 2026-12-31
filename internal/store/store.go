@@ -154,12 +154,28 @@ func OpenReadOnly(repo *git.Repository) (*DB, error) {
 		}
 		return nil, fmt.Errorf("stat %s: %w", path, err)
 	}
-	dsn := "file:" + path + "?mode=ro&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+	// A WAL-mode database opened read-only normally creates -shm/-wal side
+	// files and fails when the directory is read-only. When no -wal file
+	// exists the database is fully checkpointed, so immutable=1 is safe and
+	// creates nothing; otherwise the normal read-only open is used and the
+	// probe below surfaces a read failure.
+	immutable := ""
+	if _, err := os.Stat(path + "-wal"); os.IsNotExist(err) {
+		immutable = "&immutable=1"
+	}
+	dsn := "file:" + path + "?mode=ro" + immutable + "&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
 	sqldb, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
 	sqldb.SetMaxOpenConns(1)
+	// sql.Open is lazy: probe the schema so a corrupt or unreadable file is
+	// reported as an open error instead of silently reading empty data.
+	var n int
+	if qerr := sqldb.QueryRow(`SELECT count(*) FROM sqlite_master`).Scan(&n); qerr != nil {
+		sqldb.Close()
+		return nil, fmt.Errorf("open %s: %w", path, qerr)
+	}
 	d := &DB{sql: sqldb}
 	if repo != nil {
 		d.repoKey = repo.CommonDir()

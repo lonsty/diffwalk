@@ -1174,6 +1174,13 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
 - The TUI rereads the current scope from the database before every comment
   write and on `r` reload, so CLI replies and resolves show up and are never
   overwritten by the TUI's in-memory snapshot.
+- Read-only subcommands (`list`, `export`, `summary`, `show`, `scopes`
+  without `--prune`) and all `--dry-run` previews (`resolve`/`reopen`/`delete`
+  including `--all`, `scopes --prune`, `send`) open the store read-only: when
+  `$DIFFWALK_HOME/diffwalk.db` does not exist yet they treat it as empty and
+  never create the directory or database file, they leave no `-wal`/`-shm`
+  sidecar files, and a corrupt or unreadable store exits 1 instead of
+  reporting empty data; write commands create it on first use.
 
 ## Sending comments to a running Claude Code session
 

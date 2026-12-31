@@ -198,7 +198,7 @@ func (c *commentCLI) cmdSend(args []string) int {
 		}
 	}
 
-	repo, db, spec, comments, outdated, known, ok := c.resolveCommentScope("send", pf)
+	repo, db, spec, comments, outdated, known, ok := c.resolveCommentScopeReadOnly("send", pf)
 	if !ok {
 		return 1
 	}

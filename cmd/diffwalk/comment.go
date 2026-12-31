@@ -79,6 +79,11 @@ comments rejects the whole batch with exit code 2);
 summary prints the scope overall counts (total/open/resolved/outdated) and
 per-path counts (optionally narrowed by --status/--path/--author/--text like list);
 summary changes no comments, scopes or marks (only scopes --prune deletes).
+Read-only subcommands (list, export, summary, show, scopes without --prune) and
+all --dry-run previews (resolve/reopen/delete, scopes --prune, send) open the
+store read-only: a missing database reads as empty and is never created, no
+WAL sidecar files are left, and a corrupt store exits 1 (write commands create
+the database on first use).
 review prints a read-only combined panel of the current range derived from
 the work tree: scope/base/head/compare, comment counts, review-mark counts and
 one row per changed file with its reviewed state and (filtered) comment
@@ -650,6 +655,23 @@ func (c *commentCLI) openRepoDB() (*git.Repository, *store.DB, bool) {
 	return repo, db, true
 }
 
+// openRepoDBReadOnly discovers the repository and opens the store read-only:
+// a missing database yields a nil handle (reads see empty data) and nothing
+// is created or written. Read-only subcommands and dry-run previews use it.
+func (c *commentCLI) openRepoDBReadOnly() (*git.Repository, *store.DB, bool) {
+	repo, err := discoverIn(c.dir)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment: %v\n", err)
+		return nil, nil, false
+	}
+	db, err := store.OpenReadOnly(repo)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment: %v\n", err)
+		return nil, nil, false
+	}
+	return repo, db, true
+}
+
 // discoverIn discovers the git repository at or above dir (empty means the
 // process working directory).
 func discoverIn(dir string) (*git.Repository, error) {
@@ -706,7 +728,17 @@ func commentStatusType(resolved, outdated bool) string {
 // when the scope came from the work tree). It writes the error to stderr with
 // the subcommand prefix and returns ok=false on failure.
 func (c *commentCLI) resolveCommentScope(sub string, pf parsedFlags) (repo *git.Repository, db *store.DB, spec scopeSpec, comments map[string]map[string]comment.Comment, outdated map[string]map[string]bool, known, ok bool) {
-	repo, db, ok = c.openRepoDB()
+	return c.resolveCommentScopeWith(sub, pf, c.openRepoDB)
+}
+
+// resolveCommentScopeReadOnly is resolveCommentScope with a read-only store
+// open: a missing database reads as empty comments and is never created.
+func (c *commentCLI) resolveCommentScopeReadOnly(sub string, pf parsedFlags) (repo *git.Repository, db *store.DB, spec scopeSpec, comments map[string]map[string]comment.Comment, outdated map[string]map[string]bool, known, ok bool) {
+	return c.resolveCommentScopeWith(sub, pf, c.openRepoDBReadOnly)
+}
+
+func (c *commentCLI) resolveCommentScopeWith(sub string, pf parsedFlags, open func() (*git.Repository, *store.DB, bool)) (repo *git.Repository, db *store.DB, spec scopeSpec, comments map[string]map[string]comment.Comment, outdated map[string]map[string]bool, known, ok bool) {
+	repo, db, ok = open()
 	if !ok {
 		return nil, nil, scopeSpec{}, nil, nil, false, false
 	}
@@ -1006,7 +1038,7 @@ func (c *commentCLI) cmdExport(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment export: unexpected argument %q\n", pf.pos[0])
 		return 2
 	}
-	repo, db, spec, comments, outdated, known, ok := c.resolveCommentScope("export", pf)
+	repo, db, spec, comments, outdated, known, ok := c.resolveCommentScopeReadOnly("export", pf)
 	if !ok {
 		return 1
 	}
@@ -1320,7 +1352,7 @@ func (c *commentCLI) cmdList(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment list: unexpected argument %q\n", pf.pos[0])
 		return 2
 	}
-	_, db, spec, comments, outdated, known, ok := c.resolveCommentScope("list", pf)
+	_, db, spec, comments, outdated, known, ok := c.resolveCommentScopeReadOnly("list", pf)
 	if !ok {
 		return 1
 	}
@@ -1537,7 +1569,7 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment summary: unexpected argument %q\n", pf.pos[0])
 		return 2
 	}
-	repo, db, spec, comments, outdated, known, ok := c.resolveCommentScope("summary", pf)
+	repo, db, spec, comments, outdated, known, ok := c.resolveCommentScopeReadOnly("summary", pf)
 	if !ok {
 		return 1
 	}
@@ -1667,7 +1699,13 @@ func (c *commentCLI) cmdScopes(args []string) int {
 			return 2
 		}
 	}
-	_, db, ok := c.openRepoDB()
+	var db *store.DB
+	var ok bool
+	if prune && !pf.bools["dry-run"] {
+		_, db, ok = c.openRepoDB()
+	} else {
+		_, db, ok = c.openRepoDBReadOnly()
+	}
 	if !ok {
 		return 1
 	}
@@ -1840,7 +1878,7 @@ func (c *commentCLI) cmdShow(args []string) int {
 		fmt.Fprintln(c.stderr, "diffwalk comment show: need at least one comment id")
 		return 2
 	}
-	repo, db, ok := c.openRepoDB()
+	repo, db, ok := c.openRepoDBReadOnly()
 	if !ok {
 		return 1
 	}
@@ -2643,7 +2681,12 @@ func (c *commentCLI) cmdResolve(args []string, resolved bool) int {
 		return c.cmdResolveAll(sub, action, pf, resolved, actor, timeWin)
 	}
 	dryRun := pf.bools["dry-run"]
-	_, db, ok := c.openRepoDB()
+	var db *store.DB
+	if dryRun {
+		_, db, ok = c.openRepoDBReadOnly()
+	} else {
+		_, db, ok = c.openRepoDB()
+	}
 	if !ok {
 		return 1
 	}
@@ -2711,7 +2754,16 @@ func bulkVerb(action string, dryRun bool) string {
 // evaluated scope, skipping outdated comments. It requires a derivable scope
 // so outdated state is known, matching list/export --status.
 func (c *commentCLI) cmdResolveAll(sub, action string, pf parsedFlags, resolved bool, actor store.Actor, timeWin timeWindow) int {
-	_, db, spec, comments, outdated, known, ok := c.resolveCommentScope(sub, pf)
+	var db *store.DB
+	var spec scopeSpec
+	var comments map[string]map[string]comment.Comment
+	var outdated map[string]map[string]bool
+	var known, ok bool
+	if pf.bools["dry-run"] {
+		_, db, spec, comments, outdated, known, ok = c.resolveCommentScopeReadOnly(sub, pf)
+	} else {
+		_, db, spec, comments, outdated, known, ok = c.resolveCommentScope(sub, pf)
+	}
 	if !ok {
 		return 1
 	}
@@ -2868,7 +2920,13 @@ func (c *commentCLI) cmdDelete(args []string) int {
 		return c.cmdDeleteAll(pf, statusFilter, actor, timeWin)
 	}
 	dryRun := pf.bools["dry-run"]
-	_, db, ok := c.openRepoDB()
+	var db *store.DB
+	var ok bool
+	if dryRun {
+		_, db, ok = c.openRepoDBReadOnly()
+	} else {
+		_, db, ok = c.openRepoDB()
+	}
 	if !ok {
 		return 1
 	}
@@ -3013,7 +3071,16 @@ func commonScopeOf(scopes []string) string {
 // --status/--path/--author/--text filters, or previews that selection with
 // --dry-run.
 func (c *commentCLI) cmdDeleteAll(pf parsedFlags, statusFilter []string, actor store.Actor, timeWin timeWindow) int {
-	_, db, spec, comments, outdated, known, ok := c.resolveCommentScope("delete", pf)
+	var db *store.DB
+	var spec scopeSpec
+	var comments map[string]map[string]comment.Comment
+	var outdated map[string]map[string]bool
+	var known, ok bool
+	if pf.bools["dry-run"] {
+		_, db, spec, comments, outdated, known, ok = c.resolveCommentScopeReadOnly("delete", pf)
+	} else {
+		_, db, spec, comments, outdated, known, ok = c.resolveCommentScope("delete", pf)
+	}
 	if !ok {
 		return 1
 	}
