@@ -98,7 +98,7 @@ func (s *ReviewStore) SaveMarks(key, baseCommit string, mode git.CompareMode, ki
 	if s == nil || s.db == nil {
 		return
 	}
-	s.db.SaveMarks(key, compareModeString(mode), kind, baseCommit, reviewed, removed, files, fps)
+	s.db.SaveMarks(key, compareModeString(mode), kind, baseCommit, reviewed, removed, files, fps) // best effort in the TUI
 }
 
 // LoadComments returns every comment thread stored for key, keyed by file
@@ -187,19 +187,7 @@ func fingerprintsFor(repo *git.Repository, base, head git.Ref, paths []string) m
 // an explicit baseline commit on the base side (the merge-base for
 // three-dot) and the head's own rev (empty = working tree).
 func pathFingerprints(repo *git.Repository, baseCommit string, head git.Ref, paths []string) map[string]string {
-	out := make(map[string]string, len(paths))
-	if repo == nil || len(paths) == 0 {
-		return out
-	}
-	src := repo.Fingerprints(baseCommit, paths)
-	dst := src
-	if head.Rev() != baseCommit {
-		dst = repo.Fingerprints(head.Rev(), paths)
-	}
-	for _, p := range paths {
-		out[p] = src[p] + ":" + dst[p]
-	}
-	return out
+	return store.PathFingerprints(repo, baseCommit, head, paths)
 }
 
 // anchorBlobsFor fetches the head-side and baseline-side blob hashes for

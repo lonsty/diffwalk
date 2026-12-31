@@ -1271,6 +1271,46 @@ $XDG_CONFIG_HOME/diffwalk/ignore   (fallback: ~/.config/diffwalk/ignore)
 - If the file exists but cannot be read, the page shows `ignore config: ...`
   and falls back to the built-in defaults.
 
+## Mark CLI
+
+`diffwalk mark` reads and updates review marks (the "reviewed" state shown in
+the file tree) outside the TUI:
+
+```bash
+diffwalk mark list [--json] [--reviewed|--unreviewed] [--low-attention] [--base REF] [--head REF] [--compare MODE]
+diffwalk mark add PATH... [--all] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
+diffwalk mark remove PATH... [--all] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
+diffwalk mark clear [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
+```
+
+- The comparison is derived from the work tree the same way the TUI and the
+  comment CLI do (ignoring low-attention rules, resolving the baseline the
+  same way), and marks are stored with the same two-sided content
+  fingerprints the TUI uses: a mark stops applying when the file changes.
+  `--scope` is rejected (exit 2) because these commands need the current
+  change list and fingerprints.
+- `list`, `--dry-run` and empty writes open the store read-only: they never
+  create the data directory or database file and write nothing (a missing
+  database means no marks).
+- `list` prints every changed file of the range: text rows are
+  `<reviewed|unreviewed>  <status>  <path>  +A -D` (low-attention files append
+  `  low`); `--reviewed` and `--unreviewed` narrow the rows (mutually
+  exclusive), `--low-attention` keeps only low-attention files, and no rows
+  prints `no files`. `--json` outputs `scope`/`base`/`head`/`compare`/
+  `total`/`reviewed`/`unreviewed`/`files` where `total` counts the listed
+  rows and the reviewed/unreviewed counts cover all changed files.
+- `add` marks the named changed files reviewed (with their current
+  fingerprints), `remove` unmarks them and `clear` drops every stored mark of
+  the scope (including stale marks of files no longer in the change list);
+  `--all` applies add/remove to all changed files. Paths are resolved against
+  the working directory (like git and `ignore check`) and must be changed
+  files of the current comparison (exit 2 naming the offender otherwise).
+  Other files' marks are left untouched. Text rows are `<path> reviewed` /
+  `<path> unreviewed` (dry-run: `would be reviewed` / `would be unmarked`);
+  `--json` outputs `action` (`marked`/`unmarked`)/`scope`/`paths`/`count`
+  (plus `dryRun: true` under `--dry-run`); `--dry-run` writes nothing; a
+  failed store write exits 1 without printing success rows.
+
 ## Ignore CLI
 
 `diffwalk ignore` exposes the low-attention rule engine and the

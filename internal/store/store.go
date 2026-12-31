@@ -140,6 +140,35 @@ func Open(repo *git.Repository) (*DB, error) {
 	return d, nil
 }
 
+// OpenReadOnly opens the existing global database for repo without creating
+// the data directory, the database file, the schema or the repository
+// registration, and without taking a write lock. When the database file does
+// not exist it returns (nil, nil): callers treat a nil handle as "no stored
+// data". Read paths (like `diffwalk mark list`) use it so looking at state
+// never mutates the store.
+func OpenReadOnly(repo *git.Repository) (*DB, error) {
+	path := filepath.Join(HomeDir(), "diffwalk.db")
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("stat %s: %w", path, err)
+	}
+	dsn := "file:" + path + "?mode=ro&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+	sqldb, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
+	sqldb.SetMaxOpenConns(1)
+	d := &DB{sql: sqldb}
+	if repo != nil {
+		d.repoKey = repo.CommonDir()
+		d.repoName = repo.ProjectName()
+		d.repoRoot = repo.Dir
+	}
+	return d, nil
+}
+
 // Available reports whether the handle is open and usable.
 func (d *DB) Available() bool { return d != nil && d.sql != nil }
 
@@ -320,6 +349,26 @@ func (d *DB) RecordBase(scope, baseCommit string) {
 		d.repoKey, scope, "", "", baseCommit, nowMillis())
 }
 
+// PathFingerprints computes the "base:head" review-mark fingerprints for
+// paths: the base side is the resolved baseline commit (the merge-base for
+// three-dot), the head side the head's own rev (empty = working tree). Files
+// whose fingerprint matches this value restore their reviewed mark.
+func PathFingerprints(repo *git.Repository, baseCommit string, head git.Ref, paths []string) map[string]string {
+	out := make(map[string]string, len(paths))
+	if repo == nil || len(paths) == 0 {
+		return out
+	}
+	src := repo.Fingerprints(baseCommit, paths)
+	dst := src
+	if head.Rev() != baseCommit {
+		dst = repo.Fingerprints(head.Rev(), paths)
+	}
+	for _, p := range paths {
+		out[p] = src[p] + ":" + dst[p]
+	}
+	return out
+}
+
 // LoadMarks returns the paths marked reviewed for scope whose stored
 // fingerprint matches the current one.
 func (d *DB) LoadMarks(scope string, files []string, fps map[string]string) map[string]bool {
@@ -348,35 +397,53 @@ func (d *DB) LoadMarks(scope string, files []string, fps map[string]string) map[
 	return out
 }
 
+// MarkedPaths returns every path with a stored review mark for scope,
+// regardless of its current fingerprint or whether it is still a changed
+// file. `diffwalk mark clear` uses it to drop stale marks too.
+func (d *DB) MarkedPaths(scope string) []string {
+	if d == nil || d.sql == nil || scope == "" {
+		return nil
+	}
+	rows, err := d.sql.Query(`SELECT path FROM marks WHERE repo_key=? AND scope_key=? ORDER BY path`, d.repoKey, scope)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // SaveMarks persists the mark changes for scope: reviewed paths in files are
 // upserted, and paths in removed are deleted. Rows for paths not mentioned
 // are left untouched, so a concurrent writer's marks in the same scope are
 // never overwritten. baseCommit, when non-empty, is recorded as the scope's
-// baseline.
-func (d *DB) SaveMarks(scope, mode, kind, baseCommit string, reviewed map[string]bool, removed []string, files []string, fps map[string]string) {
+// baseline. It returns an error when the transaction could not be committed.
+func (d *DB) SaveMarks(scope, mode, kind, baseCommit string, reviewed map[string]bool, removed []string, files []string, fps map[string]string) error {
 	if d == nil || d.sql == nil || scope == "" {
-		return
+		return fmt.Errorf("mark store is not available")
 	}
 	tx, err := d.sql.Begin()
 	if err != nil {
-		_ = err
-		return
+		return err
 	}
 	defer tx.Rollback()
 	if err := d.ensureScope(tx, scope, mode, kind, baseCommit); err != nil {
-		_ = err
-		return
+		return err
 	}
 	delStmt, err := tx.Prepare(`DELETE FROM marks WHERE repo_key=? AND scope_key=? AND path=?`)
 	if err != nil {
-		_ = err
-		return
+		return err
 	}
 	defer delStmt.Close()
 	for _, p := range removed {
 		if _, err := delStmt.Exec(d.repoKey, scope, p); err != nil {
-			_ = err
-			return
+			return err
 		}
 	}
 	// Read the scope's current marks so only new or fingerprint-changed
@@ -408,8 +475,7 @@ func (d *DB) SaveMarks(scope, mode, kind, baseCommit string, reviewed map[string
 	stmt, err := tx.Prepare(`INSERT INTO marks(repo_key, scope_key, path, fingerprint) VALUES(?,?,?,?)
 		ON CONFLICT(repo_key, scope_key, path) DO UPDATE SET fingerprint=excluded.fingerprint`)
 	if err != nil {
-		_ = err
-		return
+		return err
 	}
 	defer stmt.Close()
 	for _, p := range files {
@@ -420,11 +486,10 @@ func (d *DB) SaveMarks(scope, mode, kind, baseCommit string, reviewed map[string
 			continue
 		}
 		if _, err := stmt.Exec(d.repoKey, scope, p, fps[p]); err != nil {
-			_ = err
-			return
+			return err
 		}
 	}
-	_ = tx.Commit()
+	return tx.Commit()
 }
 
 // ---------- comments ----------
