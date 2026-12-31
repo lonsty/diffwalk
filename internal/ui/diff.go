@@ -2,10 +2,13 @@ package ui
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -937,6 +940,50 @@ func (m model) diffDelete(k string) (tea.Model, tea.Cmd) {
 
 func (m model) diffExport(k string) (tea.Model, tea.Cmd) {
 	m.exportComments()
+	return m, nil
+}
+
+// diffCopyLine (the C key) copies the code line under the cursor to the
+// clipboard as an OSC 52 sequence. The text is the raw diff line when one was
+// recorded for the line's anchor, otherwise the code text parseDiffMeta
+// extracted (line numbers and layout padding already stripped). Hunk headers,
+// decoration rows and an empty diff have nothing to copy.
+func (m model) diffCopyLine(k string) (tea.Model, tea.Cmd) {
+	if m.diffCur < 0 || m.diffCur >= len(m.diffMeta) {
+		m.setNotice("nothing to copy on this line")
+		return m, nil
+	}
+	// A wrapped code line's continuation rows share the group start's
+	// anchor; normalize so the meta read matches the other line handlers.
+	cur := m.logicalLine(m.diffCur)
+	if cur < 0 || cur >= len(m.diffMeta) {
+		m.setNotice("nothing to copy on this line")
+		return m, nil
+	}
+	mt := m.diffMeta[cur]
+	if !mt.commentable || mt.old == 0 && mt.new == 0 {
+		m.setNotice("nothing to copy on this line")
+		return m, nil
+	}
+	text, ok := m.diffLineText[anchorKey(mt.old, mt.new)]
+	if !ok {
+		text = mt.quote
+	}
+	if text == "" {
+		// Never write an empty OSC 52 payload: that clears the clipboard.
+		m.setNotice("nothing to copy on this line")
+		return m, nil
+	}
+	lineNo := mt.new
+	if lineNo == 0 {
+		lineNo = mt.old
+	}
+	out := m.clipOut
+	if out == nil {
+		out = os.Stdout
+	}
+	_, _ = io.WriteString(out, clipboardSequence(text))
+	m.setNotice(fmt.Sprintf("copied %s:%d (%d chars)", m.diffPath, lineNo, utf8.RuneCountInString(text)))
 	return m, nil
 }
 

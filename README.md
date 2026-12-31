@@ -318,6 +318,13 @@ status bar) instead of a blank pane; a reload whose file left the change set
 closes the diff and returns to the tree with
 `<path> is no longer in the change set`.
 
+Press `C` on the diff page to copy the code line under the cursor to the
+system clipboard (OSC 52, tmux passthrough inside tmux): the text is the
+original diff line without line numbers, decoration or layout padding, and
+the status bar reports `copied <path>:<line> (N chars)` (N counts
+characters, not bytes); on a hunk header, decoration row, empty line or
+empty diff the key writes nothing and reports `nothing to copy on this line`.
+
 Long diff lines scroll horizontally: `Shift+→` moves 8 columns right and
 `Shift+←` moves 8 columns left (the footer shows `col N` while scrolled, and
 card/editor rows stay unclipped); on a file with no overflowing line the key
@@ -670,6 +677,7 @@ the file to read when a terminal refuses OSC 52.
 | `d` | delete the comment under the cursor (press twice to confirm) |
 | `y` | export open comments to clipboard and .git/diffwalk/comments.md |
 | `Y` | send open comments to a running Claude Code session |
+| `C` | copy the current code line to the clipboard |
 | `c` | switch compare mode and return to the tree (or the comments overview when the diff was opened from it) |
 | `b` / `h` | choose base / head ref and return to the tree |
 | `Esc` / `q` | back one level: clear the search query, then return to the tree (or to the comments overview when the diff was opened from it) |
