@@ -852,6 +852,8 @@ through the same SQLite database the TUI uses, while the TUI is running:
 ```bash
 diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment sessions [--json] [--match QUERY]
+diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json] [--empty] [--prune [KEY]... [--dry-run] --as Claude]
 diffwalk comment summary [--json|--jsonl] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
@@ -864,6 +866,27 @@ diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--te
 diffwalk comment delete <id>... [--all [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment delete <id> --seq N --as Claude [--json]
 ```
+
+- `sessions` lists the running Claude Code sessions that `send` (and the TUI
+  `Y` picker) can deliver to, using the same registry discovery
+  (`$CLAUDE_CONFIG_DIR/sessions`); each text line shows the display name,
+  session id, status and `~`-shortened working directory, with
+  `(not sendable)` when no auth key is published (`no running Claude
+  sessions` when none). `--json` outputs `pid`/`sessionId`/`name`/`cwd`/
+  `status`/`sendable`; `--match QUERY` filters case-insensitively by name,
+  directory or session id.
+- `send --to TARGET` exports the same open-comment Markdown as `export`
+  (applying `--status`/`--path`/`--author`/`--text` and the scope flags) and
+  delivers it to a running session: `--to` is matched against a full session
+  id first, then the display name (case-insensitive), session id prefix or
+  PID (no match or several matches exit 1 naming the candidates); `--status`
+  accepts only `open`. It writes
+  `.git/diffwalk/comments.md` before sending, keeps the copy when the send
+  fails, and speaks the same socket protocol and timeout as the TUI (it never
+  starts a Claude process). `--dry-run` resolves the target and text without
+  writing or connecting; with no open comments it exits 1 and sends nothing.
+  `--json` prints `action`/`session`/`sessionId`/`pid`/`copy`/`count` (plus
+  `dryRun` and an empty `copy` under `--dry-run`).
 
 - `resolve` and `reopen` take one or more comment ids (space or comma
   separated) and apply them in a single transaction: a missing id rolls back

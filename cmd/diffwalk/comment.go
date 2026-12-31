@@ -21,6 +21,8 @@ import (
 const commentUsage = `usage:
   diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment sessions [--json] [--match QUERY]
+  diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json] [--empty] [--prune [KEY]... [--dry-run] --as NAME]
   diffwalk comment summary [--json|--jsonl] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
@@ -62,6 +64,12 @@ delete takes one or more ids (space or comma separated) atomically, or
 --all [--status ...] [--path ...] [--author ...] [--text ...] to delete every
 matching comment in the derived scope; --dry-run previews without deleting,
 and --json prints {action, scope, ids, count}.
+sessions lists running Claude Code sessions (same discovery as the TUI Y
+picker; --match filters by name, directory or session id); send delivers the
+open-comment export to one of them (--to matches a full session id, a
+display name, a session id prefix or a PID), writes .git/diffwalk/comments.md
+first and uses the same socket protocol as the TUI; --dry-run resolves the
+target and text without writing or connecting;
 scopes lists stored scope keys for this repository (discover --scope values);
 --empty narrows the list to scopes with no comments; --prune (with --as NAME)
 removes empty scopes, optionally only the scope keys named as arguments, and
@@ -447,6 +455,10 @@ func (c *commentCLI) run(args []string) int {
 		return c.cmdList(rest)
 	case "export":
 		return c.cmdExport(rest)
+	case "sessions":
+		return c.cmdSessions(rest)
+	case "send":
+		return c.cmdSend(rest)
 	case "scopes":
 		return c.cmdScopes(rest)
 	case "summary":
