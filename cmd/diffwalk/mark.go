@@ -20,7 +20,7 @@ type markCLI struct {
 }
 
 const markUsage = `usage:
-  diffwalk mark list [--json] [--reviewed|--unreviewed] [--low-attention] [--base REF] [--head REF] [--compare MODE]
+  diffwalk mark list [--json] [--reviewed|--unreviewed] [--low-attention] [--sort KEY] [--reverse] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark list --stale [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark list --scope KEY [--json]
   diffwalk mark add PATH... [--all] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
@@ -35,7 +35,10 @@ list prints every changed file of the current comparison with its review
 state (text: "<reviewed|unreviewed>  <status>  <path>  +A -D"); --reviewed and
 --unreviewed narrow the list (mutually exclusive), --low-attention keeps only
 low-attention files, and --json prints one object with scope/base/head/compare,
-counts and the files array. --stale lists the stored marks that no longer
+counts and the files array; --sort path|size|added|deleted|status orders the
+file rows (size/added/deleted descending, status ascending, ties by path) and
+--reverse flips the final order (not with --stale or --scope). --stale lists
+the stored marks that no longer
 verify (fingerprint changed or path left the change list) as "<path>  stale"
 (--json: stale:true and paths); --scope KEY lists every stored mark of an
 explicit scope as "<path>  stored" without deriving the comparison (--json:
@@ -215,7 +218,7 @@ func (c *markCLI) resolveMarkState(sub string, pf parsedFlags) (*markState, int)
 }
 
 func (c *markCLI) cmdList(args []string) int {
-	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare"}, []string{"json", "reviewed", "unreviewed", "low-attention", "stale"})
+	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare", "sort"}, []string{"json", "reviewed", "unreviewed", "low-attention", "stale", "reverse"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", err)
 		return 2
@@ -228,6 +231,13 @@ func (c *markCLI) cmdList(args []string) int {
 		fmt.Fprintln(c.stderr, "diffwalk mark list: --reviewed and --unreviewed are mutually exclusive")
 		return 2
 	}
+	_, hasSort := pf.values["sort"]
+	sortKey, err := parseFileSort("mark list", pf.values["sort"])
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", err)
+		return 2
+	}
+	reverse := pf.bools["reverse"]
 	_, hasScope := pf.values["scope"]
 	if pf.bools["stale"] {
 		if hasScope {
@@ -238,11 +248,19 @@ func (c *markCLI) cmdList(args []string) int {
 			fmt.Fprintln(c.stderr, "diffwalk mark list: --stale cannot be combined with --reviewed, --unreviewed or --low-attention")
 			return 2
 		}
+		if hasSort || reverse {
+			fmt.Fprintln(c.stderr, "diffwalk mark list: --stale cannot be combined with --sort or --reverse")
+			return 2
+		}
 		return c.cmdListStale(pf)
 	}
 	if hasScope {
 		if pf.bools["reviewed"] || pf.bools["unreviewed"] || pf.bools["low-attention"] {
 			fmt.Fprintln(c.stderr, "diffwalk mark list: --scope cannot be combined with --reviewed, --unreviewed or --low-attention")
+			return 2
+		}
+		if hasSort || reverse {
+			fmt.Fprintln(c.stderr, "diffwalk mark list: --scope cannot be combined with --sort or --reverse")
 			return 2
 		}
 		for _, f := range []string{"base", "head", "compare"} {
@@ -285,6 +303,22 @@ func (c *markCLI) cmdList(args []string) int {
 			Path: f.Path, Status: string(status), Added: f.Added, Deleted: f.Deleted,
 			LowAttention: f.LowAttention, Reviewed: rv,
 		})
+	}
+	if sortKey != "path" || reverse {
+		rows := make([]fileSortRow, len(res.Files))
+		for i, f := range res.Files {
+			rows[i] = fileSortRow{path: f.Path, status: f.Status, added: f.Added, deleted: f.Deleted}
+		}
+		sortFileRows(rows, sortKey, reverse)
+		byPath := make(map[string]markFileJSON, len(res.Files))
+		for _, f := range res.Files {
+			byPath[f.Path] = f
+		}
+		sorted := make([]markFileJSON, len(rows))
+		for i, r := range rows {
+			sorted[i] = byPath[r.path]
+		}
+		res.Files = sorted
 	}
 	res.Total = len(res.Files)
 	if pf.bools["json"] {

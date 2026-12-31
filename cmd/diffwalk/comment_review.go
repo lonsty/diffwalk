@@ -63,7 +63,7 @@ type reviewResult struct {
 // file). It derives the comparison from the work tree like list/summary/mark
 // and opens the store read-only, so it never creates the database.
 func (c *commentCLI) cmdReview(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "since", "until", "out"}, []string{"json", "markdown", "check"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "since", "until", "out", "sort"}, []string{"json", "markdown", "check", "reverse"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
 		return 2
@@ -103,6 +103,12 @@ func (c *commentCLI) cmdReview(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
 		return 2
 	}
+	sortKey, err := parseFileSort("comment review", pf.values["sort"])
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
+		return 2
+	}
+	reverse := pf.bools["reverse"]
 	if len(pf.pos) > 0 {
 		fmt.Fprintf(c.stderr, "diffwalk comment review: unexpected argument %q\n", pf.pos[0])
 		return 2
@@ -206,6 +212,22 @@ func (c *commentCLI) cmdReview(args []string) int {
 			Path: f.Path, Status: string(status), Added: f.Added, Deleted: f.Deleted,
 			Reviewed: rv, LowAttention: f.LowAttention, Comments: byPath[f.Path],
 		})
+	}
+	if sortKey != "path" || reverse {
+		rows := make([]fileSortRow, len(res.Files))
+		for i, f := range res.Files {
+			rows[i] = fileSortRow{path: f.Path, status: f.Status, added: f.Added, deleted: f.Deleted}
+		}
+		sortFileRows(rows, sortKey, reverse)
+		byPath := make(map[string]reviewFileJSON, len(res.Files))
+		for _, f := range res.Files {
+			byPath[f.Path] = f
+		}
+		sorted := make([]reviewFileJSON, len(rows))
+		for i, r := range rows {
+			sorted[i] = byPath[r.path]
+		}
+		res.Files = sorted
 	}
 	// The check gate counts every unresolved thread in the filtered scope,
 	// including threads whose file left the change list (resolved threads are
