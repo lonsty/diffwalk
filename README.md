@@ -1271,6 +1271,33 @@ $XDG_CONFIG_HOME/diffwalk/ignore   (fallback: ~/.config/diffwalk/ignore)
 - If the file exists but cannot be read, the page shows `ignore config: ...`
   and falls back to the built-in defaults.
 
+## Ignore CLI
+
+`diffwalk ignore` exposes the low-attention rule engine and the
+`$XDG_CONFIG_HOME/diffwalk/ignore` config file without starting the TUI:
+
+```bash
+diffwalk ignore check PATH... [--json]   # is a path low-attention, and why
+diffwalk ignore rules [--json]          # list the active rules with line numbers
+diffwalk ignore path [--json]           # print the config path and whether it exists
+diffwalk ignore init                     # write the commented default rules
+```
+
+- `check` resolves each path (relative to the current directory or the
+  repository root, or absolute inside the repository), reports the deciding
+  rule line: text prints `<path>  low-attention  line N: <pattern>` (or
+  `not low-attention` when a `!` rule excluded it) or `<path>  normal`;
+  `--json` prints an array of `{path, lowAttention, matched, line, pattern,
+  source}`. Exit code 0 means at least one path is low-attention, 1 means
+  none are, and 2 is a usage, path or config read error (for example a path
+  outside the repository or an unreadable config file).
+- `rules` prints the active rules (`source: default` or `file`, `path:` then
+  `<line>: <pattern>` lines); `--json` outputs `source`/`path`/`exists`/
+  `rules` with `line`/`pattern`/`negate`/`dirOnly`/`anchored` per rule.
+- `path` prints `path`, `exists` and `source` (text or `--json`).
+- `init` writes the commented default rules to the global config file; it
+  never overwrites an existing file and exits 1 naming it instead.
+
 ## Design
 
 ### One frame for every page

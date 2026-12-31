@@ -180,3 +180,66 @@ func TestWriteDefaultIgnoreFilePermissionError(t *testing.T) {
 		t.Fatalf("write into read-only dir: err = %v, want a permission error", err)
 	}
 }
+
+func TestIgnoreRuleSourceLinesAndMatchInfo(t *testing.T) {
+	text := `# comment
+*_test.go
+!keep_test.go
+vendor/
+/pkg/gen.go
+`
+	r := ParseIgnoreRules(text)
+	rules := r.Rules()
+	if len(rules) != 4 {
+		t.Fatalf("rules = %+v", rules)
+	}
+	if rules[0].Line != 2 || rules[0].Pattern != "*_test.go" || rules[0].Negate || rules[0].DirOnly || rules[0].Anchored {
+		t.Fatalf("rule 0 = %+v", rules[0])
+	}
+	if rules[1].Line != 3 || rules[1].Pattern != "!keep_test.go" || !rules[1].Negate || rules[1].DirOnly || rules[1].Anchored {
+		t.Fatalf("rule 1 = %+v", rules[1])
+	}
+	if rules[2].Line != 4 || rules[2].Pattern != "vendor/" || rules[2].Negate || !rules[2].DirOnly || rules[2].Anchored {
+		t.Fatalf("rule 2 = %+v", rules[2])
+	}
+	if rules[3].Line != 5 || rules[3].Pattern != "/pkg/gen.go" || rules[3].Negate || rules[3].DirOnly || !rules[3].Anchored {
+		t.Fatalf("rule 3 = %+v", rules[3])
+	}
+	// MatchInfo reports the last matching rule; Match agrees with it.
+	m, ok := r.MatchInfo("keep_test.go")
+	if !ok || m.Line != 3 || m.Pattern != "!keep_test.go" || !m.Negate || r.Match("keep_test.go") {
+		t.Fatalf("keep MatchInfo = %+v ok=%v match=%v", m, ok, r.Match("keep_test.go"))
+	}
+	m, ok = r.MatchInfo("foo_test.go")
+	if !ok || m.Line != 2 || m.Pattern != "*_test.go" || m.Negate || !r.Match("foo_test.go") {
+		t.Fatalf("test MatchInfo = %+v ok=%v", m, ok)
+	}
+	m, ok = r.MatchInfo("a/vendor/x.go")
+	if !ok || m.Line != 4 || m.Pattern != "vendor/" {
+		t.Fatalf("vendor MatchInfo = %+v ok=%v", m, ok)
+	}
+	m, ok = r.MatchInfo("pkg/gen.go")
+	if !ok || m.Line != 5 || m.Pattern != "/pkg/gen.go" {
+		t.Fatalf("anchored MatchInfo = %+v ok=%v", m, ok)
+	}
+	if _, ok := r.MatchInfo("main.go"); ok || r.Match("main.go") {
+		t.Fatal("main.go should not match")
+	}
+	// Negation after a positive rule wins: the last rule that matches decides.
+	r2 := ParseIgnoreRules("*_test.go\n!keep_test.go\n")
+	m, ok = r2.MatchInfo("keep_test.go")
+	if !ok || m.Line != 2 || !m.Negate || r2.Match("keep_test.go") {
+		t.Fatalf("negation override = %+v ok=%v", m, ok)
+	}
+	// Empty text and nil receivers are safe.
+	if got := ParseIgnoreRules("").Rules(); len(got) != 0 {
+		t.Fatalf("empty rules = %+v", got)
+	}
+	var nilRules *IgnoreRules
+	if nilRules.Rules() != nil {
+		t.Fatal("nil Rules should be nil")
+	}
+	if _, ok := nilRules.MatchInfo("a_test.go"); ok || nilRules.Match("a_test.go") {
+		t.Fatal("nil MatchInfo/Match should be false")
+	}
+}

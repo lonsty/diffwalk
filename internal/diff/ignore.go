@@ -24,6 +24,27 @@ type ignoreRule struct {
 	negate   bool
 	dirOnly  bool
 	anchored bool
+	line     int    // 1-based line number in the source text
+	text     string // trimmed source line as written
+}
+
+// IgnoreRuleInfo describes one parsed rule for listings such as
+// `diffwalk ignore rules`.
+type IgnoreRuleInfo struct {
+	Line     int    `json:"line"`
+	Pattern  string `json:"pattern"`
+	Negate   bool   `json:"negate"`
+	DirOnly  bool   `json:"dirOnly"`
+	Anchored bool   `json:"anchored"`
+}
+
+// IgnoreMatch is the rule that decided a path's low-attention state: the last
+// matching rule. Negate reports that the rule is a ! exclusion (so the path is
+// not low-attention).
+type IgnoreMatch struct {
+	Line    int    `json:"line"`
+	Pattern string `json:"pattern"`
+	Negate  bool   `json:"negate"`
 }
 
 // segKind is the precompiled match strategy for one pattern segment. Literal
@@ -140,12 +161,12 @@ func DefaultIgnoreRules() *IgnoreRules {
 // ignored rather than failing the whole file.
 func ParseIgnoreRules(text string) *IgnoreRules {
 	r := &IgnoreRules{}
-	for _, raw := range strings.Split(text, "\n") {
+	for idx, raw := range strings.Split(text, "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		rule := ignoreRule{}
+		rule := ignoreRule{line: idx + 1, text: line}
 		if strings.HasPrefix(line, "!") {
 			rule.negate = true
 			line = line[1:]
@@ -180,17 +201,41 @@ func ParseIgnoreRules(text string) *IgnoreRules {
 // Match reports whether path (repository-relative, slash-separated) is a
 // low-attention file under these rules. The last matching rule wins.
 func (r *IgnoreRules) Match(p string) bool {
+	m, ok := r.MatchInfo(p)
+	return ok && !m.Negate
+}
+
+// MatchInfo reports the last rule that matches p (the one that decides its
+// low-attention state) and whether any rule matched at all. p is
+// repository-relative and slash-separated.
+func (r *IgnoreRules) MatchInfo(p string) (IgnoreMatch, bool) {
 	if r == nil || len(r.rules) == 0 || p == "" {
-		return false
+		return IgnoreMatch{}, false
 	}
 	segs := strings.Split(strings.TrimPrefix(filepath.ToSlash(p), "/"), "/")
 	for i := len(r.rules) - 1; i >= 0; i-- {
 		rule := r.rules[i]
 		if rule.matches(segs) {
-			return !rule.negate
+			return IgnoreMatch{Line: rule.line, Pattern: rule.text, Negate: rule.negate}, true
 		}
 	}
-	return false
+	return IgnoreMatch{}, false
+}
+
+// Rules returns every parsed rule in file order with its source line and
+// pattern text.
+func (r *IgnoreRules) Rules() []IgnoreRuleInfo {
+	if r == nil || len(r.rules) == 0 {
+		return nil
+	}
+	out := make([]IgnoreRuleInfo, 0, len(r.rules))
+	for _, rule := range r.rules {
+		out = append(out, IgnoreRuleInfo{
+			Line: rule.line, Pattern: rule.text, Negate: rule.negate,
+			DirOnly: rule.dirOnly, Anchored: rule.anchored,
+		})
+	}
+	return out
 }
 
 func (r ignoreRule) matches(path []string) bool {
