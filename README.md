@@ -1416,6 +1416,44 @@ Exit code 0 when nothing failed, 1 when any check is `fail`, 2 on usage errors.
 `doctor` never creates the database or any directory and never runs a writing
 git command.
 
+## Stats
+
+`diffwalk stats [--json] [--by-dir] [--base REF] [--head REF] [--compare MODE]`
+prints a read-only size summary of the current change set, derived from the
+work tree with the same comparison and ignore rules as the TUI and the
+mark/comment CLIs:
+
+```
+files     : 4 (1 low-attention)
+added     : +5
+deleted   : -1
+attention : 3 files  (+4 -1)
+low       : 1 file  (+1 -0)
+```
+
+`--by-dir` appends a table grouped by the first path segment of each changed
+file (root files under `.`, directories in ascending order):
+
+```
+dir    files  added  deleted    low
+.          2     +3     -1      0
+pkg        1     +1     -0      1
+sub        1     +1     -0      0
+```
+
+`--json` prints one object with the same numbers (display labels `base` and
+`head`, resolvable commit revs `baseRev`/`headRev` — `headRev` is empty for
+the working tree — `compare`, `files{total,lowAttention}`, `added`, `deleted`,
+`attention{files,added,deleted}`, `low{files,added,deleted}`); the `dirs` array
+is included only with `--by-dir`. With no changed files the text output is
+`no files` (exit 0) and the JSON counts are zero. Binary and untracked files
+count as files with zero added/deleted lines. In a repository with no
+main/master or remote branch the base falls back to `HEAD` (HEAD versus the
+working tree, like the TUI). `--by-dir` column widths are measured in terminal
+cells, so wide (CJK) directory names stay aligned. `stats` never opens or
+creates the database and does not compute content fingerprints; `--scope`,
+unknown flags and positional arguments exit 2.
+
 ## Shell completion
 
 `diffwalk completion <bash|zsh|fish>` prints a static completion script built
@@ -1428,7 +1466,7 @@ diffwalk completion fish > ~/.config/fish/completions/diffwalk.fish
 ```
 
 It completes the top-level options and subcommands (`comment`, `ignore`,
-`mark`, `completion`, `doctor`), each subcommand's sub-subcommands and flags, and the
+`mark`, `completion`, `doctor`, `stats`), each subcommand's sub-subcommands and flags, and the
 fixed values of `--compare` (`two-dot`/`three-dot`) and `--status`
 (`open`/`resolved`/`outdated`) at every level where they apply. The zsh
 script registers itself with `compdef`, so `eval "$(diffwalk completion zsh)"`

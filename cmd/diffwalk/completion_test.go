@@ -16,7 +16,7 @@ func runCompletion(t *testing.T, args ...string) (int, string, string) {
 }
 
 func TestCompletionScriptsCoverSubcommandsAndFlags(t *testing.T) {
-	wantSubs := []string{"comment", "ignore", "mark", "completion",
+	wantSubs := []string{"comment", "ignore", "mark", "completion", "doctor", "stats",
 		"list", "export", "sessions", "send", "scopes", "summary", "review", "show", "reply", "edit", "add", "move", "resolve", "reopen", "delete",
 		"check", "rules", "path", "init", "remove", "clear"}
 	wantFlags := []string{"--json", "--status", "--base", "--head", "--compare", "--scope", "--dry-run", "--stale", "--markdown", "--check"}
@@ -73,7 +73,7 @@ func TestCompletionShellSpecificShapes(t *testing.T) {
 		t.Fatalf("fish script disables file completion globally")
 	}
 	// fish lists `completion` exactly once as a subcommand candidate.
-	if strings.Count(fish, "-a 'completion doctor comment ignore mark'") != 1 {
+	if strings.Count(fish, "-a 'completion doctor stats comment ignore mark'") != 1 {
 		t.Fatalf("fish top-level subcommand list wrong")
 	}
 }

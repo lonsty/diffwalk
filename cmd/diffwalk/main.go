@@ -31,6 +31,7 @@ usage:
   diffwalk mark <list|add|remove|clear> [options]
   diffwalk completion <bash|zsh|fish>
   diffwalk doctor [--json]
+  diffwalk stats [--json] [--by-dir] [--base REF] [--head REF] [--compare MODE]
 
   With no argument the base ref is detected:
   origin/main, origin/master, origin/HEAD, the upstream branch,
@@ -93,6 +94,9 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "doctor" {
 		os.Exit(runDoctorCLI(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "stats" {
+		os.Exit(runStatsCLI(os.Args[2:]))
 	}
 	debugArgs := make([]string, 0, len(os.Args))
 	for _, a := range os.Args[1:] {

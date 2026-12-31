@@ -1,0 +1,334 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func runStats(t *testing.T, dir string, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	c := &statsCLI{stdout: &out, stderr: &errb, dir: dir}
+	code := c.run(args)
+	return code, out.String(), errb.String()
+}
+
+// newStatsRepo builds a repository with a feature branch carrying an
+// attention file at the root, an attention file in a nested directory, two
+// low-attention files and a binary file. The DIFFWALK_HOME and config dirs
+// are fresh per call so tests see the built-in ignore rules.
+func newStatsRepo(t *testing.T) (dir, home string) {
+	t.Helper()
+	home = t.TempDir()
+	cfg := t.TempDir()
+	t.Setenv("DIFFWALK_HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("DIFFWALK_BASE", "")
+	t.Setenv("DIFFWALK_COMPARE", "")
+	dir = t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(name string, body []byte) {
+		t.Helper()
+		full := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("init", "-q", "-b", "master")
+	write("a.txt", []byte("one\ntwo\n"))
+	write("sub/b.txt", []byte("beta\n"))
+	write("go.sum", []byte("x v1 h1:old\n"))
+	write("pkg/x_test.go", []byte("package pkg\n"))
+	run("add", "-A")
+	run("commit", "-qm", "base")
+	run("checkout", "-qb", "feature/x")
+	write("a.txt", []byte("one\nTWO\nthree\n"))           // 2 added, 1 deleted
+	write("sub/b.txt", []byte("beta\nmore\n"))            // 1 added
+	write("pkg/x_test.go", []byte("package pkg\n// c\n")) // low-attention, 1 added
+	write("go.sum", []byte("x v1 h1:new\n"))              // low-attention, 1 added 1 deleted
+	write("z.txt", []byte("root\n"))                      // untracked root file, 1 added? untracked = 0 lines
+	write("bin.dat", []byte{0, 1, 2, 3})                  // untracked binary
+	run("add", "-A")
+	run("commit", "-qm", "feature")
+	return dir, home
+}
+
+func TestStatsTextAndSplit(t *testing.T) {
+	dir, home := newStatsRepo(t)
+	code, out, errs := runStats(t, dir)
+	if code != 0 {
+		t.Fatalf("stats: code=%d stderr=%q\n%s", code, errs, out)
+	}
+	// 5 files: a.txt, sub/b.txt, pkg/x_test.go, go.sum (low), plus bin.dat and z.txt...
+	for _, want := range []string{
+		"files     : ",
+		"(2 low-attention)",
+		"attention : 4 files  (",
+		"low       : 2 files  (",
+		"\nadded     : +",
+		"\ndeleted   : -",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "\ndir ") {
+		t.Fatalf("text output without --by-dir printed a table:\n%s", out)
+	}
+	// Read-only: no database was created.
+	if entries, _ := os.ReadDir(home); len(entries) != 0 {
+		t.Fatalf("stats wrote into DIFFWALK_HOME: %v", entries)
+	}
+}
+
+func TestStatsJSON(t *testing.T) {
+	dir, _ := newStatsRepo(t)
+	code, out, errs := runStats(t, dir, "--json")
+	if code != 0 {
+		t.Fatalf("stats --json: code=%d stderr=%q", code, errs)
+	}
+	var res statsResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("json: %v\n%s", err, out)
+	}
+	if res.Files.Total != 6 {
+		t.Fatalf("total = %d, want 6 (a, sub/b, pkg/x_test, go.sum, z, bin)\n%s", res.Files.Total, out)
+	}
+	if res.Files.LowAttention != 2 || res.Low.Files != 2 {
+		t.Fatalf("low = %+v files=%+v", res.Low, res.Files)
+	}
+	if res.Attention.Files+res.Low.Files != res.Files.Total {
+		t.Fatalf("split does not sum to total: %+v + %+v != %d", res.Attention, res.Low, res.Files.Total)
+	}
+	if res.Added != res.Attention.Added+res.Low.Added || res.Deleted != res.Attention.Deleted+res.Low.Deleted {
+		t.Fatalf("added/deleted do not sum: %+v %+v", res, res.Attention)
+	}
+	if res.Base == "" || res.Compare == "" || res.Head == "" {
+		t.Fatalf("missing refs: %+v", res)
+	}
+	if strings.Contains(out, `"dirs"`) {
+		t.Fatalf("dirs present without --by-dir:\n%s", out)
+	}
+	if res.Attention.Added != 4 || res.Attention.Deleted != 1 {
+		t.Fatalf("attention lines = %+v, want +4 -1 (a +2 -1, sub/b +1, z +1)", res.Attention)
+	}
+	if res.Low.Added != 2 || res.Low.Deleted != 1 {
+		t.Fatalf("low lines = %+v, want +2 -1", res.Low)
+	}
+}
+
+func TestStatsByDir(t *testing.T) {
+	dir, _ := newStatsRepo(t)
+	code, out, errs := runStats(t, dir, "--by-dir")
+	if code != 0 {
+		t.Fatalf("stats --by-dir: code=%d stderr=%q", code, errs)
+	}
+	// Layout: a.txt and z.txt and bin.dat at root (.), sub/b.txt under sub,
+	// pkg/x_test.go under pkg, go.sum at root.
+	if !strings.Contains(out, "\ndir ") || !strings.Contains(out, "\n.  ") && !strings.Contains(out, "\n.") {
+		t.Fatalf("missing --by-dir table:\n%s", out)
+	}
+	if !strings.Contains(out, "\nsub") || !strings.Contains(out, "\npkg") {
+		t.Fatalf("missing sub/pkg rows:\n%s", out)
+	}
+	if strings.Index(out, "\npkg") > strings.Index(out, "\nsub") {
+		t.Fatalf("dir rows not sorted ascending:\n%s", out)
+	}
+	// JSON with --by-dir has dirs sorted by name and sums that match totals.
+	code, jout, _ := runStats(t, dir, "--json", "--by-dir")
+	if code != 0 {
+		t.Fatalf("stats --json --by-dir failed")
+	}
+	var res statsResult
+	if err := json.Unmarshal([]byte(jout), &res); err != nil {
+		t.Fatalf("json: %v\n%s", err, jout)
+	}
+	if res.Dirs == nil || len(*res.Dirs) != 3 {
+		t.Fatalf("dirs = %+v", res.Dirs)
+	}
+	dirRows := *res.Dirs
+	wantOrder := []string{".", "pkg", "sub"}
+	files, added, deleted, low := 0, 0, 0, 0
+	for i, d := range dirRows {
+		if d.Dir != wantOrder[i] {
+			t.Fatalf("dir order = %+v, want %v", dirRows, wantOrder)
+		}
+		files += d.Files
+		added += d.Added
+		deleted += d.Deleted
+		low += d.LowAttention
+	}
+	if files != res.Files.Total || added != res.Added || deleted != res.Deleted || low != res.Files.LowAttention {
+		t.Fatalf("dir sums (%d,%d,%d,%d) != totals %+v", files, added, deleted, low, res)
+	}
+	if dirRows[0].Dir != "." || dirRows[0].Files != 4 || dirRows[0].LowAttention != 1 {
+		t.Fatalf("root row = %+v, want . with 4 files (a.txt, z.txt, bin.dat, go.sum) and 1 low", dirRows[0])
+	}
+	if dirRows[1].Dir != "pkg" || dirRows[1].LowAttention != 1 {
+		t.Fatalf("pkg row = %+v", dirRows[1])
+	}
+}
+
+func TestStatsNoChange(t *testing.T) {
+	dir, _ := newStatsRepo(t)
+	code, out, errs := runStats(t, dir, "--base", "master", "--head", "master")
+	if code != 0 || out != "no files\n" {
+		t.Fatalf("empty: code=%d out=%q stderr=%q", code, out, errs)
+	}
+	code, jout, errs := runStats(t, dir, "--base", "master", "--head", "master", "--json", "--by-dir")
+	if code != 0 {
+		t.Fatalf("empty json: code=%d stderr=%q", code, errs)
+	}
+	var res statsResult
+	if err := json.Unmarshal([]byte(jout), &res); err != nil {
+		t.Fatalf("json: %v\n%s", err, jout)
+	}
+	if res.Files.Total != 0 || res.Added != 0 || res.Deleted != 0 || res.Dirs == nil || len(*res.Dirs) != 0 {
+		t.Fatalf("empty json = %+v (%s)", res, jout)
+	}
+	if !strings.Contains(jout, `"dirs": []`) {
+		t.Fatalf("empty --by-dir JSON should carry an empty dirs array:\n%s", jout)
+	}
+}
+
+func TestStatsBranchNamedHelpAndNoMainFallback(t *testing.T) {
+	dir, _ := newStatsRepo(t)
+	// A branch literally named "help" must be usable as --base (the old
+	// all-args help scan swallowed it).
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("branch", "help", "master")
+	code, out, errs := runStats(t, dir, "--base", "help", "--head", "master")
+	if code != 0 || out != "no files\n" {
+		t.Fatalf("--base help: code=%d out=%q errs=%q", code, out, errs)
+	}
+	// A repository whose only branch is not main/master (AutoBase is empty)
+	// compares HEAD with the working tree like the TUI.
+	trunk := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "trunk"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = trunk
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(trunk, "a.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runT := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = trunk
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runT("add", "-A")
+	runT("commit", "-qm", "base")
+	if err := os.WriteFile(filepath.Join(trunk, "a.txt"), []byte("x\ny\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs = runStats(t, trunk)
+	if code != 0 || !strings.Contains(out, "files     : 1") {
+		t.Fatalf("no main/master repo: code=%d out=%q errs=%q", code, out, errs)
+	}
+	// --help anywhere is still help.
+	if code, out, _ := runStats(t, trunk, "--help"); code != 0 || !strings.Contains(out, "usage:") {
+		t.Fatalf("--help: code=%d out=%q", code, out)
+	}
+	// JSON carries usable revs alongside the display labels.
+	code, jout, _ := runStats(t, trunk, "--json")
+	if code != 0 {
+		t.Fatalf("json failed: %s", jout)
+	}
+	var res statsResult
+	if err := json.Unmarshal([]byte(jout), &res); err != nil {
+		t.Fatalf("json: %v", err)
+	}
+	if res.BaseRev == "" || res.HeadRev != "" {
+		t.Fatalf("revs = base %q head %q (working-tree head must stay empty)", res.BaseRev, res.HeadRev)
+	}
+	cmd := exec.Command("git", "rev-parse", "--verify", res.BaseRev+"^{commit}")
+	cmd.Dir = trunk
+	if out, err := cmd.Output(); err != nil || strings.TrimSpace(string(out)) == "" {
+		t.Fatalf("baseRev %q is not a resolvable commit: %v %s", res.BaseRev, err, out)
+	}
+}
+
+func TestStatsDirTableWideNames(t *testing.T) {
+	res := statsResult{
+		Files: statsFilesJSON{Total: 1}, Added: 1,
+		Attention: statsGroupJSON{Files: 1, Added: 1},
+	}
+	list := []statsDirJSON{
+		{Dir: ".", Files: 1, Added: 1},
+		{Dir: "文档", Files: 1, Added: 1},
+	}
+	res.Dirs = &list
+	out := renderStatsText(res, true)
+	// The table must not panic and the wide directory row must keep the
+	// "dir" column aligned: both rows start at column 0 and numbers follow.
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if len(lines) < 3 {
+		t.Fatalf("short output: %q", out)
+	}
+	if !strings.HasPrefix(lines[len(lines)-1], "文档") {
+		t.Fatalf("wide dir row missing: %q", lines[len(lines)-1])
+	}
+}
+
+func TestStatsUsageAndHelp(t *testing.T) {
+	dir, _ := newStatsRepo(t)
+	for _, args := range [][]string{{"--bogus"}, {"extra"}, {"--scope", "x"}, {"--base"}, {"--head", " "}} {
+		code, out, errs := runStats(t, dir, args...)
+		if code != 2 || out != "" || errs == "" {
+			t.Fatalf("args %v: code=%d out=%q errs=%q", args, code, out, errs)
+		}
+	}
+	for _, a := range []string{"help", "-h", "--help"} {
+		code, out, errs := runStats(t, dir, a)
+		if code != 0 || !strings.Contains(out, "usage:") || errs != "" {
+			t.Fatalf("%s: code=%d out=%q errs=%q", a, code, out, errs)
+		}
+	}
+}
+
+func TestStatsOutsideRepo(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	outside := t.TempDir()
+	code, out, errs := runStats(t, t.TempDir(), "--json")
+	_ = out
+	if code != 1 || !strings.Contains(errs, "diffwalk stats") {
+		t.Fatalf("outside repo: code=%d out=%q errs=%q", code, out, errs)
+	}
+	_ = outside
+}

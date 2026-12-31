@@ -1,0 +1,39 @@
+# cli-stats Specification
+
+## Purpose
+
+diffwalk stats 只读变更集统计子命令的文本、目录分解与 JSON 输出契约。
+
+## Requirements
+
+### Requirement: diffwalk stats 文本摘要
+
+`diffwalk stats [--by-dir] [--base REF] [--head REF] [--compare MODE]` SHALL 以只读方式从工作树推导变更范围（与 mark/comment 相同的 compare 模式、base 自动检测与忽略规则），不打开或创建数据库。文本输出按固定顺序给出 `files`（总数与 low-attention 数）、`added`、`deleted`、`attention`（非低关注文件数与增删行）、`low`（低关注文件数与增删行）。无变更文件时输出 `no files` 退出 0；`--scope`、未知标志、位置参数退出码 2；帮助 `-h`/`--help` 退出 0（只有首词或 `--help` 计为帮助，`--base help` 仍按分支名解析）；无 main/master/remote 分支时 base 回退到 `HEAD` 与工作树比较；输出不依赖单文件内容指纹。
+
+#### Scenario: 文本摘要与分类
+- **WHEN** 变更含普通文件与测试/锁文件，运行 `diffwalk stats`
+- **THEN** 输出含 `files     : N (M low-attention)`、`added`、`deleted`、`attention` 与 `low` 行，二者文件数之和等于总数，退出 0
+
+#### Scenario: 无变更
+- **WHEN** base 与 head 相同运行 `diffwalk stats`
+- **THEN** 输出 `no files`，退出码 0
+
+### Requirement: diffwalk stats 目录分解
+
+`diffwalk stats --by-dir` SHALL 在摘要后追加按首层目录聚合的表格，列为 `dir`、`files`、`added`、`deleted`、`low`；仓库根文件归入 `.`；目录按名称升序；每行 files/added/deleted 之和等于摘要总数；列宽按终端显示宽度计算，宽字符（CJK）目录名保持对齐；行尾无多余空格。未指定 `--by-dir` 时 MUST NOT 输出目录表格。
+
+#### Scenario: 首层目录聚合
+- **WHEN** 变更含 `a/x.txt`、`a/b/y.txt` 与根文件 `z.txt`，运行 `diffwalk stats --by-dir`
+- **THEN** 输出表格含 `.` 与 `a` 两行，`a` 行 files 为 2，两行之和等于摘要总数
+
+### Requirement: diffwalk stats JSON 输出
+
+`diffwalk stats --json` MUST 输出两空格缩进对象 `{"base":...,"head":...,"baseRev":...,"headRev":...,"compare":...,"files":{"total":N,"lowAttention":M},"added":N,"deleted":N,"attention":{"files":N,"added":N,"deleted":N},"low":{"files":N,"added":N,"deleted":N}}`；`base`/`head` 为展示标签，`baseRev`/`headRev` 为可解析的 commit rev（工作树 head 为空串）；仅在 `--by-dir` 时包含 `dirs` 数组（每项含 `dir`、`files`、`added`、`deleted`、`lowAttention`，按 dir 升序）；`--json` 时 stdout 只输出该 JSON；无变更时计数为 0 且 `dirs` 为 `[]`（`--by-dir` 时）。
+
+#### Scenario: JSON 字段
+- **WHEN** 运行 `diffwalk stats --json --by-dir`
+- **THEN** 输出可解析为 JSON，含 base/head/compare/files/added/deleted/attention/low/dirs，attention.files + low.files == files.total
+
+#### Scenario: JSON 无 by-dir
+- **WHEN** 运行 `diffwalk stats --json`
+- **THEN** 输出不含 `dirs` 字段

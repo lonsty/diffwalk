@@ -1,0 +1,330 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"strings"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/lonsty/diffwalk/internal/diff"
+	"github.com/lonsty/diffwalk/internal/git"
+)
+
+// statsCLI holds the injectable environment for `diffwalk stats`.
+type statsCLI struct {
+	stdout io.Writer
+	stderr io.Writer
+	dir    string // working directory used for repository discovery
+}
+
+const statsUsage = `usage:
+  diffwalk stats [--json] [--by-dir] [--base REF] [--head REF] [--compare MODE]
+
+Prints a read-only size summary of the current change set: total files and
+low-attention files, added/deleted lines, and the split between normal
+(attention) and low-attention files. The comparison is derived from the work
+tree like the TUI and the mark/comment CLIs (DIFFWALK_BASE and DIFFWALK_COMPARE
+provide defaults); the same ignore rules as the TUI decide low-attention files.
+
+  --by-dir        append a table grouped by the first path segment of each
+                  changed file (root files are grouped under ".")
+  --json          print one JSON object with the same numbers instead of text
+                  (base/head are display labels, baseRev/headRev the commit
+                  revs); the dirs array is included only with --by-dir
+  --base REF      base ref (default: derived like the TUI)
+  --head REF      head ref (default: the working tree)
+  --compare MODE  two-dot (default) or three-dot
+
+stats is read-only: it never opens or creates the database. Binary and
+untracked files count as files with zero added/deleted lines. With no changed
+files the text output is "no files" and the exit code is 0.
+
+`
+
+// statsFilesJSON is the "files" object of `stats --json`.
+type statsFilesJSON struct {
+	Total        int `json:"total"`
+	LowAttention int `json:"lowAttention"`
+}
+
+// statsGroupJSON is one split of the change set (attention or low).
+type statsGroupJSON struct {
+	Files   int `json:"files"`
+	Added   int `json:"added"`
+	Deleted int `json:"deleted"`
+}
+
+// statsDirJSON is one row of the --by-dir breakdown.
+type statsDirJSON struct {
+	Dir          string `json:"dir"`
+	Files        int    `json:"files"`
+	Added        int    `json:"added"`
+	Deleted      int    `json:"deleted"`
+	LowAttention int    `json:"lowAttention"`
+}
+
+// statsResult is the JSON object of `stats --json`.
+type statsResult struct {
+	Base      string          `json:"base"`
+	Head      string          `json:"head"`
+	BaseRev   string          `json:"baseRev"`
+	HeadRev   string          `json:"headRev"`
+	Compare   string          `json:"compare"`
+	Files     statsFilesJSON  `json:"files"`
+	Added     int             `json:"added"`
+	Deleted   int             `json:"deleted"`
+	Attention statsGroupJSON  `json:"attention"`
+	Low       statsGroupJSON  `json:"low"`
+	Dirs      *[]statsDirJSON `json:"dirs,omitempty"`
+}
+
+func runStatsCLI(args []string) int {
+	c := &statsCLI{stdout: os.Stdout, stderr: os.Stderr}
+	return c.run(args)
+}
+
+func (c *statsCLI) run(args []string) int {
+	pf, err := parseFlags(args, []string{"base", "head", "compare", "scope"}, []string{"json", "by-dir", "help"})
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
+		return 2
+	}
+	// "help"/-h only count as a help request in the command-word position
+	// (the first argument); a branch named "help" passed to --base must not
+	// be swallowed as help. --help is accepted anywhere via the parser.
+	if len(pf.pos) > 0 && len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help") {
+		fmt.Fprint(c.stdout, statsUsage)
+		return 0
+	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, statsUsage)
+		return 0
+	}
+	if _, ok := pf.values["scope"]; ok {
+		fmt.Fprintln(c.stderr, "diffwalk stats: --scope is not supported; stats derives the comparison from the work tree (use --base/--head)")
+		return 2
+	}
+	if len(pf.pos) > 0 {
+		fmt.Fprintf(c.stderr, "diffwalk stats: unexpected argument %q\n", pf.pos[0])
+		return 2
+	}
+	repo, err := discoverFromDir(c.dir)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
+		return 1
+	}
+	spec, err := deriveStatsScope(repo, pf.values["base"], pf.values["head"], pf.values["compare"])
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
+		return 1
+	}
+	files, err := statsChangedFiles(repo, spec, c.stderr)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
+		return 1
+	}
+	res := buildStatsResult(spec, files, pf.bools["by-dir"])
+	if pf.bools["json"] {
+		enc := json.NewEncoder(c.stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(res); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	if _, err := io.WriteString(c.stdout, renderStatsText(res, pf.bools["by-dir"])); err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// buildStatsResult aggregates the changed files into totals, the
+// attention/low split and, when byDir is set, the first-segment directory
+// table. The directory table is always initialized to an empty slice when
+// byDir is set so the JSON output carries "dirs": [].
+func buildStatsResult(spec scopeSpec, files []diff.FileEntry, byDir bool) statsResult {
+	res := statsResult{
+		Base: spec.baseRef.Label(), Head: spec.head.Label(),
+		BaseRev: spec.baseRef.Rev(), HeadRev: spec.head.Rev(),
+		Compare: spec.mode.String(),
+		Files:   statsFilesJSON{Total: len(files)},
+	}
+	dirs := map[string]*statsDirJSON{}
+	for _, f := range files {
+		res.Added += f.Added
+		res.Deleted += f.Deleted
+		if f.LowAttention {
+			res.Files.LowAttention++
+			res.Low.Files++
+			res.Low.Added += f.Added
+			res.Low.Deleted += f.Deleted
+		} else {
+			res.Attention.Files++
+			res.Attention.Added += f.Added
+			res.Attention.Deleted += f.Deleted
+		}
+		if !byDir {
+			continue
+		}
+		key := statsDirKey(f.Path)
+		d := dirs[key]
+		if d == nil {
+			d = &statsDirJSON{Dir: key}
+			dirs[key] = d
+		}
+		d.Files++
+		d.Added += f.Added
+		d.Deleted += f.Deleted
+		if f.LowAttention {
+			d.LowAttention++
+		}
+	}
+	if byDir {
+		list := make([]statsDirJSON, 0, len(dirs))
+		for _, d := range dirs {
+			list = append(list, *d)
+		}
+		sort.Slice(list, func(i, j int) bool { return list[i].Dir < list[j].Dir })
+		res.Dirs = &list
+	}
+	return res
+}
+
+// deriveStatsScope is deriveScope with the TUI's empty-base fallback: in a
+// repository with no main/master/remote branch AutoBase() is empty and the
+// TUI compares HEAD with the working tree; deriveScope rejects that, so
+// stats resolves base to HEAD instead of failing.
+func deriveStatsScope(repo *git.Repository, baseFlag, headFlag, compareFlag string) (scopeSpec, error) {
+	spec, err := deriveScope(repo, baseFlag, headFlag, compareFlag)
+	if err == nil {
+		return spec, nil
+	}
+	if baseFlag != "" || os.Getenv("DIFFWALK_BASE") != "" {
+		return scopeSpec{}, err
+	}
+	if compareFlag == "" {
+		compareFlag = os.Getenv("DIFFWALK_COMPARE")
+	}
+	mode, merr := git.ParseCompareMode(compareFlag)
+	if merr != nil {
+		return scopeSpec{}, merr
+	}
+	baseRef, berr := resolveRefArg(repo, "HEAD")
+	if berr != nil {
+		return scopeSpec{}, err // keep the original error when HEAD is unresolvable too
+	}
+	var head git.Ref
+	if headFlag != "" {
+		var herr error
+		head, herr = resolveRefArg(repo, headFlag)
+		if herr != nil {
+			return scopeSpec{}, fmt.Errorf("--head %q: %w", headFlag, herr)
+		}
+	}
+	return scopeSpec{mode: mode, baseRef: baseRef, head: head, derived: true}, nil
+}
+
+// statsChangedFiles lists the changed files of spec with the TUI's ignore
+// rules. Unlike changedFilesForSpec it does not compute content fingerprints
+// (stats only needs counts), which avoids one git ls-tree/hash-object call
+// per changed file.
+func statsChangedFiles(repo *git.Repository, spec scopeSpec, stderr io.Writer) ([]diff.FileEntry, error) {
+	rules, ierr := diff.LoadIgnoreRules(diff.IgnoreConfigPath())
+	if ierr != nil {
+		fmt.Fprintf(stderr, "diffwalk stats: ignore config: %v\n", ierr)
+	}
+	return repo.ListChangedOpts(spec.mode, spec.baseRef.Rev(), spec.head.Rev(), rules.Match, false)
+}
+
+// statsDirKey groups a repo-relative path under its first path segment; root
+// files use ".".
+func statsDirKey(path string) string {
+	i := strings.IndexByte(path, '/')
+	if i < 0 {
+		return "."
+	}
+	return path[:i]
+}
+
+func pluralFiles(n int) string {
+	if n == 1 {
+		return "1 file"
+	}
+	return fmt.Sprintf("%d files", n)
+}
+
+// plusPrefix formats a count with a leading "+"; minusPrefix formats a count
+// with a leading "-". Both are used for the added/deleted display so zero
+// still shows its column sign ("+0" / "-0").
+func plusPrefix(n int) string  { return fmt.Sprintf("+%d", n) }
+func minusPrefix(n int) string { return fmt.Sprintf("-%d", n) }
+
+// renderStatsText formats the text report: the summary block and, when
+// byDir is set and there are files, the aligned directory table.
+func renderStatsText(res statsResult, byDir bool) string {
+	// byDir is only true when res.Dirs was populated by buildStatsResult; the
+	// caller passes the flag so an empty change set still skips the table.
+	if res.Files.Total == 0 {
+		return "no files\n"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "files     : %d (%d low-attention)\n", res.Files.Total, res.Files.LowAttention)
+	fmt.Fprintf(&b, "added     : %s\n", plusPrefix(res.Added))
+	fmt.Fprintf(&b, "deleted   : %s\n", minusPrefix(res.Deleted))
+	fmt.Fprintf(&b, "attention : %s  (%s %s)\n", pluralFiles(res.Attention.Files), plusPrefix(res.Attention.Added), minusPrefix(res.Attention.Deleted))
+	fmt.Fprintf(&b, "low       : %s  (%s %s)\n", pluralFiles(res.Low.Files), plusPrefix(res.Low.Added), minusPrefix(res.Low.Deleted))
+	if !byDir || res.Dirs == nil {
+		return b.String()
+	}
+	b.WriteString("\n")
+	writeStatsDirTable(&b, *res.Dirs)
+	return b.String()
+}
+
+// writeStatsDirTable renders the --by-dir table with right-aligned numbers
+// under fixed minimum column widths (dir 5, files/added/deleted/low 5 each).
+// The last column is right-aligned without trailing padding.
+func writeStatsDirTable(b *strings.Builder, dirs []statsDirJSON) {
+	widths := [5]int{5, 5, 5, 5, 5}
+	rows := make([][5]string, 0, len(dirs))
+	for _, d := range dirs {
+		cells := [5]string{d.Dir, fmt.Sprint(d.Files), plusPrefix(d.Added), minusPrefix(d.Deleted), fmt.Sprint(d.LowAttention)}
+		for i, c := range cells {
+			if w := ansi.StringWidth(c); w > widths[i] {
+				widths[i] = w
+			}
+		}
+		rows = append(rows, cells)
+	}
+	writeRow := func(cells [5]string) {
+		var line strings.Builder
+		for i, c := range cells {
+			if i > 0 {
+				line.WriteString("  ")
+			}
+			pad := widths[i] - ansi.StringWidth(c)
+			if pad < 0 {
+				pad = 0
+			}
+			if i > 0 {
+				line.WriteString(strings.Repeat(" ", pad))
+			}
+			line.WriteString(c)
+			if i == 0 {
+				line.WriteString(strings.Repeat(" ", pad))
+			}
+		}
+		b.WriteString(strings.TrimRight(line.String(), " "))
+		b.WriteByte('\n')
+	}
+	writeRow([5]string{"dir", "files", "added", "deleted", "low"})
+	for _, cells := range rows {
+		writeRow(cells)
+	}
+}

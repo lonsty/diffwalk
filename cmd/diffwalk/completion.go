@@ -20,7 +20,7 @@ The zsh script registers itself with compdef, so eval "$(diffwalk completion zsh
 also works in the current shell.
 
 The scripts complete the top-level options and subcommands (comment, ignore,
-mark, completion, doctor), each subcommand's sub-subcommands and flags, and the
+mark, completion, doctor, stats), each subcommand's sub-subcommands and flags, and the
 fixed values of --compare (two-dot|three-dot) and --status
 (open|resolved|outdated).
 `
@@ -159,7 +159,7 @@ func flagValueHints(entries []string) []string {
 }
 
 func completionTopWords() []string {
-	words := []string{"comment", "ignore", "mark", "completion", "doctor"}
+	words := []string{"comment", "ignore", "mark", "completion", "doctor", "stats"}
 	return append(words, flagWords(completionTopFlags)...)
 }
 
@@ -214,7 +214,17 @@ func buildBashCompletion() string {
 	fmt.Fprintf(&b, "  if [[ ${COMP_CWORD} -eq 2 && \"${COMP_WORDS[1]}\" == \"--compare\" ]]; then COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); return 0; fi\n", strings.Join(topValueHints(), " "))
 	b.WriteString("  cmd=\"${COMP_WORDS[1]}\"\n")
 	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"completion\" ]]; then if [[ ${COMP_CWORD} -eq 2 ]]; then COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); fi; return 0; fi\n", "bash zsh fish help")
-	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"doctor\" ]]; then if [[ ${COMP_CWORD} -eq 2 ]]; then COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); fi; return 0; fi\n", "--json help")
+	// doctor and stats are flat top-level commands: their flags all come
+	// after the command word, at any position and in any combination.
+	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"doctor\" ]]; then COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); return 0; fi\n", "--json help -h --help")
+	// stats: when the previous word is a value option, offer only that
+	// option's values (--compare) or nothing (--base/--head take a ref).
+	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"stats\" ]]; then\n")
+	fmt.Fprintf(&b, "    case \"${prev}\" in\n")
+	fmt.Fprintf(&b, "      --compare) COMPREPLY=( $(compgen -W %q -- \"${cur}\") ) ;;\n", "two-dot three-dot")
+	fmt.Fprintf(&b, "      --base|--head) ;;\n")
+	fmt.Fprintf(&b, "      *) COMPREPLY=( $(compgen -W %q -- \"${cur}\") ) ;;\n", "--json --by-dir --base --head --compare two-dot three-dot help -h --help")
+	fmt.Fprintf(&b, "    esac; return 0; fi\n")
 	fmt.Fprintf(&b, "  if [[ \"--compare\" == \"${cmd}\" || \"--debug-diff\" == \"${cmd}\" ]]; then return 0; fi\n")
 	fmt.Fprintf(&b, "  if [[ ${COMP_CWORD} -eq 2 ]]; then case \"${cmd}\" in\n")
 	for _, g := range completionGroups {
@@ -250,7 +260,8 @@ func buildZshCompletion() string {
 	fmt.Fprintf(&b, "  if [[ \"${words[2]}\" == \"--compare\" ]] && (( CURRENT == 3 )); then compadd -- %s; return; fi\n", strings.Join(topValueHints(), " "))
 	b.WriteString("  local cmd=\"${words[2]}\" sub=\"${words[3]}\"\n")
 	b.WriteString("  if [[ \"${cmd}\" == \"completion\" ]]; then if (( CURRENT == 3 )); then compadd -- bash zsh fish help; fi; return; fi\n")
-	b.WriteString("  if [[ \"${cmd}\" == \"doctor\" ]]; then if (( CURRENT == 3 )); then compadd -- --json help; fi; return; fi\n")
+	b.WriteString("  if [[ \"${cmd}\" == \"doctor\" ]]; then compadd -- --json help -h --help; return; fi\n")
+	b.WriteString("  if [[ \"${cmd}\" == \"stats\" ]]; then\n    case \"${words[CURRENT-1]}\" in\n      --compare) compadd -- two-dot three-dot ;;\n      --base|--head) ;;\n      --*) compadd -- --json --by-dir --base --head --compare --help ;;\n      *) compadd -- --json --by-dir --base --head --compare help -h --help ;;\n    esac; return; fi\n")
 	b.WriteString("  if [[ \"${cmd}\" == --* ]]; then return; fi\n")
 	b.WriteString("  if (( CURRENT == 3 )); then\n    case \"${cmd}\" in\n")
 	for _, g := range completionGroups {
@@ -286,9 +297,13 @@ func buildZshCompletion() string {
 func buildFishCompletion() string {
 	var b strings.Builder
 	b.WriteString("# fish completion for diffwalk\n")
-	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_use_subcommand' -a '%s'\n", strings.Join(append([]string{"completion", "doctor"}, completionSubWordsOfAll()...), " "))
+	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_use_subcommand' -a '%s'\n", strings.Join(append([]string{"completion", "doctor", "stats"}, completionSubWordsOfAll()...), " "))
 	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from completion' -a 'bash zsh fish help'\n")
-	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from doctor' -a '--json help'\n")
+	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from doctor' -a '--json help -h --help'\n")
+	// stats: flags are offered only when the previous token is not a
+	// value-taking option; --compare offers its fixed values.
+	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from stats; and not __fish_seen_subcommand_from --base --head --compare' -a '--json --by-dir --base --head --compare help -h --help'\n")
+	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from stats; and __fish_prev_arg_in --compare' -a 'two-dot three-dot'\n")
 	for _, f := range completionTopFlags {
 		i := strings.IndexByte(f, '(')
 		if i < 0 {
