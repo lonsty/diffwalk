@@ -45,8 +45,13 @@ func ignoreRepo(t *testing.T, files map[string]string) string {
 
 func runIgnore(t *testing.T, dir string, args ...string) (int, string, string) {
 	t.Helper()
+	return runIgnoreInput(t, dir, "", args...)
+}
+
+func runIgnoreInput(t *testing.T, dir, stdin string, args ...string) (int, string, string) {
+	t.Helper()
 	var out, errb bytes.Buffer
-	c := &ignoreCLI{stdout: &out, stderr: &errb, dir: dir}
+	c := &ignoreCLI{stdout: &out, stderr: &errb, stdin: strings.NewReader(stdin), dir: dir}
 	code := c.run(args)
 	return code, out.String(), errb.String()
 }
@@ -253,6 +258,103 @@ func TestIgnoreRulesPathInit(t *testing.T) {
 		if code, _, errs := runIgnore(t, ".", args...); code != 2 || errs == "" {
 			t.Fatalf("%v: code=%d stderr=%q", args, code, errs)
 		}
+	}
+}
+
+func TestIgnoreCheckStdinQuietJSONLNull(t *testing.T) {
+	dir := ignoreRepo(t, map[string]string{"internal/a.go": "package a\n", "go.sum": "x\n"})
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	// Newline-separated stdin, blank lines skipped.
+	code, out, errs := runIgnoreInput(t, dir, "go.sum\n\ninternal/a.go\n", "check", "--stdin")
+	if code != 0 {
+		t.Fatalf("stdin: code=%d stderr=%q", code, errs)
+	}
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], "go.sum  low-attention") || !strings.Contains(lines[1], "internal/a.go  normal") {
+		t.Fatalf("stdin out = %q", out)
+	}
+	// Positional paths come before stdin paths.
+	code, out, _ = runIgnoreInput(t, dir, "go.sum\n", "check", "--stdin", "internal/a.go")
+	if code != 0 || !strings.HasPrefix(out, "internal/a.go  normal\n") || !strings.Contains(out, "go.sum  low-attention") {
+		t.Fatalf("positional+stdin out = %q", out)
+	}
+	// --null: input NUL separated, text records NUL terminated.
+	code, out, errs = runIgnoreInput(t, dir, "go.sum\x00internal/a.go\x00", "check", "--stdin", "--null")
+	if code != 0 {
+		t.Fatalf("null stdin: code=%d stderr=%q", code, errs)
+	}
+	recs := strings.Split(out, "\x00")
+	if len(recs) != 3 || recs[2] != "" || !strings.Contains(recs[0], "go.sum  low-attention") || !strings.Contains(recs[1], "internal/a.go  normal") {
+		t.Fatalf("null records = %q", recs)
+	}
+	// NUL mode keeps whitespace in paths verbatim: a name with a trailing
+	// space is not trimmed down to a different path.
+	weird := "internal/space name .go"
+	if err := os.WriteFile(filepath.Join(dir, weird), []byte("package x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs = runIgnoreInput(t, dir, weird+"\x00", "check", "--stdin", "--null", "--jsonl")
+	if code != 1 || errs != "" {
+		t.Fatalf("null whitespace path: code=%d stderr=%q out=%q", code, errs, out)
+	}
+	var wsItem ignoreCheckItem
+	if err := json.Unmarshal([]byte(strings.TrimSuffix(out, "\x00")), &wsItem); err != nil || wsItem.Path != weird || wsItem.LowAttention {
+		t.Fatalf("null whitespace path jsonl = %+v (%v)", wsItem, err)
+	}
+	// --quiet: no output, exit code carries the answer.
+	code, out, errs = runIgnoreInput(t, dir, "go.sum\n", "check", "--stdin", "--quiet")
+	if code != 0 || out != "" || errs != "" {
+		t.Fatalf("quiet match: code=%d out=%q stderr=%q", code, out, errs)
+	}
+	code, out, errs = runIgnoreInput(t, dir, "internal/a.go\n", "check", "--stdin", "--quiet")
+	if code != 1 || out != "" || errs != "" {
+		t.Fatalf("quiet no match: code=%d out=%q stderr=%q", code, out, errs)
+	}
+	// --jsonl emits one JSON object per path.
+	code, out, errs = runIgnoreInput(t, dir, "go.sum\n", "check", "--stdin", "--jsonl", "internal/a.go")
+	if code != 0 {
+		t.Fatalf("jsonl: code=%d stderr=%q", code, errs)
+	}
+	jlines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if len(jlines) != 2 {
+		t.Fatalf("jsonl lines = %q", jlines)
+	}
+	var it ignoreCheckItem
+	if err := json.Unmarshal([]byte(jlines[0]), &it); err != nil || it.Path != "internal/a.go" || it.LowAttention || it.Matched {
+		t.Fatalf("jsonl line 0 = %+v (%v)", it, err)
+	}
+	if err := json.Unmarshal([]byte(jlines[1]), &it); err != nil || it.Path != "go.sum" || !it.LowAttention || !it.Matched || it.Pattern != "go.sum" {
+		t.Fatalf("jsonl line 1 = %+v (%v)", it, err)
+	}
+	// --jsonl --null: NUL-separated JSON records.
+	code, out, errs = runIgnoreInput(t, dir, "", "check", "--jsonl", "--null", "go.sum", "internal/a.go")
+	if code != 0 {
+		t.Fatalf("jsonl null: code=%d stderr=%q", code, errs)
+	}
+	recs = strings.Split(out, "\x00")
+	if len(recs) != 3 || recs[2] != "" {
+		t.Fatalf("jsonl null records = %q", recs)
+	}
+	for _, r := range recs[:2] {
+		if err := json.Unmarshal([]byte(r), &it); err != nil {
+			t.Fatalf("jsonl null record %q: %v", r, err)
+		}
+	}
+	// Mutual exclusions and missing paths.
+	for _, args := range [][]string{
+		{"check", "--json", "--jsonl", "go.sum"},
+		{"check", "--null", "--json", "go.sum"},
+		{"check", "--quiet", "--json", "go.sum"},
+		{"check", "--quiet", "--jsonl", "go.sum"},
+		{"check", "--quiet", "--null", "go.sum"},
+	} {
+		if code, _, errs := runIgnore(t, dir, args...); code != 2 || errs == "" {
+			t.Fatalf("%v: code=%d stderr=%q", args, code, errs)
+		}
+	}
+	if code, _, errs := runIgnoreInput(t, dir, "", "check", "--stdin"); code != 2 || !strings.Contains(errs, "need at least one path") {
+		t.Fatalf("empty stdin: code=%d stderr=%q", code, errs)
 	}
 }
 

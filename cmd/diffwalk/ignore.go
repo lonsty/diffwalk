@@ -18,11 +18,12 @@ import (
 type ignoreCLI struct {
 	stdout io.Writer
 	stderr io.Writer
-	dir    string // working directory used for repository discovery / path resolution
+	stdin  io.Reader // used by check --stdin
+	dir    string    // working directory used for repository discovery / path resolution
 }
 
 const ignoreUsage = `usage:
-  diffwalk ignore check PATH... [--json]
+  diffwalk ignore check [PATH...] [--stdin] [--null] [--json|--jsonl] [--quiet]
   diffwalk ignore rules [--json]
   diffwalk ignore path [--json]
   diffwalk ignore init
@@ -31,7 +32,11 @@ check reports whether each path is a low-attention file under the active
 ignore rules and which rule line matched (exit 0 when at least one path is
 low-attention, 1 when none are, 2 on a usage or path error). Paths may be
 relative to the current directory or the repository root, or absolute inside
-the repository.
+the repository. --stdin reads more paths from standard input (one per line, or
+NUL-separated with --null), after any positional ones; --jsonl prints one JSON
+object per path; --null switches both the --stdin input separator and the
+output record terminator to NUL instead of a newline (not with --json);
+--quiet prints nothing and only sets the exit code.
 rules lists the active rules (the user config file when present, otherwise
 the built-in defaults) with their source line numbers.
 path prints the global ignore config path and whether it exists.
@@ -43,7 +48,7 @@ The ignore config path is $XDG_CONFIG_HOME/diffwalk/ignore, or
 `
 
 func runIgnoreCLI(args []string) int {
-	c := &ignoreCLI{stdout: os.Stdout, stderr: os.Stderr}
+	c := &ignoreCLI{stdout: os.Stdout, stderr: os.Stderr, stdin: os.Stdin}
 	if len(args) == 0 {
 		fmt.Fprint(c.stderr, ignoreUsage)
 		return 2
@@ -200,12 +205,38 @@ func discoverFromDir(dir string) (*git.Repository, error) {
 }
 
 func (c *ignoreCLI) cmdCheck(args []string) int {
-	pf, err := parseFlags(args, nil, []string{"json"})
+	pf, err := parseFlags(args, nil, []string{"json", "jsonl", "quiet", "stdin", "null"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk ignore check: %v\n", err)
 		return 2
 	}
-	if len(pf.pos) == 0 {
+	jsonOut, jsonl := pf.bools["json"], pf.bools["jsonl"]
+	quiet, nullOut := pf.bools["quiet"], pf.bools["null"]
+	switch {
+	case jsonOut && jsonl:
+		fmt.Fprintln(c.stderr, "diffwalk ignore check: --json and --jsonl are mutually exclusive")
+		return 2
+	case nullOut && jsonOut:
+		fmt.Fprintln(c.stderr, "diffwalk ignore check: --null cannot be combined with --json")
+		return 2
+	case quiet && (jsonOut || jsonl || nullOut):
+		fmt.Fprintln(c.stderr, "diffwalk ignore check: --quiet cannot be combined with --json, --jsonl or --null")
+		return 2
+	}
+	paths := append([]string(nil), pf.pos...)
+	if pf.bools["stdin"] {
+		if c.stdin == nil {
+			fmt.Fprintln(c.stderr, "diffwalk ignore check: --stdin needs a standard input stream")
+			return 2
+		}
+		data, rerr := io.ReadAll(c.stdin)
+		if rerr != nil {
+			fmt.Fprintf(c.stderr, "diffwalk ignore check: read standard input: %v\n", rerr)
+			return 2
+		}
+		paths = append(paths, splitStdinPaths(string(data), nullOut)...)
+	}
+	if len(paths) == 0 {
 		fmt.Fprintln(c.stderr, "diffwalk ignore check: need at least one path")
 		return 2
 	}
@@ -226,9 +257,9 @@ func (c *ignoreCLI) cmdCheck(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk ignore check: %v\n", err)
 		return 2
 	}
-	items := make([]ignoreCheckItem, 0, len(pf.pos))
+	items := make([]ignoreCheckItem, 0, len(paths))
 	any := false
-	for _, arg := range pf.pos {
+	for _, arg := range paths {
 		rel, err := repoRelativePath(repo, c.dir, arg)
 		if err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk ignore check: %v\n", err)
@@ -244,22 +275,51 @@ func (c *ignoreCLI) cmdCheck(args []string) int {
 			Line: m.Line, Pattern: m.Pattern, Source: src.Source,
 		})
 	}
-	if pf.bools["json"] {
+	switch {
+	case quiet:
+		// No output: the exit code carries the answer.
+	case jsonOut:
 		enc := json.NewEncoder(c.stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(items); err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk ignore check: %v\n", err)
 			return 2 // 1 means "no low-attention path", so an I/O failure must differ
 		}
-	} else {
+	case jsonl:
+		sep := "\n"
+		if nullOut {
+			sep = "\x00"
+		}
 		for _, it := range items {
+			raw, merr := json.Marshal(it)
+			if merr != nil {
+				fmt.Fprintf(c.stderr, "diffwalk ignore check: %v\n", merr)
+				return 2
+			}
+			if _, werr := io.WriteString(c.stdout, string(raw)+sep); werr != nil {
+				fmt.Fprintf(c.stderr, "diffwalk ignore check: %v\n", werr)
+				return 2
+			}
+		}
+	default:
+		for _, it := range items {
+			var line string
 			switch {
 			case it.LowAttention:
-				fmt.Fprintf(c.stdout, "%s  low-attention  line %d: %s\n", it.Path, it.Line, it.Pattern)
+				line = fmt.Sprintf("%s  low-attention  line %d: %s", it.Path, it.Line, it.Pattern)
 			case it.Matched:
-				fmt.Fprintf(c.stdout, "%s  not low-attention  line %d: %s\n", it.Path, it.Line, it.Pattern)
+				line = fmt.Sprintf("%s  not low-attention  line %d: %s", it.Path, it.Line, it.Pattern)
 			default:
-				fmt.Fprintf(c.stdout, "%s  normal\n", it.Path)
+				line = it.Path + "  normal"
+			}
+			if nullOut {
+				line += "\x00"
+			} else {
+				line += "\n"
+			}
+			if _, werr := io.WriteString(c.stdout, line); werr != nil {
+				fmt.Fprintf(c.stderr, "diffwalk ignore check: %v\n", werr)
+				return 2
 			}
 		}
 	}
@@ -267,6 +327,33 @@ func (c *ignoreCLI) cmdCheck(args []string) int {
 		return 0
 	}
 	return 1
+}
+
+// splitStdinPaths splits standard-input paths: NUL-separated with null,
+// otherwise one per line. In NUL mode paths are kept verbatim (whitespace is
+// significant, so names with leading/trailing spaces survive) and only empty
+// entries are skipped; in newline mode surrounding whitespace (including a
+// trailing CR) is trimmed and blank lines are skipped.
+func splitStdinPaths(data string, null bool) []string {
+	var parts []string
+	if null {
+		parts = strings.Split(data, "\x00")
+	} else {
+		parts = strings.Split(data, "\n")
+	}
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if null {
+			if p != "" {
+				out = append(out, p)
+			}
+			continue
+		}
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // ignoreRulesResult is the --json shape of `ignore rules`.

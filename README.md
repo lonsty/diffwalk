@@ -1277,7 +1277,7 @@ $XDG_CONFIG_HOME/diffwalk/ignore   (fallback: ~/.config/diffwalk/ignore)
 `$XDG_CONFIG_HOME/diffwalk/ignore` config file without starting the TUI:
 
 ```bash
-diffwalk ignore check PATH... [--json]   # is a path low-attention, and why
+diffwalk ignore check [PATH...] [--stdin] [--null] [--json|--jsonl] [--quiet]  # is a path low-attention, and why
 diffwalk ignore rules [--json]          # list the active rules with line numbers
 diffwalk ignore path [--json]           # print the config path and whether it exists
 diffwalk ignore init                     # write the commented default rules
@@ -1288,9 +1288,16 @@ diffwalk ignore init                     # write the commented default rules
   rule line: text prints `<path>  low-attention  line N: <pattern>` (or
   `not low-attention` when a `!` rule excluded it) or `<path>  normal`;
   `--json` prints an array of `{path, lowAttention, matched, line, pattern,
-  source}`. Exit code 0 means at least one path is low-attention, 1 means
-  none are, and 2 is a usage, path or config read error (for example a path
-  outside the repository or an unreadable config file).
+  source}`. `--stdin` appends paths read from standard input (one per line,
+  or NUL-separated with `--null`, after any positional paths); `--jsonl`
+  prints one JSON object per path; `--null` switches both the `--stdin`
+  separator and the text/`--jsonl` record terminator to NUL (paths are kept
+  verbatim); `--quiet` prints nothing and uses
+  only the exit code. `--quiet` cannot be combined with `--json`/`--jsonl`/
+  `--null`, and `--json` cannot be combined with `--jsonl`/`--null` (exit 2).
+  Exit code 0 means at least one path is low-attention, 1 means none are, and
+  2 is a usage, path or config read error (for example a path outside the
+  repository or an unreadable config file).
 - `rules` prints the active rules (`source: default` or `file`, `path:` then
   `<line>: <pattern>` lines); `--json` outputs `source`/`path`/`exists`/
   `rules` with `line`/`pattern`/`negate`/`dirOnly`/`anchored` per rule.
