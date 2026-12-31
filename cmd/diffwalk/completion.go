@@ -100,7 +100,7 @@ var completionGroups = []completionGroup{
 			"review":   {"--json", "--jsonl", "--markdown", "--out", "--check", "--sort(path|size|added|deleted|status)", "--reverse", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"show":     {"--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"reply":    {"--as", "--message", "--stdin", "--resolve", "--reopen", "--json"},
-			"edit":     {"--seq", "--as", "--message", "--json"},
+			"edit":     {"--seq", "--as", "--message", "--stdin", "--json"},
 			"add":      {"--path", "--new", "--old", "--stdin", "--as", "--message", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"move":     {"--path", "--new", "--old", "--stdin", "--as", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"resolve":  {"--all", "--path", "--author", "--text", "--since", "--until", "--dry-run", "--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)", "--as"},

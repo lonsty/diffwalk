@@ -1235,6 +1235,83 @@ func (d *DB) AddReplies(inputs []ReplyInput, actor Actor) ([]comment.Comment, er
 	return out, nil
 }
 
+// MessageEdit is one row of a batched message edit (DB.EditMessages).
+type MessageEdit struct {
+	ID   string
+	Seq  int
+	Body string
+}
+
+// EditMessages replaces the body of each (ID, Seq) message inside a single
+// transaction, keeping the author, source, timestamp, seq and the comment's
+// id, anchor and resolved state; each touched comment's updated_at and its
+// scope activity time are refreshed once. A missing comment returns a
+// *MissingCommentError and a seq outside the thread returns a
+// *MessageNotFoundError; either rolls the whole batch back so no partial
+// edits are left. The updated comments are read back inside the transaction.
+func (d *DB) EditMessages(edits []MessageEdit) ([]comment.Comment, error) {
+	out := make([]comment.Comment, 0, len(edits))
+	if len(edits) == 0 {
+		return out, nil
+	}
+	for _, e := range edits {
+		if e.Body == "" {
+			return nil, errors.New("empty message body")
+		}
+		if e.Seq < 1 {
+			return nil, errors.New("message seq must be positive")
+		}
+	}
+	err := d.inTx(func(tx *sql.Tx) error {
+		out = out[:0]
+		touched := map[string]bool{}
+		now := nowMillis()
+		for _, e := range edits {
+			var exists int
+			if err := tx.QueryRow(`SELECT COUNT(1) FROM comments WHERE repo_key=? AND id=?`, d.repoKey, e.ID).Scan(&exists); err != nil {
+				return err
+			}
+			if exists == 0 {
+				return &MissingCommentError{ID: e.ID}
+			}
+			res, err := tx.Exec(`UPDATE messages SET body=? WHERE comment_id=? AND seq=?`, e.Body, e.ID, e.Seq)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				var count, maxSeq int
+				if err := tx.QueryRow(`SELECT COUNT(1), COALESCE(MAX(seq),0) FROM messages WHERE comment_id=?`, e.ID).Scan(&count, &maxSeq); err != nil {
+					return err
+				}
+				return &MessageNotFoundError{ID: e.ID, Seq: e.Seq, Count: count, MaxSeq: maxSeq}
+			}
+			if _, err := tx.Exec(`UPDATE comments SET updated_at=? WHERE repo_key=? AND id=?`, now, d.repoKey, e.ID); err != nil {
+				return err
+			}
+			var scopeKey string
+			if err := tx.QueryRow(`SELECT scope_key FROM comments WHERE repo_key=? AND id=?`, d.repoKey, e.ID).Scan(&scopeKey); err != nil {
+				return err
+			}
+			if !touched[scopeKey] {
+				touched[scopeKey] = true
+				if err := d.touchScopeTx(tx, e.ID); err != nil {
+					return err
+				}
+			}
+			cm, err := d.getCommentTx(tx, e.ID)
+			if err != nil {
+				return err
+			}
+			out = append(out, cm)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // MissingCommentError reports which id was missing when a batch comment
 // operation rolled back because one id does not exist in this repository.
 type MissingCommentError struct {

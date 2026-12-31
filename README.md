@@ -913,6 +913,7 @@ diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--json]
 diffwalk comment reply --stdin --as Claude [--resolve|--reopen] [--json]  # batch JSONL {"id","message"}
 diffwalk comment edit <id> [--seq N] --as Claude --message "clarified wording" [--json]
+diffwalk comment edit --stdin --as Claude [--json]  # batch JSONL {"id","seq","message"}
 diffwalk comment add --path PATH (--new N | --old N) --as Claude --message "missing error check"
 diffwalk comment move <id> --path PATH (--new N | --old N) --as Claude
 diffwalk comment move --stdin --as Claude
@@ -922,6 +923,14 @@ diffwalk comment delete <id>... [--all [--status open|resolved|outdated]... [--p
 diffwalk comment delete <id> --seq N --as Claude [--json]
 ```
 
+- `edit --stdin` reads JSONL rows `{"id","seq","message"}` (blank lines
+  skipped; `seq` defaults to 1, the root message; `id` required and `message`
+  non-empty; each `(id, seq)` may appear once). `--stdin` rejects positional
+  ids, `--message` and `--seq` (exit 2). All rows are validated before writing
+  and the edits are applied in one transaction: a bad row or duplicate edit
+  exits 2, an unknown comment or message seq exits 1 naming the line and
+  rolls the whole batch back. Text prints one `edited <id> (message N,
+  open|resolved)` line per edit; `--json` prints an array of comment objects.
 - `reply --stdin` reads JSONL rows `{"id","message"}` from standard input
   (blank lines skipped; `id` required, `message` non-empty; the same id may
   appear on several rows and each row appends the next reply). `--stdin`
