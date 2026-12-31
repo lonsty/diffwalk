@@ -715,8 +715,8 @@ the file to read when a terminal refuses OSC 52.
 | `x` | mark the selected comment resolved / reopened (with a text or state filter active: every visible comment) |
 | `d` | delete the selected comment (press twice to confirm; with a text or state filter active: every visible comment) |
 | `X` | delete every visible comment in one confirmation (press d to confirm) |
-| `y` | export open comments to clipboard and .git/diffwalk/comments.md |
-| `Y` | send open comments to a running Claude Code session |
+| `y` | export open comments to clipboard and .git/diffwalk/comments.md (with a text or state filter: the visible rows) |
+| `Y` | send open comments to a running Claude Code session (with a text or state filter: the visible rows) |
 | `Esc` / `q` | clear a kept filter first, otherwise back to the tree |
 
 **Claude session picker** (open from the diff or tree page with `Y`)
@@ -904,7 +904,13 @@ comment) and `Esc`/`q` on that diff returns to the overview with the filters,
 state filter, sort and selected comment kept (opening a diff from the tree
 still returns to the tree); `x` resolves or reopens it in place; `d` deletes it (press twice to
 confirm); `y` and `Y` use the same export and Claude-session send paths as the
-diff page. With a text or state filter active, `x` and `d` act on every
+diff page, and with a text or state filter active they export/send only the
+visible rows (resolved rows stay rendered when the state filter shows them,
+both the export and the `sent` notices carry a `(filtered)` suffix with the
+visible count, and an empty visible set shows
+`no visible comments to export` / `no visible comments to send`; a diff
+opened from a filtered overview still sends the normal open comments). With a
+text or state filter active, `x` and `d` act on every
 visible comment instead of the selected row: `x` resolves all visible comments
 (or reopens all when every visible row is already resolved) and `d` arms a
 batch delete confirmation showing the count; `X` arms the same batch delete

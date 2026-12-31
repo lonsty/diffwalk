@@ -124,9 +124,67 @@ func (m model) exportText() (string, bool) {
 	return comment.Format(repoName, m.displayScope(), m.base, m.head, m.compare, m.exportableComments()), true
 }
 
+// overviewFilterActive reports whether the comments overview has a text or
+// state filter narrowing its visible rows.
+func (m model) overviewFilterActive() bool {
+	return m.commentFilterActive() || m.commentsPage.stateFilter != commentsFilterAll
+}
+
+// overviewFilteredText builds the export text of the comments overview's
+// visible rows while a text or state filter is active; ok is false when the
+// filtered visible set is empty. Resolved rows stay rendered when the state
+// filter admits them.
+func (m model) overviewFilteredText() (text string, ok bool) {
+	vis := m.commentsVisible()
+	if len(vis) == 0 {
+		return "", false
+	}
+	selected := map[string]map[string]Comment{}
+	includeResolved := false
+	for _, row := range vis {
+		if selected[row.path] == nil {
+			selected[row.path] = map[string]Comment{}
+		}
+		selected[row.path][row.c.ID] = row.c
+		if row.c.Resolved {
+			includeResolved = true
+		}
+	}
+	opts := comment.FormatOptions{IncludeResolved: includeResolved}
+	return comment.FormatWithOptions(m.projectName(), m.displayScope(), m.base, m.head, m.compare, selected, opts), true
+}
+
+// overviewHasVisible reports whether the comments overview has at least one
+// visible row under its active text/state filter.
+func (m model) overviewHasVisible() bool {
+	return len(m.commentsVisible()) > 0
+}
+
 // exportComments copies all comments to the clipboard (OSC 52), writes the
-// git-dir copy, and sets the notice.
+// git-dir copy, and sets the notice. On the comments overview with a text or
+// state filter active, only the visible rows are exported.
 func (m *model) exportComments() {
+	if m.cur == pageComments && m.overviewFilterActive() {
+		text, ok := m.overviewFilteredText()
+		if !ok {
+			m.setNotice("no visible comments to export")
+			return
+		}
+		n := len(m.commentsVisible())
+		out := m.clipOut
+		if out == nil {
+			out = os.Stdout
+		}
+		_, _ = io.WriteString(out, clipboardSequence(text))
+		path, err := m.writeCommentsCopy(text)
+		m.exported = text
+		if err != nil {
+			m.setNotice(fmt.Sprintf("exported %s (filtered) to clipboard; copy failed: %v", countNoun(n, "comment"), err))
+			return
+		}
+		m.setNotice("exported " + countNoun(n, "comment") + " (filtered) → " + shortHome(path))
+		return
+	}
 	text, ok := m.exportText()
 	if !ok {
 		m.setNotice(m.noActiveNotice() + " to export")

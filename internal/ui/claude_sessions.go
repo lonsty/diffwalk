@@ -31,12 +31,20 @@ type claudeState struct {
 	send func(claude.Session, string) error
 	// alive overrides claude.Alive in tests.
 	alive func(claude.Session) bool
+	// filtered marks the pending send text as the comments overview's
+	// filtered visible set (Y pressed on the overview with a filter active);
+	// it survives an overview jump so a diff opened from the filtered list
+	// keeps sending the filtered set until the picker closes.
+	filtered bool
 }
 
 // claudeSentMsg reports the outcome of an async send.
 type claudeSentMsg struct {
-	name string
-	err  error
+	name     string
+	err      error
+	count    int  // comments sent (the filtered visible count when filtered)
+	filtered bool // the send used the overview's filtered visible set
+	skipped  string
 }
 
 // claudeVisibleSessions returns the displayed session list: every session
@@ -74,10 +82,20 @@ func (m model) claudeSessions() []claude.Session {
 // openClaudePicker opens the session picker when there are active comments
 // to send.
 func (m model) openClaudePicker() (tea.Model, tea.Cmd) {
-	if m.rangeCommentCounts().Open == 0 {
+	// The overview's filtered visible set applies only when Y is pressed on
+	// the overview itself; a diff opened from a filtered overview (prevPage
+	// == pageComments via the jump) still sends the normal open comments.
+	fromOverview := m.cur == pageComments && m.overviewFilterActive()
+	if fromOverview {
+		if !m.overviewHasVisible() {
+			m.setNotice("no visible comments to send")
+			return m, nil
+		}
+	} else if m.rangeCommentCounts().Open == 0 {
 		m.setNotice(m.noActiveNotice() + " to send")
 		return m, nil
 	}
+	m.claudePage.filtered = fromOverview
 	if !m.claudePage.sending {
 		// A diff opened from the comments overview returns to that opener
 		// after the picker closes, matching the diff back step.
@@ -103,6 +121,7 @@ func (m model) openClaudePicker() (tea.Model, tea.Cmd) {
 // closeClaudePicker closes the picker. A send already in flight still reports
 // its result, but no longer changes the page the user moved on to.
 func (m model) closeClaudePicker() (tea.Model, tea.Cmd) {
+	m.claudePage.filtered = false
 	if m.prevPage == pageComments && m.cur == pageClaude {
 		// Returning to the overview from the picker does not pass through
 		// closeDiff; clear the diff-origin flag and restore the selection.
@@ -148,9 +167,28 @@ func (m *model) sendToSelected() tea.Cmd {
 		return nil
 	}
 	sess := visible[clamp(s.cursor, 0, len(visible)-1)]
-	text, ok := m.exportText()
+	var text string
+	var ok bool
+	count, filtered := 0, false
+	skipped := ""
+	if s.filtered {
+		text, ok = m.overviewFilteredText()
+		if ok {
+			count, filtered = len(m.commentsVisible()), true
+		} else {
+			s.err = "no visible comments to send"
+		}
+	} else {
+		text, ok = m.exportText()
+		if ok {
+			count = m.rangeCommentCounts().Open
+			resolved, outdated := m.skippedCommentCounts()
+			skipped = skipSummary(resolved, outdated)
+		} else {
+			s.err = m.noActiveNotice() + " to send"
+		}
+	}
 	if !ok {
-		s.err = m.noActiveNotice() + " to send"
 		return nil
 	}
 	s.sending = true
@@ -181,7 +219,7 @@ func (m *model) sendToSelected() tea.Cmd {
 		if err == nil && copyErr != nil {
 			err = fmt.Errorf("sent, but saving %s failed: %v", shortHome(copyPath), copyErr)
 		}
-		return claudeSentMsg{name: name, err: err}
+		return claudeSentMsg{name: name, err: err, count: count, filtered: filtered, skipped: skipped}
 	}
 }
 
@@ -439,8 +477,10 @@ func (m model) handleClaudeSent(msg claudeSentMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	// The copy path is part of the send contract; report it in the notice.
-	resolved, outdated := m.skippedCommentCounts()
-	note := fmt.Sprintf("sent %s to %s", countNoun(m.rangeCommentCounts().Open, "comment"), msg.name) + skipSummary(resolved, outdated)
+	note := fmt.Sprintf("sent %s to %s", countNoun(msg.count, "comment"), msg.name) + msg.skipped
+	if msg.filtered {
+		note += " (filtered)"
+	}
 	if p := m.commentsCopyPath(); p != "" {
 		note += " · copy: " + shortHome(p)
 	}
