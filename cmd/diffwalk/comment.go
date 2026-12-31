@@ -19,20 +19,20 @@ import (
 )
 
 const commentUsage = `usage:
-  diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment sessions [--json] [--match QUERY]
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json] [--empty] [--prune [KEY]... [--dry-run] --as NAME]
-  diffwalk comment summary [--json|--jsonl] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment summary [--json|--jsonl] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--json]
   diffwalk comment edit <id> [--seq N] --as NAME --message TEXT|- [--json]
   diffwalk comment add --path PATH (--new N | --old N) --as NAME --message TEXT|- [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment move <id> --path PATH (--new N | --old N) --as NAME [--json] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
-  diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
-  diffwalk comment delete <id>... [--all [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
+  diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
+  diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
+  diffwalk comment delete <id>... [--all [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment delete <id> --seq N --as NAME [--json]
 
 All write commands require --as NAME (agents pass e.g. --as Claude).
@@ -84,12 +84,18 @@ work tree the same way the TUI does. show accepts one or more comment ids
 input order (--json becomes an array).
 --status filters list/export/summary to open, resolved or outdated comments
 (repeatable or comma-separated); --path filters to a file or directory prefix
-(repeatable or comma-separated); --author filters by root message author
+(repeatable or comma-separated); --since/--until filter by creation time
+(window, see below); --author filters by root message author
 (case-insensitive, repeatable; one name per --author flag so names containing
 commas work; with resolve/reopen --all it narrows the batch); --text filters
 by thread body (root message or reply, case-insensitive substring, repeatable
 with OR between values, one value per --text flag; also narrows resolve/reopen
---all); --count prints only the number of matching comments. list --sort orders
+--all); --since TIME/--until TIME keep only comments created inside that
+window (RFC3339 like 2026-12-30T08:00:00Z, a UTC date like 2026-12-30 where
+--until means the end of the day, a relative age like 30m/2h/7d/1w, or now);
+they combine with the other filters (AND); list/export/summary accept them
+directly, resolve/reopen/delete accept them only with --all and reject them
+with explicit ids; --count prints only the number of matching comments. list --sort orders
 entries by path (default), line, created, updated or status (open, outdated,
 resolved), and --reverse flips the final order; summary --sort orders its path
 lines by path (default), total or updated (latest comment). export keeps the
@@ -939,7 +945,7 @@ func exportSelection(comments map[string]map[string]comment.Comment, outdated ma
 }
 
 func (c *commentCLI) cmdExport(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "out"}, []string{"json", "include-resolved"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "out", "since", "until"}, []string{"json", "include-resolved"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment export: %v\n", err)
 		return 2
@@ -956,6 +962,10 @@ func (c *commentCLI) cmdExport(args []string) int {
 		return 2
 	}
 	if !c.validateTextFilters("export", pf) {
+		return 2
+	}
+	timeWin, ok := c.validateTimeFilters("export", pf)
+	if !ok {
 		return 2
 	}
 	statusFilter, err := cliStatusTypes(pf.multi["status"])
@@ -987,7 +997,7 @@ func (c *commentCLI) cmdExport(args []string) int {
 	// --include-resolved is set, so a resolved-only Markdown export without
 	// the flag has a header and no bodies.
 	includeResolved := pf.bools["include-resolved"]
-	filtered := filterCommentsByText(filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"]), pf.multi["text"])
+	filtered := filterCommentsByTime(filterCommentsByText(filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"]), pf.multi["text"]), timeWin)
 	selected := exportSelection(filtered, outdated, known, filterSet, includeResolved)
 	text, rendered := comment.FormatWithOptionsCount(repo.ProjectName(), spec.key, spec.baseRef, spec.head, spec.mode, selected, comment.FormatOptions{IncludeResolved: includeResolved})
 	if !includeResolved && rendered == 0 && len(filterSet) == 1 && filterSet["resolved"] && countCommentsIn(selected) > 0 {
@@ -1218,7 +1228,7 @@ func countCommentsIn(comments map[string]map[string]comment.Comment) int {
 }
 
 func (c *commentCLI) cmdList(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort"}, []string{"json", "jsonl", "count", "reverse"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort", "since", "until"}, []string{"json", "jsonl", "count", "reverse"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
 		return 2
@@ -1243,6 +1253,10 @@ func (c *commentCLI) cmdList(args []string) int {
 		return 2
 	}
 	if !c.validateTextFilters("list", pf) {
+		return 2
+	}
+	timeWin, ok := c.validateTimeFilters("list", pf)
+	if !ok {
 		return 2
 	}
 	statusFilter, err := cliStatusTypes(pf.multi["status"])
@@ -1282,7 +1296,7 @@ func (c *commentCLI) cmdList(args []string) int {
 	authorFilters := pf.multi["author"]
 	textFilters := pf.multi["text"]
 	var items []commentEntry
-	for path, byID := range filterCommentsByText(filterCommentsByPath(filterCommentsByAuthor(comments, authorFilters), pathFilters), textFilters) {
+	for path, byID := range filterCommentsByTime(filterCommentsByText(filterCommentsByPath(filterCommentsByAuthor(comments, authorFilters), pathFilters), textFilters), timeWin) {
 		for _, cm := range byID {
 			if len(filterSet) > 0 {
 				st := commentStatusType(cm.Resolved, known && outdated[path][cm.ID])
@@ -1334,7 +1348,7 @@ func (c *commentCLI) cmdList(args []string) int {
 		fmt.Fprintln(c.stdout, "no comments")
 		// Only suggest other scopes when the scope itself has nothing; a
 		// filtered-out non-empty scope is not helped by re-listing it.
-		if len(statusFilter) == 0 && len(pathFilters) == 0 && len(authorFilters) == 0 && !hasTextFilter(textFilters) && len(comments) == 0 {
+		if len(statusFilter) == 0 && len(pathFilters) == 0 && len(authorFilters) == 0 && !hasTextFilter(textFilters) && !timeWin.active() && len(comments) == 0 {
 			var keys []string
 			total := 0
 			for _, si := range db.ListScopes() {
@@ -1435,7 +1449,7 @@ func sortSummaryPaths(paths []cliPathCounts, key string) {
 // counts (optionally narrowed by the same --status/--path/--author/--text
 // filters as list) without modifying anything.
 func (c *commentCLI) cmdSummary(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort"}, []string{"json", "jsonl"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort", "since", "until"}, []string{"json", "jsonl"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
 		return 2
@@ -1456,6 +1470,10 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		return 2
 	}
 	if !c.validateTextFilters("summary", pf) {
+		return 2
+	}
+	timeWin, ok := c.validateTimeFilters("summary", pf)
+	if !ok {
 		return 2
 	}
 	statusFilter, err := cliStatusTypes(pf.multi["status"])
@@ -1485,7 +1503,7 @@ func (c *commentCLI) cmdSummary(args []string) int {
 	for _, st := range statusFilter {
 		filterSet[st] = true
 	}
-	comments = filterCommentsByText(filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"]), pf.multi["text"])
+	comments = filterCommentsByTime(filterCommentsByText(filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"]), pf.multi["text"]), timeWin)
 	var total comment.Counts
 	paths := make([]cliPathCounts, 0, len(comments))
 	for _, path := range sortedCommentPaths(comments) {
@@ -2514,7 +2532,7 @@ func (c *commentCLI) cmdResolve(args []string, resolved bool) int {
 		sub = "reopen"
 		action = "reopened"
 	}
-	pf, err := parseFlagsMulti(args, []string{"as", "scope", "base", "head", "compare"}, []string{"all", "json", "dry-run"}, []string{"path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"as", "scope", "base", "head", "compare", "since", "until"}, []string{"all", "json", "dry-run"}, []string{"path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
 		return 2
@@ -2541,6 +2559,12 @@ func (c *commentCLI) cmdResolve(args []string, resolved bool) int {
 			fmt.Fprintf(c.stderr, "diffwalk comment %s: --text only applies with --all\n", sub)
 			return 2
 		}
+		for _, f := range []string{"since", "until"} {
+			if _, ok := pf.values[f]; ok {
+				fmt.Fprintf(c.stderr, "diffwalk comment %s: --%s only applies with --all\n", sub, f)
+				return 2
+			}
+		}
 	}
 	if pf.bools["__seen_path"] && len(pf.multi["path"]) == 0 {
 		fmt.Fprintf(c.stderr, "diffwalk comment %s: --path needs a value\n", sub)
@@ -2552,6 +2576,10 @@ func (c *commentCLI) cmdResolve(args []string, resolved bool) int {
 	if !c.validateTextFilters(sub, pf) {
 		return 2
 	}
+	timeWin, ok := c.validateTimeFilters(sub, pf)
+	if !ok {
+		return 2
+	}
 	if pf.bools["all"] && len(ids) > 0 {
 		fmt.Fprintf(c.stderr, "diffwalk comment %s: --all and explicit comment ids are mutually exclusive\n", sub)
 		return 2
@@ -2560,12 +2588,12 @@ func (c *commentCLI) cmdResolve(args []string, resolved bool) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment %s: need at least one comment id (or --all)\n", sub)
 		return 2
 	}
-	actor, ok := requireActor(c, pf)
-	if !ok {
+	actor, actorOK := requireActor(c, pf)
+	if !actorOK {
 		return 2
 	}
 	if pf.bools["all"] {
-		return c.cmdResolveAll(sub, action, pf, resolved, actor)
+		return c.cmdResolveAll(sub, action, pf, resolved, actor, timeWin)
 	}
 	dryRun := pf.bools["dry-run"]
 	_, db, ok := c.openRepoDB()
@@ -2635,7 +2663,7 @@ func bulkVerb(action string, dryRun bool) string {
 // cmdResolveAll resolves (or reopens) every open (or resolved) comment in the
 // evaluated scope, skipping outdated comments. It requires a derivable scope
 // so outdated state is known, matching list/export --status.
-func (c *commentCLI) cmdResolveAll(sub, action string, pf parsedFlags, resolved bool, actor store.Actor) int {
+func (c *commentCLI) cmdResolveAll(sub, action string, pf parsedFlags, resolved bool, actor store.Actor, timeWin timeWindow) int {
 	_, db, spec, comments, outdated, known, ok := c.resolveCommentScope(sub, pf)
 	if !ok {
 		return 1
@@ -2649,7 +2677,7 @@ func (c *commentCLI) cmdResolveAll(sub, action string, pf parsedFlags, resolved 
 		}
 		return 1
 	}
-	comments = filterCommentsByText(filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"]), pf.multi["text"])
+	comments = filterCommentsByTime(filterCommentsByText(filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"]), pf.multi["text"]), timeWin)
 	var ids []string
 	for path, byID := range comments {
 		for id, cm := range byID {
@@ -2719,12 +2747,18 @@ func (c *commentCLI) writeBulkJSONMode(action, scope string, ids []string, dryRu
 func (c *commentCLI) cmdDelete(args []string) int {
 	sub := "delete"
 	action := "deleted"
-	pf, err := parseFlagsMulti(args, []string{"as", "seq", "scope", "base", "head", "compare"}, []string{"all", "json", "dry-run"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"as", "seq", "scope", "base", "head", "compare", "since", "until"}, []string{"all", "json", "dry-run"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment delete: %v\n", err)
 		return 2
 	}
 	if rawSeq, hasSeq := pf.values["seq"]; hasSeq {
+		for _, f := range []string{"since", "until"} {
+			if _, ok := pf.values[f]; ok {
+				fmt.Fprintf(c.stderr, "diffwalk comment delete: --%s only applies with --all\n", f)
+				return 2
+			}
+		}
 		return c.cmdDeleteMessage(pf, rawSeq)
 	}
 	ids := splitIDArgs(pf.pos)
@@ -2737,6 +2771,12 @@ func (c *commentCLI) cmdDelete(args []string) int {
 		}
 		for _, f := range []string{"status", "path", "author", "text"} {
 			if pf.bools["__seen_"+f] {
+				fmt.Fprintf(c.stderr, "diffwalk comment delete: --%s only applies with --all\n", f)
+				return 2
+			}
+		}
+		for _, f := range []string{"since", "until"} {
+			if _, ok := pf.values[f]; ok {
 				fmt.Fprintf(c.stderr, "diffwalk comment delete: --%s only applies with --all\n", f)
 				return 2
 			}
@@ -2756,6 +2796,10 @@ func (c *commentCLI) cmdDelete(args []string) int {
 	if !c.validateTextFilters(sub, pf) {
 		return 2
 	}
+	timeWin, timeOK := c.validateTimeFilters(sub, pf)
+	if !timeOK {
+		return 2
+	}
 	statusFilter, err := cliStatusTypes(pf.multi["status"])
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment delete: %v\n", err)
@@ -2769,12 +2813,12 @@ func (c *commentCLI) cmdDelete(args []string) int {
 		fmt.Fprintln(c.stderr, "diffwalk comment delete: need at least one comment id (or --all)")
 		return 2
 	}
-	actor, ok := requireActor(c, pf)
-	if !ok {
+	actor, actorOK := requireActor(c, pf)
+	if !actorOK {
 		return 2
 	}
 	if pf.bools["all"] {
-		return c.cmdDeleteAll(pf, statusFilter, actor)
+		return c.cmdDeleteAll(pf, statusFilter, actor, timeWin)
 	}
 	dryRun := pf.bools["dry-run"]
 	_, db, ok := c.openRepoDB()
@@ -2921,7 +2965,7 @@ func commonScopeOf(scopes []string) string {
 // cmdDeleteAll deletes every comment matching the evaluated scope and the
 // --status/--path/--author/--text filters, or previews that selection with
 // --dry-run.
-func (c *commentCLI) cmdDeleteAll(pf parsedFlags, statusFilter []string, actor store.Actor) int {
+func (c *commentCLI) cmdDeleteAll(pf parsedFlags, statusFilter []string, actor store.Actor, timeWin timeWindow) int {
 	_, db, spec, comments, outdated, known, ok := c.resolveCommentScope("delete", pf)
 	if !ok {
 		return 1
@@ -2939,7 +2983,7 @@ func (c *commentCLI) cmdDeleteAll(pf parsedFlags, statusFilter []string, actor s
 	for _, st := range statusFilter {
 		filterSet[st] = true
 	}
-	comments = filterCommentsByText(filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"]), pf.multi["text"])
+	comments = filterCommentsByTime(filterCommentsByText(filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"]), pf.multi["text"]), timeWin)
 	var ids []string
 	for path, byID := range comments {
 		for id, cm := range byID {

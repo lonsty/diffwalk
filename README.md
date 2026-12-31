@@ -880,20 +880,20 @@ jump and wheels the list.
 through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
-diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment sessions [--json] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json] [--empty] [--prune [KEY]... [--dry-run] --as Claude]
-diffwalk comment summary [--json|--jsonl] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment summary [--json|--jsonl] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--json]
 diffwalk comment edit <id> [--seq N] --as Claude --message "clarified wording" [--json]
 diffwalk comment add --path PATH (--new N | --old N) --as Claude --message "missing error check"
 diffwalk comment move <id> --path PATH (--new N | --old N) --as Claude
-diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
-diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
-diffwalk comment delete <id>... [--all [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]...] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
+diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
+diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
+diffwalk comment delete <id>... [--all [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment delete <id> --seq N --as Claude [--json]
 ```
 
@@ -1017,6 +1017,15 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   all-blank value exits with code 2, explicit-id `resolve`/`reopen` reject it
   with code 2, and filtered-out empty `list` output omits the stored-scopes
   hint.
+- `--since TIME` and `--until TIME` filter `list`, `export`, `summary`,
+  `resolve`/`reopen --all` and `delete --all` to comment threads whose
+  creation time falls inside the closed window (either flag optional, AND
+  with the other filters). Accepted values: RFC3339 with an offset
+  (`2026-12-30T08:00:00Z`), a UTC date `YYYY-MM-DD` (with `--until` the whole
+  day is included), a relative age `30m`/`2h`/`7d`/`1w`, or `now`. Explicit
+  ids and `delete --seq` reject both flags with exit code 2; empty or
+  unparseable values exit 2 naming the accepted formats; a window with
+  `--since` after `--until` matches nothing (exit 0, `no comments` / `[]`).
 - `export` prints the same compact Markdown the TUI copies with `y` (scope
   header with `list`/`reply`/`resolve` hints, comments grouped by path and
   line, all thread messages); without `--status` it exports the open (not
@@ -1054,7 +1063,7 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   `summary --json`'s `paths`. `--jsonl` is rejected with exit code 2 when
   combined with `--json` (or `--count` for `list`).
 - `list --count` prints only the matching comment count (`0 comments`/`1
-  comment`/`N comments`) after the same `--status`/`--path`/`--author`/`--text` filters; it is
+  comment`/`N comments`) after the same `--status`/`--path`/`--author`/`--text`/`--since`/`--until` filters; it is
   mutually exclusive with `--json` (exit code 2) and never prints the
   stored-scopes hint. `export --json` prints a structured object with
   `repo`/`scope`/`base`/`head`/`compare`/`comments`/`ids`/`count`/`text`,
@@ -1090,7 +1099,7 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   `paths` (empty `paths` is `[]`). When outdated state is unknown (an explicit
   `--scope` not derived from the work tree) outdated counts as 0, the text
   says `outdated unknown`, and `outdatedKnown` is false. `summary` accepts
-  the same `--status`/`--path`/`--author`/`--text` filters as `list` (repeatable and
+  the same `--status`/`--path`/`--author`/`--text`/`--since`/`--until` filters as `list` (repeatable and
   comma rules identical; all must match; empty values and an unknown
   `--status` exit 2, `--status` needs a known outdated state or exits 1) and
   counts only the matching comments; without filters it counts the whole
