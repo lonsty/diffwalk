@@ -1363,6 +1363,33 @@ diffwalk mark clear [--dry-run] [--json] [--base REF] [--head REF] [--compare MO
   (plus `dryRun: true` under `--dry-run`); `--dry-run` writes nothing; a
   failed store write exits 1 without printing success rows.
 
+## Doctor
+
+`diffwalk doctor [--json]` checks the runtime environment read-only, in a fixed
+order, one line per check (`<name>  <status>  <detail>`, status `ok`/`warn`/
+`fail`):
+
+- `version` — the diffwalk version;
+- `git` — `git --version` (missing or failing is `fail`: diffwalk needs git);
+- `delta` — `delta --version` (missing is `warn`: raw unified diff fallback);
+- `repo` — whether the current directory is inside a git work tree and the
+  checked-out branch (outside is `warn`: the TUI opens the repository picker);
+- `ignore` — the ignore config path (`$XDG_CONFIG_HOME/diffwalk/ignore`):
+  defaults when absent, `ok` with the path when readable, `fail` when present
+  but unreadable, `warn` when the path cannot be resolved at all;
+- `store` — `$DIFFWALK_HOME/diffwalk.db`: `ok` "not created yet" when absent;
+  opened read-only and checked with SQLite `quick_check` when present (`fail`
+  when corrupt, unreadable or a directory);
+- `claude` — the Claude sessions directory used by `comment sessions`/`send`
+  (`warn` when missing);
+- `env` — any non-empty `DIFFWALK_*` overrides (including the plugin's
+  `DIFFWALK_PANE_SIZE`/`DIFFWALK_PLUGIN_NEW`, plus `NO_COLOR`) in effect.
+
+Exit code 0 when nothing failed, 1 when any check is `fail`, 2 on usage errors.
+`--json` prints `{"checks":[{name,status,detail}],"ok":bool}` in the same order.
+`doctor` never creates the database or any directory and never runs a writing
+git command.
+
 ## Shell completion
 
 `diffwalk completion <bash|zsh|fish>` prints a static completion script built
@@ -1375,7 +1402,7 @@ diffwalk completion fish > ~/.config/fish/completions/diffwalk.fish
 ```
 
 It completes the top-level options and subcommands (`comment`, `ignore`,
-`mark`, `completion`), each subcommand's sub-subcommands and flags, and the
+`mark`, `completion`, `doctor`), each subcommand's sub-subcommands and flags, and the
 fixed values of `--compare` (`two-dot`/`three-dot`) and `--status`
 (`open`/`resolved`/`outdated`) at every level where they apply. The zsh
 script registers itself with `compdef`, so `eval "$(diffwalk completion zsh)"`

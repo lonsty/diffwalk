@@ -73,7 +73,7 @@ func TestCompletionShellSpecificShapes(t *testing.T) {
 		t.Fatalf("fish script disables file completion globally")
 	}
 	// fish lists `completion` exactly once as a subcommand candidate.
-	if strings.Count(fish, "-a 'completion comment ignore mark'") != 1 {
+	if strings.Count(fish, "-a 'completion doctor comment ignore mark'") != 1 {
 		t.Fatalf("fish top-level subcommand list wrong")
 	}
 }

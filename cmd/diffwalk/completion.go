@@ -20,7 +20,7 @@ The zsh script registers itself with compdef, so eval "$(diffwalk completion zsh
 also works in the current shell.
 
 The scripts complete the top-level options and subcommands (comment, ignore,
-mark, completion), each subcommand's sub-subcommands and flags, and the
+mark, completion, doctor), each subcommand's sub-subcommands and flags, and the
 fixed values of --compare (two-dot|three-dot) and --status
 (open|resolved|outdated).
 `
@@ -159,7 +159,7 @@ func flagValueHints(entries []string) []string {
 }
 
 func completionTopWords() []string {
-	words := []string{"comment", "ignore", "mark", "completion"}
+	words := []string{"comment", "ignore", "mark", "completion", "doctor"}
 	return append(words, flagWords(completionTopFlags)...)
 }
 
@@ -214,6 +214,7 @@ func buildBashCompletion() string {
 	fmt.Fprintf(&b, "  if [[ ${COMP_CWORD} -eq 2 && \"${COMP_WORDS[1]}\" == \"--compare\" ]]; then COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); return 0; fi\n", strings.Join(topValueHints(), " "))
 	b.WriteString("  cmd=\"${COMP_WORDS[1]}\"\n")
 	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"completion\" ]]; then if [[ ${COMP_CWORD} -eq 2 ]]; then COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); fi; return 0; fi\n", "bash zsh fish help")
+	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"doctor\" ]]; then if [[ ${COMP_CWORD} -eq 2 ]]; then COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); fi; return 0; fi\n", "--json help")
 	fmt.Fprintf(&b, "  if [[ \"--compare\" == \"${cmd}\" || \"--debug-diff\" == \"${cmd}\" ]]; then return 0; fi\n")
 	fmt.Fprintf(&b, "  if [[ ${COMP_CWORD} -eq 2 ]]; then case \"${cmd}\" in\n")
 	for _, g := range completionGroups {
@@ -249,6 +250,7 @@ func buildZshCompletion() string {
 	fmt.Fprintf(&b, "  if [[ \"${words[2]}\" == \"--compare\" ]] && (( CURRENT == 3 )); then compadd -- %s; return; fi\n", strings.Join(topValueHints(), " "))
 	b.WriteString("  local cmd=\"${words[2]}\" sub=\"${words[3]}\"\n")
 	b.WriteString("  if [[ \"${cmd}\" == \"completion\" ]]; then if (( CURRENT == 3 )); then compadd -- bash zsh fish help; fi; return; fi\n")
+	b.WriteString("  if [[ \"${cmd}\" == \"doctor\" ]]; then if (( CURRENT == 3 )); then compadd -- --json help; fi; return; fi\n")
 	b.WriteString("  if [[ \"${cmd}\" == --* ]]; then return; fi\n")
 	b.WriteString("  if (( CURRENT == 3 )); then\n    case \"${cmd}\" in\n")
 	for _, g := range completionGroups {
@@ -284,8 +286,9 @@ func buildZshCompletion() string {
 func buildFishCompletion() string {
 	var b strings.Builder
 	b.WriteString("# fish completion for diffwalk\n")
-	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_use_subcommand' -a '%s'\n", strings.Join(append([]string{"completion"}, completionSubWordsOfAll()...), " "))
+	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_use_subcommand' -a '%s'\n", strings.Join(append([]string{"completion", "doctor"}, completionSubWordsOfAll()...), " "))
 	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from completion' -a 'bash zsh fish help'\n")
+	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from doctor' -a '--json help'\n")
 	for _, f := range completionTopFlags {
 		i := strings.IndexByte(f, '(')
 		if i < 0 {

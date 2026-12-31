@@ -172,6 +172,38 @@ func OpenReadOnly(repo *git.Repository) (*DB, error) {
 // Available reports whether the handle is open and usable.
 func (d *DB) Available() bool { return d != nil && d.sql != nil }
 
+// Ping checks that the database handle actually opens the file (sql.Open is
+// lazy), returning a nil handle as an error.
+func (d *DB) Ping() error {
+	if d == nil || d.sql == nil {
+		return fmt.Errorf("database is not open")
+	}
+	return d.sql.Ping()
+}
+
+// QuickCheck runs SQLite's quick_check pragma, reporting a corrupt database
+// file (sqlite_open alone does not read the file).
+func (d *DB) QuickCheck() error {
+	if d == nil || d.sql == nil {
+		return fmt.Errorf("database is not open")
+	}
+	rows, err := d.sql.Query(`PRAGMA quick_check`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var res string
+		if err := rows.Scan(&res); err != nil {
+			return err
+		}
+		if res != "ok" {
+			return fmt.Errorf("quick_check: %s", res)
+		}
+	}
+	return rows.Err()
+}
+
 // Close closes the database handle.
 func (d *DB) Close() error {
 	if d == nil || d.sql == nil {
