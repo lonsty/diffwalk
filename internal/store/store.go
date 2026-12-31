@@ -1161,3 +1161,54 @@ func (d *DB) ListScopes() []ScopeInfo {
 	}
 	return out
 }
+
+// DeleteScopes removes every scope row in keys for this repository together
+// with its marks, comments and messages in one transaction. It does not
+// inspect comment counts: callers that must only remove empty scopes (such as
+// `comment scopes --prune`) enforce that before calling. Keys that are not
+// stored here (or are empty) are ignored, and the returned count reports how
+// many scope rows were actually removed.
+func (d *DB) DeleteScopes(keys []string) (int, error) {
+	if d == nil || d.sql == nil || len(keys) == 0 {
+		return 0, nil
+	}
+	uniq := make([]string, 0, len(keys))
+	seen := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		if k == "" || seen[k] {
+			continue
+		}
+		seen[k] = true
+		uniq = append(uniq, k)
+	}
+	removed := 0
+	err := d.inTx(func(tx *sql.Tx) error {
+		for _, k := range uniq {
+			// Delete children explicitly instead of relying on the foreign
+			// key cascade so a connection without enforcement never leaves
+			// orphan rows behind.
+			if _, err := tx.Exec(`DELETE FROM messages WHERE comment_id IN
+				(SELECT id FROM comments WHERE repo_key=? AND scope_key=?)`, d.repoKey, k); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`DELETE FROM comments WHERE repo_key=? AND scope_key=?`, d.repoKey, k); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`DELETE FROM marks WHERE repo_key=? AND scope_key=?`, d.repoKey, k); err != nil {
+				return err
+			}
+			res, err := tx.Exec(`DELETE FROM scopes WHERE repo_key=? AND scope_key=?`, d.repoKey, k)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				removed += int(n)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return removed, nil
+}

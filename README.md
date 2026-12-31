@@ -852,7 +852,7 @@ through the same SQLite database the TUI uses, while the TUI is running:
 ```bash
 diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment scopes [--json]
+diffwalk comment scopes [--json] [--empty] [--prune [KEY]... [--dry-run] --as Claude]
 diffwalk comment summary [--json|--jsonl] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--json]
@@ -1020,7 +1020,16 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   `no stored scopes`). `updatedAt` follows comment activity (create, reply,
   resolve, reopen, edit, reattach, delete, mark or baseline changes); like the
   other read commands it changes no comment, scope or mark rows (opening the
-  shared database may create and register it on first use).
+  shared database may create and register it on first use). `--empty` narrows
+  the list (text or `--json`) to scopes with no comments (text says
+  `no empty scopes` when there are none). `--prune --as NAME` deletes empty
+  scopes together with their marks (only the scope keys passed as arguments,
+  or every empty scope when none are given); `--dry-run` prints
+  `<key> would be pruned by <as>` without touching the database, a named key
+  that still has comments rejects the whole batch with exit code 2, text
+  prints `<key> pruned by <as>` per removed scope (or `no empty scopes`) and `--json`
+  outputs `action`/`scope`/`scopes`/`count` (plus `dryRun` under
+  `--dry-run`).
 - `summary` prints the scope's overall counts with the same three-type
   definition (`total` = open + resolved + outdated) and one line per path in
   sorted order (`path  total N · open X · resolved Y · outdated Z`); `--json`

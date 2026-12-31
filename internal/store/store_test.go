@@ -869,3 +869,123 @@ func TestMessageNotFoundAfterDeleteGap(t *testing.T) {
 		t.Fatalf("reply after gap seq = %+v", got.Messages)
 	}
 }
+
+func TestDeleteScopesCascadesAndIsolatesRepos(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	r1, _ := testRepo(t)
+	r2, _ := testRepo(t)
+	d1, err := Open(r1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d1.Close()
+	d2, err := Open(r2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d2.Close()
+	fps := map[string]string{"a.txt": "fp"}
+	// A scope with a comment and a reply, plus marks and a base.
+	full, err := d1.CreateComment(NewComment{Scope: "master...feature/x", Mode: "two-dot", Kind: "mr", Base: "base1",
+		Path: "a.txt", New: 1, Quote: "one", Blob: "fp", Body: "root"}, actorHuman())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d1.AddReply(full.ID, "r1", actorClaude(), false, false); err != nil {
+		t.Fatal(err)
+	}
+	d1.SaveMarks("master...feature/x", "two-dot", "mr", "base1", map[string]bool{"a.txt": true}, nil, []string{"a.txt"}, fps)
+	// An empty scope: only marks and a recorded base, no comments.
+	d1.SaveMarks("master...feature/empty", "two-dot", "mr", "base1", map[string]bool{"a.txt": true}, nil, []string{"a.txt"}, fps)
+	// Same scope key in the other repo must stay untouched.
+	other, err := d2.CreateComment(NewComment{Scope: "master...feature/empty", Path: "a.txt", New: 1, Body: "keep"}, actorHuman())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Deleting an unknown or blank key is a no-op.
+	if n, err := d1.DeleteScopes([]string{"missing", ""}); err != nil || n != 0 {
+		t.Fatalf("DeleteScopes unknown = %d, %v", n, err)
+	}
+	// Duplicate keys are counted once.
+	n, err := d1.DeleteScopes([]string{"master...feature/x", "master...feature/x"})
+	if err != nil || n != 1 {
+		t.Fatalf("DeleteScopes full = %d, %v", n, err)
+	}
+	if got := d1.ListScopes(); len(got) != 1 || got[0].Key != "master...feature/empty" {
+		t.Fatalf("scopes after deleting full = %+v", got)
+	}
+	if got := d1.LoadComments("master...feature/x"); len(got) != 0 {
+		t.Fatalf("comments after delete = %+v", got)
+	}
+	if got := d1.LoadMarks("master...feature/x", []string{"a.txt"}, fps); got["a.txt"] {
+		t.Fatal("marks after delete survived")
+	}
+	if d1.MetaBase("master...feature/x") != "" {
+		t.Fatal("base after delete survived")
+	}
+	if _, err := d1.GetComment(full.ID); !errors.Is(err, ErrCommentNotFound) {
+		t.Fatalf("GetComment after delete = %v", err)
+	}
+	// No orphan message rows remain for the deleted scope's comment.
+	var msgs int
+	if err := d1.sql.QueryRow(`SELECT COUNT(1) FROM messages WHERE comment_id=?`, full.ID).Scan(&msgs); err != nil || msgs != 0 {
+		t.Fatalf("orphan messages = %d, %v", msgs, err)
+	}
+	// Deleting again returns 0.
+	if n, err := d1.DeleteScopes([]string{"master...feature/empty"}); err != nil || n != 1 {
+		t.Fatalf("DeleteScopes empty = %d, %v", n, err)
+	}
+	if got := d1.ListScopes(); len(got) != 0 {
+		t.Fatalf("scopes after deleting all = %+v", got)
+	}
+	if got := d1.LoadMarks("master...feature/empty", []string{"a.txt"}, fps); got["a.txt"] {
+		t.Fatal("empty scope marks after delete survived")
+	}
+	// Other repo's scope with the same key survives.
+	if got := d2.LoadComments("master...feature/empty"); len(got["a.txt"]) != 1 {
+		t.Fatalf("other repo comments = %+v", got)
+	}
+	if _, err := d2.GetComment(other.ID); err != nil {
+		t.Fatalf("other repo comment = %v", err)
+	}
+	if n, err := d1.DeleteScopes([]string{"master...feature/empty"}); err != nil || n != 0 {
+		t.Fatalf("repeat DeleteScopes = %d, %v", n, err)
+	}
+}
+
+func TestDeleteScopesPersistsAfterReopen(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	repo, _ := testRepo(t)
+	db, err := Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SaveMarks("s-empty", "two-dot", "mr", "b", map[string]bool{"a.txt": true}, nil, []string{"a.txt"}, map[string]string{"a.txt": "fp"})
+	db.Close()
+	db, err = Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := db.DeleteScopes([]string{"s-empty"}); err != nil || n != 1 {
+		t.Fatalf("DeleteScopes reopen = %d, %v", n, err)
+	}
+	db.Close()
+	db, err = Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if got := db.ListScopes(); len(got) != 0 {
+		t.Fatalf("scopes after reopen = %+v", got)
+	}
+	if got := db.LoadMarks("s-empty", []string{"a.txt"}, map[string]string{"a.txt": "fp"}); got["a.txt"] {
+		t.Fatal("marks after reopen delete survived")
+	}
+	for _, table := range []string{"scopes", "marks", "comments", "messages"} {
+		var n int
+		if err := db.sql.QueryRow(`SELECT COUNT(1) FROM ` + table).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("%s rows after reopen delete = %d, %v", table, n, err)
+		}
+	}
+}

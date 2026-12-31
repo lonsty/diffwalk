@@ -3949,3 +3949,258 @@ func TestCommentCLISummaryJSONL(t *testing.T) {
 		t.Fatalf("summary jsonl+json: code=%d errs=%q", code, errs)
 	}
 }
+
+// seedEmptyScope stores an empty scope row (marks and base, no comments).
+func (r cliRepo) seedEmptyScope(t *testing.T, key string) {
+	t.Helper()
+	t.Setenv("DIFFWALK_HOME", r.home)
+	repo, err := discoverIn(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SaveMarks(key, "two-dot", "mr", repo.Fingerprint("", "a.txt"), map[string]bool{"a.txt": true}, nil, []string{"a.txt"}, map[string]string{"a.txt": "fp"})
+}
+
+func TestCommentCLIScopesEmptyFilter(t *testing.T) {
+	r := newCLIRepo(t)
+	r.seedComment(t, "one")
+	r.seedEmptyScope(t, "master...empty/x")
+	r.seedEmptyScope(t, "master...empty/y")
+	t.Setenv("DIFFWALK_HOME", r.home)
+	repo, _ := discoverIn(r.dir)
+	db, _ := store.Open(repo)
+	spec, err := deriveScope(repo, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	code, out, errs := r.run(t, "", "scopes", "--empty")
+	if code != 0 {
+		t.Fatalf("scopes --empty: code=%d stderr=%q", code, errs)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("scopes --empty lines = %d: %q", len(lines), out)
+	}
+	for _, l := range lines {
+		if !strings.HasPrefix(l, "master...empty/") || !strings.Contains(l, "0 comments") {
+			t.Fatalf("non-empty scope listed: %q", l)
+		}
+		if strings.HasPrefix(l, spec.key) {
+			t.Fatalf("commented scope listed by --empty: %q", l)
+		}
+	}
+	code, out, errs = r.run(t, "", "scopes", "--empty", "--json")
+	if code != 0 {
+		t.Fatalf("scopes --empty --json: code=%d stderr=%q", code, errs)
+	}
+	var items []cliScope
+	if err := json.Unmarshal([]byte(out), &items); err != nil {
+		t.Fatalf("scopes --empty json invalid: %v\n%s", err, out)
+	}
+	if len(items) != 2 {
+		t.Fatalf("scopes --empty json = %+v", items)
+	}
+	for _, it := range items {
+		if it.Comments != 0 || !strings.HasPrefix(it.Key, "master...empty/") || it.UpdatedAt == "" {
+			t.Fatalf("empty scope item = %+v", it)
+		}
+	}
+	// --empty is read-only: the database file is unchanged.
+	dbFile := filepath.Join(r.home, "diffwalk.db")
+	before, err := os.ReadFile(dbFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := r.run(t, "", "scopes", "--empty"); code != 0 {
+		t.Fatalf("repeat --empty: %d %q", code, errs)
+	}
+	after, err := os.ReadFile(dbFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("scopes --empty changed the database")
+	}
+
+	// No empty scopes: text says no empty scopes, JSON is [].
+	r2 := newCLIRepo(t)
+	r2.seedComment(t, "only")
+	code, out, errs = r2.run(t, "", "scopes", "--empty")
+	if code != 0 || !strings.Contains(out, "no empty scopes") {
+		t.Fatalf("no empty scopes text: code=%d out=%q errs=%q", code, out, errs)
+	}
+	code, out, errs = r2.run(t, "", "scopes", "--empty", "--json")
+	if code != 0 || strings.TrimSpace(out) != "[]" {
+		t.Fatalf("no empty scopes json: code=%d out=%q errs=%q", code, out, errs)
+	}
+	// --empty still rejects extra arguments and unknown flags.
+	code, _, errs = r.run(t, "", "scopes", "--empty", "extra")
+	if code != 2 || !strings.Contains(errs, "unexpected argument") {
+		t.Fatalf("--empty extra arg: code=%d stderr=%q", code, errs)
+	}
+}
+
+func TestCommentCLIScopesPrune(t *testing.T) {
+	r := newCLIRepo(t)
+	keepID := r.seedComment(t, "keep me")
+	r.seedEmptyScope(t, "master...empty/a")
+	r.seedEmptyScope(t, "master...empty/b")
+	t.Setenv("DIFFWALK_HOME", r.home)
+	repo, _ := discoverIn(r.dir)
+	db, _ := store.Open(repo)
+	spec, err := deriveScope(repo, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	scopeCount := func() int {
+		t.Setenv("DIFFWALK_HOME", r.home)
+		repo, err := discoverIn(r.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		db, err := store.Open(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		return len(db.ListScopes())
+	}
+	marksLeft := func(key string) bool {
+		t.Setenv("DIFFWALK_HOME", r.home)
+		repo, err := discoverIn(r.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		db, err := store.Open(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		return db.LoadMarks(key, []string{"a.txt"}, map[string]string{"a.txt": "fp"})["a.txt"]
+	}
+
+	// Flag dependency errors.
+	if code, _, errs := r.run(t, "", "scopes", "--as", "Claude"); code != 2 || !strings.Contains(errs, "only applies with --prune") {
+		t.Fatalf("--as without --prune: code=%d stderr=%q", code, errs)
+	}
+	if code, _, errs := r.run(t, "", "scopes", "--dry-run"); code != 2 || !strings.Contains(errs, "only applies with --prune") {
+		t.Fatalf("--dry-run without --prune: code=%d stderr=%q", code, errs)
+	}
+	if code, _, errs := r.run(t, "", "scopes", "--prune"); code != 2 || !strings.Contains(errs, "--as") {
+		t.Fatalf("--prune without --as: code=%d stderr=%q", code, errs)
+	}
+
+	// dry-run previews both empty scopes and deletes nothing.
+	code, out, errs := r.run(t, "", "scopes", "--prune", "--as", "Claude", "--dry-run")
+	if code != 0 {
+		t.Fatalf("prune dry-run: code=%d stderr=%q", code, errs)
+	}
+	for _, k := range []string{"master...empty/a", "master...empty/b"} {
+		if !strings.Contains(out, k+" would be pruned by Claude") {
+			t.Fatalf("dry-run output missing %q: %q", k, out)
+		}
+	}
+	if strings.Contains(out, spec.key) {
+		t.Fatalf("dry-run selected commented scope: %q", out)
+	}
+	if scopeCount() != 3 || !marksLeft("master...empty/a") {
+		t.Fatal("dry-run deleted data")
+	}
+	code, out, errs = r.run(t, "", "scopes", "--prune", "--as", "Claude", "--dry-run", "--json")
+	if code != 0 {
+		t.Fatalf("prune dry-run json: code=%d stderr=%q", code, errs)
+	}
+	var dry cliScopePruneResult
+	if err := json.Unmarshal([]byte(out), &dry); err != nil {
+		t.Fatalf("prune dry-run json invalid: %v\n%s", err, out)
+	}
+	if dry.Action != "pruned" || dry.Scope != "" || dry.Count != 2 || !dry.DryRun || len(dry.Scopes) != 2 {
+		t.Fatalf("prune dry-run json = %+v", dry)
+	}
+	if scopeCount() != 3 {
+		t.Fatal("dry-run json deleted data")
+	}
+
+	// Naming a commented scope rejects the whole batch.
+	code, _, errs = r.run(t, "", "scopes", "--prune", "--as", "Claude", spec.key, "master...empty/a")
+	if code != 2 || !strings.Contains(errs, spec.key) || !strings.Contains(errs, "still has 1 comment") {
+		t.Fatalf("prune commented scope: code=%d stderr=%q", code, errs)
+	}
+	if scopeCount() != 3 || !marksLeft("master...empty/a") {
+		t.Fatal("rejected prune deleted data")
+	}
+
+	// Real prune removes all empty scopes, leaves the commented one.
+	code, out, errs = r.run(t, "", "scopes", "--prune", "--as", "Claude")
+	if code != 0 {
+		t.Fatalf("prune: code=%d stderr=%q", code, errs)
+	}
+	if !strings.Contains(out, "master...empty/a pruned by Claude") || !strings.Contains(out, "master...empty/b pruned by Claude") {
+		t.Fatalf("prune output = %q", out)
+	}
+	if scopeCount() != 1 || marksLeft("master...empty/a") {
+		t.Fatalf("prune left scopes=%d marks=%v", scopeCount(), marksLeft("master...empty/a"))
+	}
+	code, out, _ = r.run(t, "", "list")
+	if code != 0 || !strings.Contains(out, keepID) {
+		t.Fatalf("commented scope lost after prune: code=%d out=%q", code, out)
+	}
+
+	// Only named empty keys are pruned; unknown keys are ignored.
+	r.seedEmptyScope(t, "master...empty/c")
+	r.seedEmptyScope(t, "master...empty/d")
+	code, out, errs = r.run(t, "", "scopes", "--prune", "--as", "Claude", "master...empty/c", "master...missing")
+	if code != 0 {
+		t.Fatalf("prune named: code=%d stderr=%q", code, errs)
+	}
+	if !strings.Contains(out, "master...empty/c pruned by Claude") || strings.Contains(out, "master...empty/d") {
+		t.Fatalf("prune named output = %q", out)
+	}
+	if scopeCount() != 2 {
+		t.Fatalf("scopes after named prune = %d", scopeCount())
+	}
+
+	// JSON shape for a real prune.
+	code, out, errs = r.run(t, "", "scopes", "--prune", "--as", "Claude", "--json")
+	if code != 0 {
+		t.Fatalf("prune json: code=%d stderr=%q", code, errs)
+	}
+	var res cliScopePruneResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("prune json invalid: %v\n%s", err, out)
+	}
+	if res.Action != "pruned" || res.Scope != "" || res.Count != 1 || res.DryRun || len(res.Scopes) != 1 || res.Scopes[0] != "master...empty/d" {
+		t.Fatalf("prune json = %+v", res)
+	}
+	// A blank scope key positional argument is rejected.
+	if code, _, errs := r.run(t, "", "scopes", "--prune", "--as", "Claude", ""); code != 2 || !strings.Contains(errs, "needs a value") {
+		t.Fatalf("blank prune key: code=%d stderr=%q", code, errs)
+	}
+	// Nothing left to prune: text says no empty scopes, JSON has empty scopes.
+	code, out, errs = r.run(t, "", "scopes", "--prune", "--as", "Claude")
+	if code != 0 || !strings.Contains(out, "no empty scopes") {
+		t.Fatalf("no empty scopes prune: code=%d out=%q errs=%q", code, out, errs)
+	}
+	code, out, errs = r.run(t, "", "scopes", "--prune", "--as", "Claude", "--json")
+	if code != 0 {
+		t.Fatalf("no empty scopes prune json: code=%d stderr=%q", code, errs)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(out), &raw); err != nil {
+		t.Fatalf("prune json shape: %v", err)
+	}
+	if raw["count"].(float64) != 0 || len(raw["scopes"].([]any)) != 0 {
+		t.Fatalf("empty prune json = %v", raw)
+	}
+	if _, ok := raw["dryRun"]; ok {
+		t.Fatalf("dryRun present without --dry-run: %v", raw)
+	}
+}

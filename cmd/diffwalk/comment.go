@@ -21,7 +21,7 @@ import (
 const commentUsage = `usage:
   diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment scopes [--json]
+  diffwalk comment scopes [--json] [--empty] [--prune [KEY]... [--dry-run] --as NAME]
   diffwalk comment summary [--json|--jsonl] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--json]
@@ -63,9 +63,13 @@ delete takes one or more ids (space or comma separated) atomically, or
 matching comment in the derived scope; --dry-run previews without deleting,
 and --json prints {action, scope, ids, count}.
 scopes lists stored scope keys for this repository (discover --scope values);
+--empty narrows the list to scopes with no comments; --prune (with --as NAME)
+removes empty scopes, optionally only the scope keys named as arguments, and
+--dry-run previews the selection without deleting (a key that still has
+comments rejects the whole batch with exit code 2);
 summary prints the scope overall counts (total/open/resolved/outdated) and
 per-path counts (optionally narrowed by --status/--path/--author/--text like list);
-both change no comments, scopes or marks.
+summary changes no comments, scopes or marks (only scopes --prune deletes).
 Without --scope, list/export/summary/show derive the current scope from the
 work tree the same way the TUI does. show accepts one or more comment ids
 (space or comma separated); one id prints one comment, several print each in
@@ -1543,17 +1547,48 @@ func (c *commentCLI) cmdSummary(args []string) int {
 	return 0
 }
 
+// cliScopePruneResult is the --json shape of `comment scopes --prune`.
+type cliScopePruneResult struct {
+	Action string   `json:"action"`
+	Scope  string   `json:"scope"`
+	Scopes []string `json:"scopes"`
+	Count  int      `json:"count"`
+	DryRun bool     `json:"dryRun,omitempty"`
+}
+
 // cmdScopes lists the scope keys stored for the current repository, newest
-// update first, so callers can discover valid --scope values.
+// update first, so callers can discover valid --scope values. With --empty
+// it lists only scopes that carry no comments; with --prune it removes empty
+// scopes (all of them, or just the keys named as arguments) after requiring
+// --as, with --dry-run previewing the selection.
 func (c *commentCLI) cmdScopes(args []string) int {
-	pf, err := parseFlags(args, nil, []string{"json"})
+	pf, err := parseFlags(args, []string{"as"}, []string{"json", "empty", "prune", "dry-run"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment scopes: %v\n", err)
 		return 2
 	}
-	if len(pf.pos) > 0 {
-		fmt.Fprintf(c.stderr, "diffwalk comment scopes: unexpected argument %q\n", pf.pos[0])
-		return 2
+	prune := pf.bools["prune"]
+	if !prune {
+		if _, ok := pf.values["as"]; ok {
+			fmt.Fprintln(c.stderr, "diffwalk comment scopes: --as only applies with --prune")
+			return 2
+		}
+		if pf.bools["dry-run"] {
+			fmt.Fprintln(c.stderr, "diffwalk comment scopes: --dry-run only applies with --prune")
+			return 2
+		}
+		if len(pf.pos) > 0 {
+			fmt.Fprintf(c.stderr, "diffwalk comment scopes: unexpected argument %q\n", pf.pos[0])
+			return 2
+		}
+	}
+	var actor store.Actor
+	if prune {
+		var ok bool
+		actor, ok = requireActor(c, pf)
+		if !ok {
+			return 2
+		}
 	}
 	_, db, ok := c.openRepoDB()
 	if !ok {
@@ -1561,6 +1596,18 @@ func (c *commentCLI) cmdScopes(args []string) int {
 	}
 	defer db.Close()
 	scopes := db.ListScopes()
+	if prune {
+		return c.pruneScopes(pf, db, scopes, actor)
+	}
+	if pf.bools["empty"] {
+		kept := scopes[:0]
+		for _, si := range scopes {
+			if si.Comments == 0 {
+				kept = append(kept, si)
+			}
+		}
+		scopes = kept
+	}
 	if pf.bools["json"] {
 		out := make([]cliScope, 0, len(scopes))
 		for _, si := range scopes {
@@ -1578,7 +1625,11 @@ func (c *commentCLI) cmdScopes(args []string) int {
 		return 0
 	}
 	if len(scopes) == 0 {
-		fmt.Fprintln(c.stdout, "no stored scopes")
+		if pf.bools["empty"] {
+			fmt.Fprintln(c.stdout, "no empty scopes")
+		} else {
+			fmt.Fprintln(c.stdout, "no stored scopes")
+		}
 		return 0
 	}
 	for _, si := range scopes {
@@ -1600,6 +1651,105 @@ func (c *commentCLI) cmdScopes(args []string) int {
 			si.Key, kind, mode, base, si.Comments, noun, updated)
 	}
 	return 0
+}
+
+// pruneScopes removes empty scopes selected by `scopes --prune`. With
+// positional keys only those scopes are considered (a key that still carries
+// comments rejects the whole batch before anything is deleted); without keys
+// every empty scope is selected.
+func (c *commentCLI) pruneScopes(pf parsedFlags, db *store.DB, all []store.ScopeInfo, actor store.Actor) int {
+	byKey := make(map[string]store.ScopeInfo, len(all))
+	for _, si := range all {
+		byKey[si.Key] = si
+	}
+	var selected []store.ScopeInfo
+	if len(pf.pos) > 0 {
+		for _, k := range pf.pos {
+			if strings.TrimSpace(k) == "" {
+				fmt.Fprintln(c.stderr, "diffwalk comment scopes: --prune scope key needs a value")
+				return 2
+			}
+		}
+		seen := map[string]bool{}
+		for _, k := range pf.pos {
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			si, ok := byKey[k]
+			if !ok {
+				// Unknown keys are a no-op: nothing to remove.
+				continue
+			}
+			if si.Comments > 0 {
+				fmt.Fprintf(c.stderr, "diffwalk comment scopes: scope %q still has %d %s; --prune only removes empty scopes (nothing deleted)\n",
+					k, si.Comments, pluralize(si.Comments, "comment"))
+				return 2
+			}
+			selected = append(selected, si)
+		}
+	} else {
+		for _, si := range all {
+			if si.Comments == 0 {
+				selected = append(selected, si)
+			}
+		}
+	}
+	keys := make([]string, 0, len(selected))
+	for _, si := range selected {
+		keys = append(keys, si.Key)
+	}
+	dryRun := pf.bools["dry-run"]
+	if len(keys) > 0 && !dryRun {
+		if _, err := db.DeleteScopes(keys); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk comment scopes: %v\n", err)
+			return 1
+		}
+		// Report only keys that are actually gone (a concurrent prune may
+		// have removed some between ListScopes and DeleteScopes).
+		left := map[string]bool{}
+		for _, si := range db.ListScopes() {
+			left[si.Key] = true
+		}
+		gone := keys[:0]
+		for _, k := range keys {
+			if !left[k] {
+				gone = append(gone, k)
+			}
+		}
+		keys = gone
+	}
+	if pf.bools["json"] {
+		if keys == nil {
+			keys = []string{}
+		}
+		enc := json.NewEncoder(c.stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(cliScopePruneResult{Action: "pruned", Scope: "", Scopes: keys, Count: len(keys), DryRun: dryRun}); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk comment scopes: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	if len(keys) == 0 {
+		fmt.Fprintln(c.stdout, "no empty scopes")
+		return 0
+	}
+	for _, k := range keys {
+		if dryRun {
+			fmt.Fprintf(c.stdout, "%s would be pruned by %s\n", k, actor.Name)
+		} else {
+			fmt.Fprintf(c.stdout, "%s pruned by %s\n", k, actor.Name)
+		}
+	}
+	return 0
+}
+
+func pluralize(n int, noun string) string {
+	if n == 1 {
+		return noun
+	}
+	return noun + "s"
 }
 
 func (c *commentCLI) cmdShow(args []string) int {
