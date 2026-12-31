@@ -87,7 +87,7 @@ func TestModelIsThinShell(t *testing.T) {
 		// embedded feature state units
 		"changeListState": true, "headerState": true, "frameState": true,
 		"inputState": true, "diffState": true, "searchState": true,
-		"commentState": true, "outdatedState": true,
+		"commentState": true, "outdatedState": true, "commentsOverviewState": true,
 		// independent component values / repo picker mode
 		"editor": true, "picker": true, "rps": true, "claudePage": true,
 		"prevPage": true, "startDir": true, "fromPicker": true, "quit": true,

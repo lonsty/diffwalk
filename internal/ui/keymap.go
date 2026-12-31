@@ -56,6 +56,7 @@ const (
 	ctxPicker
 	ctxRepo
 	ctxClaude
+	ctxComments
 )
 
 // keyBinding maps one set of canonical key strings to the action that handles
@@ -75,6 +76,7 @@ const (
 	secDiff     = "diff"
 	secEditor   = "comment editor"
 	secClaude   = "claude sessions"
+	secComments = "comments"
 	secHelp     = "help"
 	secMouse    = "mouse"
 	secRepoStat = "repo status"
@@ -82,15 +84,16 @@ const (
 
 // README sections, in the order the README Keys section shows them.
 const (
-	rmNav    = "navigation"
-	rmRepo   = "repo picker"
-	rmTree   = "tree"
-	rmDiff   = "diff"
-	rmEditor = "editor"
-	rmClaude = "claude"
-	rmPicker = "picker"
-	rmHelp   = "help"
-	rmMouse  = "mouse"
+	rmNav      = "navigation"
+	rmRepo     = "repo picker"
+	rmTree     = "tree"
+	rmDiff     = "diff"
+	rmEditor   = "editor"
+	rmClaude   = "claude"
+	rmComments = "comments"
+	rmPicker   = "picker"
+	rmHelp     = "help"
+	rmMouse    = "mouse"
 )
 
 // bindKey returns a single binding for a list of canonical keys.
@@ -128,6 +131,7 @@ var keymap = []keyEntry{
 	{ID: "tree-quick", HelpSec: secTree, ReadmeSec: rmTree, Keys: "¹ ²", ReadmeKeys: "`1`–`2`", Long: "tree header quick buttons: baseline to working tree, last n commits", Notes: []string{"  (²: type n and Enter, first digit overwrites, double-click applies current n)"}, Usage: true},
 	{ID: "tree-refs", HelpSec: secTree, ReadmeSec: rmTree, Keys: "b h", ReadmeKeys: "`b` / `h`", HintKey: "b/h", Short: "refs", Long: "choose base / head ref", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treePickRef, "b", "h")}},
 	{ID: "tree-compare", HelpSec: secTree, ReadmeSec: rmTree, Keys: "c", ReadmeKeys: "`c`", HintKey: "c", Short: "compare", Long: "switch compare mode (2-dot direct / 3-dot from merge-base)", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeCompare, "c")}},
+	{ID: "tree-comments", HelpSec: secTree, ReadmeSec: rmTree, Keys: "C", ReadmeKeys: "`C`", HintKey: "C", Short: "comments", Long: "open the comments overview (all threads in the range, jump/resolve/delete)", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeComments, "C")}},
 	{ID: "tree-export", HelpSec: secTree, ReadmeSec: rmTree, Keys: "y", ReadmeKeys: "`y`", Long: "export open comments to clipboard and .git/diffwalk/comments.md", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeExport, "y")}},
 	{ID: "tree-send", HelpSec: secTree, ReadmeSec: rmTree, Keys: "Y", ReadmeKeys: "`Y`", Long: "send open comments to a running Claude Code session", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeSend, "Y")}},
 	{ID: "tree-reload", HelpSec: secTree, ReadmeSec: rmTree, Keys: "r", ReadmeKeys: "`r`", Long: "reload change list", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeReload, "r")}},
@@ -253,6 +257,16 @@ var keymap = []keyEntry{
 	{ID: "editor-quit", ReadmeSec: rmEditor, Keys: "ctrl+c", ReadmeKeys: "`Ctrl+C`", Long: "quit diffwalk (press twice when the text was modified)", Usage: false},
 
 	// ---- claude sessions ----
+	{ID: "comments-move", HelpSec: secComments, ReadmeSec: rmComments, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j` / `g` `G`", HintKey: "↑↓", Short: "move", Long: "move between comment rows", Usage: true, Ctx: ctxComments, Bindings: []keyBinding{bindKey(model.commentsMove, "up", "k", "down", "j", "home", "g", "end", "G")}},
+	{ID: "comments-half-down", HelpSec: secComments, ReadmeSec: rmComments, Keys: "ctrl+d pgdown", ReadmeKeys: "`Ctrl+D` / `PgDn`", Long: "half page down", Usage: true, Ctx: ctxComments, Bindings: []keyBinding{bindKey(model.commentsHalfPage, "ctrl+d", "pgdown")}},
+	{ID: "comments-half-up", HelpSec: secComments, ReadmeSec: rmComments, Keys: "ctrl+u pgup", ReadmeKeys: "`Ctrl+U` / `PgUp`", Long: "half page up", Usage: true, Ctx: ctxComments, Bindings: []keyBinding{bindKey(model.commentsHalfPage, "ctrl+u", "pgup")}},
+	{ID: "comments-open", HelpSec: secComments, ReadmeSec: rmComments, Keys: "⏎ l →", ReadmeKeys: "`Enter` / `l` / `→`", HintKey: "⏎", Short: "open", Long: "jump to the comment's diff line", Usage: true, Ctx: ctxComments, Bindings: []keyBinding{bindKey(model.commentsOpenSelected, "enter", "l", "right")}},
+	{ID: "comments-filter", HelpSec: secComments, ReadmeSec: rmComments, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "filter", Long: "filter comments by path, text or author (type to filter, Enter keeps, Esc clears)", Usage: true, Ctx: ctxComments, Bindings: []keyBinding{bindKey(model.commentsStartFilter, "/")}},
+	{ID: "comments-resolve", HelpSec: secComments, ReadmeSec: rmComments, Keys: "x", ReadmeKeys: "`x`", HintKey: "x", Short: "resolve", Long: "mark the selected comment resolved / reopened", Usage: true, Ctx: ctxComments, Bindings: []keyBinding{bindKey(model.commentsResolve, "x")}},
+	{ID: "comments-delete", HelpSec: secComments, ReadmeSec: rmComments, Keys: "d", ReadmeKeys: "`d`", HintKey: "d", Short: "delete", Long: "delete the selected comment (press twice to confirm)", Usage: true, Ctx: ctxComments, Bindings: []keyBinding{bindKey(model.commentsDelete, "d")}},
+	{ID: "comments-export", HelpSec: secComments, ReadmeSec: rmComments, Keys: "y", ReadmeKeys: "`y`", Long: "export open comments to clipboard and .git/diffwalk/comments.md", Usage: true, Ctx: ctxComments, Bindings: []keyBinding{bindKey(model.commentsExport, "y")}},
+	{ID: "comments-send", HelpSec: secComments, ReadmeSec: rmComments, Keys: "Y", ReadmeKeys: "`Y`", Long: "send open comments to a running Claude Code session", Usage: true, Ctx: ctxComments, Bindings: []keyBinding{bindKey(model.commentsSend, "Y")}},
+	{ID: "comments-cancel", HelpSec: secComments, ReadmeSec: rmComments, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "esc", Short: "back", Long: "clear a kept filter first, otherwise back to the tree", Usage: true},
 	{ID: "claude-move", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j` / `g` `G`", HintKey: "↑↓", Short: "move", Long: "move between running sessions", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeMove, "up", "k", "down", "j", "home", "g", "end", "G")}},
 	{ID: "claude-half-down", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "ctrl+d pgdown", ReadmeKeys: "`Ctrl+D` / `PgDn`", Long: "half page down", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeHalfPage, "ctrl+d", "pgdown")}},
 	{ID: "claude-half-up", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "ctrl+u pgup", ReadmeKeys: "`Ctrl+U` / `PgUp`", Long: "half page up", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeHalfPage, "ctrl+u", "pgup")}},
@@ -384,7 +398,7 @@ func helpKeyWidth() int {
 }
 
 // helpSections is the order the help page lists the keymap sections in.
-var helpSections = []string{secNav, secTree, secRepo, secPicker, secDiff, secEditor, secClaude, secHelp, secMouse}
+var helpSections = []string{secNav, secTree, secRepo, secPicker, secDiff, secEditor, secComments, secClaude, secHelp, secMouse}
 
 // helpRow renders one help-page row with the key in a fixed-width column.
 // The row is written into one pre-sized builder with the same bytes as
@@ -557,7 +571,7 @@ func (m model) helpKeymapLines() []string { return m.helpKeymapLinesFor("") }
 func KeymapUsageText() string {
 	var b strings.Builder
 	b.WriteString("keys:\n")
-	sections := []string{secNav, secTree, secRepo, secPicker, secDiff, secEditor, secClaude, secHelp, secMouse}
+	sections := []string{secNav, secTree, secRepo, secPicker, secDiff, secEditor, secComments, secClaude, secHelp, secMouse}
 	first := true
 	for _, sec := range sections {
 		entries := []keyEntry{}
@@ -613,6 +627,8 @@ func readmeKeymapMarkdown() string {
 	table(rmDiff)
 	heading("**Comment editor** (open from the diff page with `i` or double-click; `a` opens the reply editor)")
 	table(rmEditor)
+	heading("**Comments overview** (open from the tree page with `C`)")
+	table(rmComments)
 	heading("**Claude session picker** (open from the diff or tree page with `Y`)")
 	table(rmClaude)
 	heading("**Help overlay** (open with `?`)")

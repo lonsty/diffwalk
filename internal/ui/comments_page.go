@@ -1,0 +1,563 @@
+package ui
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/lonsty/diffwalk/internal/diff"
+)
+
+// commentsOverviewState is the embedded feature unit holding the comments
+// overview page state and the page it returns to.
+type commentsOverviewState struct {
+	commentsPage commentsState
+	commentsPrev page
+}
+
+// commentsState is the comments overview page: every thread in the current
+// range listed with its file, anchor, status, author and summary, with
+// keyboard/mouse navigation, filtering, a jump back to the diff line and
+// inline resolve/delete.
+type commentsState struct {
+	cursor       int
+	offset       int
+	filterMode   bool
+	filter       string
+	filterCursor int
+	click        clickTracker
+	// pendingID/pendingPath remember the row a delete confirmation was armed
+	// for, so the confirmation deletes that comment even if the selection
+	// moved during the prompt.
+	pendingID   string
+	pendingPath string
+	// jumpPath/jumpLine/jumpOld/jumpID carry the target of an Enter jump
+	// until the diff load lands in applyDiffLoaded.
+	jumpPath string
+	jumpLine int // new-side anchor when the comment has one, else 0
+	jumpOld  int
+	jumpID   string
+	jumpSet  bool
+}
+
+// commentRow is one row of the overview list.
+type commentRow struct {
+	path string
+	c    Comment
+}
+
+// commentRowStatus returns the exclusive three-type state label: outdated,
+// resolved or open (outdated wins over resolved, matching the CLI).
+func (m model) commentRowStatus(row commentRow) string {
+	if m.isOutdated(row.path, row.c.ID) {
+		return "outdated"
+	}
+	if row.c.Resolved {
+		return "resolved"
+	}
+	return "open"
+}
+
+// commentRows returns every comment in the current range ordered by path,
+// anchor line, creation time and id.
+func (m model) commentRows() []commentRow {
+	var rows []commentRow
+	for path, byID := range m.comments {
+		for _, c := range byID {
+			rows = append(rows, commentRow{path: path, c: c})
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.path != b.path {
+			return a.path < b.path
+		}
+		al, bl := commentRowLine(a.c), commentRowLine(b.c)
+		if al != bl {
+			return al < bl
+		}
+		if !a.c.CreatedAt.Equal(b.c.CreatedAt) {
+			return a.c.CreatedAt.Before(b.c.CreatedAt)
+		}
+		return a.c.ID < b.c.ID
+	})
+	return rows
+}
+
+// commentRowLine is the display line number of a comment: its new-side line
+// when set, otherwise the old-side line.
+func commentRowLine(c Comment) int {
+	if c.New > 0 {
+		return c.New
+	}
+	return c.Old
+}
+
+// commentRowLabel is the "path:line" label for a row.
+func commentRowLabel(row commentRow) string {
+	if ln := commentRowLine(row.c); ln > 0 {
+		return row.path + ":" + itoa(ln)
+	}
+	return row.path
+}
+
+// commentRowSummary is a single-line summary of a comment's root message.
+func commentRowSummary(c Comment) string {
+	return commentSummaryText(c.RootText())
+}
+
+// commentSummaryText collapses whitespace runs in a comment body to one line.
+func commentSummaryText(s string) string {
+	fields := strings.Fields(s)
+	return strings.Join(fields, " ")
+}
+
+// commentFilterActive reports whether a non-blank filter query is in effect.
+func (m model) commentFilterActive() bool {
+	return strings.TrimSpace(m.commentsPage.filter) != ""
+}
+
+// commentRowMatches reports whether row matches the filter query (path, root
+// body or author, case-insensitive substring).
+func commentRowMatches(row commentRow, q string) bool {
+	if q == "" {
+		return true
+	}
+	lq := strings.ToLower(q)
+	return strings.Contains(strings.ToLower(row.path), lq) ||
+		strings.Contains(strings.ToLower(commentRowSummary(row.c)), lq) ||
+		strings.Contains(strings.ToLower(row.c.RootAuthor()), lq)
+}
+
+// commentsVisible returns the displayed rows: all rows when no filter is kept,
+// otherwise the matching rows in the same order.
+func (m model) commentsVisible() []commentRow {
+	rows := m.commentRows()
+	q := strings.TrimSpace(m.commentsPage.filter)
+	if q == "" {
+		return rows
+	}
+	out := make([]commentRow, 0, len(rows))
+	for _, row := range rows {
+		if commentRowMatches(row, q) {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+// commentsViewport describes the overview page's visible window.
+func (m model) commentsViewport() viewport {
+	return viewport{height: m.bodyHeight(), prefix: 0}
+}
+
+func (m *model) syncCommentsViewport() {
+	vp := m.commentsViewport()
+	s := &m.commentsPage
+	n := len(m.commentsVisible())
+	s.cursor = clamp(s.cursor, 0, max(0, n-1))
+	s.offset = vp.top(s.offset, s.cursor, n)
+}
+
+// openCommentsOverview opens the comments overview page from the tree.
+func (m *model) openCommentsOverview() {
+	m.rereadComments()
+	m.resetTransient()
+	m.listClick.reset()
+	prev := m.cur
+	m.commentsPage = commentsState{}
+	m.commentsPage.jumpPath = ""
+	m.commentsPrev = prev
+	m.cur = pageComments
+}
+
+// closeCommentsOverview returns to the page the overview was opened from.
+func (m *model) closeCommentsOverview() {
+	m.commentsPage.filterMode = false
+	m.commentsPage.filter = ""
+	m.commentsPage.filterCursor = 0
+	m.commentsPage.jumpSet = false
+	back := m.commentsPrev
+	if back == pageComments || back == pageDiff || back == pageClaude || back == pagePicker || back == pageRepo {
+		back = pageTree
+	}
+	m.cur = back
+	m.commentsPrev = pageTree
+}
+
+// commentsSelectedRow returns the selected visible row, if any.
+func (m model) commentsSelectedRow() (commentRow, bool) {
+	vis := m.commentsVisible()
+	if len(vis) == 0 {
+		return commentRow{}, false
+	}
+	return vis[clamp(m.commentsPage.cursor, 0, len(vis)-1)], true
+}
+
+// commentsMove handles up/down/home/end in the visible list.
+func (m model) commentsMove(k string) (tea.Model, tea.Cmd) {
+	s := &m.commentsPage
+	vis := m.commentsVisible()
+	switch k {
+	case "up", "k":
+		if s.cursor > 0 {
+			s.cursor--
+		}
+	case "down", "j":
+		if s.cursor < len(vis)-1 {
+			s.cursor++
+		}
+	case "home", "g":
+		s.cursor = 0
+	case "end", "G":
+		s.cursor = max(0, len(vis)-1)
+	}
+	m.syncCommentsViewport()
+	return m, nil
+}
+
+// commentsHalfPage moves the cursor half a visible page within the list.
+func (m model) commentsHalfPage(k string) (tea.Model, tea.Cmd) {
+	vis := m.commentsVisible()
+	if len(vis) == 0 {
+		return m, nil
+	}
+	delta := m.commentsViewport().halfRows()
+	if k == "pgup" || k == "ctrl+u" {
+		delta = -delta
+	}
+	m.commentsPage.cursor = clamp(m.commentsPage.cursor+delta, 0, len(vis)-1)
+	m.syncCommentsViewport()
+	return m, nil
+}
+
+// commentsStartFilter enters the filter input, keeping any existing query.
+func (m model) commentsStartFilter(k string) (tea.Model, tea.Cmd) {
+	s := &m.commentsPage
+	s.filterMode = true
+	s.filterCursor = len([]rune(s.filter))
+	s.cursor, s.offset = 0, 0
+	return m, nil
+}
+
+// clearCommentsFilter clears the kept query and restores an unfiltered list.
+func (m *model) clearCommentsFilter() {
+	s := &m.commentsPage
+	s.filterMode = false
+	s.filter = ""
+	s.filterCursor = 0
+	vis := m.commentsVisible()
+	s.cursor = clamp(s.cursor, 0, max(0, len(vis)-1))
+	s.offset = 0
+}
+
+// applyCommentsFilterKey handles keys while the filter input is active.
+func (m model) applyCommentsFilterKey(k string) (tea.Model, tea.Cmd) {
+	switch k {
+	case "esc":
+		m.clearCommentsFilter()
+		return m, nil
+	case "enter":
+		m.commentsPage.filterMode = false
+		return m, nil
+	}
+	if nm, cmd, ok := m.applyLineEditKey(k); ok {
+		return nm, cmd
+	}
+	if r, ok := printableInputRune(k); ok {
+		li := m.activeLineInput()
+		li.insertRunes([]rune{r})
+		cmd := m.setPageLineInput(li, true)
+		return m, cmd
+	}
+	return m, nil
+}
+
+// findTreeNodeForPath returns the file node for path in the visible tree,
+// or builds a minimal node from the file entry.
+func (m model) findTreeNodeForPath(path string) *diff.TreeNode {
+	if f := m.fileAt(path); f != nil {
+		return &diff.TreeNode{Name: f.Path, Path: f.Path, File: f}
+	}
+	return nil
+}
+
+// commentsOpenSelected jumps to the selected comment's diff line.
+func (m model) commentsOpenSelected(k string) (tea.Model, tea.Cmd) {
+	row, ok := m.commentsSelectedRow()
+	if !ok {
+		return m, nil
+	}
+	m.rereadComments()
+	// Re-resolve the row after the store re-read in case it changed.
+	if fresh, ok2 := m.commentByID(row.path, row.c.ID); ok2 {
+		row.c = fresh
+	}
+	node := m.findTreeNodeForPath(row.path)
+	if node == nil {
+		m.setNotice(row.path + " is not in the change set")
+		return m, nil
+	}
+	prev := m.commentsPage
+	m.commentsPage = commentsState{filter: prev.filter, filterCursor: prev.filterCursor, jumpPath: row.path, jumpLine: row.c.New, jumpOld: row.c.Old, jumpID: row.c.ID, jumpSet: true}
+	return m, m.openDiff(node)
+}
+
+// commentsResolve toggles the selected comment's resolved state.
+func (m model) commentsResolve(k string) (tea.Model, tea.Cmd) {
+	row, ok := m.commentsSelectedRow()
+	if !ok {
+		return m, nil
+	}
+	if _, found := m.toggleResolveCommentByID(row.path, row.c.ID); !found {
+		m.setNotice("comment not found")
+		return m, nil
+	}
+	m.syncCommentsViewport()
+	return m, nil
+}
+
+// commentsDelete arms the delete confirmation for the selected comment.
+func (m model) commentsDelete(k string) (tea.Model, tea.Cmd) {
+	row, ok := m.commentsSelectedRow()
+	if !ok {
+		return m, nil
+	}
+	m.commentsPage.pendingID = row.c.ID
+	m.commentsPage.pendingPath = row.path
+	m.pendingConfirm = confirmDeleteComment
+	return m, nil
+}
+
+// commentsExport reuses the shared export (clipboard + .git copy).
+func (m model) commentsExport(k string) (tea.Model, tea.Cmd) {
+	m.exportComments()
+	return m, nil
+}
+
+// commentsSend opens the Claude session picker from the overview page.
+func (m model) commentsSend(k string) (tea.Model, tea.Cmd) {
+	return m.openClaudePicker()
+}
+
+// updateComments dispatches overview keys through the keymap table.
+func (m model) updateComments(k string) (tea.Model, tea.Cmd) {
+	nm, cmd, _ := m.dispatchContext(ctxComments, k)
+	return nm, cmd
+}
+
+// renderCommentRow draws one overview row. Matched filter characters get
+// the bold accent treatment; the row is always exactly width columns.
+func (m model) renderCommentRow(row commentRow, selected, hovered bool, width int) string {
+	bg := highlightBg(m.theme, selected, hovered)
+	var b lineBuilder
+	b.prealloc(width)
+	if bg != "" {
+		b.highlighted(bg)
+	}
+	q := strings.TrimSpace(m.commentsPage.filter)
+	writeField := func(baseColor, text string, spans [][2]int) {
+		if q != "" && strings.IndexByte(text, '\033') < 0 {
+			b.writeMatchText(baseColor, false, m.theme.Accent, text, spans)
+		} else {
+			b.addColored(baseColor, text)
+		}
+	}
+	b.add(" ")
+	status := m.commentRowStatus(row)
+	statusColor := m.theme.Body
+	switch status {
+	case "resolved":
+		statusColor = m.theme.Reviewed
+	case "outdated":
+		statusColor = m.theme.Modified
+	}
+	msgs := len(row.c.Messages)
+	noun := "messages"
+	if msgs == 1 {
+		noun = "message"
+	}
+	countText := fmt.Sprintf("(%d %s)", msgs, noun)
+	// Budget the label and status so the author/summary part always fits and
+	// the whole row stays within width.
+	avail := width - 1
+	statusW := vw(status)
+	label := commentRowLabel(row)
+	labelBudget := avail - statusW - 2
+	if labelBudget < 12 {
+		labelBudget = 12
+	}
+	clippedLabel := clipPlain(label, labelBudget)
+	var labelSpans [][2]int
+	if q != "" {
+		labelSpans = substringMatchSpans(clippedLabel, q)
+	}
+	writeField(m.theme.Body, clippedLabel, labelSpans)
+	b.add("  ")
+	if b.Width()+statusW > avail {
+		return b.StringPadded(width)
+	}
+	b.addColored(statusColor, status)
+	rest := avail - b.Width()
+	author := nonEmptyStr(row.c.RootAuthor(), "unknown")
+	summary := commentRowSummary(row.c)
+	countW := vw(countText)
+	// Put the message count at the right when there is room for it plus some
+	// summary; otherwise drop it.
+	showCount := rest >= 2+2+countW+12
+	if showCount {
+		rest -= 2 + countW
+	}
+	if rest > 4 {
+		prefix := author + ": "
+		prefix = clipPlain(prefix, max(1, rest-4))
+		b.add("  ")
+		if q != "" {
+			writeField(m.theme.Dim, prefix, substringMatchSpans(prefix, q))
+		} else {
+			b.addColored(m.theme.Dim, prefix)
+		}
+		if budget := avail - b.Width(); budget > 0 && (showCount || budget > 2) {
+			if showCount {
+				budget -= 2 + countW
+			}
+			if budget > 0 {
+				clipped := clipPlain(summary, budget)
+				if q != "" {
+					writeField(m.theme.Body, clipped, substringMatchSpans(clipped, q))
+				} else {
+					b.addColored(m.theme.Body, clipped)
+				}
+			}
+		}
+	}
+	if showCount && b.Width()+2+countW <= avail {
+		b.addColored(m.theme.Faint, "  "+countText)
+	}
+	return b.StringPadded(width)
+}
+
+// clipPlain cuts a plain (un-styled) string to at most width display columns,
+// appending an ellipsis when it was cut.
+func clipPlain(s string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	if vw(s) <= width {
+		return s
+	}
+	if width == 1 {
+		return "…"
+	}
+	runes := []rune(s)
+	var b strings.Builder
+	w := 0
+	for _, r := range runes {
+		rw := vw(string(r))
+		if w+rw > width-1 {
+			break
+		}
+		b.WriteRune(r)
+		w += rw
+	}
+	b.WriteString("…")
+	return b.String()
+}
+
+// nonEmptyStr returns s when non-blank, otherwise fallback.
+func nonEmptyStr(s, fallback string) string {
+	if strings.TrimSpace(s) == "" {
+		return fallback
+	}
+	return s
+}
+
+// viewComments renders the overview page body.
+func (m model) viewComments() string {
+	bodyH := m.bodyHeight()
+	w := m.width
+	s := &m.commentsPage
+	vis := m.commentsVisible()
+	vp := m.commentsViewport()
+	start := vp.clamp(s.offset, len(vis))
+	lines := make([]string, 0, bodyH)
+	if len(vis) == 0 {
+		if m.commentFilterActive() && len(m.commentRows()) > 0 {
+			hint := "Esc clear filter"
+			if s.filterMode {
+				hint = "type to filter · ⏎ keep · esc clear"
+			}
+			lines = append(lines, centerBlock([]string{
+				fg(m.theme.Body, `no comments match "`+s.filter+`"`),
+				fg(m.theme.Faint, hint),
+			}, w, bodyH)...)
+		} else {
+			lines = append(lines, centerBlock([]string{
+				fg(m.theme.Body, "no comments"),
+				fg(m.theme.Dim, "comments made in the diff page show up here"),
+			}, w, bodyH)...)
+		}
+	}
+	for i := start; i < len(vis) && len(lines) < bodyH; i++ {
+		lines = append(lines, m.renderCommentRow(vis[i], i == s.cursor, m.hoverRow == i+1, w))
+	}
+	for len(lines) < bodyH {
+		lines = append(lines, "")
+	}
+	return m.scaffoldLinesBounded(lines)
+}
+
+// handleCommentsMouse implements click, double-click, wheel and hover on the
+// comments overview page.
+func (m model) handleCommentsMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	s := &m.commentsPage
+	isPress := msg.Action == tea.MouseActionPress
+	visible := len(m.commentsVisible())
+	if isPress && msg.Button == tea.MouseButtonWheelDown {
+		vp := m.commentsViewport()
+		s.offset = vp.scroll(s.offset, visible, 3)
+		return m, nil
+	}
+	if isPress && msg.Button == tea.MouseButtonWheelUp {
+		vp := m.commentsViewport()
+		s.offset = vp.scroll(s.offset, visible, -3)
+		return m, nil
+	}
+	if !isPress || msg.Button != tea.MouseButtonLeft {
+		return m, nil
+	}
+	vp := m.commentsViewport()
+	top := vp.clamp(s.offset, visible)
+	row := m.listIndexAt(msg.Y, vp, top, visible)
+	if row < 0 {
+		return m, nil
+	}
+	if s.click.hit(row, clickNow()) {
+		s.cursor = row
+		m.syncCommentsViewport()
+		return m.commentsOpenSelected("")
+	}
+	s.cursor = row
+	m.syncCommentsViewport()
+	return m, nil
+}
+
+// hoverCommentsAt updates hover state for the overview page.
+func (m model) hoverCommentsAt(msg tea.MouseMsg) model {
+	s := &m.commentsPage
+	visible := len(m.commentsVisible())
+	if visible == 0 {
+		return m
+	}
+	vp := m.commentsViewport()
+	top := vp.clamp(s.offset, visible)
+	row := m.listIndexAt(msg.Y, vp, top, visible)
+	if row >= 0 {
+		m.hoverRow = row + 1
+	} else {
+		m.hoverRow = 0
+	}
+	return m
+}

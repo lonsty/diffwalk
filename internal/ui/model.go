@@ -21,6 +21,7 @@ const (
 	pagePicker
 	pageRepo
 	pageClaude
+	pageComments
 )
 
 // Which end of the comparison the picker edits.
@@ -403,11 +404,12 @@ type model struct {
 	commentState
 	outdatedState
 
-	editor     commentEditor // inline comment editor (independent value type)
-	picker     pickerState   // ref picker page state
-	rps        repoPickerState
-	claudePage claudeState // session picker state
-	prevPage   page        // page to return to when the session picker closes
+	editor                commentEditor // inline comment editor (independent value type)
+	picker                pickerState   // ref picker page state
+	rps                   repoPickerState
+	claudePage            claudeState // session picker state
+	commentsOverviewState             // comments overview page state
+	prevPage              page        // page to return to when the session picker closes
 
 	// repo picker mode: when diffwalk starts outside a git work tree
 	startDir   string
@@ -1170,6 +1172,13 @@ func (m *model) syncAfter(before model, msg tea.Msg) {
 		} else {
 			m.claudePage.offset = m.claudeViewport().clamp(m.claudePage.offset, nv)
 		}
+	case pageComments:
+		nv, ov := len(m.commentsVisible()), len(before.commentsVisible())
+		if resized || m.commentsPage.cursor != before.commentsPage.cursor || nv != ov || m.commentFilterActive() != before.commentFilterActive() {
+			m.syncCommentsViewport()
+		} else {
+			m.commentsPage.offset = m.commentsViewport().clamp(m.commentsPage.offset, nv)
+		}
 	}
 }
 
@@ -1197,6 +1206,9 @@ func (m *model) clampViewports() {
 
 	cvp := m.claudeViewport()
 	m.claudePage.offset = cvp.clamp(m.claudePage.offset, len(m.claudeVisibleSessions()))
+
+	cmp := m.commentsViewport()
+	m.commentsPage.offset = cmp.clamp(m.commentsPage.offset, len(m.commentsVisible()))
 }
 
 func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -1360,6 +1372,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.diffLoading = false
 		if msg.err != nil {
+			m.commentsPage.jumpSet = false
 			m.diffErr = msg.err.Error()
 			m.diffLines = nil
 			m.diffPlain = nil
@@ -1582,6 +1595,7 @@ func (m model) handleConfirmKey(k string) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	}
 	if k != armed.confirmKey() {
+		m.commentsPage.pendingID, m.commentsPage.pendingPath = "", ""
 		m.setNotice(armed.cancelNotice())
 		return m, nil
 	}
@@ -1590,6 +1604,16 @@ func (m model) handleConfirmKey(k string) (tea.Model, tea.Cmd) {
 	}
 	switch armed {
 	case confirmDeleteComment:
+		if m.cur == pageComments {
+			id, path := m.commentsPage.pendingID, m.commentsPage.pendingPath
+			m.commentsPage.pendingID, m.commentsPage.pendingPath = "", ""
+			if id != "" && m.deleteCommentByID(path, id) {
+				m.syncCommentsViewport()
+			} else {
+				m.setNotice("comment not found")
+			}
+			return m, nil
+		}
 		if m.diffOutdatedActive() {
 			id := m.reattachID
 			if !m.deleteCommentByID(m.diffPath, id) {

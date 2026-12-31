@@ -290,7 +290,7 @@ func TestFrameworkDrivenBySyntheticSpec(t *testing.T) {
 		t.Fatalf("synthetic quick action did not run: ok=%v ran=%v", ok, ran)
 	}
 	// Every built-in page declares a view and a status generator.
-	for _, page := range []page{pageTree, pageDiff, pagePicker, pageRepo, pageClaude} {
+	for _, page := range []page{pageTree, pageDiff, pagePicker, pageRepo, pageClaude, pageComments} {
 		mm := m
 		mm.cur = page
 		mm.showHelp = false

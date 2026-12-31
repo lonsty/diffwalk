@@ -6,6 +6,18 @@
 
 ## Requirements
 
+### Requirement: README 与帮助记录评论总览页键位
+
+README 键位块 MUST 包含评论总览页小节（`C` 打开、移动/半页/首尾、`/` 过滤、`Enter` 跳转、`x` 解决/重开、`d` 删除、`y` 导出、`Y` 发送、返回键）且由 keymap 单一来源生成（`UPDATE_README=1 go test ./internal/ui -run TestReadmeKeymapUpToDate` 可重现）；帮助页 MUST 新增 `comments` 段展示同样条目；`--help` 键位列表 MUST 含这些条目。
+
+#### Scenario: README 键位块同步
+- **WHEN** 运行 `UPDATE_README=1 go test ./internal/ui -run TestReadmeKeymapUpToDate` 后再次运行同一测试
+- **THEN** README 键位块包含评论总览页小节且测试通过
+
+#### Scenario: 帮助页与 --help
+- **WHEN** 打开帮助页并运行 `diffwalk --help`
+- **THEN** 二者都列出评论总览页的键位说明
+
 ### Requirement: comment export 子命令导出 Markdown 清单
 
 `diffwalk comment export` SHALL 输出与 TUI `y` 导出相同格式的紧凑 Markdown 评论清单（范围头、`list`/`reply`/`edit`/`resolve` 命令提示、按路径与行排序的评论线程及全部消息），MUST 复用 `comment.Format` 生成文本并遵循与 `list` 相同的范围推导与 `--scope`/`--base`/`--head`/`--compare` 标志语义；范围头的 base/head 标签 MUST 使用每个端点解析后的显示引用（`--scope` 从存储 key 还原分支名或短哈希，`3dot:` 前缀不算作 base 标签的一部分，工作树 head 显示为 `working tree`）。不传 `--status` 时导出 open（未 resolved 且未 outdated）评论集合（与 TUI 一致）；`--status` 可按 open/resolved/outdated 筛选，但 resolved 评论与 TUI 规则一致始终不出现在正文里（resolved 筛选结果只有范围头），未知值以退出码 2 失败；`--status` 需要 outdated 状态可知（由当前工作树推导的范围），否则退出码 1 并提示传 `--base`/`--head`。当范围以 `--scope` 显式给出且 outdated 状态未知时，默认导出在标准错误警告并跳过 outdated 过滤（只导出未 resolved 评论）。`--out FILE` SHALL 原子写入文件（自动创建父目录，临时文件 + 重命名），并在标准输出打印确认行；否则输出到标准输出；导出 MUST NOT 修改数据库。

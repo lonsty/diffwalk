@@ -22,6 +22,7 @@ const (
 	inputHelpSearch
 	inputClaudeFilter
 	inputDiffJump
+	inputCommentsFilter
 )
 
 // textInputKind returns the active text input, or inputNone. The help overlay
@@ -58,6 +59,10 @@ func (m model) textInputKind() textInputKind {
 		if m.claudePage.filterMode {
 			return inputClaudeFilter
 		}
+	case pageComments:
+		if m.commentsPage.filterMode {
+			return inputCommentsFilter
+		}
 	}
 	return inputNone
 }
@@ -85,6 +90,8 @@ func (m *model) blurTextInput() {
 		m.helpSearching = false
 	case inputClaudeFilter:
 		m.claudePage.filterMode = false
+	case inputCommentsFilter:
+		m.commentsPage.filterMode = false
 	}
 }
 
@@ -362,6 +369,8 @@ func (m model) applyTextInput(k string) (tea.Model, tea.Cmd) {
 		return m.applyHelpSearchKey(k)
 	case inputClaudeFilter:
 		return m.applyClaudeFilterKey(k)
+	case inputCommentsFilter:
+		return m.applyCommentsFilterKey(k)
 	}
 	return m, nil
 }
@@ -382,6 +391,8 @@ func (m model) activeLineInput() lineInput {
 		return lineInput{text: m.helpQuery, cursor: m.helpCursor}
 	case inputClaudeFilter:
 		return lineInput{text: m.claudePage.filter, cursor: m.claudePage.filterCursor}
+	case inputCommentsFilter:
+		return lineInput{text: m.commentsPage.filter, cursor: m.commentsPage.filterCursor}
 	}
 	return lineInput{}
 }
@@ -425,6 +436,13 @@ func (m *model) setPageLineInput(l lineInput, textChanged bool) tea.Cmd {
 		s.filter, s.filterCursor = l.text, l.cursor
 		if textChanged {
 			s.cursor = clamp(s.cursor, 0, max(0, len(m.claudeVisibleSessions())-1))
+			s.offset = 0
+		}
+	case inputCommentsFilter:
+		s := &m.commentsPage
+		s.filter, s.filterCursor = l.text, l.cursor
+		if textChanged {
+			s.cursor = clamp(s.cursor, 0, max(0, len(m.commentsVisible())-1))
 			s.offset = 0
 		}
 	}

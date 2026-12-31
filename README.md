@@ -629,6 +629,7 @@ the file to read when a terminal refuses OSC 52.
 | `1`–`2` | tree header quick buttons: baseline to working tree, last n commits |
 | `b` / `h` | choose base / head ref |
 | `c` | switch compare mode (2-dot direct / 3-dot from merge-base) |
+| `C` | open the comments overview (all threads in the range, jump/resolve/delete) |
 | `y` | export open comments to clipboard and .git/diffwalk/comments.md |
 | `Y` | send open comments to a running Claude Code session |
 | `r` | reload change list |
@@ -685,6 +686,21 @@ the file to read when a terminal refuses OSC 52.
 | `Ctrl+O` | open the comment in $VISUAL/$EDITOR and load the edited text back (undoable) |
 | `Esc` | cancel without saving (press twice when the text was modified) |
 | `Ctrl+C` | quit diffwalk (press twice when the text was modified) |
+
+**Comments overview** (open from the tree page with `C`)
+
+| Key | Action |
+|---|---|
+| `↑` `↓` / `k` `j` / `g` `G` | move between comment rows |
+| `Ctrl+D` / `PgDn` | half page down |
+| `Ctrl+U` / `PgUp` | half page up |
+| `Enter` / `l` / `→` | jump to the comment's diff line |
+| `/` | filter comments by path, text or author (type to filter, Enter keeps, Esc clears) |
+| `x` | mark the selected comment resolved / reopened |
+| `d` | delete the selected comment (press twice to confirm) |
+| `y` | export open comments to clipboard and .git/diffwalk/comments.md |
+| `Y` | send open comments to a running Claude Code session |
+| `Esc` / `q` | clear a kept filter first, otherwise back to the tree |
 
 **Claude session picker** (open from the diff or tree page with `Y`)
 
@@ -843,6 +859,20 @@ diffwalk view for it; `Esc` / `q` steps back one level: the diff returns to
 the tree first, then the tree returns to the picker (a kept filter is cleared
 before the picker itself quits). Review marks and comments are stored per repository in the global
 `~/.diffwalk/diffwalk.db`, so they are kept across visits.
+
+## Comments overview
+
+Press `C` on the tree page to open a flat list of every comment thread in the
+current range, ordered by path and line: each row shows `path:line`, its
+status (`open`, `resolved` or `outdated`), the root author, a one-line summary
+and the message count. `↑`/`↓` (or `k`/`j`), `Ctrl+D`/`PgDn`, `Ctrl+U`/`PgUp`
+and `g`/`G` move through the list; `/` filters by path, summary text or author
+(matched characters are highlighted; `Enter` keeps the query, `Esc` clears
+it). `Enter` jumps to the comment's line in the diff (unfolding a folded
+comment); `x` resolves or reopens it in place; `d` deletes it (press twice to
+confirm); `y` and `Y` use the same export and Claude-session send paths as the
+diff page. `Esc`/`q` return to the tree; the mouse selects, double-clicks to
+jump and wheels the list.
 
 ## Comment CLI
 

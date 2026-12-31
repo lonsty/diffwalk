@@ -80,6 +80,8 @@ func (m model) underlyingPageSpec() pageSpec {
 		return repoPickerPage
 	case pageClaude:
 		return claudePage
+	case pageComments:
+		return commentsPage
 	}
 	return treePage
 }
@@ -650,6 +652,66 @@ func init() {
 		},
 		Mouse: func(m model, msg tea.MouseMsg) (tea.Model, tea.Cmd, bool) {
 			nm, cmd := m.handleRepoMouse(msg)
+			return nm, cmd, true
+		},
+	}
+}
+
+var commentsPage pageSpec
+
+func init() {
+	commentsPage = pageSpec{
+		Title: segsTitle,
+		TitleSegs: func(m model) []pageTitleSeg {
+			visible := len(m.commentsVisible())
+			detail := countNoun(visible, "comment")
+			if m.commentFilterActive() {
+				detail += " · " + itoa(visible) + " of " + itoa(len(m.commentRows()))
+			}
+			return []pageTitleSeg{{text: "comments"}, {text: detail}}
+		},
+		Right:  func(m model) string { return m.headerChips() },
+		Chips:  true,
+		View:   func(m model) string { return m.viewComments() },
+		Status: func(m model) (string, string) { return "", "" },
+		Quick:  func(m model) []quickAction { return nil },
+		Badge: func(m model) string {
+			if m.commentFilterActive() {
+				return "filter " + strings.TrimSpace(m.commentsPage.filter)
+			}
+			if m.commentsPage.filterMode {
+				return "filter"
+			}
+			return ""
+		},
+		Hint: func(m model) string {
+			if m.commentsPage.filterMode {
+				return m.hintGroupItems(hint("filter-type"), hint("filter-backspace"), hint("filter-keep"), hint("filter-clear"))
+			}
+			if m.pendingConfirm == confirmDeleteComment {
+				return m.hintGroupItems(hint("confirm-delete"), hint("confirm-cancel"))
+			}
+			return m.hintGroupItems(hint("comments-move"), hint("comments-open"), hint("comments-filter"), hint("comments-resolve"), hint("comments-delete"), hint("comments-cancel"))
+		},
+		Tail: func(m model) string {
+			vis := m.commentsVisible()
+			if len(vis) == 0 {
+				return ""
+			}
+			vp := m.commentsViewport()
+			start := vp.clamp(m.commentsPage.offset, len(vis))
+			end := min(start+vp.listRows(), len(vis))
+			return fmt.Sprintf(" %d/%d · rows %d-%d ", m.commentsPage.cursor+1, len(vis), start+1, end)
+		},
+		Keys: func(m model, k string) (tea.Model, tea.Cmd, bool) {
+			nm, cmd := m.updateComments(k)
+			return nm, cmd, true
+		},
+		Hover: func(m model, msg tea.MouseMsg) model {
+			return m.hoverCommentsAt(msg)
+		},
+		Mouse: func(m model, msg tea.MouseMsg) (tea.Model, tea.Cmd, bool) {
+			nm, cmd := m.handleCommentsMouse(msg)
 			return nm, cmd, true
 		},
 	}

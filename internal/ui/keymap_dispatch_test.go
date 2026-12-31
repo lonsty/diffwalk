@@ -40,7 +40,7 @@ func TestKeymapDispatchUniqueAndComplete(t *testing.T) {
 			}
 		}
 	}
-	for _, ctx := range []keyContext{ctxTree, ctxDiff, ctxPicker, ctxRepo, ctxClaude} {
+	for _, ctx := range []keyContext{ctxTree, ctxDiff, ctxPicker, ctxRepo, ctxClaude, ctxComments} {
 		if len(seen[ctx]) == 0 {
 			t.Fatalf("context %v has no bindings", ctx)
 		}
@@ -162,11 +162,12 @@ func TestKeymapDispatchResolvesEveryContextKeyViaRealInput(t *testing.T) {
 		return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
 	}
 	for ctx, keys := range map[keyContext][]string{
-		ctxTree:   {"up", "k", "down", "j", "enter", "l", "right", "left", " ", "tab", "shift+tab", "shift+up", "shift+down", "g", "G", "a", "/", "n", "N", "I", "b", "h", "c", "y", "Y", "r", "R", "V", "ctrl+d", "pgdown", "ctrl+u", "pgup"},
-		ctxDiff:   {"down", "j", "up", "k", "ctrl+d", "pgdown", " ", "ctrl+u", "pgup", "g", "G", "n", "N", "J", "K", "/", "]", "[", "f", "c", "b", "h", "i", "m", "r", "}", "{", "z", "x", "d", "y", "Y", ":", "shift+left", "shift+right"},
-		ctxPicker: {"b", "h", "tab", "left", "right", "l", "up", "k", "down", "j", "g", "G", "/", "enter", "r", "ctrl+d", "pgdown", "ctrl+u", "pgup"},
-		ctxRepo:   {"up", "k", "down", "j", "enter", "l", "right", "h", "left", "tab", " ", "shift+down", "shift+up", "r", "g", "G", "ctrl+d", "pgdown", "ctrl+u", "pgup"},
-		ctxClaude: {"up", "k", "down", "j", "g", "G", "enter", "l", "right", "r", "ctrl+d", "pgdown", "ctrl+u", "pgup"},
+		ctxTree:     {"up", "k", "down", "j", "enter", "l", "right", "left", " ", "tab", "shift+tab", "shift+up", "shift+down", "g", "G", "a", "/", "n", "N", "I", "b", "h", "c", "y", "Y", "r", "R", "V", "ctrl+d", "pgdown", "ctrl+u", "pgup"},
+		ctxDiff:     {"down", "j", "up", "k", "ctrl+d", "pgdown", " ", "ctrl+u", "pgup", "g", "G", "n", "N", "J", "K", "/", "]", "[", "f", "c", "b", "h", "i", "m", "r", "}", "{", "z", "x", "d", "y", "Y", ":", "shift+left", "shift+right"},
+		ctxPicker:   {"b", "h", "tab", "left", "right", "l", "up", "k", "down", "j", "g", "G", "/", "enter", "r", "ctrl+d", "pgdown", "ctrl+u", "pgup"},
+		ctxRepo:     {"up", "k", "down", "j", "enter", "l", "right", "h", "left", "tab", " ", "shift+down", "shift+up", "r", "g", "G", "ctrl+d", "pgdown", "ctrl+u", "pgup"},
+		ctxClaude:   {"up", "k", "down", "j", "g", "G", "enter", "l", "right", "r", "ctrl+d", "pgdown", "ctrl+u", "pgup"},
+		ctxComments: {"up", "k", "down", "j", "g", "G", "enter", "l", "right", "/", "x", "d", "y", "Y", "ctrl+d", "pgdown", "ctrl+u", "pgup"},
 	} {
 		for _, k := range keys {
 			var m model
@@ -187,6 +188,10 @@ func TestKeymapDispatchResolvesEveryContextKeyViaRealInput(t *testing.T) {
 				m.width, m.height = 100, 30
 				m.prevPage = pageDiff
 				m.cur = pageClaude
+			case ctxComments:
+				m = diffModelWithLines(t, unifiedLines())
+				m.width, m.height = 100, 30
+				m.cur = pageComments
 			}
 			func() {
 				defer func() {
@@ -222,7 +227,7 @@ func TestKeymapEntriesHaveDispatchField(t *testing.T) {
 	// dispatchContext call must resolve through keyDispatch.
 	if keyDispatch[ctxTree]["j"] == nil || keyDispatch[ctxDiff]["i"] == nil ||
 		keyDispatch[ctxPicker]["enter"] == nil || keyDispatch[ctxRepo]["r"] == nil ||
-		keyDispatch[ctxClaude]["r"] == nil {
+		keyDispatch[ctxClaude]["r"] == nil || keyDispatch[ctxComments]["x"] == nil {
 		t.Fatal("keyDispatch missing expected page handlers")
 	}
 	if !strings.Contains(KeymapUsageText(), "tree:") {

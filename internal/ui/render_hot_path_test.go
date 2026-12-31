@@ -24,6 +24,7 @@ func TestPageSpecPrebuiltReuse(t *testing.T) {
 		{pagePicker, pickerPage},
 		{pageRepo, repoPickerPage},
 		{pageClaude, claudePage},
+		{pageComments, commentsPage},
 	}
 	for _, c := range cases {
 		m.cur = c.cur

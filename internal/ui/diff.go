@@ -134,6 +134,10 @@ func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
 		m.diffFull = false
 		m.diffFullFallback = false
 	}
+	// A pending overview jump applies only to the load this openDiff starts.
+	if m.commentsPage.jumpSet && m.commentsPage.jumpPath != n.Path {
+		m.commentsPage.jumpSet = false
+	}
 	// Marking a file reviewed happens once the load confirms its content
 	// fingerprint; see applyDiffFingerprint. A file whose content changed
 	// since it was marked reviewed is invalidated instead of re-marked.
@@ -283,6 +287,7 @@ func (m *model) syncTreeCursorToDiff() {
 }
 
 func (m *model) closeDiff() {
+	m.commentsPage.jumpSet = false
 	m.syncTreeCursorToDiff()
 	m.resetTransient()
 	m.listClick.reset()
@@ -331,7 +336,59 @@ func (m *model) applyDiffLoaded(text []string, raw string) tea.Cmd {
 	m.diffCur = m.logicalLine(clamp(m.diffCur, 0, max(0, len(m.diffLines)-1)))
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
+	m.applyCommentsJump()
 	return m.refreshSearch(true)
+}
+
+// applyCommentsJump lands a pending jump from the comments overview page: it
+// finds the rendered line carrying the comment's anchor (new side only when
+// the comment has a new-side anchor, otherwise old side), scrolls the cursor
+// there and expands that comment's fold.
+func (m *model) applyCommentsJump() {
+	s := &m.commentsPage
+	if !s.jumpSet || s.jumpPath != m.diffPath {
+		return
+	}
+	s.jumpSet = false
+	newLine, oldLine, targetID := s.jumpLine, s.jumpOld, s.jumpID
+	idx := -1
+	if newLine > 0 {
+		for i, mt := range m.diffMeta {
+			if !mt.continuation && mt.new == newLine {
+				idx = i
+				break
+			}
+		}
+	}
+	if idx < 0 && oldLine > 0 {
+		for i, mt := range m.diffMeta {
+			if !mt.continuation && mt.old == oldLine {
+				idx = i
+				break
+			}
+		}
+	}
+	if idx < 0 {
+		line := newLine
+		if line == 0 {
+			line = oldLine
+		}
+		m.setNotice("line " + itoa(line) + " is not in this diff")
+		return
+	}
+	if targetID != "" {
+		// Expand only the jumped-to comment; an explicit false override
+		// also unfolds resolved comments (which default to folded).
+		if m.foldedComments == nil {
+			m.foldedComments = map[string]bool{}
+		}
+		m.foldedComments[foldKey(m.diffPath, targetID)] = false
+	}
+	m.scrollToLine(idx)
+	// Rebuild so the unfolded card shows, then place the cursor on the code
+	// line again (rebuild keeps diffCur's logical line).
+	m.rebuildDiffDisplay()
+	m.scrollToLine(idx)
 }
 
 // computeDiffWidthLimit measures the widest rendered plain line for the

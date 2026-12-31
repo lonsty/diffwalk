@@ -90,7 +90,7 @@ func TestKeymapHintIDsResolve(t *testing.T) {
 	_ = om.pageSpec().Hint(om)
 
 	// Picker, repo, claude, help hints.
-	for _, cur := range []page{pagePicker, pageRepo, pageClaude} {
+	for _, cur := range []page{pagePicker, pageRepo, pageClaude, pageComments} {
 		m.cur = cur
 		if m.pageSpec().Hint(m) == "" {
 			t.Fatalf("hint empty for page %v", cur)

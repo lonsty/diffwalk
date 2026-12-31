@@ -297,6 +297,12 @@ func (m model) treePickRef(k string) (tea.Model, tea.Cmd) {
 	return m.openPicker(editHead)
 }
 
+// treeComments opens the comments overview page (all threads in the range).
+func (m model) treeComments(k string) (tea.Model, tea.Cmd) {
+	m.openCommentsOverview()
+	return m, nil
+}
+
 func (m model) treeCompare(k string) (tea.Model, tea.Cmd) {
 	m.compare = otherCompare(m.compare)
 	m.cursor, m.offset = 0, 0
