@@ -21,12 +21,70 @@ type commentsOverviewState struct {
 // range listed with its file, anchor, status, author and summary, with
 // keyboard/mouse navigation, filtering, a jump back to the diff line and
 // inline resolve/delete.
+// commentsStateFilter is the comments overview's status filter cycle.
+type commentsStateFilter int
+
+const (
+	commentsFilterAll commentsStateFilter = iota
+	commentsFilterOpen
+	commentsFilterResolved
+	commentsFilterOutdated
+	commentsFilterUnresolved
+)
+
+// commentsStateFilters is the cycle order for s/S.
+var commentsStateFilters = []commentsStateFilter{
+	commentsFilterAll, commentsFilterOpen, commentsFilterResolved,
+	commentsFilterOutdated, commentsFilterUnresolved,
+}
+
+// next cycles the state filter in dir (+1 forward, -1 backward).
+func (f commentsStateFilter) next(dir int) commentsStateFilter {
+	for i, v := range commentsStateFilters {
+		if v == f {
+			n := len(commentsStateFilters)
+			return commentsStateFilters[(i+dir+n)%n]
+		}
+	}
+	return commentsFilterAll
+}
+
+func (f commentsStateFilter) label() string {
+	switch f {
+	case commentsFilterOpen:
+		return "open"
+	case commentsFilterResolved:
+		return "resolved"
+	case commentsFilterOutdated:
+		return "outdated"
+	case commentsFilterUnresolved:
+		return "unresolved"
+	}
+	return "all"
+}
+
+// matches reports whether a row's current status passes the filter.
+func (f commentsStateFilter) matches(status string) bool {
+	switch f {
+	case commentsFilterOpen:
+		return status == "open"
+	case commentsFilterResolved:
+		return status == "resolved"
+	case commentsFilterOutdated:
+		return status == "outdated"
+	case commentsFilterUnresolved:
+		return status == "open" || status == "outdated"
+	}
+	return true
+}
+
 type commentsState struct {
 	cursor       int
 	offset       int
 	filterMode   bool
 	filter       string
 	filterCursor int
+	stateFilter  commentsStateFilter
 	click        clickTracker
 	// pendingID/pendingPath remember the row a delete confirmation was armed
 	// for, so the confirmation deletes that comment even if the selection
@@ -136,16 +194,44 @@ func commentRowMatches(row commentRow, q string) bool {
 func (m model) commentsVisible() []commentRow {
 	rows := m.commentRows()
 	q := strings.TrimSpace(m.commentsPage.filter)
-	if q == "" {
+	sf := m.commentsPage.stateFilter
+	if q == "" && sf == commentsFilterAll {
 		return rows
 	}
 	out := make([]commentRow, 0, len(rows))
 	for _, row := range rows {
+		if !sf.matches(m.commentRowStatus(row)) {
+			continue
+		}
 		if commentRowMatches(row, q) {
 			out = append(out, row)
 		}
 	}
 	return out
+}
+
+// commentsStateFilterKey cycles the status filter (s forward, S backward).
+func (m model) commentsStateFilterKey(k string) (tea.Model, tea.Cmd) {
+	dir := 1
+	if k == "S" {
+		dir = -1
+	}
+	m.commentsPage.stateFilter = m.commentsPage.stateFilter.next(dir)
+	m.syncCommentsViewport()
+	return m, nil
+}
+
+// commentsStateFiltered reports whether a status filter other than all is
+// active.
+func (m model) commentsStateFiltered() bool {
+	return m.commentsPage.stateFilter != commentsFilterAll
+}
+
+// clearCommentsStateFilter resets the status filter and keeps the cursor
+// inside the restored list.
+func (m *model) clearCommentsStateFilter() {
+	m.commentsPage.stateFilter = commentsFilterAll
+	m.syncCommentsViewport()
 }
 
 // commentsViewport describes the overview page's visible window.
@@ -301,7 +387,7 @@ func (m model) commentsOpenSelected(k string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	prev := m.commentsPage
-	m.commentsPage = commentsState{filter: prev.filter, filterCursor: prev.filterCursor, jumpPath: row.path, jumpLine: row.c.New, jumpOld: row.c.Old, jumpID: row.c.ID, jumpSet: true}
+	m.commentsPage = commentsState{filter: prev.filter, filterCursor: prev.filterCursor, stateFilter: prev.stateFilter, jumpPath: row.path, jumpLine: row.c.New, jumpOld: row.c.Old, jumpID: row.c.ID, jumpSet: true}
 	return m, m.openDiff(node)
 }
 
@@ -484,13 +570,16 @@ func (m model) viewComments() string {
 	start := vp.clamp(s.offset, len(vis))
 	lines := make([]string, 0, bodyH)
 	if len(vis) == 0 {
-		if m.commentFilterActive() && len(m.commentRows()) > 0 {
+		if (m.commentFilterActive() || m.commentsStateFiltered()) && len(m.commentRows()) > 0 {
 			hint := "Esc clear filter"
 			if s.filterMode {
 				hint = "type to filter · ⏎ keep · esc clear"
+			} else if m.commentsStateFiltered() && !m.commentFilterActive() {
+				hint = "Esc clear state filter"
 			}
+			msg := m.commentsNoMatchText()
 			lines = append(lines, centerBlock([]string{
-				fg(m.theme.Body, `no comments match "`+s.filter+`"`),
+				fg(m.theme.Body, msg),
 				fg(m.theme.Faint, hint),
 			}, w, bodyH)...)
 		} else {
@@ -542,6 +631,24 @@ func (m model) handleCommentsMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	s.cursor = row
 	m.syncCommentsViewport()
 	return m, nil
+}
+
+// commentsNoMatchText is the centred no-match message: the query, the status
+// filter or both.
+func (m model) commentsNoMatchText() string {
+	q := strings.TrimSpace(m.commentsPage.filter)
+	state := ""
+	if m.commentsStateFiltered() {
+		state = "state: " + m.commentsPage.stateFilter.label()
+	}
+	switch {
+	case q != "" && state != "":
+		return `no comments match "` + q + `" (` + state + `)`
+	case state != "":
+		return "no comments match (" + state + ")"
+	default:
+		return `no comments match "` + q + `"`
+	}
 }
 
 // hoverCommentsAt updates hover state for the overview page.

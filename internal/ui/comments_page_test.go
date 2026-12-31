@@ -573,3 +573,231 @@ func TestCommentsOverviewStaleJumpClearedOnErrorAndOtherFile(t *testing.T) {
 		t.Fatal("opening another file should clear the stale jump")
 	}
 }
+
+func TestCommentsOverviewStateFilter(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 20
+	m.comments = map[string]map[string]Comment{}
+	addTestComment(t, &m, "a.txt", 2, "open thread")
+	c2 := addTestComment(t, &m, "b.txt", 1, "resolved thread")
+	c3 := addTestComment(t, &m, "c.txt", 1, "outdated thread")
+	// b.txt is resolved; c.txt is marked outdated in the model's outdated map.
+	c2.Resolved = true
+	c2.ResolvedBy = "ann"
+	if _, err := m.store.SetResolved(c2.ID, true, m.actor); err != nil {
+		t.Fatal(err)
+	}
+	m.comments["b.txt"][c2.ID] = c2
+	m.outdatedComments = map[string]map[string]bool{"c.txt": {c3.ID: true}}
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'C'}})
+	m = nm.(model)
+	if len(m.commentsVisible()) != 3 {
+		t.Fatalf("initial rows = %d", len(m.commentsVisible()))
+	}
+
+	// s cycles all -> open -> resolved -> outdated -> unresolved -> all.
+	// c3 is both resolved and outdated; commentRowStatus reports outdated
+	// first, so resolved mode yields only c2 (1 row), outdated mode yields
+	// c3 (1 row) and unresolved yields c1 + c3 (2 rows).
+	open := []int{1, 1, 1, 2, 3}
+	steps := []commentsStateFilter{commentsFilterOpen, commentsFilterResolved, commentsFilterOutdated, commentsFilterUnresolved, commentsFilterAll}
+	for i, want := range steps {
+		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+		m = nm.(model)
+		if m.commentsPage.stateFilter != want {
+			t.Fatalf("step %d: state filter = %v, want %v", i, m.commentsPage.stateFilter, want)
+		}
+		if got := len(m.commentsVisible()); got != open[i] {
+			t.Fatalf("step %d (%v): rows = %d, want %d", i, want, got, open[i])
+		}
+		title := stripANSI(m.pageSpec().Title(m))
+		if want == commentsFilterAll {
+			if strings.Contains(title, "only") {
+				t.Fatalf("all filter title should not say only: %q", title)
+			}
+			if b := m.pageSpec().Badge(m); strings.Contains(b, "state:") {
+				t.Fatalf("all filter badge should be empty: %q", b)
+			}
+		} else {
+			if !strings.Contains(title, want.label()+" only") {
+				t.Fatalf("title = %q, want %q only", title, want.label())
+			}
+			if b := m.pageSpec().Badge(m); b != "state: "+want.label() {
+				t.Fatalf("badge = %q, want state: %s", b, want.label())
+			}
+		}
+	}
+	// S cycles backwards from all to unresolved.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'S'}})
+	m = nm.(model)
+	if m.commentsPage.stateFilter != commentsFilterUnresolved || len(m.commentsVisible()) != 2 {
+		t.Fatalf("S from all: filter=%v rows=%d", m.commentsPage.stateFilter, len(m.commentsVisible()))
+	}
+	// unresolved rows are open + outdated (not resolved).
+	for _, row := range m.commentsVisible() {
+		if st := m.commentRowStatus(row); st == "resolved" {
+			t.Fatalf("unresolved filter returned a resolved row: %+v", row)
+		}
+	}
+}
+
+func TestCommentsOverviewStateAndTextFilterCombine(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 20
+	m.comments = map[string]map[string]Comment{}
+	addTestComment(t, &m, "a.txt", 2, "fix parser")
+	addTestComment(t, &m, "b.txt", 1, "fix renderer")
+	c3 := addTestComment(t, &m, "c.txt", 1, "fix renderer old")
+	c3.Resolved = true
+	m.comments["c.txt"][c3.ID] = c3
+	m.outdatedComments = map[string]map[string]bool{"c.txt": {c3.ID: true}}
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'C'}})
+	m = nm.(model)
+	// state = unresolved -> a.txt (open) + b.txt (open), c.txt outdated? c3 is
+	// both resolved and outdated: outdated wins in commentRowStatus, so it is
+	// unresolved too.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'S'}})
+	m = nm.(model)
+	if len(m.commentsVisible()) != 3 {
+		t.Fatalf("unresolved rows = %d", len(m.commentsVisible()))
+	}
+	// Add a text filter that keeps only the renderer rows: combined AND.
+	m.commentsPage.filter = "renderer"
+	vis := m.commentsVisible()
+	if len(vis) != 2 {
+		t.Fatalf("combined rows = %d: %+v", len(vis), vis)
+	}
+	for _, row := range vis {
+		if row.path == "a.txt" {
+			t.Fatalf("text filter not applied: %+v", row)
+		}
+	}
+	// Badge combines both conditions with " · ".
+	m.commentsPage.filterMode = false
+	if b := m.pageSpec().Badge(m); b != "filter renderer · state: unresolved" {
+		t.Fatalf("badge = %q", b)
+	}
+	// Title shows the of-count and the state suffix.
+	title := stripANSI(m.pageSpec().Title(m))
+	if !strings.Contains(title, "2 of 3") || !strings.Contains(title, "unresolved only") {
+		t.Fatalf("title = %q", title)
+	}
+	// No match message names both conditions.
+	m.commentsPage.filter = "zzz"
+	m.commentsPage.cursor = 0
+	view := stripANSI(m.View())
+	if !strings.Contains(view, `no comments match "zzz" (state: unresolved)`) {
+		t.Fatalf("no-match view missing combined condition:\n%s", view)
+	}
+	// State-only no match names the state alone.
+	m.commentsPage.filter = ""
+	m.commentsPage.stateFilter = commentsFilterResolved
+	m.comments = map[string]map[string]Comment{"a.txt": m.comments["a.txt"]}
+	view = stripANSI(m.View())
+	if !strings.Contains(view, "no comments match (state: resolved)") {
+		t.Fatalf("state-only no-match view:\n%s", view)
+	}
+}
+
+func TestCommentsOverviewStateFilterEscLadder(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 20
+	m.comments = map[string]map[string]Comment{}
+	addTestComment(t, &m, "a.txt", 2, "only open")
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'C'}})
+	m = nm.(model)
+	// state=open + query, then Esc twice: first clears the query (state kept),
+	// second clears the state filter (stays on the page), third returns.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	m = nm.(model)
+	m.commentsPage.filter = "open"
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	if m.cur != pageComments || m.commentFilterActive() || m.commentsPage.stateFilter != commentsFilterOpen {
+		t.Fatalf("first esc: cur=%v filter=%q state=%v", m.cur, m.commentsPage.filter, m.commentsPage.stateFilter)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	if m.cur != pageComments || m.commentsStateFiltered() {
+		t.Fatalf("second esc: cur=%v state=%v", m.cur, m.commentsPage.stateFilter)
+	}
+	if len(m.commentsVisible()) != 1 {
+		t.Fatalf("rows after clearing state filter = %d", len(m.commentsVisible()))
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	if m.cur != pageTree {
+		t.Fatalf("third esc should return to tree, cur=%v", m.cur)
+	}
+}
+
+func TestCommentsOverviewStateFilterDoesNotMutateComments(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 20
+	m.comments = map[string]map[string]Comment{}
+	c1 := addTestComment(t, &m, "a.txt", 2, "keep open")
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'C'}})
+	m = nm.(model)
+	// Cycle through every state filter; the comment stays open and unchanged.
+	for i := 0; i < len(commentsStateFilters); i++ {
+		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+		m = nm.(model)
+	}
+	if m.commentsVisible()[0].c.ID != c1.ID || m.comments["a.txt"][c1.ID].Resolved {
+		t.Fatalf("filtering mutated the comment: %+v", m.comments["a.txt"][c1.ID])
+	}
+}
+
+func TestCommentsOverviewStateFilterSurvivesJumpAndClearSyncs(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 30
+	m.comments = map[string]map[string]Comment{}
+	addTestComment(t, &m, "a.txt", 2, "jump me")
+	addTestComment(t, &m, "b.txt", 1, "resolved one")
+	// Resolve the b.txt one in the store+map so state filter resolved sees it.
+	for id, c := range m.comments["b.txt"] {
+		c.Resolved = true
+		m.comments["b.txt"][id] = c
+		if _, err := m.store.SetResolved(id, true, m.actor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'C'}})
+	m = nm.(model)
+	// state = resolved, jump via Enter to the resolved comment; the jump state
+	// must keep the resolved filter so returning shows the filtered list.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	m = nm.(model)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	m = nm.(model)
+	if m.commentsPage.stateFilter != commentsFilterResolved {
+		t.Fatalf("state filter = %v", m.commentsPage.stateFilter)
+	}
+	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	if cmd == nil || m.cur != pageDiff {
+		t.Fatalf("Enter jump: cur=%v cmd=%v", m.cur, cmd != nil)
+	}
+	if m.commentsPage.stateFilter != commentsFilterResolved {
+		t.Fatalf("jump dropped the state filter: %v", m.commentsPage.stateFilter)
+	}
+	// State-only no-match hint reads "Esc clear state filter".
+	m.cur = pageComments
+	m.commentsPage.filter = ""
+	m.commentsPage.stateFilter = commentsFilterOutdated
+	m.commentsPage.jumpSet = false
+	view := stripANSI(m.View())
+	if !strings.Contains(view, "Esc clear state filter") {
+		t.Fatalf("state-only no-match hint wrong:\n%s", view)
+	}
+	// Clearing the state filter resyncs the viewport.
+	m.commentsPage.offset = 99
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	if m.commentsStateFiltered() {
+		t.Fatal("Esc should clear the state filter")
+	}
+	if m.commentsPage.offset > len(m.commentsVisible()) {
+		t.Fatalf("offset not resynced after clear: %d", m.commentsPage.offset)
+	}
+}

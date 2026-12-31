@@ -696,6 +696,7 @@ the file to read when a terminal refuses OSC 52.
 | `Ctrl+U` / `PgUp` | half page up |
 | `Enter` / `l` / `→` | jump to the comment's diff line |
 | `/` | filter comments by path, text or author (type to filter, Enter keeps, Esc clears) |
+| `s` / `S` | cycle comment state filter: all / open / resolved / outdated / unresolved (S cycles backwards) |
 | `x` | mark the selected comment resolved / reopened |
 | `d` | delete the selected comment (press twice to confirm) |
 | `y` | export open comments to clipboard and .git/diffwalk/comments.md |
@@ -868,7 +869,10 @@ status (`open`, `resolved` or `outdated`), the root author, a one-line summary
 and the message count. `↑`/`↓` (or `k`/`j`), `Ctrl+D`/`PgDn`, `Ctrl+U`/`PgUp`
 and `g`/`G` move through the list; `/` filters by path, summary text or author
 (matched characters are highlighted; `Enter` keeps the query, `Esc` clears
-it). `Enter` jumps to the comment's line in the diff (unfolding a folded
+it), and `s`/`S` cycle a state filter (all / open / resolved / outdated /
+unresolved, where unresolved is open + outdated); the two filters combine,
+the title appends `<state> only`, the footer badge shows `state: <state>`, and
+`Esc` clears the query first, then the state filter, then returns to the tree. `Enter` jumps to the comment's line in the diff (unfolding a folded
 comment); `x` resolves or reopens it in place; `d` deletes it (press twice to
 confirm); `y` and `Y` use the same export and Claude-session send paths as the
 diff page. `Esc`/`q` return to the tree; the mouse selects, double-clicks to

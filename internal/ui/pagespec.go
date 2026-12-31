@@ -665,8 +665,11 @@ func init() {
 		TitleSegs: func(m model) []pageTitleSeg {
 			visible := len(m.commentsVisible())
 			detail := countNoun(visible, "comment")
-			if m.commentFilterActive() {
+			if m.commentFilterActive() || m.commentsStateFiltered() {
 				detail += " · " + itoa(visible) + " of " + itoa(len(m.commentRows()))
+			}
+			if m.commentsStateFiltered() {
+				detail += " · " + m.commentsPage.stateFilter.label() + " only"
 			}
 			return []pageTitleSeg{{text: "comments"}, {text: detail}}
 		},
@@ -676,13 +679,16 @@ func init() {
 		Status: func(m model) (string, string) { return "", "" },
 		Quick:  func(m model) []quickAction { return nil },
 		Badge: func(m model) string {
+			var parts []string
 			if m.commentFilterActive() {
-				return "filter " + strings.TrimSpace(m.commentsPage.filter)
+				parts = append(parts, "filter "+strings.TrimSpace(m.commentsPage.filter))
+			} else if m.commentsPage.filterMode {
+				parts = append(parts, "filter")
 			}
-			if m.commentsPage.filterMode {
-				return "filter"
+			if m.commentsStateFiltered() {
+				parts = append(parts, "state: "+m.commentsPage.stateFilter.label())
 			}
-			return ""
+			return strings.Join(parts, " · ")
 		},
 		Hint: func(m model) string {
 			if m.commentsPage.filterMode {

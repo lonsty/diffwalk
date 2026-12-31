@@ -61,6 +61,10 @@ func (m model) backStep(k string) (tea.Model, tea.Cmd, bool) {
 			m.clearCommentsFilter()
 			return m, nil, true
 		}
+		if m.commentsStateFiltered() {
+			m.clearCommentsStateFilter()
+			return m, nil, true
+		}
 		m.closeCommentsOverview()
 		return m, nil, true
 	case pageTree:
