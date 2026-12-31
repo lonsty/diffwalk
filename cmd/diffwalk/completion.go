@@ -97,7 +97,7 @@ var completionGroups = []completionGroup{
 			"send":     {"--to", "--dry-run", "--json", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"scopes":   {"--json", "--empty", "--prune", "--dry-run", "--as"},
 			"summary":  {"--json", "--jsonl", "--sort(path|total|updated)", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"review":   {"--json", "--markdown", "--out", "--check", "--sort(path|size|added|deleted|status)", "--reverse", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--base", "--head", "--compare(two-dot|three-dot)"},
+			"review":   {"--json", "--jsonl", "--markdown", "--out", "--check", "--sort(path|size|added|deleted|status)", "--reverse", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"show":     {"--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"reply":    {"--as", "--message", "--resolve", "--reopen", "--json"},
 			"edit":     {"--seq", "--as", "--message", "--json"},
@@ -121,7 +121,7 @@ var completionGroups = []completionGroup{
 		name: "mark",
 		subs: []string{"list", "add", "remove", "clear", "help"},
 		subFlags: map[string][]string{
-			"list":   {"--json", "--reviewed", "--unreviewed", "--low-attention", "--stale", "--scope", "--sort(path|size|added|deleted|status)", "--reverse", "--base", "--head", "--compare(two-dot|three-dot)"},
+			"list":   {"--json", "--jsonl", "--reviewed", "--unreviewed", "--low-attention", "--stale", "--scope", "--sort(path|size|added|deleted|status)", "--reverse", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"add":    {"--all", "--stdin", "--null", "--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"remove": {"--all", "--stdin", "--null", "--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"clear":  {"--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},

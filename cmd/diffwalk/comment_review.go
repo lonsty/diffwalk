@@ -47,6 +47,31 @@ type reviewCheckJSON struct {
 	Outdated   int  `json:"outdated"`
 }
 
+// reviewHeaderLineJSON is the first line of `comment review --jsonl`.
+type reviewHeaderLineJSON struct {
+	Type     string            `json:"type"`
+	Scope    string            `json:"scope"`
+	Base     string            `json:"base"`
+	Head     string            `json:"head"`
+	Compare  string            `json:"compare"`
+	Comments reviewSummaryJSON `json:"comments"`
+	Marks    reviewMarksJSON   `json:"marks"`
+}
+
+// reviewFileLineJSON is one file line of `comment review --jsonl`: the same
+// fields as a --json files entry plus the type discriminator.
+type reviewFileLineJSON struct {
+	Type string `json:"type"`
+	reviewFileJSON
+}
+
+// reviewCheckLineJSON is the trailing check line of `comment review --jsonl
+// --check`: the --json check object plus the type discriminator.
+type reviewCheckLineJSON struct {
+	Type string `json:"type"`
+	reviewCheckJSON
+}
+
 type reviewResult struct {
 	Scope    string            `json:"scope"`
 	Base     string            `json:"base"`
@@ -63,13 +88,17 @@ type reviewResult struct {
 // file). It derives the comparison from the work tree like list/summary/mark
 // and opens the store read-only, so it never creates the database.
 func (c *commentCLI) cmdReview(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "since", "until", "out", "sort"}, []string{"json", "markdown", "check", "reverse"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "since", "until", "out", "sort"}, []string{"json", "jsonl", "markdown", "check", "reverse"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
 		return 2
 	}
 	if pf.bools["json"] && pf.bools["markdown"] {
 		fmt.Fprintln(c.stderr, "diffwalk comment review: --markdown cannot be combined with --json")
+		return 2
+	}
+	if pf.bools["jsonl"] && (pf.bools["json"] || pf.bools["markdown"]) {
+		fmt.Fprintln(c.stderr, "diffwalk comment review: --jsonl cannot be combined with --json or --markdown")
 		return 2
 	}
 	if _, ok := pf.values["out"]; ok && !pf.bools["markdown"] {
@@ -275,6 +304,31 @@ func (c *commentCLI) cmdReview(args []string) int {
 		}
 		fmt.Fprintf(c.stdout, "check   : pending (%d unreviewed, %d open, %d outdated)\n",
 			res.Marks.Unreviewed, checkOpen, checkOutdated)
+	}
+	if pf.bools["jsonl"] {
+		enc := json.NewEncoder(c.stdout)
+		header := reviewHeaderLineJSON{Type: "header", Scope: res.Scope, Base: res.Base, Head: res.Head, Compare: res.Compare, Comments: res.Comments, Marks: res.Marks}
+		if err := enc.Encode(header); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
+			return 1
+		}
+		for _, f := range res.Files {
+			line := reviewFileLineJSON{Type: "file"}
+			line.reviewFileJSON = f
+			if err := enc.Encode(line); err != nil {
+				fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
+				return 1
+			}
+		}
+		if res.Check != nil {
+			line := reviewCheckLineJSON{Type: "check"}
+			line.reviewCheckJSON = *res.Check
+			if err := enc.Encode(line); err != nil {
+				fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
+				return 1
+			}
+		}
+		return checkExit()
 	}
 	if pf.bools["json"] {
 		enc := json.NewEncoder(c.stdout)

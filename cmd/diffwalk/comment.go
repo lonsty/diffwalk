@@ -25,7 +25,7 @@ const commentUsage = `usage:
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json] [--empty] [--prune [KEY]... [--dry-run] --as NAME]
   diffwalk comment summary [--json|--jsonl] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment review [--json|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--json]
   diffwalk comment edit <id> [--seq N] --as NAME --message TEXT|- [--json]
@@ -140,9 +140,11 @@ exported without a block, and an explicit --scope warns that the diff context
 is unavailable.
 --jsonl prints one compact JSON object per line: list emits one comment per
 line in the same filtered/sorted order as --json, summary emits one path
-counts line (path/total/open/resolved/outdated) per path; no matches print
-nothing. --jsonl cannot be combined with --json (or --count for list) and
-exits 2.
+counts line (path/total/open/resolved/outdated) per path, and review emits a
+type "header" line, one type "file" line per changed file and (with --check)
+a trailing type "check" line; no matches print nothing beyond the review
+header. --jsonl cannot be combined with --json, --markdown nor --count for
+list and exits 2.
 `
 
 // commentCLI holds the injectable environment for testing.

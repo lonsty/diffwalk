@@ -23,9 +23,9 @@ type markCLI struct {
 }
 
 const markUsage = `usage:
-  diffwalk mark list [--json] [--reviewed|--unreviewed] [--low-attention] [--sort KEY] [--reverse] [--base REF] [--head REF] [--compare MODE]
-  diffwalk mark list --stale [--json] [--base REF] [--head REF] [--compare MODE]
-  diffwalk mark list --scope KEY [--json]
+  diffwalk mark list [--json|--jsonl] [--reviewed|--unreviewed] [--low-attention] [--sort KEY] [--reverse] [--base REF] [--head REF] [--compare MODE]
+  diffwalk mark list --stale [--json|--jsonl] [--base REF] [--head REF] [--compare MODE]
+  diffwalk mark list --scope KEY [--json|--jsonl]
   diffwalk mark add [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark remove [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark clear [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
@@ -38,7 +38,10 @@ list prints every changed file of the current comparison with its review
 state (text: "<reviewed|unreviewed>  <status>  <path>  +A -D"); --reviewed and
 --unreviewed narrow the list (mutually exclusive), --low-attention keeps only
 low-attention files, and --json prints one object with scope/base/head/compare,
-counts and the files array; --sort path|size|added|deleted|status orders the
+counts and the files array; --jsonl prints one compact JSON object per file
+row in the same order (--stale: {"path":...,"stale":true} per path, --scope:
+{"path":...,"stored":true} per path; no matches print nothing) and cannot be
+combined with --json; --sort path|size|added|deleted|status orders the
 file rows (size/added/deleted descending, status ascending, ties by path) and
 --reverse flips the final order (not with --stale or --scope). --stale lists
 the stored marks that no longer
@@ -149,6 +152,15 @@ type markStoredResult struct {
 	Paths  []string `json:"paths"`
 }
 
+// markPathLineJSON is one line of `mark list --stale --jsonl` / `--scope
+// --jsonl`: the flag-specific boolean marks whether the line is a stale or a
+// stored entry.
+type markPathLineJSON struct {
+	Path   string `json:"path"`
+	Stale  bool   `json:"stale,omitempty"`
+	Stored bool   `json:"stored,omitempty"`
+}
+
 // markState is the resolved comparison plus the changed files and their
 // current review marks, shared by all mark subcommands.
 type markState struct {
@@ -231,13 +243,17 @@ func (c *markCLI) resolveMarkStateFor(sub string, pf parsedFlags, repo *git.Repo
 }
 
 func (c *markCLI) cmdList(args []string) int {
-	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare", "sort"}, []string{"json", "reviewed", "unreviewed", "low-attention", "stale", "reverse"})
+	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare", "sort"}, []string{"json", "jsonl", "reviewed", "unreviewed", "low-attention", "stale", "reverse"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", err)
 		return 2
 	}
 	if len(pf.pos) > 0 {
 		fmt.Fprintf(c.stderr, "diffwalk mark list: unexpected argument %q\n", pf.pos[0])
+		return 2
+	}
+	if pf.bools["jsonl"] && pf.bools["json"] {
+		fmt.Fprintln(c.stderr, "diffwalk mark list: --jsonl cannot be combined with --json")
 		return 2
 	}
 	if pf.bools["reviewed"] && pf.bools["unreviewed"] {
@@ -343,6 +359,16 @@ func (c *markCLI) cmdList(args []string) int {
 		}
 		return 0
 	}
+	if pf.bools["jsonl"] {
+		enc := json.NewEncoder(c.stdout)
+		for _, f := range res.Files {
+			if err := enc.Encode(f); err != nil {
+				fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", err)
+				return 1
+			}
+		}
+		return 0
+	}
 	if len(res.Files) == 0 {
 		fmt.Fprintln(c.stdout, "no files")
 		return 0
@@ -380,6 +406,16 @@ func (c *markCLI) cmdListStale(pf parsedFlags) int {
 		if err := enc.Encode(res); err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", err)
 			return 1
+		}
+		return 0
+	}
+	if pf.bools["jsonl"] {
+		enc := json.NewEncoder(c.stdout)
+		for _, p := range res.Paths {
+			if err := enc.Encode(markPathLineJSON{Path: p, Stale: true}); err != nil {
+				fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", err)
+				return 1
+			}
 		}
 		return 0
 	}
@@ -435,6 +471,16 @@ func (c *markCLI) cmdListScope(pf parsedFlags) int {
 		if err := enc.Encode(res); err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", err)
 			return 1
+		}
+		return 0
+	}
+	if pf.bools["jsonl"] {
+		enc := json.NewEncoder(c.stdout)
+		for _, p := range out {
+			if err := enc.Encode(markPathLineJSON{Path: p, Stored: true}); err != nil {
+				fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", err)
+				return 1
+			}
 		}
 		return 0
 	}

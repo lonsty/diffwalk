@@ -886,7 +886,7 @@ diffwalk comment sessions [--json] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json] [--empty] [--prune [KEY]... [--dry-run] --as Claude]
 diffwalk comment summary [--json|--jsonl] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment review [--json|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--json]
 diffwalk comment edit <id> [--seq N] --as Claude --message "clarified wording" [--json]
@@ -1069,8 +1069,12 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   fields and `--sort`/`--reverse` order as the `--json` array; nothing when
   no comment matches); `summary --jsonl` prints one compact line per path
   with `path`/`total`/`open`/`resolved`/`outdated` in the same order as
-  `summary --json`'s `paths`. `--jsonl` is rejected with exit code 2 when
-  combined with `--json` (or `--count` for `list`).
+  `summary --json`'s `paths`; `review --jsonl` prints a `{"type":"header",...}`
+  line (scope/base/head/compare, `comments{...}`, `marks{...}`), one
+  `{"type":"file",...}` line per changed file in the same order as the
+  `--json` `files` array, and with `--check` a trailing `{"type":"check",...}`
+  line (exit code follows `--check`). `--jsonl` is rejected with exit code 2
+  when combined with `--json`, `--markdown` or (for `list`) `--count`.
 - `list --count` prints only the matching comment count (`0 comments`/`1
   comment`/`N comments`) after the same `--status`/`--path`/`--author`/`--text`/`--since`/`--until` filters; it is
   mutually exclusive with `--json` (exit code 2) and never prints the
@@ -1333,9 +1337,9 @@ $XDG_CONFIG_HOME/diffwalk/ignore   (fallback: ~/.config/diffwalk/ignore)
 the file tree) outside the TUI:
 
 ```bash
-diffwalk mark list [--json] [--reviewed|--unreviewed] [--low-attention] [--sort path|size|added|deleted|status] [--reverse] [--base REF] [--head REF] [--compare MODE]
-diffwalk mark list --stale [--json] [--base REF] [--head REF] [--compare MODE]
-diffwalk mark list --scope KEY [--json]
+diffwalk mark list [--json|--jsonl] [--reviewed|--unreviewed] [--low-attention] [--sort path|size|added|deleted|status] [--reverse] [--base REF] [--head REF] [--compare MODE]
+diffwalk mark list --stale [--json|--jsonl] [--base REF] [--head REF] [--compare MODE]
+diffwalk mark list --scope KEY [--json|--jsonl]
 diffwalk mark add [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark remove [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark clear [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
@@ -1372,6 +1376,11 @@ diffwalk mark clear [--dry-run] [--json] [--base REF] [--head REF] [--compare MO
   prints `no files`. `--json` outputs `scope`/`base`/`head`/`compare`/
   `total`/`reviewed`/`unreviewed`/`files` where `total` counts the listed
   rows and the reviewed/unreviewed counts cover all changed files.
+  `--jsonl` prints one compact object per listed file row (`path`, `status`,
+  `added`, `deleted`, `lowAttention`, `reviewed`) in the same order (filters and `--sort`/`--reverse` apply; no rows print
+  nothing); with `--stale` it prints `{"path":...,"stale":true}` per path and
+  with `--scope` `{"path":...,"stored":true}` per path. `--jsonl` cannot be
+  combined with `--json` (exit 2).
 - `add` marks the named changed files reviewed (with their current
   fingerprints), `remove` unmarks them and `clear` drops every stored mark of
   the scope (including stale marks of files no longer in the change list);
