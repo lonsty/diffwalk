@@ -12,18 +12,19 @@ import (
 // name the keys that would not be guessed.
 func (m model) helpLines() []string {
 	q := strings.TrimSpace(m.helpQuery)
+	raw := m.helpQuery
 	// helpLines has a value receiver (model is copied everywhere), so the
 	// cache is keyed on a shared pointer initialized in New/NewRepoPicker.
 	// Models built directly in tests without the pointer compute uncached.
 	if m.helpCache == nil {
-		lines, _ := m.computeHelpLines(q)
+		lines, _ := m.computeHelpLinesDisplay(q, raw)
 		return lines
 	}
 	c := m.helpCache
 	if c.valid && c.query == q && c.width == m.width && c.theme == m.theme {
 		return c.lines
 	}
-	lines, noMatch := m.computeHelpLines(q)
+	lines, noMatch := m.computeHelpLinesDisplay(q, raw)
 	c.valid = true
 	c.query = q
 	c.width = m.width
@@ -36,13 +37,19 @@ func (m model) helpLines() []string {
 // computeHelpLines builds the filtered help body for query q and reports
 // whether it is the no-match explanation.
 func (m model) computeHelpLines(q string) (lines []string, noMatch bool) {
+	return m.computeHelpLinesDisplay(q, q)
+}
+
+// computeHelpLinesDisplay is computeHelpLines with the raw (untrimmed) query
+// echoed in the no-match explanation: matching uses q, display uses raw.
+func (m model) computeHelpLinesDisplay(q, raw string) (lines []string, noMatch bool) {
 	if q == "" {
 		return append(m.helpKeymapLinesFor(""), m.repoStatusLegend()...), false
 	}
 	lines = m.helpKeymapLinesFor(q)
 	legend := m.repoStatusLegendFor(q)
 	if len(lines) == 0 && len(legend) == 0 {
-		return m.helpNoMatchLines(q), true
+		return m.helpNoMatchLines(raw), true
 	}
 	return append(lines, legend...), false
 }
@@ -56,7 +63,7 @@ func (m model) helpNoMatchLines(q string) []string {
 		text  string
 	}{
 		{m.theme.Body, "no keys match \"" + q + "\""},
-		{m.theme.Dim, "help search is case-insensitive and matches keys and descriptions"},
+		{m.theme.Dim, "help search is case-insensitive; space-separated terms must all match"},
 		{m.theme.Faint, "esc clear search · / edit search"},
 	}
 	out := make([]string, 0, 4)
@@ -84,10 +91,10 @@ func (m model) repoStatusLegendFor(query string) []string {
 		{"(no commits)", "repository has no commits yet"},
 		{"A ? M D R", "change status: added, untracked (?), modified, deleted, renamed"},
 	}
-	q := strings.TrimSpace(query)
+	terms := queryTerms(query)
 	out := make([]string, 0, len(rows)+1)
 	for _, r := range rows {
-		if q != "" && !helpMatch(q, r[0], r[1]) {
+		if len(terms) > 0 && !helpMatchTerms(terms, r[0], r[1]) {
 			continue
 		}
 		out = append(out, m.helpEntryRows(r[0], r[1], nil)...)

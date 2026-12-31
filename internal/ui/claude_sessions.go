@@ -349,11 +349,20 @@ func (m model) renderClaudeRow(sess claude.Session, selected, hovered bool, widt
 		b.highlighted(bg)
 	}
 	q := strings.TrimSpace(m.claudePage.filter)
+	// When a filter is active and the unnamed session's short display name
+	// matched only a term that falls outside it (a later session-id slice),
+	// show the full ID so the highlighted match is visible in the row.
+	label := sess.DisplayName()
+	if q != "" && strings.TrimSpace(sess.Name) == "" && sess.SessionID != "" && label == sess.SessionID[:min(8, len(sess.SessionID))] {
+		if !matchesQueryTerms(strings.ToLower(label), queryTerms(q)) && matchesQueryTerms(strings.ToLower(sess.SessionID), queryTerms(q)) {
+			label = sess.SessionID
+		}
+	}
 	if q != "" {
 		b.add(" ")
-		b.writeMatchText(m.theme.Accent, false, m.theme.Accent, sess.DisplayName(), substringMatchSpans(sess.DisplayName(), q))
+		b.writeMatchText(m.theme.Accent, false, m.theme.Accent, label, queryMatchSpans(label, q))
 	} else {
-		b.addColored(m.theme.Accent, " "+sess.DisplayName())
+		b.addColored(m.theme.Accent, " "+label)
 	}
 	b.add("  ")
 	status := sess.Status
@@ -371,7 +380,7 @@ func (m model) renderClaudeRow(sess claude.Session, selected, hovered bool, widt
 		} else {
 			b.add("  ")
 			if q != "" {
-				b.writeMatchText(m.theme.Faint, false, m.theme.Accent, cwd, substringMatchSpans(cwd, q))
+				b.writeMatchText(m.theme.Faint, false, m.theme.Accent, cwd, queryMatchSpans(cwd, q))
 			} else {
 				b.addColored(m.theme.Faint, cwd)
 			}

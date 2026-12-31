@@ -63,29 +63,35 @@ func (s Session) Sendable() bool {
 	return s.Socket != "" && s.SessionID != "" && s.Token != ""
 }
 
-// MatchQuery reports whether the session matches a picker filter query: a
+// MatchQuery reports whether the session matches a picker filter query: the
+// query is split on whitespace into terms (AND) and every term must be a
 // case-insensitive substring of the display name (its own name, or the
 // session id prefix when unnamed), the working directory or the full session
 // id. An empty query matches every session.
 func (s Session) MatchQuery(query string) bool {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
+	terms := strings.Fields(strings.ToLower(strings.TrimSpace(query)))
+	if len(terms) == 0 {
 		return true
 	}
+	// The picker shows the CWD shortened with "~" under the home directory;
+	// match that displayed form too so typing or pasting the shown path works.
 	cwd := strings.ToLower(s.CWD)
-	if cwd != "" {
-		if strings.Contains(cwd, q) {
-			return true
+	short := strings.ToLower(ShortHome(s.CWD))
+	name := strings.ToLower(s.DisplayName())
+	id := strings.ToLower(s.SessionID)
+	for _, t := range terms {
+		hit := false
+		for _, f := range []string{cwd, short, name, id} {
+			if f != "" && strings.Contains(f, t) {
+				hit = true
+				break
+			}
 		}
-		// The picker shows the CWD shortened with "~" under the home
-		// directory; match that displayed form too so typing or pasting the
-		// shown path works.
-		if short := strings.ToLower(ShortHome(s.CWD)); short != cwd && strings.Contains(short, q) {
-			return true
+		if !hit {
+			return false
 		}
 	}
-	return strings.Contains(strings.ToLower(s.DisplayName()), q) ||
-		strings.Contains(strings.ToLower(s.SessionID), q)
+	return true
 }
 
 // ShortHome replaces a leading home directory with "~" (slashes normalized

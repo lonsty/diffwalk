@@ -601,7 +601,7 @@ the file to read when a terminal refuses OSC 52.
 | `Tab` / `Space` | fold or unfold a group directory |
 | `Shift+↓` / `Shift+↑` | expand all / collapse all |
 | `g` / `G` | first / last row |
-| `/` | filter repositories by name or path (type to filter, Enter keeps, Esc clears) |
+| `/` | filter repositories by name or path: space-separated terms all match (AND; type to filter, Enter keeps, Esc clears) |
 | `r` | rescan repositories |
 | `?` | show the keymap |
 | `Esc` / `q` | quit the program (clears a kept filter first) |
@@ -713,7 +713,7 @@ the file to read when a terminal refuses OSC 52.
 | `Ctrl+D` / `PgDn` | half page down |
 | `Ctrl+U` / `PgUp` | half page up |
 | `Enter` / `l` / `→` | send comments to the selected running session |
-| `/` | filter sessions by name or path (type to filter, Enter keeps, Esc clears) |
+| `/` | filter sessions by name, path or session id: space-separated terms all match (AND; type to filter, Enter keeps, Esc clears) |
 | `r` | rescan running sessions |
 | `Esc` / `q` | back to the previous page without sending (clears a kept filter first) |
 
@@ -721,7 +721,7 @@ the file to read when a terminal refuses OSC 52.
 
 | Key | Action |
 |---|---|
-| `/` | search the keymap (type to filter, Enter keeps, Esc clears) |
+| `/` | search the keymap: space-separated terms all match (AND; type to filter, Enter keeps, Esc clears) |
 | `↑` `↓` / `k` `j` / `PgUp` `PgDn` / `g` `G` | scroll the help (PgUp/PgDn half page, g/G first/last) |
 | `Esc` / `q` / `?` | clear a kept search query first, then close help |
 
@@ -851,10 +851,11 @@ branch, and status markers (starship/p10k style, each independently coloured):
 A clean repository in sync with its upstream shows no status marks after the
 branch name — the absence of markers is the clean signal.
 
-Press `/` to filter the list by repository name or path (case-insensitive
-substring; matching repositories keep their group directories, matched
-characters in the repository name are shown in bold accent colour, Enter keeps
-the filter, Esc clears it). While a filter is kept the footer shows the filtered
+Press `/` to filter the list by repository name or path (case-insensitive;
+space-separated terms must all match, each hitting the name or path; matching
+repositories keep their group directories, matched characters in the
+repository name are shown in bold accent colour, Enter keeps the filter, Esc
+clears it). While a filter is kept the footer shows the filtered
 actions (`edit filter`, `esc clear`) instead of the folded-tree hint, because
 the filtered view lays every group open. The initial scan shows
 `scanning repositories…` in the status bar until the first result arrives. Selecting a repository with `Enter` enters the normal
@@ -949,7 +950,7 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   `(not sendable)` when no auth key is published (`no running Claude
   sessions` when none). `--json` outputs `pid`/`sessionId`/`name`/`cwd`/
   `status`/`sendable`; `--match QUERY` filters case-insensitively by name,
-  directory or session id.
+  directory or session id (space-separated terms must all match).
 - `send --to TARGET` exports the same open-comment Markdown as `export`
   (applying `--status`/`--path`/`--author`/`--text` and the scope flags) and
   delivers it to a running session: `--to` is matched against a full session
@@ -1260,8 +1261,9 @@ from Claude Code's session registry (`$CLAUDE_CONFIG_DIR/sessions`, default
 characters of its ID), status and working directory; sessions whose working
 directory matches the current repository are listed first, then by most recent
 activity. Press `/` to filter the list by name, working directory (typed raw or as the
-displayed `~` path) or session ID (case-insensitive substring; matched
-characters in the name and displayed path are shown in bold accent colour,
+displayed `~` path) or session ID (case-insensitive; space-separated terms
+must all match, each hitting any of those fields; matched characters in the
+name and displayed path are shown in bold accent colour,
 `Enter` keeps the filter, `Esc` clears it);
 `↑`/`↓`, `g`/`G`, the row count and the send target all follow the filtered
 list, the title shows `N of M` sessions and the footer badge `filter <query>`.

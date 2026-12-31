@@ -164,7 +164,7 @@ var keymap = []keyEntry{
 	{ID: "repo-fold", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "tab space", ReadmeKeys: "`Tab` / `Space`", HintKey: "Tab", Short: "fold", Long: "fold or unfold a group directory", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoFold, "tab", " ")}},
 	{ID: "repo-expand-all", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "shift+↓ shift+↑", ReadmeKeys: "`Shift+↓` / `Shift+↑`", Long: "expand all / collapse all", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoExpandAll, "shift+down", "shift+up")}},
 	{ID: "repo-goto", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "g G", ReadmeKeys: "`g` / `G`", Long: "first / last row", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoGoto, "home", "g", "end", "G")}},
-	{ID: "repo-filter", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "filter", Long: "filter repositories by name or path (type to filter, Enter keeps, Esc clears)", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoStartFilter, "/")}},
+	{ID: "repo-filter", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "filter", Long: "filter repositories by name or path: space-separated terms all match (AND; type to filter, Enter keeps, Esc clears)", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoStartFilter, "/")}},
 	{ID: "repo-rescan", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "r", ReadmeKeys: "`r`", HintKey: "r", Short: "rescan", Long: "rescan repositories", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoRescan, "r")}},
 	{ID: "repo-help", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "?", ReadmeKeys: "`?`", HintKey: "?", Short: "help", Long: "show the keymap", Usage: false},
 	{ID: "repo-quit", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "q", Short: "quit", Long: "quit the program (clears a kept filter first)", Usage: true},
@@ -235,7 +235,7 @@ var keymap = []keyEntry{
 	{ID: "confirm-cancel", HintKey: "other", Short: "cancel"},
 
 	// ---- help overlay ----
-	{ID: "help-search", HelpSec: secHelp, ReadmeSec: rmHelp, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "search", Long: "search the keymap (type to filter, Enter keeps, Esc clears)", Usage: true},
+	{ID: "help-search", HelpSec: secHelp, ReadmeSec: rmHelp, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "search", Long: "search the keymap: space-separated terms all match (AND; type to filter, Enter keeps, Esc clears)", Usage: true},
 	{ID: "help-scroll", HelpSec: secHelp, ReadmeSec: rmHelp, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j` / `PgUp` `PgDn` / `g` `G`", HintKey: "↑↓", Short: "scroll", Long: "scroll the help (PgUp/PgDn half page, g/G first/last)", Usage: true},
 	{ID: "help-close", HelpSec: secHelp, ReadmeSec: rmHelp, Keys: "esc q ?", ReadmeKeys: "`Esc` / `q` / `?`", HintKey: "esc", Short: "close", Long: "clear a kept search query first, then close help", Usage: true},
 
@@ -274,7 +274,7 @@ var keymap = []keyEntry{
 	{ID: "claude-half-down", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "ctrl+d pgdown", ReadmeKeys: "`Ctrl+D` / `PgDn`", Long: "half page down", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeHalfPage, "ctrl+d", "pgdown")}},
 	{ID: "claude-half-up", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "ctrl+u pgup", ReadmeKeys: "`Ctrl+U` / `PgUp`", Long: "half page up", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeHalfPage, "ctrl+u", "pgup")}},
 	{ID: "claude-send", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "⏎ l →", ReadmeKeys: "`Enter` / `l` / `→`", HintKey: "⏎", Short: "send", Long: "send comments to the selected running session", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeSend, "enter", "l", "right")}},
-	{ID: "claude-filter", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "filter", Long: "filter sessions by name or path (type to filter, Enter keeps, Esc clears)", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeStartFilter, "/")}},
+	{ID: "claude-filter", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "filter", Long: "filter sessions by name, path or session id: space-separated terms all match (AND; type to filter, Enter keeps, Esc clears)", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeStartFilter, "/")}},
 	{ID: "claude-rescan", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "r", ReadmeKeys: "`r`", HintKey: "r", Short: "rescan", Long: "rescan running sessions", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeRescan, "r")}},
 	{ID: "claude-cancel", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "esc", Short: "cancel", Long: "back to the previous page without sending (clears a kept filter first)", Usage: true},
 
@@ -464,15 +464,35 @@ func (m model) helpWrappedRows(k, text string, w int) []string {
 	return rows
 }
 
-// helpMatch reports whether query occurs in any field, case-insensitively.
-func helpMatch(query string, fields ...string) bool {
-	q := strings.ToLower(query)
-	for _, f := range fields {
-		if strings.Contains(strings.ToLower(f), q) {
-			return true
+// helpMatchTerms reports whether every lowercased term occurs in at least one
+// of fields (AND across terms, any field per term).
+func helpMatchTerms(terms []string, fields ...string) bool {
+	if len(terms) == 0 {
+		return true
+	}
+	lower := make([]string, len(fields))
+	for i, f := range fields {
+		lower[i] = strings.ToLower(f)
+	}
+	for _, t := range terms {
+		hit := false
+		for _, f := range lower {
+			if strings.Contains(f, t) {
+				hit = true
+				break
+			}
+		}
+		if !hit {
+			return false
 		}
 	}
-	return false
+	return true
+}
+
+// helpMatch reports whether every query term occurs in any field,
+// case-insensitively.
+func helpMatch(query string, fields ...string) bool {
+	return helpMatchTerms(queryTerms(query), fields...)
 }
 
 // keyEntrySearchLower holds a keymap entry's lowercased searchable fields
@@ -504,28 +524,37 @@ var keymapSearchLower = func() []keyEntrySearchLower {
 // helpEntryMatchesLowered reports whether the precomputed lowercase fields
 // match an already-lowercased query.
 func helpEntryMatchesLowered(i int, lowerQuery string) bool {
+	return helpEntryMatchesLoweredTerms(i, queryTerms(lowerQuery))
+}
+
+// helpEntryMatchesLoweredTerms reports whether every term occurs in at least
+// one of the entry's precomputed lowercase fields.
+func helpEntryMatchesLoweredTerms(i int, terms []string) bool {
 	if i < 0 || i >= len(keymapSearchLower) {
 		return false
 	}
-	for _, f := range keymapSearchLower[i].fields {
-		if strings.Contains(f, lowerQuery) {
-			return true
+	if len(terms) == 0 {
+		return true
+	}
+	for _, t := range terms {
+		hit := false
+		for _, f := range keymapSearchLower[i].fields {
+			if strings.Contains(f, t) {
+				hit = true
+				break
+			}
+		}
+		if !hit {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 // helpEntryMatches reports whether a keymap entry matches the help search:
 // its key names, description, footer short text or notes.
 func helpEntryMatches(e keyEntry, query string) bool {
-	lower := lowerKeyEntryFields(e)
-	ql := strings.ToLower(query)
-	for _, f := range lower.fields {
-		if strings.Contains(f, ql) {
-			return true
-		}
-	}
-	return false
+	return helpMatchTerms(queryTerms(query), lowerKeyEntryFields(e).fields...)
 }
 
 // keymapSectionIdx indexes keymap entry indices by HelpSec in table order,
@@ -546,14 +575,13 @@ var keymapSectionIdx = func() map[string][]int {
 // keeping only entries matching query (all entries when query is empty). A
 // section header is shown only when the section has a matching entry.
 func (m model) helpKeymapLinesFor(query string) []string {
-	q := strings.TrimSpace(query)
-	ql := strings.ToLower(q)
+	terms := queryTerms(query)
 	var out []string
 	for _, sec := range helpSections {
 		var rows []string
 		for _, i := range keymapSectionIdx[sec] {
 			e := keymap[i]
-			if q != "" && !helpEntryMatchesLowered(i, ql) {
+			if len(terms) > 0 && !helpEntryMatchesLoweredTerms(i, terms) {
 				continue
 			}
 			rows = append(rows, m.helpEntryRows(e.Keys, e.Long, e.Notes)...)

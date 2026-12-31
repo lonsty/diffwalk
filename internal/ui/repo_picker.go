@@ -168,12 +168,17 @@ func (p *repoPickerState) rebuildRepoLowerCache() {
 	p.lowerCache = cache
 }
 
-// repoMatches reports whether a repository leaf matches the filter query
-// (case-insensitive substring of its name or relative path), reusing the
+// repoMatches reports whether a repository leaf matches the filter query:
+// every whitespace-separated term must be a case-insensitive substring of its
+// name or relative path (AND), reusing the
 // precomputed lowercase fields when available.
 func (p *repoPickerState) repoMatches(n *repoNode, q string) bool {
 	if n.IsDir || n.Entry == nil {
 		return false
+	}
+	terms := queryTerms(q)
+	if len(terms) == 0 {
+		return true
 	}
 	lf, ok := p.lowerCache[n]
 	if !ok {
@@ -185,7 +190,12 @@ func (p *repoPickerState) repoMatches(n *repoNode, q string) bool {
 			p.lowerCache[n] = lf
 		}
 	}
-	return strings.Contains(lf.rel, q) || strings.Contains(lf.name, q)
+	for _, t := range terms {
+		if !strings.Contains(lf.rel, t) && !strings.Contains(lf.name, t) {
+			return false
+		}
+	}
+	return true
 }
 
 // filteredRepoNodes keeps only repositories matching q plus the group
@@ -669,7 +679,7 @@ func (m model) viewRepoPicker() string {
 		if q := strings.TrimSpace(p.filter); q != "" && len(p.tree) > 0 {
 			block = []string{
 				fg(m.theme.Body, "no repositories match \""+p.filter+"\""),
-				fg(m.theme.Dim, "repo filter is case-insensitive and matches repo names and paths"),
+				fg(m.theme.Dim, "repo filter is case-insensitive; space-separated terms must all match name or path"),
 				fg(m.theme.Faint, "esc clear filter · / edit filter"),
 			}
 		} else {
@@ -749,7 +759,7 @@ func (m model) renderRepoRow(r repoRow, selected, hovered bool, width int) strin
 		} else {
 			b.add(" ")
 			if q := strings.TrimSpace(m.rps.filter); q != "" {
-				b.writeMatchText(m.theme.Body, false, m.theme.Accent, n.Name, substringMatchSpans(n.Name, q))
+				b.writeMatchText(m.theme.Body, false, m.theme.Accent, n.Name, queryMatchSpans(n.Name, q))
 			} else {
 				b.addColored(m.theme.Body, n.Name)
 			}

@@ -10,17 +10,35 @@ import (
 // field on every match) used to check the precomputed cache returns the same
 // result.
 func oldHelpMatches(e keyEntry, query string) bool {
+	// Independent multi-term reference: split the trimmed lowercase query on
+	// whitespace and require every term to be a substring of some field.
 	fields := make([]string, 0, 3+len(e.Notes))
 	fields = append(fields, e.Keys, e.Long, e.Short)
 	fields = append(fields, e.Notes...)
-	return helpMatch(query, fields...)
+	terms := strings.Fields(strings.ToLower(strings.TrimSpace(query)))
+	if len(terms) == 0 {
+		return true
+	}
+	for _, t := range terms {
+		hit := false
+		for _, f := range fields {
+			if strings.Contains(strings.ToLower(f), t) {
+				hit = true
+				break
+			}
+		}
+		if !hit {
+			return false
+		}
+	}
+	return true
 }
 
 func TestHelpSearchLowerCacheMatchesReference(t *testing.T) {
 	if len(keymapSearchLower) != len(keymap) {
 		t.Fatalf("cache len=%d want keymap len=%d", len(keymapSearchLower), len(keymap))
 	}
-	queries := []string{"move", "MOVE", "tree", "diff", "提交", "esc", "x", "zzz-no-match"}
+	queries := []string{"move", "MOVE", "tree", "diff", "提交", "esc", "x", "zzz-no-match", "tree sort", "sort tree", "tree zzz", "  sort  "}
 	for _, q := range queries {
 		ql := strings.ToLower(strings.TrimSpace(q))
 		for i, e := range keymap {
@@ -62,7 +80,7 @@ func TestHelpKeymapLinesForMatchesReferenceFilter(t *testing.T) {
 		}
 		return out
 	}
-	for _, q := range []string{"", "move", "MOVE", "tree", "无匹配项"} {
+	for _, q := range []string{"", "move", "MOVE", "tree", "无匹配项", "sort cycle", "cycle sort", "cycle zzz"} {
 		got := m.helpKeymapLinesFor(q)
 		want := reference(q)
 		if !reflect.DeepEqual(got, want) {

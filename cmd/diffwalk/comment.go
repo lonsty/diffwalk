@@ -105,7 +105,8 @@ delete takes one or more ids (space or comma separated) atomically, or
 matching comment in the derived scope; --dry-run previews without deleting,
 and --json prints {action, scope, ids, count}.
 sessions lists running Claude Code sessions (same discovery as the TUI Y
-picker; --match filters by name, directory or session id); send delivers the
+picker; --match filters by name, directory or session id, space-separated terms
+all matching); send delivers the
 open-comment export to one of them (--to matches a full session id, a
 display name, a session id prefix or a PID), writes .git/diffwalk/comments.md
 first and uses the same socket protocol as the TUI; --dry-run resolves the
