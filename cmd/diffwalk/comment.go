@@ -33,8 +33,8 @@ const commentUsage = `usage:
   diffwalk comment reply --stdin --as NAME [--resolve|--reopen] [--json]
   diffwalk comment edit <id> [--seq N] --as NAME --message TEXT|- [--json]
   diffwalk comment edit --stdin --as NAME [--json]
-  diffwalk comment add --path PATH (--new N | --old N) --as NAME --message TEXT|- [--json] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment add --stdin [--message TEXT] --as NAME [--json] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment add --path PATH (--new N | --old N) --as NAME --message TEXT|- [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment add --stdin [--message TEXT] --as NAME [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment move <id> --path PATH (--new N | --old N) --as NAME [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment move --stdin --as NAME [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
@@ -88,6 +88,11 @@ its raw diff (context lines, additions and deletions included); the quote and
 blob come from that line, and a line that already carries a comment (active
 or outdated) is rejected naming the existing id. It needs the range derived
 from the work tree, so --scope is not accepted (use --base/--head instead).
+add --dry-run (single or --stdin) runs every check (actor, target line,
+duplicate anchor, anchor conflict) with the store opened read-only and creates
+nothing: text prints "would add (<path> <loc>, open)" per comment (batch rows
+in input order) and --json prints a preview comment object whose id/timestamps
+are empty and resolved false.
 add --stdin reads JSONL rows {"path","new"|"old","message"} from standard
 input (blank lines skipped; a missing row message falls back to --message;
 --message - and --path/--new/--old are rejected with --stdin), validates every
@@ -146,10 +151,10 @@ adding byDir/depth/dirs to --json; --depth needs --by-dir, --by-dir cannot
 combine with --sort updated);
 summary changes no comments, scopes or marks (only scopes --prune deletes).
 Read-only subcommands (list, export, summary, show, scopes without --prune) and
-all --dry-run previews (resolve/reopen/delete, move, scopes --prune, send) open the
-store read-only: a missing database reads as empty and is never created, no
-WAL sidecar files are left, and a corrupt store exits 1 (write commands create
-the database on first use).
+all --dry-run previews (resolve/reopen/delete, add, move, scopes --prune, send) open the
+store read-only: a missing database reads as empty and is never created, a
+checkpointed database leaves no -wal/-shm sidecar files, and a corrupt store
+exits 1 (write commands create the database on first use).
 review prints a read-only combined panel of the current range derived from
 the work tree: scope/base/head/compare, comment counts, review-mark counts and
 one row per changed file with its reviewed state and (filtered) comment
@@ -422,6 +427,17 @@ func toCLIComment(c comment.Comment, scope string, outdated, outdatedUnknown boo
 		})
 	}
 	return out
+}
+
+// previewCLIComment builds the would-be comment object for add --dry-run: the
+// anchor and root message CreateComment would store, with empty id, empty
+// timestamps and resolved false (nothing is persisted).
+func previewCLIComment(scope, path string, old, new int, quote, blob, body string, actor store.Actor) cliComment {
+	return toCLIComment(comment.Comment{
+		Path: path, Old: old, New: new, Quote: quote, Blob: blob,
+		Author: actor.Name, Source: actor.Source,
+		Messages: []comment.Message{{Seq: 1, Author: actor.Name, Source: actor.Source, Body: body}},
+	}, scope, false, false)
 }
 
 // ---------------------------------------------------------------------------
@@ -3124,7 +3140,14 @@ func (c *commentCLI) cmdAddBatch(pf parsedFlags) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
 		return 2
 	}
-	repo, db, ok := c.openRepoDB()
+	dryRun := pf.bools["dry-run"]
+	var repo *git.Repository
+	var db *store.DB
+	if dryRun {
+		repo, db, ok = c.openRepoDBReadOnly()
+	} else {
+		repo, db, ok = c.openRepoDB()
+	}
 	if !ok {
 		return 1
 	}
@@ -3176,6 +3199,27 @@ func (c *commentCLI) cmdAddBatch(pf parsedFlags) int {
 			return 1
 		}
 		items = append(items, commentBatchItem{line: row.Line, path: row.Path, hit: hit, body: strings.TrimSpace(row.Message)})
+	}
+	if dryRun {
+		// Preview only: every row validated above; report one would-add line
+		// per row in input order without creating anything.
+		if pf.bools["json"] {
+			out := make([]cliComment, 0, len(items))
+			for _, it := range items {
+				out = append(out, previewCLIComment(spec.key, it.path, it.hit.old, it.hit.new, it.hit.quote, it.hit.blob, it.body, actor))
+			}
+			enc := json.NewEncoder(c.stdout)
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(out); err != nil {
+				fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
+				return 1
+			}
+			return 0
+		}
+		for _, it := range items {
+			fmt.Fprintf(c.stdout, "would add (%s %s, open)\n", it.path, comment.LocationShort(&comment.Comment{Old: it.hit.old, New: it.hit.new}))
+		}
+		return 0
 	}
 	created := make([]comment.Comment, 0, len(items))
 	for _, it := range items {
@@ -3619,7 +3663,7 @@ func (c *commentCLI) cmdMoveBatch(pf parsedFlags) int {
 // all computed from it), the path must be in the change set and the line must
 // appear in the file's raw unified diff.
 func (c *commentCLI) cmdAdd(args []string) int {
-	pf, err := parseFlags(args, []string{"path", "new", "old", "as", "message", "scope", "base", "head", "compare"}, []string{"json", "stdin"})
+	pf, err := parseFlags(args, []string{"path", "new", "old", "as", "message", "scope", "base", "head", "compare"}, []string{"json", "stdin", "dry-run"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
 		return 2
@@ -3662,7 +3706,14 @@ func (c *commentCLI) cmdAdd(args []string) int {
 		fmt.Fprintln(c.stderr, "diffwalk comment add: comment message is empty")
 		return 2
 	}
-	repo, db, ok := c.openRepoDB()
+	dryRun := pf.bools["dry-run"]
+	var repo *git.Repository
+	var db *store.DB
+	if dryRun {
+		repo, db, ok = c.openRepoDBReadOnly()
+	} else {
+		repo, db, ok = c.openRepoDB()
+	}
 	if !ok {
 		return 1
 	}
@@ -3684,6 +3735,21 @@ func (c *commentCLI) cmdAdd(args []string) int {
 	if cid, outdated, resolved, loc, conflict := anchorConflict(spec, existing, path, hit.old, hit.new); conflict {
 		c.reportAnchorConflict("add", fmt.Sprintf("; use reply %s --as ... (or edit/resolve)", cid), cid, outdated, resolved, loc)
 		return 1
+	}
+	if dryRun {
+		// Preview only: all validation passed; output the would-be comment
+		// (no id, nothing written).
+		if pf.bools["json"] {
+			enc := json.NewEncoder(c.stdout)
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(previewCLIComment(spec.key, path, hit.old, hit.new, hit.quote, hit.blob, body, actor)); err != nil {
+				fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
+				return 1
+			}
+			return 0
+		}
+		fmt.Fprintf(c.stdout, "would add (%s %s, open)\n", path, comment.LocationShort(&comment.Comment{Old: hit.old, New: hit.new}))
+		return 0
 	}
 	created, err := db.CreateComment(store.NewComment{
 		Scope: spec.key, Mode: spec.mode.String(), Kind: spec.kind, Base: spec.base,

@@ -939,7 +939,8 @@ diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--r
 diffwalk comment reply --stdin --as Claude [--resolve|--reopen] [--json]  # batch JSONL {"id","message"}
 diffwalk comment edit <id> [--seq N] --as Claude --message "clarified wording" [--json]
 diffwalk comment edit --stdin --as Claude [--json]  # batch JSONL {"id","seq","message"}
-diffwalk comment add --path PATH (--new N | --old N) --as Claude --message "missing error check"
+diffwalk comment add --path PATH (--new N | --old N) --as Claude --message "missing error check" [--dry-run] [--json]
+diffwalk comment add --stdin [--message TEXT] --as Claude [--dry-run] [--json]  # batch JSONL {"path","new"|"old","message"}
 diffwalk comment move <id> --path PATH (--new N | --old N) --as Claude [--dry-run] [--json]
 diffwalk comment move --stdin --as Claude [--dry-run] [--json]
 diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
@@ -1036,7 +1037,13 @@ diffwalk comment delete --stdin --as Claude [--json]  # batch JSONL {"id","seq"}
   The range must be derived from the work tree, so `--scope` is rejected
   (`--base`/`--head`/`--compare` work); the message may be read from standard
   input with `--message -`, and `--json` prints the same comment object as
-  `show --json`. `add --stdin` reads JSONL rows
+  `show --json`. `--dry-run` (single or `--stdin`) runs every validation
+  (actor, target line, duplicate anchor, anchor conflict) with the store
+  opened read-only and creates nothing: text prints `would add (<path> <loc>,
+  open)` per comment (batch rows in input order) and `--json` prints a
+  preview comment object whose `id`/timestamps are empty and `resolved` is
+  false (a batch prints an array). `add
+  --stdin` reads JSONL rows
   `{"path":"a.txt","new":2,"message":"..."}` (or `"old"` instead of `"new"`;
   blank lines skipped) from standard input and creates the whole batch
   atomically: every row is validated before anything is written, a missing
@@ -1351,11 +1358,11 @@ diffwalk comment delete --stdin --as Claude [--json]  # batch JSONL {"id","seq"}
   overwritten by the TUI's in-memory snapshot.
 - Read-only subcommands (`list`, `export`, `summary`, `show`, `scopes`
   without `--prune`) and all `--dry-run` previews (`resolve`/`reopen`/`delete`
-  including `--all`, `move` including `--stdin`, `scopes --prune`, `send`) open
-  the store read-only: when
+  including `--all`, `add` including `--stdin`, `move` including `--stdin`,
+  `scopes --prune`, `send`) open the store read-only: when
   `$DIFFWALK_HOME/diffwalk.db` does not exist yet they treat it as empty and
-  never create the directory or database file, they leave no `-wal`/`-shm`
-  sidecar files, and a corrupt or unreadable store exits 1 instead of
+  never create the directory or database file, a checkpointed database leaves
+  no `-wal`/`-shm` sidecar files, and a corrupt or unreadable store exits 1 instead of
   reporting empty data; write commands create it on first use.
 
 ## Sending comments to a running Claude Code session
