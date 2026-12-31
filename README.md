@@ -911,7 +911,7 @@ through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
 diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status|replies] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment export [--json] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment export [--json|--diff] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment sessions [--json] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--prune [KEY]... [--dry-run] --as Claude]
@@ -1149,7 +1149,16 @@ diffwalk comment delete --stdin --as Claude [--json]  # batch JSONL {"id","seq"}
   `... (truncated)` when cut, and adds a `patch` field to each `--json`
   comment; a comment on a file without a diff in the derived range is
   exported without a block, and an explicit `--scope` warns on stderr that
-  the diff context is unavailable and skips the blocks.
+  the diff context is unavailable and skips the blocks. `--diff` prints the
+  raw unified diff of every changed file (path ascending, original hunk
+  order) with each selected comment appended right after its anchor line as
+  `  >> comment <id> [<status>] <author>: <body>` (multi-line bodies joined
+  with ` ↵ `, outdated shown as `open (outdated)` or `resolved (outdated)`, and
+  comments whose anchor line is not in any hunk appended after the file diff); the comment set follows
+  the same defaults and filters as the Markdown export (`open` only unless
+  `--status`/`--include-resolved`, `--path`/`--author`/`--text`/`--since`/
+  `--until`); it cannot be combined with `--json`, `--include-patch` or
+  `--out` (exit 2) and an explicit `--scope` cannot produce the diff (exit 1).
 - `list --sort KEY` orders the filtered comments by `path` (default:
   path → line → created time → id), `line`, `created`, `updated`,
   `status` (open < outdated < resolved, then path → line → created → id) or

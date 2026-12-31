@@ -92,7 +92,7 @@ var completionGroups = []completionGroup{
 		subs: []string{"list", "export", "sessions", "send", "scopes", "summary", "review", "show", "reply", "edit", "add", "move", "resolve", "reopen", "delete", "help"},
 		subFlags: map[string][]string{
 			"list":     {"--json", "--jsonl", "--count", "--sort(path|line|created|updated|status|replies)", "--reverse", "--limit", "--offset", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"export":   {"--json", "--include-resolved", "--include-patch", "--out", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
+			"export":   {"--json", "--diff", "--include-resolved", "--include-patch", "--out", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"sessions": {"--json", "--match"},
 			"send":     {"--to", "--dry-run", "--json", "--status(open)", "--path", "--author", "--text", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"scopes":   {"--json", "--empty", "--sort(updated|comments|key)", "--reverse", "--prune", "--dry-run", "--as"},

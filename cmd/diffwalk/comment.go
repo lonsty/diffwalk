@@ -22,7 +22,7 @@ import (
 
 const commentUsage = `usage:
   diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status|replies] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment export [--json] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment export [--json|--diff] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment sessions [--json] [--match QUERY]
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--prune [KEY]... [--dry-run] --as NAME]
@@ -199,7 +199,13 @@ the default set and Markdown body (with --status it only affects rendering,
 the class filter stays); with --out FILE it writes the text to that file;
 --json prints a structured object whose text field matches the Markdown. A
 resolved-only export without --include-resolved has a header and no bodies
-and says so on standard error. --include-patch appends the unified diff hunk
+and says so on standard error. --diff prints the raw unified diff of every
+changed file with each comment appended after its anchor line as
+"  >> comment <id> [<status>] <author>: <body>" (comments with no matching
+hunk line are appended after the file diff; same default set as the
+Markdown export; --status/--include-resolved and the other filters apply) and
+cannot be combined with --json, --include-patch or --out; an explicit --scope
+cannot produce the diff (exit 1). --include-patch appends the unified diff hunk
 around each comment's anchor line as a fenced diff code block after its messages
 (truncated to 60 lines, with "... (truncated)" when cut; when the anchor is
 in no hunk, the file's first up to 3 hunks are shown, followed by
@@ -1098,10 +1104,24 @@ func exportSelection(comments map[string]map[string]comment.Comment, outdated ma
 }
 
 func (c *commentCLI) cmdExport(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "out", "since", "until"}, []string{"json", "include-resolved", "include-patch"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "out", "since", "until"}, []string{"json", "diff", "include-resolved", "include-patch"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment export: %v\n", err)
 		return 2
+	}
+	if pf.bools["diff"] {
+		if pf.bools["json"] {
+			fmt.Fprintln(c.stderr, "diffwalk comment export: --diff cannot be combined with --json")
+			return 2
+		}
+		if pf.bools["include-patch"] {
+			fmt.Fprintln(c.stderr, "diffwalk comment export: --diff cannot be combined with --include-patch")
+			return 2
+		}
+		if _, ok := pf.values["out"]; ok {
+			fmt.Fprintln(c.stderr, "diffwalk comment export: --diff cannot be combined with --out")
+			return 2
+		}
 	}
 	if pf.bools["__seen_status"] && len(pf.multi["status"]) == 0 {
 		fmt.Fprintln(c.stderr, `diffwalk comment export: --status needs a value (use open, resolved, outdated or unresolved)`)
@@ -1135,6 +1155,10 @@ func (c *commentCLI) cmdExport(args []string) int {
 		return 1
 	}
 	defer db.Close()
+	if pf.bools["diff"] && !spec.derived {
+		fmt.Fprintln(c.stderr, "diffwalk comment export: --diff needs the change set derived from the work tree (drop --scope or pass --base/--head)")
+		return 1
+	}
 	if len(statusFilter) > 0 && !known {
 		c.statusKnownError("export", pf)
 		return 1
@@ -1152,6 +1176,15 @@ func (c *commentCLI) cmdExport(args []string) int {
 	includeResolved := pf.bools["include-resolved"]
 	filtered := filterCommentsByTime(filterCommentsByText(filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"]), pf.multi["text"]), timeWin)
 	selected := exportSelection(filtered, outdated, known, filterSet, includeResolved)
+	if pf.bools["diff"] {
+		out, err := renderDiffWithComments(repo, spec, selected, outdated, known, c.stderr)
+		if err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk comment export: %v\n", err)
+			return 1
+		}
+		fmt.Fprint(c.stdout, out)
+		return 0
+	}
 	formatOpts := comment.FormatOptions{IncludeResolved: includeResolved}
 	var patchProv *filePatchProvider
 	if pf.bools["include-patch"] {
@@ -1193,6 +1226,143 @@ func (c *commentCLI) cmdExport(args []string) int {
 	}
 	fmt.Fprint(c.stdout, outText)
 	return 0
+}
+
+// renderDiffWithComments renders the raw unified diff of every changed file
+// in the range (path ascending) with each selected comment appended after its
+// anchor line as "  >> comment <id> [<status>] <author>: <body>"; comments
+// anchor to context lines by (old,new), additions by (0,new) and deletions by
+// (old,0), matching the TUI.
+func renderDiffWithComments(repo *git.Repository, spec scopeSpec, selected map[string]map[string]comment.Comment, outdated map[string]map[string]bool, known bool, stderr io.Writer) (string, error) {
+	files, _, err := changedFilesForSpec("diffwalk comment export", stderr, repo, spec)
+	if err != nil {
+		return "", err
+	}
+	oldPaths := make(map[string]string, len(files))
+	paths := make([]string, 0, len(files))
+	for i := range files {
+		if files[i].OldPath != "" {
+			oldPaths[files[i].Path] = files[i].OldPath
+		}
+		paths = append(paths, files[i].Path)
+	}
+	sort.Strings(paths)
+	var b strings.Builder
+	for _, path := range paths {
+		raw, err := repo.FileDiff(spec.mode, spec.baseRef.Rev(), spec.head.Rev(), path, oldPaths[path], false)
+		if err != nil {
+			return "", fmt.Errorf("%s: %v", path, err)
+		}
+		if raw == "" {
+			continue
+		}
+		byAnchor := map[string][]comment.Comment{}
+		for _, cm := range selected[path] {
+			key := comment.AnchorKey(cm.Old, cm.New)
+			byAnchor[key] = append(byAnchor[key], cm)
+		}
+		for k := range byAnchor {
+			list := byAnchor[k]
+			sort.SliceStable(list, func(i, j int) bool {
+				if !list[i].CreatedAt.Equal(list[j].CreatedAt) {
+					return list[i].CreatedAt.Before(list[j].CreatedAt)
+				}
+				return list[i].ID < list[j].ID
+			})
+			byAnchor[k] = list
+		}
+		emitted := map[string]bool{}
+		emit := func(oldNum, newNum int) {
+			key := comment.AnchorKey(oldNum, newNum)
+			for _, cm := range byAnchor[key] {
+				emitted[cm.ID] = true
+				b.WriteString(diffCommentBlock(cm, outdated[path][cm.ID], known))
+			}
+		}
+		oldLine, newLine := 0, 0
+		oldLeft, newLeft := 0, 0
+		inHunk := false
+		rawLines := strings.Split(strings.TrimSuffix(raw, "\n"), "\n")
+		for _, rawLn := range rawLines {
+			// Write the raw diff line verbatim (a repo with CRLF files keeps
+			// its \r inside the diff); parse on the CR-stripped copy.
+			b.WriteString(rawLn)
+			b.WriteByte('\n')
+			ln := strings.TrimSuffix(rawLn, "\r")
+			if strings.HasPrefix(ln, "@@") {
+				oldStart, oldCount, newStart, newCount := parseHunkStart(ln)
+				oldLine, newLine = oldStart, newStart
+				oldLeft, newLeft = oldCount, newCount
+				inHunk = true
+				continue
+			}
+			if !inHunk || (oldLeft <= 0 && newLeft <= 0) {
+				inHunk = false
+				continue
+			}
+			switch {
+			case strings.HasPrefix(ln, `\`):
+				// "\ No newline at end of file" carries no line numbers.
+			case ln == "" || strings.HasPrefix(ln, " "):
+				// git omits the leading space of an empty context line when
+				// diff.suppressBlankEmpty is set; it still advances both sides.
+				if oldLeft > 0 && newLeft > 0 {
+					emit(oldLine, newLine)
+					oldLine++
+					newLine++
+					oldLeft--
+					newLeft--
+				}
+			case strings.HasPrefix(ln, "+"):
+				emit(0, newLine)
+				newLine++
+				newLeft--
+			case strings.HasPrefix(ln, "-"):
+				emit(oldLine, 0)
+				oldLine++
+				oldLeft--
+			}
+		}
+		// Comments whose anchor line is not in any hunk (out-of-range line,
+		// file without diff, shifted anchor) are still exported: append them
+		// after the file's diff in creation order.
+		var unmatched []comment.Comment
+		for _, list := range byAnchor {
+			for _, cm := range list {
+				if !emitted[cm.ID] {
+					unmatched = append(unmatched, cm)
+				}
+			}
+		}
+		sort.SliceStable(unmatched, func(i, j int) bool {
+			if !unmatched[i].CreatedAt.Equal(unmatched[j].CreatedAt) {
+				return unmatched[i].CreatedAt.Before(unmatched[j].CreatedAt)
+			}
+			return unmatched[i].ID < unmatched[j].ID
+		})
+		for _, cm := range unmatched {
+			b.WriteString(diffCommentBlock(cm, outdated[path][cm.ID], known))
+		}
+	}
+	return b.String(), nil
+}
+
+// diffCommentBlock formats one comment block line appended after its anchor
+// diff line: "  >> comment <id> [<status>] <author>: <body>" with multi-line
+// bodies joined by " ↵ " and outdated noted in the status brackets.
+func diffCommentBlock(cm comment.Comment, outdated, known bool) string {
+	status := commentStatusType(cm.Resolved, known && outdated)
+	if status == "outdated" {
+		// Keep the resolved flag visible: outdated wins the exclusive
+		// classification, but a resolved-then-outdated thread is still
+		// resolved.
+		if cm.Resolved {
+			status = "resolved (outdated)"
+		} else {
+			status = "open (outdated)"
+		}
+	}
+	return fmt.Sprintf("  >> comment %s [%s] %s: %s\n", cm.ID, status, nonEmpty(cm.RootAuthor(), "unknown"), singleLineBody(cm.RootText()))
 }
 
 // sortedCommentPaths returns the paths that have comments in ascending order.
