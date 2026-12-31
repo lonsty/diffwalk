@@ -1161,6 +1161,80 @@ func (d *DB) AddReply(id, body string, actor Actor, resolve, reopen bool) (comme
 	return out, nil
 }
 
+// ReplyInput is one row of a batched reply (DB.AddReplies).
+type ReplyInput struct {
+	ID      string
+	Body    string
+	Resolve bool
+	Reopen  bool
+}
+
+// AddReplies appends one reply per input, in order, inside a single
+// transaction. Repeated ids are allowed and each row gets the next seq. When
+// any id is missing from this repository the whole batch rolls back with a
+// *MissingCommentError naming it, so no partial replies are left. The updated
+// comments are read back inside the transaction.
+func (d *DB) AddReplies(inputs []ReplyInput, actor Actor) ([]comment.Comment, error) {
+	out := make([]comment.Comment, 0, len(inputs))
+	if len(inputs) == 0 {
+		return out, nil
+	}
+	for _, in := range inputs {
+		if in.Body == "" {
+			return nil, errors.New("empty reply")
+		}
+	}
+	err := d.inTx(func(tx *sql.Tx) error {
+		out = out[:0]
+		for _, in := range inputs {
+			var maxSeq sql.NullInt64
+			if err := tx.QueryRow(`SELECT MAX(seq) FROM messages WHERE comment_id=?`, in.ID).Scan(&maxSeq); err != nil {
+				return err
+			}
+			if !maxSeq.Valid {
+				return &MissingCommentError{ID: in.ID}
+			}
+			var exists int
+			if err := tx.QueryRow(`SELECT COUNT(1) FROM comments WHERE repo_key=? AND id=?`, d.repoKey, in.ID).Scan(&exists); err != nil {
+				return err
+			}
+			if exists == 0 {
+				return &MissingCommentError{ID: in.ID}
+			}
+			now := nowMillis()
+			if _, err := tx.Exec(`INSERT INTO messages(comment_id, seq, author, source, body, created_at) VALUES(?,?,?,?,?,?)`,
+				in.ID, maxSeq.Int64+1, actor.Name, string(actor.Source), in.Body, now); err != nil {
+				return err
+			}
+			if in.Resolve {
+				if _, err := tx.Exec(`UPDATE comments SET resolved=1, resolved_by=?, resolved_source=?, resolved_at=?, updated_at=? WHERE repo_key=? AND id=?`,
+					actor.Name, string(actor.Source), now, now, d.repoKey, in.ID); err != nil {
+					return err
+				}
+			} else if in.Reopen {
+				if _, err := tx.Exec(`UPDATE comments SET resolved=0, resolved_by='', resolved_source='', resolved_at=NULL, updated_at=? WHERE repo_key=? AND id=?`, now, d.repoKey, in.ID); err != nil {
+					return err
+				}
+			} else if _, err := tx.Exec(`UPDATE comments SET updated_at=? WHERE repo_key=? AND id=?`, now, d.repoKey, in.ID); err != nil {
+				return err
+			}
+			if err := d.touchScopeTx(tx, in.ID); err != nil {
+				return err
+			}
+			cm, err := d.getCommentTx(tx, in.ID)
+			if err != nil {
+				return err
+			}
+			out = append(out, cm)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // MissingCommentError reports which id was missing when a batch comment
 // operation rolled back because one id does not exist in this repository.
 type MissingCommentError struct {

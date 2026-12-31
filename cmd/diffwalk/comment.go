@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +29,7 @@ const commentUsage = `usage:
   diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--json]
+  diffwalk comment reply --stdin --as NAME [--resolve|--reopen] [--json]
   diffwalk comment edit <id> [--seq N] --as NAME --message TEXT|- [--json]
   diffwalk comment add --path PATH (--new N | --old N) --as NAME --message TEXT|- [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment add --stdin [--message TEXT] --as NAME [--json] [--base REF] [--head REF] [--compare MODE]
@@ -46,6 +48,15 @@ resolve/reopen take one or more ids (comma-separated too) atomically, or
 (--path, --author and --text apply only with --all). --dry-run previews the batch
 (prints would-be changes) without modifying the database.
 --message - reads the message body from standard input (reply or edit).
+reply --stdin reads JSONL rows {"id","message"} from standard input (blank
+lines skipped; a row id and non-empty message are required; the same id may
+appear on several rows and each row appends the next reply). --stdin rejects
+positional ids and --message (exit 2); --resolve and --reopen still apply to
+the whole batch. Every row is validated before writing and the replies are
+appended in one transaction: a bad row exits 2, an unknown or foreign id
+exits 1 naming the input line and rolls the whole batch back. Text prints one
+"replied to <id> (message N, open|resolved)" line per reply; --json prints an
+array of comment objects (outdated derived from the current work tree).
 edit replaces the root message of a comment in place (id, replies and resolved
 state stay); --seq N edits message N (1 = root, N >= 2 = reply), keeping the other
 messages and authors. reply and edit --json print the updated comment
@@ -2427,6 +2438,21 @@ func (c *commentCLI) resolveBatchLineTarget(sub, prefix string, b *batchAnchors,
 	return hit, true
 }
 
+// decodeJSONLine decodes exactly one JSON value from raw and rejects any
+// trailing content after it. A plain Decoder.Decode would silently ignore a
+// second concatenated object or trailing junk on the same line, dropping a
+// batch row without an error.
+func decodeJSONLine(raw []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return fmt.Errorf("unexpected trailing content")
+	}
+	return nil
+}
+
 // parseCommentBatch decodes JSONL rows, skipping blank lines, and validates
 // each row's fields (path, new|old, message). It returns the parsed rows and
 // a human-readable error naming the 1-based input line.
@@ -2439,8 +2465,7 @@ func parseCommentBatch(data, defaultMsg string) ([]commentBatchLine, error) {
 			continue
 		}
 		var row commentBatchLine
-		dec := json.NewDecoder(strings.NewReader(raw))
-		if err := dec.Decode(&row); err != nil {
+		if err := decodeJSONLine([]byte(raw), &row); err != nil {
 			return nil, fmt.Errorf("line %d: invalid JSON: %v", i+1, err)
 		}
 		row.Line = i + 1
@@ -2796,8 +2821,7 @@ func parseCommentMoveBatch(data string) ([]commentMoveLine, error) {
 			continue
 		}
 		var row commentMoveLine
-		dec := json.NewDecoder(strings.NewReader(raw))
-		if err := dec.Decode(&row); err != nil {
+		if err := decodeJSONLine([]byte(raw), &row); err != nil {
 			return nil, fmt.Errorf("line %d: invalid JSON: %v", i+1, err)
 		}
 		row.Line = i + 1
@@ -2839,7 +2863,7 @@ func (c *commentCLI) cmdMoveBatch(pf parsedFlags) int {
 		return 2
 	}
 	for _, f := range []string{"path", "new", "old", "scope"} {
-		if pf.bools["__seen_"+f] || pf.values[f] != "" {
+		if _, has := pf.values[f]; has {
 			fmt.Fprintf(c.stderr, "diffwalk comment move: --stdin cannot be combined with --%s\n", f)
 			return 2
 		}
@@ -3059,10 +3083,13 @@ func (c *commentCLI) cmdAdd(args []string) int {
 }
 
 func (c *commentCLI) cmdReply(args []string) int {
-	pf, err := parseFlags(args, []string{"as", "message"}, []string{"resolve", "reopen", "json"})
+	pf, err := parseFlags(args, []string{"as", "message"}, []string{"resolve", "reopen", "json", "stdin"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment reply: %v\n", err)
 		return 2
+	}
+	if pf.bools["stdin"] {
+		return c.cmdReplyBatch(pf)
 	}
 	if len(pf.pos) != 1 {
 		fmt.Fprintf(c.stderr, "diffwalk comment reply: need exactly one comment id\n")
@@ -3115,6 +3142,169 @@ func (c *commentCLI) cmdReply(args []string) int {
 		seq = cm.Messages[len(cm.Messages)-1].Seq
 	}
 	fmt.Fprintf(c.stdout, "replied to %s (message %d, %s)\n", cm.ID, seq, status)
+	return 0
+}
+
+// commentReplyLine is one JSONL row of `comment reply --stdin`. Line is the
+// 1-based input line number for error messages.
+type commentReplyLine struct {
+	Line    int    `json:"-"`
+	ID      string `json:"id"`
+	Message string `json:"message"`
+}
+
+// parseCommentReplyBatch decodes JSONL rows, skipping blank lines, and
+// validates each row (id and non-empty message). Errors name the input line.
+func parseCommentReplyBatch(data string) ([]commentReplyLine, error) {
+	lines := strings.Split(data, "\n")
+	out := make([]commentReplyLine, 0, len(lines))
+	for i, raw := range lines {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		var row commentReplyLine
+		if err := decodeJSONLine([]byte(raw), &row); err != nil {
+			return nil, fmt.Errorf("line %d: invalid JSON: %v", i+1, err)
+		}
+		row.Line = i + 1
+		row.ID = strings.TrimSpace(row.ID)
+		if row.ID == "" {
+			return nil, fmt.Errorf("line %d: id is required", i+1)
+		}
+		row.Message = strings.TrimSpace(row.Message)
+		if row.Message == "" {
+			return nil, fmt.Errorf("line %d: message is required", i+1)
+		}
+		out = append(out, row)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no replies on standard input")
+	}
+	return out, nil
+}
+
+// cmdReplyBatch appends one reply per JSONL row from standard input in a
+// single storage transaction, so any error leaves no partial replies.
+func (c *commentCLI) cmdReplyBatch(pf parsedFlags) int {
+	const sub = "reply"
+	if len(pf.pos) > 0 {
+		fmt.Fprintln(c.stderr, "diffwalk comment reply: --stdin does not take comment ids")
+		return 2
+	}
+	if _, has := pf.values["message"]; has {
+		fmt.Fprintln(c.stderr, "diffwalk comment reply: --stdin cannot be combined with --message")
+		return 2
+	}
+	if pf.bools["resolve"] && pf.bools["reopen"] {
+		fmt.Fprintln(c.stderr, "diffwalk comment reply: --resolve and --reopen are mutually exclusive")
+		return 2
+	}
+	actor, ok := requireActor(c, pf)
+	if !ok {
+		return 2
+	}
+	if c.stdin == nil {
+		fmt.Fprintln(c.stderr, "diffwalk comment reply: --stdin needs a standard input stream")
+		return 2
+	}
+	data, err := io.ReadAll(c.stdin)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment reply: read stdin: %v\n", err)
+		return 1
+	}
+	rows, err := parseCommentReplyBatch(string(data))
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment reply: %v\n", err)
+		return 2
+	}
+	repo, db, ok := c.openRepoDB()
+	if !ok {
+		return 1
+	}
+	defer db.Close()
+	inputs := make([]store.ReplyInput, 0, len(rows))
+	for _, row := range rows {
+		inputs = append(inputs, store.ReplyInput{ID: row.ID, Body: row.Message, Resolve: pf.bools["resolve"], Reopen: pf.bools["reopen"]})
+	}
+	updated, err := db.AddReplies(inputs, actor)
+	if err != nil {
+		var missing *store.MissingCommentError
+		if errors.As(err, &missing) {
+			line := 0
+			for _, row := range rows {
+				if row.ID == missing.ID {
+					line = row.Line
+					break
+				}
+			}
+			if line > 0 {
+				fmt.Fprintf(c.stderr, "diffwalk comment reply: line %d: comment %q not found in this repository; batch rolled back, no replies added\n", line, missing.ID)
+			} else {
+				fmt.Fprintf(c.stderr, "diffwalk comment reply: comment %q not found in this repository; batch rolled back, no replies added\n", missing.ID)
+			}
+			return 1
+		}
+		fmt.Fprintf(c.stderr, "diffwalk comment reply: %v\n", err)
+		return 1
+	}
+	if pf.bools["json"] {
+		return c.encodeCLIComments(repo, db, updated, sub)
+	}
+	for _, cm := range updated {
+		status := "open"
+		if cm.Resolved {
+			status = "resolved"
+		}
+		seq := 0
+		if n := len(cm.Messages); n > 0 {
+			seq = cm.Messages[n-1].Seq
+		}
+		fmt.Fprintf(c.stdout, "replied to %s (message %d, %s)\n", cm.ID, seq, status)
+	}
+	return 0
+}
+
+// encodeCLIComments writes an array of comment objects as indented JSON to
+// stdout for reply --stdin --json (the same cliComment shape as
+// encodeCLIComment). The current scope is derived once; comments whose scope
+// differs from the derived one or that are missing from the checked snapshot
+// get outdated=false and outdatedUnknown=true, matching encodeCLIComment.
+func (c *commentCLI) encodeCLIComments(repo *git.Repository, db *store.DB, cms []comment.Comment, sub string) int {
+	spec, derr := deriveScope(repo, "", "", "")
+	var snap map[string]map[string]comment.Comment
+	known := false
+	var outdatedByPath map[string]map[string]bool
+	if derr == nil {
+		if s, serr := db.LoadCommentsChecked(spec.key); serr == nil {
+			snap = s
+			if od, ok := outdatedMap(spec, snap); ok {
+				outdatedByPath = od
+				known = true
+			}
+		}
+	}
+	out := make([]cliComment, 0, len(cms))
+	for _, cm := range cms {
+		scope, err := db.CommentScope(cm.ID)
+		if err != nil {
+			return c.failLookup(err, cm.ID)
+		}
+		outdated, unknown := false, true
+		if known && scope == spec.key {
+			if _, ok := snap[cm.Path][cm.ID]; ok {
+				outdated = outdatedByPath[cm.Path][cm.ID]
+				unknown = false
+			}
+		}
+		out = append(out, toCLIComment(cm, scope, outdated, unknown))
+	}
+	enc := json.NewEncoder(c.stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(out); err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
+		return 1
+	}
 	return 0
 }
 

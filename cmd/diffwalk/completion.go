@@ -99,7 +99,7 @@ var completionGroups = []completionGroup{
 			"summary":  {"--json", "--jsonl", "--sort(path|total|updated)", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"review":   {"--json", "--jsonl", "--markdown", "--out", "--check", "--sort(path|size|added|deleted|status)", "--reverse", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"show":     {"--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"reply":    {"--as", "--message", "--resolve", "--reopen", "--json"},
+			"reply":    {"--as", "--message", "--stdin", "--resolve", "--reopen", "--json"},
 			"edit":     {"--seq", "--as", "--message", "--json"},
 			"add":      {"--path", "--new", "--old", "--stdin", "--as", "--message", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"move":     {"--path", "--new", "--old", "--stdin", "--as", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},

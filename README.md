@@ -911,6 +911,7 @@ diffwalk comment summary [--json|--jsonl] [--sort path|total|updated] [--status 
 diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--json]
+diffwalk comment reply --stdin --as Claude [--resolve|--reopen] [--json]  # batch JSONL {"id","message"}
 diffwalk comment edit <id> [--seq N] --as Claude --message "clarified wording" [--json]
 diffwalk comment add --path PATH (--new N | --old N) --as Claude --message "missing error check"
 diffwalk comment move <id> --path PATH (--new N | --old N) --as Claude
@@ -921,6 +922,16 @@ diffwalk comment delete <id>... [--all [--status open|resolved|outdated]... [--p
 diffwalk comment delete <id> --seq N --as Claude [--json]
 ```
 
+- `reply --stdin` reads JSONL rows `{"id","message"}` from standard input
+  (blank lines skipped; `id` required, `message` non-empty; the same id may
+  appear on several rows and each row appends the next reply). `--stdin`
+  rejects positional ids and `--message` (exit 2); `--resolve`/`--reopen`
+  still apply to the whole batch. All rows are validated before writing and
+  the replies are appended in one transaction: a bad row exits 2 with a
+  `line N:` prefix, an unknown or foreign id exits 1 naming the line and
+  rolls the whole batch back. Text prints one `replied to <id> (message N,
+  open|resolved)` line per reply; `--json` prints an array of comment objects
+  with `outdated` derived from the current work tree.
 - `sessions` lists the running Claude Code sessions that `send` (and the TUI
   `Y` picker) can deliver to, using the same registry discovery
   (`$CLAUDE_CONFIG_DIR/sessions`); each text line shows the display name,

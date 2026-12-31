@@ -48,6 +48,37 @@ func moveBatchRepo(t *testing.T) (cliRepo, string, string) {
 	return r, one, created.ID
 }
 
+func TestCommentMoveStdinBatchEmptyFlagAndTrailingJSON(t *testing.T) {
+	r, one, _ := moveBatchRepo(t)
+	good := `{"id":"` + one + `","path":"a.txt","old":2}`
+	// An explicit empty value flag still counts as supplied and must be
+	// rejected with --stdin (previously --path= slipped past the guard).
+	for _, args := range [][]string{
+		{"move", "--stdin", "--path=", "--as", "Claude"},
+		{"move", "--stdin", "--new=", "--as", "Claude"},
+		{"move", "--stdin", "--old=", "--as", "Claude"},
+		{"move", "--stdin", "--scope=", "--as", "Claude"},
+	} {
+		code, out, errs := r.run(t, good+"\n", args...)
+		// --path= is rejected earlier by the shared flag parser ("needs a
+		// value"); the other empty values reach the --stdin guard.
+		if code != 2 || out != "" || !strings.Contains(errs, "needs a value") && !strings.Contains(errs, "cannot be combined with") {
+			t.Fatalf("%v: code=%d out=%q errs=%q", args, code, out, errs)
+		}
+	}
+	// Two JSON objects on one line must not silently drop the second.
+	code, out, errs := r.run(t, good+good+"\n", "move", "--stdin", "--as", "Claude")
+	if code != 2 || out != "" || !strings.Contains(errs, "line 1: invalid JSON") {
+		t.Fatalf("trailing json: code=%d out=%q errs=%q", code, out, errs)
+	}
+	// The comment was not moved by any rejected batch.
+	_, jout, _ := r.run(t, "", "show", one, "--json")
+	var cm cliComment
+	if err := json.Unmarshal([]byte(jout), &cm); err != nil || cm.Path != "a.txt" || cm.New != 2 {
+		t.Fatalf("comment moved despite rejected batch: %+v (%v)", cm, err)
+	}
+}
+
 func TestCommentMoveStdinBatch(t *testing.T) {
 	r, one, two := moveBatchRepo(t)
 	// Move one to a.txt old:2 (deleted line) and two to a.txt old:1 (context).
