@@ -381,7 +381,11 @@ an uncommented line — to write a multi-line comment:
   `Alt+←`/`Alt+→` (by word), `Ctrl+W` / `Alt+Backspace` (delete previous
   word), `Ctrl+U` / `Ctrl+K` (kill to line start/end), `Ctrl+Y` (yank),
   and `Ctrl+Z` / `Ctrl+Shift+Z` (undo / redo; consecutive typing is one undo
-  step, ended by cursor moves, newlines, deletes and undo/redo).
+  step, ended by cursor moves, newlines, deletes and undo/redo). `Ctrl+O`
+  opens the current draft in `$VISUAL` (or `$EDITOR`, arguments allowed, e.g.
+  `code --wait`) in a temp file and loads the edited text back as one undoable
+  edit (`updated from editor`, or `no changes from editor`); without either
+  variable it reports `set VISUAL or EDITOR to open an external editor`.
   Pasted multi-line text is inserted as typed.
 - Saving empty or whitespace-only text deletes the comment for that line.
 - While the editor is open, every printable character goes into the comment —
@@ -678,6 +682,7 @@ the file to read when a terminal refuses OSC 52.
 | `Ctrl+Y` | paste the last deleted text |
 | `Ctrl+Z` | undo the last edit (consecutive typing is one step) |
 | `Ctrl+Shift+Z` | redo the undone edit (needs a terminal that reports Ctrl+Shift+Z separately) |
+| `Ctrl+O` | open the comment in $VISUAL/$EDITOR and load the edited text back (undoable) |
 | `Esc` | cancel without saving (press twice when the text was modified) |
 | `Ctrl+C` | quit diffwalk (press twice when the text was modified) |
 

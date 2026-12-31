@@ -1406,6 +1406,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m.handleMouse(msg)
 
+	case editorDoneMsg:
+		m.applyEditorDone(msg)
+		return m, nil
+
 	case noticeExpiredMsg:
 		if msg.gen == m.noticeGen {
 			m.setNotice("")

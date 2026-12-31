@@ -64,6 +64,12 @@ type commentEditor struct {
 	undoStack   []editorSnapshot
 	redoStack   []editorSnapshot
 	typingGroup bool
+
+	// externalFile is the temp file currently open in $VISUAL/$EDITOR ("" when
+	// no external editor run is pending). While it is set, key input is
+	// ignored (the terminal is released to the external process; a key queued
+	// before the done message must not edit the stale buffer).
+	externalFile string
 }
 
 // editorUndoLimit bounds the undo history depth.
@@ -1038,12 +1044,27 @@ func (m model) editorCtrlC() (tea.Model, tea.Cmd) {
 // raw tea.KeyMsg (not the string form) so pasted multi-rune text and Alt+Enter
 // can be told apart.
 func (m model) updateCommentEditor(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// While an external editor owns the temp file, keys that arrive before
+	// the done message are dropped so they cannot edit the stale buffer.
+	if m.editor.externalFile != "" {
+		return m, nil
+	}
 	// Ctrl+C keeps its global quit meaning; a dirty editor asks first so a
 	// stray Ctrl+C cannot throw away an unsaved comment. A second Ctrl+C
 	// confirms the quit, any other key returns to editing.
 	if msg.Type == tea.KeyCtrlC {
 		m.editor.endTyping()
 		return m.editorCtrlC()
+	}
+	// Ctrl+O opens $VISUAL/$EDITOR. In a confirmation state (discard or quit
+	// prompt) the key is consumed and ignored so the prompt stays intact and
+	// no process launches.
+	if msg.Type == tea.KeyCtrlO {
+		if m.editor.confirmDiscard || m.editor.confirmQuit {
+			return m, nil
+		}
+		m.setNotice("")
+		return m, m.openExternalEditor()
 	}
 	// A dirty editor asks before discarding: the first Esc arms the
 	// confirmation (the footer shows it), a second Esc discards, any other

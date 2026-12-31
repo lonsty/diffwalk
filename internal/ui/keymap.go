@@ -248,6 +248,7 @@ var keymap = []keyEntry{
 	{ID: "editor-yank", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "ctrl+y", ReadmeKeys: "`Ctrl+Y`", Long: "paste the last deleted text", Usage: true},
 	{ID: "editor-undo", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "ctrl+z", ReadmeKeys: "`Ctrl+Z`", Long: "undo the last edit (consecutive typing is one step)", Usage: true},
 	{ID: "editor-redo", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "ctrl+shift+z", ReadmeKeys: "`Ctrl+Shift+Z`", Long: "redo the undone edit (needs a terminal that reports Ctrl+Shift+Z separately)", Usage: true},
+	{ID: "editor-external", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "ctrl+o", ReadmeKeys: "`Ctrl+O`", Long: "open the comment in $VISUAL/$EDITOR and load the edited text back (undoable)", Usage: true},
 	{ID: "editor-cancel", HelpSec: secEditor, ReadmeSec: rmEditor, Keys: "esc", ReadmeKeys: "`Esc`", HintKey: "esc", Short: "cancel", Long: "cancel without saving (press twice when the text was modified)", Usage: true},
 	{ID: "editor-quit", ReadmeSec: rmEditor, Keys: "ctrl+c", ReadmeKeys: "`Ctrl+C`", Long: "quit diffwalk (press twice when the text was modified)", Usage: false},
 
