@@ -186,7 +186,7 @@ type changeListState struct {
 	baseTreeKey  uint64
 	baseTreeHead *diff.FileEntry
 	baseTreeSort diff.SortOrder    // sort order the base skeleton was built with
-	treeSort     diff.SortOrder    // tree sibling sort mode (name / changes / status)
+	treeSort     diff.SortOrder    // tree sibling sort mode (name / changes / status / low / reviewed / unreviewed)
 	ignore       *diff.IgnoreRules // low-attention rules loaded from the global ignore config
 	ignoreErr    string            // last ignore config load error (shown on the tree page)
 	listErr      string            // the change list failed to load; shown on the tree
@@ -1750,6 +1750,12 @@ func (m *model) applyDiffFingerprint(path, fp string, opened bool) {
 // setTreeNodeReviewed updates one file node in the tree without rebuilding
 // the whole tree, keeping the cursor/offset stable.
 func (m *model) setTreeNodeReviewed(path string, reviewed bool) {
+	// A reviewed/unreviewed sort orders rows by this flag, so its cached base
+	// tree is stale after the mark changes; drop the cache key to force a
+	// re-sort on the next rebuild.
+	if m.treeSortSortsReviewed() {
+		m.baseTree = nil
+	}
 	var walk func([]*diff.TreeNode)
 	walk = func(ns []*diff.TreeNode) {
 		for _, n := range ns {
@@ -1770,11 +1776,22 @@ func (m *model) setTreeNodeReviewed(path string, reviewed bool) {
 	if m.diffFile != nil && m.diffFile.Path == path {
 		m.diffFile = m.fileAt(path)
 	}
-	if m.revFilter != filterAll {
-		// The filter decides visibility, so a changed mark must re-select the
-		// visible rows instead of leaving a stale row in the filtered list.
+	if m.revFilter != filterAll || m.treeSortSortsReviewed() {
+		// The filter decides visibility and a reviewed/unreviewed sort decides
+		// the row order, so a changed mark must rebuild the visible rows
+		// instead of leaving a stale row in place; a sorted rebuild moves the
+		// rows, so keep the cursor on the toggled file when it is visible.
 		m.rebuild()
+		if m.treeSortSortsReviewed() {
+			m.cursor = m.treeRowIndex(path, false)
+		}
 	}
+}
+
+// treeSortSortsReviewed reports whether the active tree sort orders rows by
+// the Reviewed flag (SortReviewed / SortUnreviewed).
+func (m model) treeSortSortsReviewed() bool {
+	return m.treeSort == diff.SortReviewed || m.treeSort == diff.SortUnreviewed
 }
 
 // headBranchName is the checked-out branch used for working-tree MR

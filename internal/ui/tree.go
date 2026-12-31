@@ -76,13 +76,29 @@ func (m model) treeReviewed(k string) (tea.Model, tea.Cmd) {
 		cur.Expanded = !cur.Expanded
 		m.refreshRows()
 	} else if cur.File != nil {
+		path := cur.File.Path
 		cur.File.Reviewed = !cur.File.Reviewed
-		m.syncReviewed(cur.File.Path)
-		if m.revFilter != filterAll {
+		m.syncReviewed(path)
+		if m.treeSortSortsReviewed() {
+			m.baseTree = nil
+		}
+		if m.revFilter != filterAll || m.treeSortSortsReviewed() {
 			m.rebuild()
+			m.cursor = m.treeRowIndex(path, false)
 		}
 	}
 	return m, nil
+}
+
+// treeRowIndex returns the index of the visible row for path (a directory when
+// isDir, else a file), or the clamped current cursor when the row is gone.
+func (m *model) treeRowIndex(path string, isDir bool) int {
+	for i, r := range m.rows {
+		if r.Node != nil && r.Node.Path == path && r.Node.IsDir == isDir {
+			return i
+		}
+	}
+	return clamp(m.cursor, 0, max(0, len(m.rows)-1))
 }
 
 // treeHalfPage moves the tree cursor half a visible page up or down and keeps
@@ -139,9 +155,12 @@ func (m model) treeReviewedAll(k string) (tea.Model, tea.Cmd) {
 			}
 		}
 	}
+	if m.treeSortSortsReviewed() {
+		m.baseTree = nil
+	}
 	walk(m.tree)
 	m.syncReviewed(changed...)
-	if m.revFilter != filterAll {
+	if m.revFilter != filterAll || m.treeSortSortsReviewed() {
 		m.rebuild()
 	}
 	m.cursor = clamp(m.cursor, 0, max(0, len(m.rows)-1))
@@ -182,7 +201,7 @@ func (m model) treeLowAttention(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// treeSortKey cycles the tree sibling sort order (name -> changes -> status)
+// treeSortKey cycles the tree sibling sort order (o forward, O backward)
 // and keeps the cursor on the node it was on, matched by path (an internal
 // directory keeps its path; a file keeps its file path).
 func (m model) treeSortKey(k string) (tea.Model, tea.Cmd) {
@@ -194,7 +213,11 @@ func (m model) treeSortKey(k string) (tea.Model, tea.Cmd) {
 		anchorDir = cur.IsDir
 		haveAnchor = true
 	}
-	m.treeSort = m.treeSort.NextSort()
+	if k == "O" {
+		m.treeSort = m.treeSort.PrevSort()
+	} else {
+		m.treeSort = m.treeSort.NextSort()
+	}
 	m.rebuild()
 	if haveAnchor {
 		for i, r := range m.rows {

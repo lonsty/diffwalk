@@ -109,15 +109,46 @@ const (
 	// SortStatus orders files by status (Added, Modified, Deleted, Renamed,
 	// Untracked), ties by name.
 	SortStatus
+	// SortLow puts low-attention files first, ties by name.
+	SortLow
+	// SortReviewed puts reviewed files first, ties by name.
+	SortReviewed
+	// SortUnreviewed puts unreviewed files first, ties by name.
+	SortUnreviewed
 )
 
-// NextSort cycles name -> changes -> status -> name.
+// NextSort cycles name -> changes -> status -> low -> reviewed -> unreviewed
+// -> name.
 func (o SortOrder) NextSort() SortOrder {
 	switch o {
 	case SortName:
 		return SortChanges
 	case SortChanges:
 		return SortStatus
+	case SortStatus:
+		return SortLow
+	case SortLow:
+		return SortReviewed
+	case SortReviewed:
+		return SortUnreviewed
+	}
+	return SortName
+}
+
+// PrevSort cycles the other way (name -> unreviewed -> reviewed -> low ->
+// status -> changes -> name).
+func (o SortOrder) PrevSort() SortOrder {
+	switch o {
+	case SortName:
+		return SortUnreviewed
+	case SortUnreviewed:
+		return SortReviewed
+	case SortReviewed:
+		return SortLow
+	case SortLow:
+		return SortStatus
+	case SortStatus:
+		return SortChanges
 	}
 	return SortName
 }
@@ -129,6 +160,12 @@ func (o SortOrder) Label() string {
 		return "changes"
 	case SortStatus:
 		return "status"
+	case SortLow:
+		return "low"
+	case SortReviewed:
+		return "reviewed"
+	case SortUnreviewed:
+		return "unreviewed"
 	}
 	return "name"
 }
@@ -189,6 +226,21 @@ func SortTree(nodes []*TreeNode, order SortOrder) []*TreeNode {
 			if sa != sb {
 				return sa < sb
 			}
+		case SortLow:
+			la, lb := fileFlag(a, lowAttention), fileFlag(b, lowAttention)
+			if la != lb {
+				return la > lb
+			}
+		case SortReviewed:
+			ra, rb := fileFlag(a, reviewed), fileFlag(b, reviewed)
+			if ra != rb {
+				return ra > rb
+			}
+		case SortUnreviewed:
+			ra, rb := fileFlag(a, reviewed), fileFlag(b, reviewed)
+			if ra != rb {
+				return ra < rb
+			}
 		}
 		return a.Name < b.Name
 	})
@@ -201,6 +253,17 @@ func changeTotal(n *TreeNode) int {
 		return 0
 	}
 	return n.File.Added + n.File.Deleted
+}
+
+func lowAttention(f *FileEntry) bool { return f.LowAttention }
+func reviewed(f *FileEntry) bool     { return f.Reviewed }
+
+// fileFlag returns 0/1 for a boolean file predicate (0 for directories).
+func fileFlag(n *TreeNode, pred func(*FileEntry) bool) int {
+	if n.File == nil || !pred(n.File) {
+		return 0
+	}
+	return 1
 }
 
 // SortTreeRecursive applies SortTree to every level of a tree built by

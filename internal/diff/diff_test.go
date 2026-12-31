@@ -316,11 +316,37 @@ func TestSortTreeOrders(t *testing.T) {
 	if got := VisibleRowsPaths(base); strings.Join(got, ",") != strings.Join(nameOrder, ",") {
 		t.Fatalf("input tree mutated: %v", got)
 	}
-	if SortName.Label() != "name" || SortChanges.Label() != "changes" || SortStatus.Label() != "status" {
-		t.Fatalf("labels = %q %q %q", SortName.Label(), SortChanges.Label(), SortStatus.Label())
+	if SortName.Label() != "name" || SortChanges.Label() != "changes" || SortStatus.Label() != "status" ||
+		SortLow.Label() != "low" || SortReviewed.Label() != "reviewed" || SortUnreviewed.Label() != "unreviewed" {
+		t.Fatalf("labels = %q %q %q %q %q %q", SortName.Label(), SortChanges.Label(), SortStatus.Label(), SortLow.Label(), SortReviewed.Label(), SortUnreviewed.Label())
 	}
-	if SortName.NextSort() != SortChanges || SortChanges.NextSort() != SortStatus || SortStatus.NextSort() != SortName {
+	if SortName.NextSort() != SortChanges || SortChanges.NextSort() != SortStatus ||
+		SortStatus.NextSort() != SortLow || SortLow.NextSort() != SortReviewed ||
+		SortReviewed.NextSort() != SortUnreviewed || SortUnreviewed.NextSort() != SortName {
 		t.Fatal("NextSort cycle wrong")
+	}
+	if SortName.PrevSort() != SortUnreviewed || SortUnreviewed.PrevSort() != SortReviewed ||
+		SortReviewed.PrevSort() != SortLow || SortLow.PrevSort() != SortStatus ||
+		SortStatus.PrevSort() != SortChanges || SortChanges.PrevSort() != SortName {
+		t.Fatal("PrevSort cycle wrong")
+	}
+	// low/reviewed/unreviewed keep directories first, put matching files
+	// ahead of the rest and break ties by name.
+	triage := []FileEntry{
+		{Path: "dir/plain.go", Status: Modified},
+		{Path: "dir/low.go", Status: Modified, LowAttention: true},
+		{Path: "zlow.go", Status: Modified, LowAttention: true, Reviewed: true},
+		{Path: "arev.go", Status: Modified, Reviewed: true},
+		{Path: "unrev.go", Status: Modified},
+	}
+	if got := strings.Join(VisibleRowsPaths(SortTreeRecursive(BuildTree(triage), SortLow)), ","); got != "dir,dir/low.go,dir/plain.go,zlow.go,arev.go,unrev.go" {
+		t.Fatalf("low order = %s", got)
+	}
+	if got := strings.Join(VisibleRowsPaths(SortTreeRecursive(BuildTree(triage), SortReviewed)), ","); got != "dir,dir/low.go,dir/plain.go,arev.go,zlow.go,unrev.go" {
+		t.Fatalf("reviewed order = %s", got)
+	}
+	if got := strings.Join(VisibleRowsPaths(SortTreeRecursive(BuildTree(triage), SortUnreviewed)), ","); got != "dir,dir/low.go,dir/plain.go,unrev.go,arev.go,zlow.go" {
+		t.Fatalf("unreviewed order = %s", got)
 	}
 }
 

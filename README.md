@@ -240,10 +240,13 @@ The loop is: open a file, read it, go to the next one.
   dimmed.
 - **Sort order**: `o` cycles the tree sibling order between `name` (default,
   directories first then names), `changes` (largest `+`/`-` totals first,
-  ties by name) and `status` (added, modified, deleted, renamed, untracked,
-  ties by name); directories stay above files at every level and directory
-  siblings stay in name order. The footer shows the current order
-  (`sort: name` / `sort: changes` / `sort: status`); the cursor stays on the
+  ties by name), `status` (added, modified, deleted, renamed, untracked,
+  ties by name), `low` (low-attention files first), `reviewed` (reviewed
+  files first) and `unreviewed` (unreviewed files first), each with ties by
+  name; `O` cycles backwards. Directories stay above files at every level and
+  directory siblings stay in name order. The footer shows the current order
+  (`sort: name` / `sort: changes` / `sort: status` / `sort: low` /
+  `sort: reviewed` / `sort: unreviewed`); the cursor stays on the
   same node (matched by path) and the order combines with the path filter,
   review-state filter, hidden low-attention toggle and persists across
   reloads without being stored.
@@ -625,7 +628,7 @@ the file to read when a terminal refuses OSC 52.
 | `g` / `G` | first / last row |
 | `a` | include low-attention files |
 | `u` / `U` | filter files by review state: all / unreviewed / reviewed / commented / outdated (U cycles backwards) |
-| `o` | cycle file sort: name / changes / status |
+| `o` / `O` | cycle file sort: name / changes / status / low / reviewed / unreviewed (O cycles backwards) |
 | `/` | filter files by path: space-separated terms all match (AND; type to filter, Enter keeps, Esc clears) |
 | `n` / `N` | jump to the next / previous unreviewed file (wraps) |
 | `I` | generate default ignore config (press twice to confirm; never overwrites an existing one) |

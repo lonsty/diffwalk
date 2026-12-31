@@ -51,13 +51,100 @@ func TestTreeSortCyclesAndOrders(t *testing.T) {
 	if got := strings.Join(treeRowPaths(m), ","); got != "a/big.go,a/small.go,b/mid.go,root1.go,root2.go" {
 		t.Fatalf("status order = %s", got)
 	}
-	// o -> back to name.
+	// o -> low/reviewed/unreviewed/name (no file has those flags in
+	// sortModel, so each keeps the name order).
+	for _, want := range []diff.SortOrder{diff.SortLow, diff.SortReviewed, diff.SortUnreviewed} {
+		m = pressKey(m, "o")
+		if m.treeSort != want {
+			t.Fatalf("sort = %v, want %v", m.treeSort, want)
+		}
+		if got := strings.Join(treeRowPaths(m), ","); got != base {
+			t.Fatalf("%v order = %s", want, got)
+		}
+	}
 	m = pressKey(m, "o")
 	if m.treeSort != diff.SortName {
-		t.Fatalf("after third o sort = %v, want name", m.treeSort)
+		t.Fatalf("after full cycle sort = %v, want name", m.treeSort)
 	}
 	if got := strings.Join(treeRowPaths(m), ","); got != base {
 		t.Fatalf("name order after cycle = %s", got)
+	}
+	// O cycles backwards from name to unreviewed, then to reviewed, then low.
+	m = pressKey(m, "O")
+	if m.treeSort != diff.SortUnreviewed {
+		t.Fatalf("after O sort = %v, want unreviewed", m.treeSort)
+	}
+	m = pressKey(m, "O")
+	if m.treeSort != diff.SortReviewed {
+		t.Fatalf("after second O sort = %v, want reviewed", m.treeSort)
+	}
+	m = pressKey(m, "O")
+	if m.treeSort != diff.SortLow {
+		t.Fatalf("after third O sort = %v, want low", m.treeSort)
+	}
+}
+
+// TestTreeSortTriageOrders checks that low, reviewed and unreviewed sort the
+// matching files first inside each directory, ties by name, with directories
+// still above files.
+func TestTreeSortTriageOrders(t *testing.T) {
+	files := []diff.FileEntry{
+		{Path: "a/small.go", Status: diff.Modified, Added: 1},
+		{Path: "a/low.go", Status: diff.Modified, Added: 2, LowAttention: true, Reviewed: true},
+		{Path: "a/mid.go", Status: diff.Modified, Added: 3},
+		{Path: "root1.go", Status: diff.Modified, Added: 2, LowAttention: true},
+		{Path: "root2.go", Status: diff.Modified, Added: 7, Reviewed: true},
+	}
+	m := model{files: files, width: 100, height: 30, opts: DefaultOptions()}
+	m.theme = m.opts.Theme
+	m.maxChange = 20
+	m.showAll = true // low-attention files are hidden by default
+	m.rebuild()
+	// name: a/ (low, mid, small), root1, root2
+	if got := strings.Join(treeRowPaths(m), ","); got != "a/low.go,a/mid.go,a/small.go,root1.go,root2.go" {
+		t.Fatalf("name order = %s", got)
+	}
+	// o -> changes, o -> status, o -> low.
+	for i := 0; i < 3; i++ {
+		m = pressKey(m, "o")
+	}
+	if m.treeSort != diff.SortLow {
+		t.Fatalf("sort = %v, want low", m.treeSort)
+	}
+	if got := strings.Join(treeRowPaths(m), ","); got != "a/low.go,a/mid.go,a/small.go,root1.go,root2.go" {
+		t.Fatalf("low order = %s", got)
+	}
+	// Add a low file whose name sorts last to show it moves ahead.
+	files = append(files, diff.FileEntry{Path: "a/zlow.go", Status: diff.Modified, Added: 1, LowAttention: true})
+	m.files = files
+	m.rebuild()
+	if got := strings.Join(treeRowPaths(m), ","); got != "a/low.go,a/zlow.go,a/mid.go,a/small.go,root1.go,root2.go" {
+		t.Fatalf("low order with zlow = %s", got)
+	}
+	// o -> reviewed: root2, a/low.go first, then the rest by name.
+	m = pressKey(m, "o")
+	if m.treeSort != diff.SortReviewed {
+		t.Fatalf("sort = %v, want reviewed", m.treeSort)
+	}
+	if got := strings.Join(treeRowPaths(m), ","); got != "a/low.go,a/mid.go,a/small.go,a/zlow.go,root2.go,root1.go" {
+		t.Fatalf("reviewed order = %s", got)
+	}
+	// o -> unreviewed: the unreviewed files come first, root2 last.
+	m = pressKey(m, "o")
+	if m.treeSort != diff.SortUnreviewed {
+		t.Fatalf("sort = %v, want unreviewed", m.treeSort)
+	}
+	if got := strings.Join(treeRowPaths(m), ","); got != "a/mid.go,a/small.go,a/zlow.go,a/low.go,root1.go,root2.go" {
+		t.Fatalf("unreviewed order = %s", got)
+	}
+	// O goes back to reviewed, and another O to low.
+	m = pressKey(m, "O")
+	if m.treeSort != diff.SortReviewed {
+		t.Fatalf("after O sort = %v, want reviewed", m.treeSort)
+	}
+	m = pressKey(m, "O")
+	if m.treeSort != diff.SortLow {
+		t.Fatalf("after second O sort = %v, want low", m.treeSort)
 	}
 }
 
@@ -102,13 +189,26 @@ func TestTreeSortHintAndDocs(t *testing.T) {
 	if hint := stripANSI(m.pageSpec().Hint(m)); !strings.Contains(hint, "sort: changes") {
 		t.Fatalf("hint missing sort changes: %q", hint)
 	}
+	// The new triage orders show their own label in the footer.
+	m.treeSort = diff.SortLow
+	if hint := stripANSI(m.pageSpec().Hint(m)); !strings.Contains(hint, "sort: low") {
+		t.Fatalf("hint missing sort low: %q", hint)
+	}
+	m.treeSort = diff.SortReviewed
+	if hint := stripANSI(m.pageSpec().Hint(m)); !strings.Contains(hint, "sort: reviewed") {
+		t.Fatalf("hint missing sort reviewed: %q", hint)
+	}
+	m.treeSort = diff.SortUnreviewed
+	if hint := stripANSI(m.pageSpec().Hint(m)); !strings.Contains(hint, "sort: unreviewed") {
+		t.Fatalf("hint missing sort unreviewed: %q", hint)
+	}
 	rawBytes, err := os.ReadFile("../../README.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	raw := string(rawBytes)
-	if !strings.Contains(raw, "| `o` | cycle file sort: name / changes / status |") {
-		t.Fatal("README keymap missing o sort row")
+	if !strings.Contains(raw, "| `o` / `O` | cycle file sort: name / changes / status / low / reviewed / unreviewed (O cycles backwards) |") {
+		t.Fatal("README keymap missing o/O sort row")
 	}
 	if !strings.Contains(raw, "**Sort order**: `o` cycles") {
 		t.Fatal("README tree section missing sort description")
@@ -242,5 +342,122 @@ func TestTreeSortRebuildsWhenCountsChange(t *testing.T) {
 	m.rebuild()
 	if got := strings.Join(treeRowPaths(m), ","); got != "a/big.go,a/small.go,b/mid.go,root1.go,root2.go" {
 		t.Fatalf("order after in-place count change = %s", got)
+	}
+}
+
+// TestTreeReviewedSortFollowsMarkChanges checks that toggling a review mark
+// (Space), V and setTreeNodeReviewed re-sort the tree when reviewed or
+// unreviewed sort is active, and that the cursor stays on the toggled node.
+func TestTreeReviewedSortFollowsMarkChanges(t *testing.T) {
+	files := []diff.FileEntry{
+		{Path: "a.go", Status: diff.Modified, Added: 1},
+		{Path: "z.go", Status: diff.Modified, Added: 2},
+	}
+	m := model{files: files, width: 100, height: 30, opts: DefaultOptions()}
+	m.theme = m.opts.Theme
+	m.maxChange = 20
+	m.treeSort = diff.SortUnreviewed
+	m.rebuild()
+	m.setTreeNodeReviewed("z.go", true) // a.go unreviewed, z.go reviewed
+	if got := strings.Join(treeRowPaths(m), ","); got != "a.go,z.go" {
+		t.Fatalf("unreviewed order = %s", got)
+	}
+	// Cursor on a.go; Space marks it reviewed, so both files are reviewed and
+	// the tie falls back to name while the cursor stays on a.go.
+	m.cursor = 0
+	m = pressKey(m, " ")
+	if cur := m.currentNode(); cur == nil || cur.Path != "a.go" {
+		t.Fatalf("cursor left a.go after Space: %+v", cur)
+	}
+	// Unmark z.go again: z.go becomes the only unreviewed file, so it must
+	// move ahead of a.go and the cursor must follow z.go.
+	zIdx := -1
+	for i, r := range m.rows {
+		if r.Node != nil && r.Node.Path == "z.go" {
+			zIdx = i
+		}
+	}
+	m.cursor = zIdx
+	m = pressKey(m, " ")
+	if cur := m.currentNode(); cur == nil || cur.Path != "z.go" {
+		t.Fatalf("cursor left z.go after Space: %+v", cur)
+	}
+	if got := strings.Join(treeRowPaths(m), ","); got != "z.go,a.go" {
+		t.Fatalf("unreviewed order after unmarking z = %s", got)
+	}
+	// Reviewed sort: a.go (reviewed) first, z.go (unreviewed) last.
+	m.treeSort = diff.SortReviewed
+	m.baseTree = nil
+	m.rebuild()
+	if got := strings.Join(treeRowPaths(m), ","); got != "a.go,z.go" {
+		t.Fatalf("reviewed order = %s", got)
+	}
+	// Marking a.go unreviewed leaves z.go the only unreviewed file; both are
+	// unreviewed then, so name order keeps a.go,z.go and the cursor follows
+	// a.go. Mark z.go reviewed next: z.go moves ahead under reviewed sort.
+	zIdx = -1
+	for i, r := range m.rows {
+		if r.Node != nil && r.Node.Path == "z.go" {
+			zIdx = i
+		}
+	}
+	m.cursor = zIdx
+	m = pressKey(m, " ")
+	if cur := m.currentNode(); cur == nil || cur.Path != "z.go" {
+		t.Fatalf("cursor left z.go after Space: %+v", cur)
+	}
+	// Now a.go reviewed, z.go unreviewed: reviewed sort puts a.go first.
+	if got := strings.Join(treeRowPaths(m), ","); got != "a.go,z.go" {
+		t.Fatalf("reviewed order after unmarking z = %s", got)
+	}
+	// V marks both reviewed: under reviewed sort both are reviewed, so the
+	// name tie-break gives a.go,z.go; V again clears both and z.go,a.go.
+	m = pressKey(m, "V")
+	if got := strings.Join(treeRowPaths(m), ","); got != "a.go,z.go" {
+		t.Fatalf("after V mark = %s", got)
+	}
+	m = pressKey(m, "V")
+	if got := strings.Join(treeRowPaths(m), ","); got != "a.go,z.go" {
+		t.Fatalf("after V clear = %s", got)
+	}
+	// setTreeNodeReviewed re-sorts too: under unreviewed sort, marking z.go
+	// reviewed leaves a.go the only unreviewed file (a.go first), then
+	// marking a.go reviewed leaves both reviewed (name order).
+	m.treeSort = diff.SortUnreviewed
+	m.baseTree = nil
+	m.rebuild()
+	m.setTreeNodeReviewed("z.go", true)
+	if got := strings.Join(treeRowPaths(m), ","); got != "a.go,z.go" {
+		t.Fatalf("setTreeNodeReviewed z order = %s", got)
+	}
+	m.setTreeNodeReviewed("a.go", true)
+	if got := strings.Join(treeRowPaths(m), ","); got != "a.go,z.go" {
+		t.Fatalf("setTreeNodeReviewed a order = %s", got)
+	}
+	// Unmark a.go: both are unreviewed again, name order stays, and the
+	// cursor follows a.go when a reviewed file is unmarked under reviewed
+	// sort with another reviewed file still ahead.
+	m.setTreeNodeReviewed("a.go", false)
+	if got := strings.Join(treeRowPaths(m), ","); got != "a.go,z.go" {
+		t.Fatalf("setTreeNodeReviewed unmark order = %s", got)
+	}
+	// Real order flip: only z.go reviewed under unreviewed sort, cursor on
+	// a.go; marking a.go reviewed moves z.go ahead and keeps a.go selected.
+	m.setTreeNodeReviewed("z.go", true)
+	m.cursor = 0
+	m.setTreeNodeReviewed("a.go", true)
+	if got := strings.Join(treeRowPaths(m), ","); got != "a.go,z.go" {
+		t.Fatalf("both reviewed order = %s", got)
+	}
+	zIdx = -1
+	for i, r := range m.rows {
+		if r.Node != nil && r.Node.Path == "z.go" {
+			zIdx = i
+		}
+	}
+	m.cursor = zIdx
+	m.setTreeNodeReviewed("z.go", false)
+	if cur := m.currentNode(); cur == nil || cur.Path != "z.go" {
+		t.Fatalf("cursor moved after unmarking z: %+v", cur)
 	}
 }
