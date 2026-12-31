@@ -32,6 +32,7 @@ const commentUsage = `usage:
   diffwalk comment add --path PATH (--new N | --old N) --as NAME --message TEXT|- [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment add --stdin [--message TEXT] --as NAME [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment move <id> --path PATH (--new N | --old N) --as NAME [--json] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment move --stdin --as NAME [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment delete <id>... [--all [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
@@ -67,6 +68,14 @@ with the same --path/--new/--old rules (the path may differ from the
 comment's file), refreshing its quote and blob while keeping its id, messages
 and resolved state; the comment must belong to the derived scope, and a target
 line already carrying another comment is rejected.
+move --stdin reads JSONL rows {"id","path","new"|"old"} from standard input
+(blank lines skipped; comment ids are rejected as arguments and --path/--new/
+--old/--scope are rejected with --stdin, exit 2), validates every row before writing
+(unknown id, wrong scope, duplicate id, duplicate target anchor or conflict
+aborts the whole batch), and applies all anchor updates in one transaction so
+no partial moves are left; input errors exit 2 and id/scope/conflict errors
+exit 1 naming the input line; text prints one "moved <id> ..." line per
+comment, --json prints an array.
 delete <id> --seq N deletes reply message N (N >= 2) keeping the root message,
 the other replies and the resolved state; remaining messages keep their seq.
 delete takes one or more ids (space or comma separated) atomically, or
@@ -2310,8 +2319,7 @@ type batchAnchors struct {
 // resolveBatchLineTarget resolves a batch row's line to its diff anchor using
 // the cached change list and per-file diff, with the same error messages as
 // resolveLineTarget.
-func (c *commentCLI) resolveBatchLineTarget(b *batchAnchors, path string, hasNew bool, lineNum int) (lineTarget, bool) {
-	const sub = "add"
+func (c *commentCLI) resolveBatchLineTarget(sub, prefix string, b *batchAnchors, path string, hasNew bool, lineNum int) (lineTarget, bool) {
 	var target *diff.FileEntry
 	for i := range b.files {
 		if b.files[i].Path == path {
@@ -2320,14 +2328,14 @@ func (c *commentCLI) resolveBatchLineTarget(b *batchAnchors, path string, hasNew
 		}
 	}
 	if target == nil {
-		fmt.Fprintf(c.stderr, "diffwalk comment %s: path %q is not in the change set\n", sub, path)
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: %spath %q is not in the change set\n", sub, prefix, path)
 		return lineTarget{}, false
 	}
 	anchors, cached := b.anchors[path]
 	if !cached {
 		raw, err := b.repo.FileDiff(b.spec.mode, b.spec.baseRev, b.spec.head.Rev(), path, target.OldPath, false)
 		if err != nil {
-			fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
+			fmt.Fprintf(c.stderr, "diffwalk comment %s: %s%v\n", sub, prefix, err)
 			return lineTarget{}, false
 		}
 		anchors = parseUnifiedDiffAnchors(raw)
@@ -2353,7 +2361,7 @@ func (c *commentCLI) resolveBatchLineTarget(b *batchAnchors, path string, hasNew
 		if !hasNew {
 			side = "old"
 		}
-		fmt.Fprintf(c.stderr, "diffwalk comment %s: line %s:%d is not in this file's diff\n", sub, side, lineNum)
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: %sline %s:%d is not in this file's diff\n", sub, prefix, side, lineNum)
 		return lineTarget{}, false
 	}
 	blobPath, blobRev := path, b.spec.head.Rev()
@@ -2497,7 +2505,7 @@ func (c *commentCLI) cmdAddBatch(pf parsedFlags) int {
 		} else {
 			lineNum = *row.Old
 		}
-		hit, ok := c.resolveBatchLineTarget(batch, row.Path, hasNew, lineNum)
+		hit, ok := c.resolveBatchLineTarget("add", "", batch, row.Path, hasNew, lineNum)
 		if !ok {
 			return 1
 		}
@@ -2644,10 +2652,13 @@ func (c *commentCLI) reportAnchorConflict(sub, action string, id string, outdate
 // diff line, keeping its id, messages and resolved state.
 func (c *commentCLI) cmdMove(args []string) int {
 	const sub = "move"
-	pf, err := parseFlags(args, []string{"path", "new", "old", "as", "scope", "base", "head", "compare"}, []string{"json"})
+	pf, err := parseFlags(args, []string{"path", "new", "old", "as", "scope", "base", "head", "compare"}, []string{"json", "stdin"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment move: %v\n", err)
 		return 2
+	}
+	if pf.bools["stdin"] {
+		return c.cmdMoveBatch(pf)
 	}
 	if len(pf.pos) != 1 {
 		fmt.Fprintln(c.stderr, "diffwalk comment move: need exactly one comment id")
@@ -2713,6 +2724,200 @@ func (c *commentCLI) cmdMove(args []string) int {
 		return 0
 	}
 	fmt.Fprintf(c.stdout, "moved %s (%s %s)\n", updated.ID, updated.Path, comment.LocationShort(&updated))
+	return 0
+}
+
+// commentMoveLine is one JSONL row of `comment move --stdin`. Line is the
+// 1-based input line number for error messages (filled by
+// parseCommentMoveBatch).
+type commentMoveLine struct {
+	Line int    `json:"-"`
+	ID   string `json:"id"`
+	Path string `json:"path"`
+	New  *int   `json:"new,omitempty"`
+	Old  *int   `json:"old,omitempty"`
+}
+
+// parseCommentMoveBatch decodes JSONL rows, skipping blank lines, and
+// validates each row's fields (id, path, new|old) and batch-wide duplicate
+// ids. Errors name the 1-based input line.
+func parseCommentMoveBatch(data string) ([]commentMoveLine, error) {
+	lines := strings.Split(data, "\n")
+	out := make([]commentMoveLine, 0, len(lines))
+	seenID := map[string]int{}
+	for i, raw := range lines {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		var row commentMoveLine
+		dec := json.NewDecoder(strings.NewReader(raw))
+		if err := dec.Decode(&row); err != nil {
+			return nil, fmt.Errorf("line %d: invalid JSON: %v", i+1, err)
+		}
+		row.Line = i + 1
+		if strings.TrimSpace(row.ID) == "" {
+			return nil, fmt.Errorf("line %d: id is required", i+1)
+		}
+		row.ID = strings.TrimSpace(row.ID)
+		if prev, dup := seenID[row.ID]; dup {
+			return nil, fmt.Errorf("line %d: duplicate id %s (already on line %d)", i+1, row.ID, prev)
+		}
+		seenID[row.ID] = i + 1
+		if strings.TrimSpace(row.Path) == "" {
+			return nil, fmt.Errorf("line %d: path is required", i+1)
+		}
+		if (row.New == nil) == (row.Old == nil) {
+			return nil, fmt.Errorf("line %d: need exactly one of new or old", i+1)
+		}
+		if row.New != nil && *row.New <= 0 {
+			return nil, fmt.Errorf("line %d: new needs a positive line number", i+1)
+		}
+		if row.Old != nil && *row.Old <= 0 {
+			return nil, fmt.Errorf("line %d: old needs a positive line number", i+1)
+		}
+		out = append(out, row)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no moves on standard input")
+	}
+	return out, nil
+}
+
+// cmdMoveBatch reattaches one comment per JSONL row from standard input.
+// Every row is validated before anything is written and the updates are
+// applied in one storage transaction, so any error leaves no partial moves.
+func (c *commentCLI) cmdMoveBatch(pf parsedFlags) int {
+	const sub = "move"
+	if len(pf.pos) > 0 {
+		fmt.Fprintln(c.stderr, "diffwalk comment move: --stdin does not take comment ids")
+		return 2
+	}
+	for _, f := range []string{"path", "new", "old", "scope"} {
+		if pf.bools["__seen_"+f] || pf.values[f] != "" {
+			fmt.Fprintf(c.stderr, "diffwalk comment move: --stdin cannot be combined with --%s\n", f)
+			return 2
+		}
+	}
+	if _, ok := requireActor(c, pf); !ok {
+		return 2
+	}
+	if c.stdin == nil {
+		fmt.Fprintln(c.stderr, "diffwalk comment move: --stdin needs a standard input stream")
+		return 2
+	}
+	data, err := io.ReadAll(c.stdin)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment move: read stdin: %v\n", err)
+		return 1
+	}
+	rows, err := parseCommentMoveBatch(string(data))
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment move: %v\n", err)
+		return 2
+	}
+	repo, db, ok := c.openRepoDB()
+	if !ok {
+		return 1
+	}
+	defer db.Close()
+	spec, err := deriveScope(repo, pf.values["base"], pf.values["head"], pf.values["compare"])
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment move: %v\n", err)
+		return 1
+	}
+	existing, err := db.LoadCommentsChecked(spec.key)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment move: %v\n", err)
+		return 1
+	}
+	files, err := repo.ListChanged(spec.mode, spec.baseRev, spec.head.Rev(), nil)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment move: %v\n", err)
+		return 1
+	}
+	batch := &batchAnchors{repo: repo, spec: spec, files: files, anchors: map[string][]diffLineAnchor{}, blobs: map[string]string{}}
+	updates := make([]store.AnchorUpdate, 0, len(rows))
+	// seen keys every batch target by its physical anchor (path + AnchorKey);
+	// two rows moving to the same anchor conflict with each other.
+	seen := map[string]int{}
+	for _, row := range rows {
+		prefix := fmt.Sprintf("line %d: ", row.Line)
+		cm, err := db.GetComment(row.ID)
+		if err != nil {
+			if errors.Is(err, store.ErrCommentNotFound) {
+				fmt.Fprintf(c.stderr, "diffwalk comment move: %scomment %q not found in this repository\n", prefix, row.ID)
+			} else {
+				fmt.Fprintf(c.stderr, "diffwalk comment move: %s%v\n", prefix, err)
+			}
+			return 1
+		}
+		commentScope, err := db.CommentScope(cm.ID)
+		if err != nil {
+			return c.failLookup(err, row.ID)
+		}
+		if commentScope != spec.key {
+			fmt.Fprintf(c.stderr, "diffwalk comment move: %scomment %s belongs to scope %s, not the current scope %s\n", prefix, row.ID, commentScope, spec.key)
+			return 1
+		}
+		hasNew := row.New != nil
+		lineNum := 0
+		if hasNew {
+			lineNum = *row.New
+		} else {
+			lineNum = *row.Old
+		}
+		hit, ok := c.resolveBatchLineTarget(sub, prefix, batch, row.Path, hasNew, lineNum)
+		if !ok {
+			return 1
+		}
+		key := row.Path + "\x00" + comment.AnchorKey(hit.old, hit.new)
+		if prev, dup := seen[key]; dup {
+			fmt.Fprintf(c.stderr, "diffwalk comment move: %sduplicate anchor %s %s (already targeted on line %d)\n", prefix, row.Path, comment.LocationShort(&comment.Comment{Old: hit.old, New: hit.new}), prev)
+			return 2
+		}
+		seen[key] = row.Line
+		if cid, outdated, resolved, loc, conflict := anchorConflict(spec, existing, row.Path, hit.old, hit.new, row.ID); conflict {
+			fmt.Fprintf(c.stderr, "diffwalk comment move: %s", prefix)
+			c.reportAnchorConflict("move", "", cid, outdated, resolved, loc)
+			return 1
+		}
+		updates = append(updates, store.AnchorUpdate{ID: row.ID, Path: row.Path, Old: hit.old, New: hit.new, Quote: hit.quote, Blob: hit.blob})
+	}
+	lineOf := make(map[string]int, len(updates))
+	for i, u := range updates {
+		lineOf[u.ID] = rows[i].Line
+	}
+	updated, err := db.UpdateAnchors(updates)
+	if err != nil {
+		var missing *store.MissingCommentError
+		if errors.As(err, &missing) {
+			if ln, ok := lineOf[missing.ID]; ok {
+				fmt.Fprintf(c.stderr, "diffwalk comment move: line %d: comment %q not found in this repository; batch rolled back, no anchors moved\n", ln, missing.ID)
+			} else {
+				fmt.Fprintf(c.stderr, "diffwalk comment move: comment %q not found in this repository; batch rolled back, no anchors moved\n", missing.ID)
+			}
+		} else {
+			fmt.Fprintf(c.stderr, "diffwalk comment move: %v\n", err)
+		}
+		return 1
+	}
+	if pf.bools["json"] {
+		out := make([]cliComment, 0, len(updated))
+		for _, cm := range updated {
+			out = append(out, toCLIComment(cm, spec.key, false, false))
+		}
+		enc := json.NewEncoder(c.stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(out); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk comment move: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	for _, cm := range updated {
+		fmt.Fprintf(c.stdout, "moved %s (%s %s)\n", cm.ID, cm.Path, comment.LocationShort(&cm))
+	}
 	return 0
 }
 

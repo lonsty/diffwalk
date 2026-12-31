@@ -905,6 +905,7 @@ diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--r
 diffwalk comment edit <id> [--seq N] --as Claude --message "clarified wording" [--json]
 diffwalk comment add --path PATH (--new N | --old N) --as Claude --message "missing error check"
 diffwalk comment move <id> --path PATH (--new N | --old N) --as Claude
+diffwalk comment move --stdin --as Claude
 diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment delete <id>... [--all [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
@@ -982,7 +983,16 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   another comment is rejected with exit code 1 naming that id. Text output is
   `moved <id> (<path> new N)` (or `old M`), `--json` prints the same object as
   `show --json`. The path may differ from the comment's file (the thread
-  moves to the other file).
+  moves to the other file). `move --stdin` reads JSONL rows
+  `{"id":"c-...","path":"a.txt","new":2}` (or `"old"` instead of `"new"`;
+  blank lines skipped) from standard input and moves the whole batch
+  atomically: every row is validated first (unknown id, scope mismatch,
+  duplicate id or target anchor, anchor conflict), and the updates are
+  applied in one transaction so any error leaves no partial moves
+  (`--path`/`--new`/`--old`/`--scope` and positional ids are rejected with
+  `--stdin` with exit 2; input errors exit 2 and id/scope/conflict errors
+  exit 1 naming the input line). Text prints one `moved <id> (<path> <loc>)` line per
+  comment and `--json` prints an array of comment objects.
 - `delete` takes one or more ids (space or comma separated, duplicates
   dropped in order) and removes the threads atomically: a missing id rolls the
   whole batch back with exit code 1 naming it. `delete --all` deletes every

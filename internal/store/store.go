@@ -897,6 +897,64 @@ func (d *DB) UpdateAnchor(id, path string, old, new int, quote, blob string) (co
 	return out, nil
 }
 
+// AnchorUpdate is one comment reattachment for UpdateAnchors.
+type AnchorUpdate struct {
+	ID    string
+	Path  string
+	Old   int
+	New   int
+	Quote string
+	Blob  string
+}
+
+// UpdateAnchors applies several anchor updates in one transaction, keeping
+// each comment's id, messages and resolved state. A missing or
+// foreign-repository id returns a *MissingCommentError naming it and rolls
+// the whole batch back, so either every anchor moves or none does. The
+// updated comments are read back inside the transaction and returned in the
+// updates' order.
+func (d *DB) UpdateAnchors(updates []AnchorUpdate) ([]comment.Comment, error) {
+	out := make([]comment.Comment, 0, len(updates))
+	if len(updates) == 0 {
+		return out, nil
+	}
+	err := d.inTx(func(tx *sql.Tx) error {
+		out = out[:0]
+		now := nowMillis()
+		touched := map[string]bool{}
+		for _, u := range updates {
+			res, err := tx.Exec(`UPDATE comments SET path=?, old_line=?, new_line=?, quote=?, blob=?, updated_at=? WHERE repo_key=? AND id=?`,
+				u.Path, u.Old, u.New, u.Quote, u.Blob, now, d.repoKey, u.ID)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				return &MissingCommentError{ID: u.ID}
+			}
+			var scopeKey string
+			if err := tx.QueryRow(`SELECT scope_key FROM comments WHERE repo_key=? AND id=?`, d.repoKey, u.ID).Scan(&scopeKey); err != nil {
+				return err
+			}
+			if !touched[scopeKey] {
+				touched[scopeKey] = true
+				if err := d.touchScopeTx(tx, u.ID); err != nil {
+					return err
+				}
+			}
+			cm, err := d.getCommentTx(tx, u.ID)
+			if err != nil {
+				return err
+			}
+			out = append(out, cm)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // MessageNotFoundError reports that a comment thread has no message with the
 // requested seq. Count is the thread's current message count and MaxSeq its
 // highest seq (equal to Count while seqs are contiguous; higher after a reply
