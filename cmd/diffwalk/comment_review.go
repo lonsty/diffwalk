@@ -40,6 +40,13 @@ type reviewFileJSON struct {
 	Comments     reviewCommentsJSON `json:"comments"`
 }
 
+type reviewCheckJSON struct {
+	OK         bool `json:"ok"`
+	Unreviewed int  `json:"unreviewed"`
+	Open       int  `json:"open"`
+	Outdated   int  `json:"outdated"`
+}
+
 type reviewResult struct {
 	Scope    string            `json:"scope"`
 	Base     string            `json:"base"`
@@ -48,6 +55,7 @@ type reviewResult struct {
 	Comments reviewSummaryJSON `json:"comments"`
 	Marks    reviewMarksJSON   `json:"marks"`
 	Files    []reviewFileJSON  `json:"files"`
+	Check    *reviewCheckJSON  `json:"check,omitempty"`
 }
 
 // cmdReview implements `diffwalk comment review`: a read-only combined view
@@ -55,7 +63,7 @@ type reviewResult struct {
 // file). It derives the comparison from the work tree like list/summary/mark
 // and opens the store read-only, so it never creates the database.
 func (c *commentCLI) cmdReview(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "since", "until", "out"}, []string{"json", "markdown"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "since", "until", "out"}, []string{"json", "markdown", "check"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
 		return 2
@@ -199,6 +207,53 @@ func (c *commentCLI) cmdReview(args []string) int {
 			Reviewed: rv, LowAttention: f.LowAttention, Comments: byPath[f.Path],
 		})
 	}
+	// The check gate counts every unresolved thread in the filtered scope,
+	// including threads whose file left the change list (resolved threads are
+	// not pending). The visible comment summary still covers changed files
+	// only, so the gate never lets an off-range open/outdated thread slip by.
+	checkOpen, checkOutdated := res.Comments.Open, res.Comments.Outdated
+	for path, byID := range filtered {
+		if changedSet[path] {
+			// In-range comments were already counted (and filtered) above.
+			continue
+		}
+		for id, cm := range byID {
+			st := commentStatusType(cm.Resolved, known && outdated[path][id])
+			if len(filterSet) > 0 && !filterSet[st] {
+				continue
+			}
+			switch st {
+			case "outdated":
+				checkOutdated++
+			case "open":
+				checkOpen++
+			}
+		}
+	}
+	checkOK := res.Marks.Unreviewed == 0 && checkOpen == 0 && checkOutdated == 0
+	if pf.bools["check"] {
+		res.Check = &reviewCheckJSON{
+			OK: checkOK, Unreviewed: res.Marks.Unreviewed,
+			Open: checkOpen, Outdated: checkOutdated,
+		}
+	}
+	checkExit := func() int {
+		if pf.bools["check"] && !checkOK {
+			return 1
+		}
+		return 0
+	}
+	writeCheckLine := func() {
+		if !pf.bools["check"] {
+			return
+		}
+		if checkOK {
+			fmt.Fprintln(c.stdout, "check   : ok")
+			return
+		}
+		fmt.Fprintf(c.stdout, "check   : pending (%d unreviewed, %d open, %d outdated)\n",
+			res.Marks.Unreviewed, checkOpen, checkOutdated)
+	}
 	if pf.bools["json"] {
 		enc := json.NewEncoder(c.stdout)
 		enc.SetIndent("", "  ")
@@ -206,7 +261,7 @@ func (c *commentCLI) cmdReview(args []string) int {
 			fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
 			return 1
 		}
-		return 0
+		return checkExit()
 	}
 	if pf.bools["markdown"] {
 		md := renderReviewMarkdown(repo.ProjectName(), res, spec.kind, filtered, outdated, known, filterSet)
@@ -216,10 +271,10 @@ func (c *commentCLI) cmdReview(args []string) int {
 				return 1
 			}
 			fmt.Fprintf(c.stdout, "exported review to %s\n", outPath)
-			return 0
+			return checkExit()
 		}
 		fmt.Fprint(c.stdout, md)
-		return 0
+		return checkExit()
 	}
 	kind := "range"
 	if spec.kind == "mr" {
@@ -233,7 +288,8 @@ func (c *commentCLI) cmdReview(args []string) int {
 	fmt.Fprintf(c.stdout, "marks   : %d files · %d reviewed · %d unreviewed · %d low\n", res.Marks.Files, res.Marks.Reviewed, res.Marks.Unreviewed, res.Marks.LowAttention)
 	if len(res.Files) == 0 {
 		fmt.Fprintln(c.stdout, "no files")
-		return 0
+		writeCheckLine()
+		return checkExit()
 	}
 	for _, f := range res.Files {
 		state := "unreviewed"
@@ -247,5 +303,6 @@ func (c *commentCLI) cmdReview(args []string) int {
 		fmt.Fprintf(c.stdout, "%s  %s  %s  comments: %d open, %d resolved, %d outdated%s\n",
 			state, f.Status, f.Path, f.Comments.Open, f.Comments.Resolved, f.Comments.Outdated, low)
 	}
-	return 0
+	writeCheckLine()
+	return checkExit()
 }

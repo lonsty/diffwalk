@@ -25,7 +25,7 @@ const commentUsage = `usage:
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json] [--empty] [--prune [KEY]... [--dry-run] --as NAME]
   diffwalk comment summary [--json|--jsonl] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment review [--json|--markdown [--out FILE]] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment review [--json|--markdown [--out FILE]] [--check] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--json]
   diffwalk comment edit <id> [--seq N] --as NAME --message TEXT|- [--json]
@@ -87,7 +87,13 @@ read-only and never created, and --scope is rejected. --markdown prints a
 Markdown report instead (title + header list, a ## Files checklist and a
 ## Comments section with the filtered threads; --json cannot be combined with
 it), and --markdown --out FILE writes that report atomically to FILE and
-prints "exported review to <path>".
+prints "exported review to <path>". --check adds an exit-code gate: exit 0
+only when every changed file is reviewed and no open or outdated comment
+remains (after filters, including threads on files no longer in the change
+list; resolved outdated threads still count until deleted or reattached),
+otherwise exit 1; text appends "check   : ok" or
+"check   : pending (N unreviewed, M open, K outdated)" after the file rows and
+--json adds a "check": {ok, unreviewed, open, outdated} object.
 Without --scope, list/export/summary/show derive the current scope from the
 work tree the same way the TUI does. show accepts one or more comment ids
 (space or comma separated); one id prints one comment, several print each in

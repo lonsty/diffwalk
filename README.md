@@ -886,7 +886,7 @@ diffwalk comment sessions [--json] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json] [--empty] [--prune [KEY]... [--dry-run] --as Claude]
 diffwalk comment summary [--json|--jsonl] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment review [--json|--markdown [--out FILE]] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment review [--json|--markdown [--out FILE]] [--check] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--json]
 diffwalk comment edit <id> [--seq N] --as Claude --message "clarified wording" [--json]
@@ -1133,7 +1133,16 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   author, quoted root body and `- reply by <author>: <body>` lines; omitted
   when no filtered comment matches). `--markdown --out FILE` writes the report
   atomically (creating parent directories) and prints `exported review to
-  <path>`; `--out` without `--markdown` exits 2.
+  <path>`; `--out` without `--markdown` exits 2. `--check` turns the command
+  into a CI-style completion gate: it exits 0 only when every changed file is
+  reviewed and no open or outdated comment remains after the filters
+  (including threads on files that left the change list; a resolved outdated
+  thread still counts until deleted or reattached), else exit 1; the text output appends `check   : ok` or `check   : pending (N
+  unreviewed, M open, K outdated)` after the file rows, `--json` adds
+  `"check": {ok, unreviewed, open, outdated}`, and `--markdown` keeps its
+  report unchanged while following the same exit code (with `--out` the file
+  is still written when the gate fails). Without `--check`
+  nothing changes.
 - `list`, `show` and `summary` without `--scope` derive the current MR or range
   from the work tree exactly like the TUI; `--scope` selects another stored scope key.
   `show` reports the comment's scope and its derived outdated state when the
