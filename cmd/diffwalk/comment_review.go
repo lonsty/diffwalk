@@ -33,6 +33,8 @@ type reviewMarksJSON struct {
 type reviewFileJSON struct {
 	Path         string             `json:"path"`
 	Status       string             `json:"status"`
+	Added        int                `json:"added"`
+	Deleted      int                `json:"deleted"`
 	Reviewed     bool               `json:"reviewed"`
 	LowAttention bool               `json:"lowAttention"`
 	Comments     reviewCommentsJSON `json:"comments"`
@@ -53,9 +55,17 @@ type reviewResult struct {
 // file). It derives the comparison from the work tree like list/summary/mark
 // and opens the store read-only, so it never creates the database.
 func (c *commentCLI) cmdReview(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "since", "until"}, []string{"json"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "since", "until", "out"}, []string{"json", "markdown"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
+		return 2
+	}
+	if pf.bools["json"] && pf.bools["markdown"] {
+		fmt.Fprintln(c.stderr, "diffwalk comment review: --markdown cannot be combined with --json")
+		return 2
+	}
+	if _, ok := pf.values["out"]; ok && !pf.bools["markdown"] {
+		fmt.Fprintln(c.stderr, "diffwalk comment review: --out is only supported with --markdown")
 		return 2
 	}
 	if _, ok := pf.values["scope"]; ok {
@@ -185,8 +195,8 @@ func (c *commentCLI) cmdReview(args []string) int {
 			status = byte(f.Status)
 		}
 		res.Files = append(res.Files, reviewFileJSON{
-			Path: f.Path, Status: string(status), Reviewed: rv, LowAttention: f.LowAttention,
-			Comments: byPath[f.Path],
+			Path: f.Path, Status: string(status), Added: f.Added, Deleted: f.Deleted,
+			Reviewed: rv, LowAttention: f.LowAttention, Comments: byPath[f.Path],
 		})
 	}
 	if pf.bools["json"] {
@@ -196,6 +206,19 @@ func (c *commentCLI) cmdReview(args []string) int {
 			fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
 			return 1
 		}
+		return 0
+	}
+	if pf.bools["markdown"] {
+		md := renderReviewMarkdown(repo.ProjectName(), res, spec.kind, filtered, outdated, known, filterSet)
+		if outPath := pf.values["out"]; outPath != "" {
+			if err := writeExportFile(outPath, md); err != nil {
+				fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
+				return 1
+			}
+			fmt.Fprintf(c.stdout, "exported review to %s\n", outPath)
+			return 0
+		}
+		fmt.Fprint(c.stdout, md)
 		return 0
 	}
 	kind := "range"

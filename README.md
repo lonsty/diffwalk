@@ -886,7 +886,7 @@ diffwalk comment sessions [--json] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json] [--empty] [--prune [KEY]... [--dry-run] --as Claude]
 diffwalk comment summary [--json|--jsonl] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment review [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment review [--json|--markdown [--out FILE]] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--json]
 diffwalk comment edit <id> [--seq N] --as Claude --message "clarified wording" [--json]
@@ -1122,7 +1122,18 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   cover every changed file. `--scope` is rejected (exit 2) because `review`
   derives the comparison from the work tree; the store is opened read-only,
   so a missing database means zero comments and zero marks and is never
-  created.
+  created. `--markdown` prints a Markdown review report instead (mutually
+  exclusive with `--json`, exit 2): a `# Review: <repo> — <scope> (<mr|range>)`
+  title, a header list (`- base`, `- head`, `- compare`, `- marks: R/N
+  reviewed (P%)`, `- comments: T (open O, resolved R, outdated X)`), a
+  `## Files` checklist (`- [x] \`path\` (+A -D)` with `(low)` and non-`M`
+  status markers and a ` — O open, R resolved, X outdated` tail when the file
+  has filtered comments; `no files` when the range is empty) and a
+  `## Comments` section (`### \`path:line\` — <open|resolved|outdated>`,
+  author, quoted root body and `- reply by <author>: <body>` lines; omitted
+  when no filtered comment matches). `--markdown --out FILE` writes the report
+  atomically (creating parent directories) and prints `exported review to
+  <path>`; `--out` without `--markdown` exits 2.
 - `list`, `show` and `summary` without `--scope` derive the current MR or range
   from the work tree exactly like the TUI; `--scope` selects another stored scope key.
   `show` reports the comment's scope and its derived outdated state when the
