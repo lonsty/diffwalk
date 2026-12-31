@@ -175,6 +175,15 @@ func treeSortHint(m model) hintItem {
 	return hintWithDesc("tree-sort", "sort: "+m.treeSort.Label())
 }
 
+// commentsSortHint shows the sort hint only when a non-default comment sort
+// is active, so the default overview footer keeps its previous width.
+func commentsSortHint(m model) hintItem {
+	if m.commentsPage.sort.label() == "path" {
+		return hintItem{id: "comments-sort", desc: "", hasDesc: true, skip: true}
+	}
+	return hintWithDesc("comments-sort", "sort: "+m.commentsPage.sort.label())
+}
+
 var treePage pageSpec
 
 func init() {
@@ -697,7 +706,7 @@ func init() {
 			if m.pendingConfirm == confirmDeleteComment {
 				return m.hintGroupItems(hint("confirm-delete"), hint("confirm-cancel"))
 			}
-			return m.hintGroupItems(hint("comments-move"), hint("comments-open"), hint("comments-filter"), hint("comments-resolve"), hint("comments-delete"), hint("comments-cancel"))
+			return m.hintGroupItems(hint("comments-move"), hint("comments-open"), hint("comments-filter"), commentsSortHint(m), hint("comments-resolve"), hint("comments-delete"), hint("comments-cancel"))
 		},
 		Tail: func(m model) string {
 			vis := m.commentsVisible()

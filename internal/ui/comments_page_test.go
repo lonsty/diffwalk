@@ -801,3 +801,173 @@ func TestCommentsOverviewStateFilterSurvivesJumpAndClearSyncs(t *testing.T) {
 		t.Fatalf("offset not resynced after clear: %d", m.commentsPage.offset)
 	}
 }
+
+func TestCommentsOverviewSortCycleAndOrder(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 20
+	m.comments = map[string]map[string]Comment{}
+	cOpen := addTestComment(t, &m, "a.txt", 2, "open early")
+	cRes := addTestComment(t, &m, "b.txt", 1, "resolved latest")
+	cOut := addTestComment(t, &m, "c.txt", 1, "outdated middle")
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'C'}})
+	m = nm.(model)
+	// The overview rereads comments from the store, so set the sort-relevant
+	// state on the model's live copies: b resolved + updated latest, c
+	// outdated + updated in between, a unchanged (oldest).
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	edit := func(path, id string, fn func(*Comment)) {
+		c := m.comments[path][id]
+		fn(&c)
+		m.comments[path][id] = c
+	}
+	edit("a.txt", cOpen.ID, func(c *Comment) { c.CreatedAt, c.UpdatedAt = base, base })
+	edit("b.txt", cRes.ID, func(c *Comment) {
+		c.Resolved = true
+		c.CreatedAt, c.UpdatedAt = base.Add(2*time.Hour), base.Add(3*time.Hour)
+	})
+	edit("c.txt", cOut.ID, func(c *Comment) {
+		c.CreatedAt, c.UpdatedAt = base.Add(3*time.Hour), base.Add(1*time.Hour)
+	})
+	m.outdatedComments = map[string]map[string]bool{"c.txt": {cOut.ID: true}}
+
+	// Default path order.
+	if got := m.commentRows(); got[0].path != "a.txt" || got[1].path != "b.txt" || got[2].path != "c.txt" {
+		t.Fatalf("path order = %+v", got)
+	}
+	if commentsSortHint(m).skip != true {
+		t.Fatal("default sort should skip the footer hint")
+	}
+	// o -> status: open (a) < outdated (c) < resolved (b).
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
+	m = nm.(model)
+	if m.commentsPage.sort != commentsSortStatus {
+		t.Fatalf("sort after o = %v", m.commentsPage.sort)
+	}
+	rows := m.commentRows()
+	if rows[0].path != "a.txt" || rows[1].path != "c.txt" || rows[2].path != "b.txt" {
+		t.Fatalf("status order = %+v", rows)
+	}
+	if h := commentsSortHint(m); h.skip || h.desc != "sort: status" {
+		t.Fatalf("status hint = %+v", h)
+	}
+	if view := stripANSI(m.View()); !strings.Contains(view, "sort: status") {
+		t.Fatalf("sort hint missing from footer:\n%s", view)
+	}
+	// o -> updated: b (latest) first, then c, then a.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
+	m = nm.(model)
+	rows = m.commentRows()
+	if rows[0].path != "b.txt" || rows[1].path != "c.txt" || rows[2].path != "a.txt" {
+		t.Fatalf("updated order = %+v", rows)
+	}
+	// O -> back to status, O -> back to path.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'O'}})
+	m = nm.(model)
+	if m.commentsPage.sort != commentsSortStatus {
+		t.Fatalf("O from updated = %v", m.commentsPage.sort)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'O'}})
+	m = nm.(model)
+	if m.commentsPage.sort != commentsSortPath {
+		t.Fatalf("O from status = %v", m.commentsPage.sort)
+	}
+	if commentsSortHint(m).skip != true {
+		t.Fatal("path sort should hide the footer hint again")
+	}
+}
+
+func TestCommentsOverviewSortKeepsCursorAndFilters(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 20
+	m.comments = map[string]map[string]Comment{}
+	c1 := addTestComment(t, &m, "a.txt", 2, "open one")
+	c2 := addTestComment(t, &m, "b.txt", 1, "open two")
+	c3 := addTestComment(t, &m, "c.txt", 1, "resolved one")
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'C'}})
+	m = nm.(model)
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	edit := func(path, id string, fn func(*Comment)) {
+		c := m.comments[path][id]
+		fn(&c)
+		m.comments[path][id] = c
+	}
+	edit("a.txt", c1.ID, func(c *Comment) { c.CreatedAt, c.UpdatedAt = base, base })
+	edit("b.txt", c2.ID, func(c *Comment) { c.CreatedAt, c.UpdatedAt = base.Add(2*time.Hour), base.Add(2*time.Hour) })
+	edit("c.txt", c3.ID, func(c *Comment) {
+		c.Resolved = true
+		c.CreatedAt, c.UpdatedAt = base.Add(3*time.Hour), base.Add(5*time.Hour)
+	})
+	// Select a.txt (cursor 0), cycle to updated: a.txt moves to the last
+	// index (c, b, a) and the cursor follows it.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
+	m = nm.(model) // status
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
+	m = nm.(model) // updated
+	sel, ok := m.commentsSelectedRow()
+	if !ok || sel.path != "a.txt" {
+		t.Fatalf("cursor did not follow a.txt: %+v", sel)
+	}
+	if m.commentsPage.cursor != 2 {
+		t.Fatalf("cursor index after updated sort = %d, want 2", m.commentsPage.cursor)
+	}
+	// Filters keep the same visible set across sorts.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	m = nm.(model) // open filter
+	before := len(m.commentsVisible())
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
+	m = nm.(model) // path sort
+	if got := len(m.commentsVisible()); got != before || got != 2 {
+		t.Fatalf("filtered rows changed across sort: %d -> %d (want 2)", before, got)
+	}
+	for _, row := range m.commentsVisible() {
+		if m.commentRowStatus(row) != "open" {
+			t.Fatalf("sort changed the filtered set: %+v", row)
+		}
+	}
+}
+
+// Zero UpdatedAt sorts as the oldest under the updated sort.
+func TestCommentsOverviewSortUpdatedZeroIsOldest(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 20
+	m.comments = map[string]map[string]Comment{}
+	c1 := addTestComment(t, &m, "a.txt", 1, "zero updated")
+	c1.UpdatedAt = time.Time{}
+	m.comments["a.txt"][c1.ID] = c1
+	c2 := addTestComment(t, &m, "b.txt", 1, "recent updated")
+	c2.UpdatedAt = c2.CreatedAt.Add(time.Hour)
+	m.comments["b.txt"][c2.ID] = c2
+	m.commentsPage.sort = commentsSortUpdated
+	rows := m.commentRows()
+	if rows[0].path != "b.txt" || rows[1].path != "a.txt" {
+		t.Fatalf("zero UpdatedAt should sort last: %+v", rows)
+	}
+}
+
+func TestCommentsOverviewSortSurvivesJump(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 30
+	m.comments = map[string]map[string]Comment{}
+	addTestComment(t, &m, "a.txt", 2, "jump me")
+	addTestComment(t, &m, "b.txt", 1, "other")
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'C'}})
+	m = nm.(model)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
+	m = nm.(model)
+	if m.commentsPage.sort != commentsSortStatus {
+		t.Fatalf("sort = %v", m.commentsPage.sort)
+	}
+	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	if cmd == nil || m.cur != pageDiff {
+		t.Fatalf("jump: cur=%v cmd=%v", m.cur, cmd != nil)
+	}
+	if m.commentsPage.sort != commentsSortStatus {
+		t.Fatalf("jump dropped the sort mode: %v", m.commentsPage.sort)
+	}
+	// Footer hint still reflects the kept sort once back on the overview.
+	m.cur = pageComments
+	if h := commentsSortHint(m); h.skip || h.desc != "sort: status" {
+		t.Fatalf("sort hint after jump = %+v", h)
+	}
+}

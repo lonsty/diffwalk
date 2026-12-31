@@ -78,6 +78,37 @@ func (f commentsStateFilter) matches(status string) bool {
 	return true
 }
 
+// commentsSort is the comments overview's sort cycle.
+type commentsSort int
+
+const (
+	commentsSortPath commentsSort = iota
+	commentsSortStatus
+	commentsSortUpdated
+)
+
+var commentsSorts = []commentsSort{commentsSortPath, commentsSortStatus, commentsSortUpdated}
+
+func (s commentsSort) next(dir int) commentsSort {
+	for i, v := range commentsSorts {
+		if v == s {
+			n := len(commentsSorts)
+			return commentsSorts[(i+dir+n)%n]
+		}
+	}
+	return commentsSortPath
+}
+
+func (s commentsSort) label() string {
+	switch s {
+	case commentsSortStatus:
+		return "status"
+	case commentsSortUpdated:
+		return "updated"
+	}
+	return "path"
+}
+
 type commentsState struct {
 	cursor       int
 	offset       int
@@ -85,6 +116,7 @@ type commentsState struct {
 	filter       string
 	filterCursor int
 	stateFilter  commentsStateFilter
+	sort         commentsSort
 	click        clickTracker
 	// pendingID/pendingPath remember the row a delete confirmation was armed
 	// for, so the confirmation deletes that comment even if the selection
@@ -127,21 +159,77 @@ func (m model) commentRows() []commentRow {
 			rows = append(rows, commentRow{path: path, c: c})
 		}
 	}
+	mode := m.commentsPage.sort
 	sort.SliceStable(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
-		if a.path != b.path {
-			return a.path < b.path
+		if mode == commentsSortStatus {
+			ra, rb := commentRowStatusRankValue(m.commentRowStatus(a)), commentRowStatusRankValue(m.commentRowStatus(b))
+			if ra != rb {
+				return ra < rb
+			}
 		}
-		al, bl := commentRowLine(a.c), commentRowLine(b.c)
-		if al != bl {
-			return al < bl
+		if mode == commentsSortUpdated {
+			ua, ub := a.c.UpdatedAt, b.c.UpdatedAt
+			if !ua.Equal(ub) {
+				if ua.IsZero() != ub.IsZero() {
+					return ub.IsZero()
+				}
+				return ua.After(ub)
+			}
 		}
-		if !a.c.CreatedAt.Equal(b.c.CreatedAt) {
-			return a.c.CreatedAt.Before(b.c.CreatedAt)
-		}
-		return a.c.ID < b.c.ID
+		return commentRowPathLess(a, b)
 	})
 	return rows
+}
+
+// commentRowStatusRankValue mirrors the CLI's open < outdated < resolved
+// order (commentStatusRank: open 0, outdated 1, resolved 2).
+func commentRowStatusRankValue(status string) int {
+	switch status {
+	case "open":
+		return 0
+	case "outdated":
+		return 1
+	default:
+		return 2
+	}
+}
+
+// commentRowPathLess is the default path -> line -> created -> id order.
+func commentRowPathLess(a, b commentRow) bool {
+	if a.path != b.path {
+		return a.path < b.path
+	}
+	al, bl := commentRowLine(a.c), commentRowLine(b.c)
+	if al != bl {
+		return al < bl
+	}
+	if !a.c.CreatedAt.Equal(b.c.CreatedAt) {
+		return a.c.CreatedAt.Before(b.c.CreatedAt)
+	}
+	return a.c.ID < b.c.ID
+}
+
+// commentsSortKey cycles the sort mode (o forward, O backward), keeping the
+// cursor on the selected comment by id.
+func (m model) commentsSortKey(k string) (tea.Model, tea.Cmd) {
+	dir := 1
+	if k == "O" {
+		dir = -1
+	}
+	prev, hasPrev := m.commentsSelectedRow()
+	m.commentsPage.sort = m.commentsPage.sort.next(dir)
+	if hasPrev {
+		vis := m.commentsVisible()
+		for i, row := range vis {
+			if row.c.ID == prev.c.ID && row.path == prev.path {
+				m.commentsPage.cursor = i
+				break
+			}
+		}
+	}
+	m.syncCommentsViewport()
+	return m, nil
 }
 
 // commentRowLine is the display line number of a comment: its new-side line
@@ -387,7 +475,7 @@ func (m model) commentsOpenSelected(k string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	prev := m.commentsPage
-	m.commentsPage = commentsState{filter: prev.filter, filterCursor: prev.filterCursor, stateFilter: prev.stateFilter, jumpPath: row.path, jumpLine: row.c.New, jumpOld: row.c.Old, jumpID: row.c.ID, jumpSet: true}
+	m.commentsPage = commentsState{filter: prev.filter, filterCursor: prev.filterCursor, stateFilter: prev.stateFilter, sort: prev.sort, jumpPath: row.path, jumpLine: row.c.New, jumpOld: row.c.Old, jumpID: row.c.ID, jumpSet: true}
 	return m, m.openDiff(node)
 }
 

@@ -696,6 +696,7 @@ the file to read when a terminal refuses OSC 52.
 | `Ctrl+U` / `PgUp` | half page up |
 | `Enter` / `l` / `→` | jump to the comment's diff line |
 | `/` | filter comments by path, text or author (type to filter, Enter keeps, Esc clears) |
+| `o` / `O` | cycle comment sort: path / status / updated (O cycles backwards) |
 | `s` / `S` | cycle comment state filter: all / open / resolved / outdated / unresolved (S cycles backwards) |
 | `x` | mark the selected comment resolved / reopened |
 | `d` | delete the selected comment (press twice to confirm) |
@@ -872,7 +873,13 @@ and `g`/`G` move through the list; `/` filters by path, summary text or author
 it), and `s`/`S` cycle a state filter (all / open / resolved / outdated /
 unresolved, where unresolved is open + outdated); the two filters combine,
 the title appends `<state> only`, the footer badge shows `state: <state>`, and
-`Esc` clears the query first, then the state filter, then returns to the tree. `Enter` jumps to the comment's line in the diff (unfolding a folded
+`Esc` clears the query first, then the state filter, then returns to the tree.
+`o`/`O` cycle the row order between `path` (default: path, line, created, id),
+`status` (open, outdated, resolved, then path order) and `updated` (most
+recently updated first — newest-first, unlike the CLI's ascending `--sort
+updated`); the cursor stays on the selected comment by path and id and a
+non-default sort shows `o sort: <mode>` in the footer. The sort survives a
+jump to the diff and back. `Enter` jumps to the comment's line in the diff (unfolding a folded
 comment); `x` resolves or reopens it in place; `d` deletes it (press twice to
 confirm); `y` and `Y` use the same export and Claude-session send paths as the
 diff page. `Esc`/`q` return to the tree; the mouse selects, double-clicks to
