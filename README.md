@@ -1330,6 +1330,13 @@ $XDG_CONFIG_HOME/diffwalk/ignore   (fallback: ~/.config/diffwalk/ignore)
   It never overwrites an existing file.
 - If the file exists but cannot be read, the page shows `ignore config: ...`
   and falls back to the built-in defaults.
+- A `.diffwalkignore` file at the repository root is layered on top of the
+  global/default rules: its rules are appended after them, so `!pattern` can
+  clear a built-in or global rule (and new patterns add repo-specific ones).
+  It is read-only per repository and can be committed with the project; a
+  missing file adds nothing, an unreadable one is reported like the global
+  config. Every command that lists changes (`mark`, `comment review`,
+  `stats`, `--debug-diff`, `doctor`, the TUI) uses the same merged rules.
 
 ## Mark CLI
 
@@ -1486,7 +1493,8 @@ unknown shell exits 2.
 ## Ignore CLI
 
 `diffwalk ignore` exposes the low-attention rule engine and the
-`$XDG_CONFIG_HOME/diffwalk/ignore` config file without starting the TUI:
+`$XDG_CONFIG_HOME/diffwalk/ignore` (plus the repository `.diffwalkignore`)
+config files without starting the TUI:
 
 ```bash
 diffwalk ignore check [PATH...] [--stdin] [--null] [--json|--jsonl] [--quiet]  # is a path low-attention, and why
@@ -1511,9 +1519,16 @@ diffwalk ignore init                     # write the commented default rules
   2 is a usage, path or config read error (for example a path outside the
   repository or an unreadable config file).
 - `rules` prints the active rules (`source: default` or `file`, `path:` then
-  `<line>: <pattern>` lines); `--json` outputs `source`/`path`/`exists`/
-  `rules` with `line`/`pattern`/`negate`/`dirOnly`/`anchored` per rule.
-- `path` prints `path`, `exists` and `source` (text or `--json`).
+  `<line>: <pattern>` lines; local rules append `  [repo]`); `--json` outputs
+  `source`/`path`/`exists`/`rules` with `line`/`pattern`/`negate`/`dirOnly`/
+  `anchored`/`source` per rule. Inside a repository it also reports the
+  repository-local file (`repo:` / `repo exists:` lines, JSON `repoPath`/
+  `repoExists`/`repoRules`); outside a repository those fields are omitted.
+- `path` prints `path`, `exists` and `source` (text or `--json`), plus the
+  repository-local file lines when inside a repository.
+- `check` reports the deciding rule's source (`default`, `file` or `repo`)
+  in `--json`/`--jsonl`; a repository-local rule that overrides a global or
+  built-in one reports `repo`.
 - `init` writes the commented default rules to the global config file; it
   never overwrites an existing file and exits 1 naming it instead.
 

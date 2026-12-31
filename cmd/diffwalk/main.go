@@ -56,7 +56,9 @@ comment CLI subcommands.
 
 low-attention files (lock files, generated code, tests) follow the rules in
 $XDG_CONFIG_HOME/diffwalk/ignore (~/.config/diffwalk/ignore), using
-gitignore-style syntax; without that file the built-in defaults apply.
+gitignore-style syntax; without that file the built-in defaults apply. A
+.diffwalkignore file at the repository root is layered on top of them (its
+rules are appended, so !pattern can clear a default or global rule).
 
 environment:
   DIFFWALK_HOME     data directory for diffwalk.db (default ~/.diffwalk)
@@ -273,8 +275,10 @@ type debugCommentsJSON struct {
 }
 
 type debugIgnoreJSON struct {
-	Path  string `json:"path"`
-	Error string `json:"error,omitempty"`
+	Path       string `json:"path"`
+	RepoPath   string `json:"repoPath,omitempty"`
+	RepoExists bool   `json:"repoExists,omitempty"`
+	Error      string `json:"error,omitempty"`
 }
 
 type debugRepoJSON struct {
@@ -430,13 +434,21 @@ func runDebugDiff(args []string, stdout, stderr io.Writer, getwd func() (string,
 	}
 
 	ignorePath := diff.IgnoreConfigPath()
-	rep.Ignore = debugIgnoreJSON{Path: ignorePath}
-	rules, ierr := diff.LoadIgnoreRules(ignorePath)
+	repoIgnore := diff.RepoIgnorePath(repo.Dir)
+	repoExists := false
+	if info, err := os.Stat(repoIgnore); err == nil && !info.IsDir() {
+		repoExists = true
+	}
+	rep.Ignore = debugIgnoreJSON{Path: ignorePath, RepoPath: repoIgnore, RepoExists: repoExists}
+	rules, ierr := diff.LoadEffectiveIgnoreRules(ignorePath, repo.Dir)
 	if ierr != nil {
 		rep.Ignore.Error = ierr.Error()
 		writeAll("ignore    : error: %v\n", ierr)
 	} else {
 		writeAll("ignore    : %s\n", ignorePath)
+		if repoExists {
+			writeAll("ignore repo: %s\n", repoIgnore)
+		}
 	}
 	files, err := repo.ListChanged(mode, base, head, rules.Match)
 	if err != nil {

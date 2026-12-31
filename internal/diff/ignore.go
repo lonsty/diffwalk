@@ -26,6 +26,7 @@ type ignoreRule struct {
 	anchored bool
 	line     int    // 1-based line number in the source text
 	text     string // trimmed source line as written
+	source   string // "default", "file" (global config) or "repo"
 }
 
 // IgnoreRuleInfo describes one parsed rule for listings such as
@@ -36,6 +37,7 @@ type IgnoreRuleInfo struct {
 	Negate   bool   `json:"negate"`
 	DirOnly  bool   `json:"dirOnly"`
 	Anchored bool   `json:"anchored"`
+	Source   string `json:"source,omitempty"`
 }
 
 // IgnoreMatch is the rule that decided a path's low-attention state: the last
@@ -45,6 +47,7 @@ type IgnoreMatch struct {
 	Line    int    `json:"line"`
 	Pattern string `json:"pattern"`
 	Negate  bool   `json:"negate"`
+	Source  string `json:"source,omitempty"`
 }
 
 // segKind is the precompiled match strategy for one pattern segment. Literal
@@ -151,22 +154,42 @@ Cargo.lock
 // what WriteDefaultIgnoreFile writes for the user to edit.
 func DefaultIgnoreFile() string { return defaultIgnoreHeader }
 
+// RepoIgnoreName is the per-repository ignore file read from the work tree
+// root. Its rules are appended after the global/default rules, so a local
+// rule can override a built-in or global one.
+const RepoIgnoreName = ".diffwalkignore"
+
+// RepoIgnorePath returns the per-repository ignore file path for repoDir, or
+// "" when repoDir is empty.
+func RepoIgnorePath(repoDir string) string {
+	if repoDir == "" {
+		return ""
+	}
+	return filepath.Join(repoDir, RepoIgnoreName)
+}
+
 // DefaultIgnoreRules returns the built-in rules, parsed from the same content
 // that DefaultIgnoreFile writes so the two can never drift apart.
 func DefaultIgnoreRules() *IgnoreRules {
-	return ParseIgnoreRules(DefaultIgnoreFile())
+	return ParseIgnoreRulesWithSource(DefaultIgnoreFile(), "default")
 }
 
 // ParseIgnoreRules parses .gitignore-style rules. Invalid patterns are
 // ignored rather than failing the whole file.
 func ParseIgnoreRules(text string) *IgnoreRules {
+	return ParseIgnoreRulesWithSource(text, "")
+}
+
+// ParseIgnoreRulesWithSource parses .gitignore-style rules and tags every
+// rule with the given source ("default", "file" or "repo").
+func ParseIgnoreRulesWithSource(text, source string) *IgnoreRules {
 	r := &IgnoreRules{}
 	for idx, raw := range strings.Split(text, "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		rule := ignoreRule{line: idx + 1, text: line}
+		rule := ignoreRule{line: idx + 1, text: line, source: source}
 		if strings.HasPrefix(line, "!") {
 			rule.negate = true
 			line = line[1:]
@@ -216,7 +239,7 @@ func (r *IgnoreRules) MatchInfo(p string) (IgnoreMatch, bool) {
 	for i := len(r.rules) - 1; i >= 0; i-- {
 		rule := r.rules[i]
 		if rule.matches(segs) {
-			return IgnoreMatch{Line: rule.line, Pattern: rule.text, Negate: rule.negate}, true
+			return IgnoreMatch{Line: rule.line, Pattern: rule.text, Negate: rule.negate, Source: rule.source}, true
 		}
 	}
 	return IgnoreMatch{}, false
@@ -232,7 +255,7 @@ func (r *IgnoreRules) Rules() []IgnoreRuleInfo {
 	for _, rule := range r.rules {
 		out = append(out, IgnoreRuleInfo{
 			Line: rule.line, Pattern: rule.text, Negate: rule.negate,
-			DirOnly: rule.dirOnly, Anchored: rule.anchored,
+			DirOnly: rule.dirOnly, Anchored: rule.anchored, Source: rule.source,
 		})
 	}
 	return out
@@ -318,7 +341,52 @@ func LoadIgnoreRules(path string) (*IgnoreRules, error) {
 		}
 		return DefaultIgnoreRules(), err
 	}
-	return ParseIgnoreRules(string(data)), nil
+	return ParseIgnoreRulesWithSource(string(data), "file"), nil
+}
+
+// Merge returns a new rule set with r's rules followed by other's rules, so
+// the other set's rules (the repository-local ones) win on the same path.
+// Both inputs are left untouched; nil or empty inputs are safe.
+func (r *IgnoreRules) Merge(other *IgnoreRules) *IgnoreRules {
+	out := &IgnoreRules{}
+	if r != nil {
+		out.rules = append(out.rules, r.rules...)
+	}
+	if other != nil {
+		out.rules = append(out.rules, other.rules...)
+	}
+	return out
+}
+
+// LoadEffectiveIgnoreRules returns the rules that apply in repoDir: the
+// global config rules (or the built-in defaults when globalPath is missing)
+// followed by the repository-local .diffwalkignore rules when that file
+// exists. A missing local file contributes nothing; an unreadable local file
+// (or one that is a directory) is reported as an error while the base rules
+// stay usable. When the global file is unreadable its error is returned
+// together with the base defaults, matching LoadIgnoreRules.
+func LoadEffectiveIgnoreRules(globalPath, repoDir string) (*IgnoreRules, error) {
+	base, gerr := LoadIgnoreRules(globalPath)
+	repoPath := RepoIgnorePath(repoDir)
+	if repoPath == "" {
+		return base, gerr
+	}
+	info, serr := os.Stat(repoPath)
+	if serr != nil {
+		if errors.Is(serr, os.ErrNotExist) {
+			return base, gerr
+		}
+		return base, errors.Join(gerr, serr)
+	}
+	if info.IsDir() {
+		return base, errors.Join(gerr, fmt.Errorf("%s is a directory", repoPath))
+	}
+	data, rerr := os.ReadFile(repoPath)
+	if rerr != nil {
+		return base, errors.Join(gerr, rerr)
+	}
+	local := ParseIgnoreRulesWithSource(string(data), "repo")
+	return base.Merge(local), gerr
 }
 
 // WriteDefaultIgnoreFile writes the commented default rules to path, creating

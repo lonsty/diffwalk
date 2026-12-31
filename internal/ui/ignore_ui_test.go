@@ -192,3 +192,71 @@ func TestHelpMentionsLowAttentionAndGenerate(t *testing.T) {
 		t.Fatalf("help should document low-attention files and i:\n%s", help)
 	}
 }
+
+func TestModelLayersRepoIgnoreFile(t *testing.T) {
+	xdg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	_, m := newModelRepo(t)
+	dir := m.repo.Dir
+	if err := os.WriteFile(filepath.Join(dir, "notes.md"), []byte("md\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(diff.RepoIgnorePath(dir), []byte("*.md\n!go.sum\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A fresh model picks the local rules up (they layer over the defaults).
+	if err := os.WriteFile(filepath.Join(dir, "go.sum"), []byte("sum\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m2, err := New(m.repo, "HEAD", OptionsFromEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = m2
+	byPath := map[string]diff.FileEntry{}
+	for _, f := range m.files {
+		byPath[f.Path] = f
+	}
+	if byPath["notes.md"].Path == "" || !byPath["notes.md"].LowAttention {
+		t.Fatalf("notes.md should be low-attention under the repo rule: %+v", byPath["notes.md"])
+	}
+	if m.ignore == nil || m.ignore.Match("go.sum") || !m.ignore.Match("pkg/x_test.go") {
+		t.Fatal("local negation must not drop the built-in defaults for other paths")
+	}
+	// An unreadable local file surfaces on the tree page like the global one.
+	if os.Geteuid() != 0 {
+		os.Remove(diff.RepoIgnorePath(dir))
+		if err := os.Mkdir(diff.RepoIgnorePath(dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// Re-run the load directly: reload keeps going with the base rules.
+		m.loadIgnore()
+		if m.ignoreErr == "" {
+			t.Fatal("a directory at .diffwalkignore should set ignoreErr")
+		}
+		if m.ignore == nil || !m.ignore.Match("go.sum") {
+			t.Fatal("fallback rules should stay usable")
+		}
+	}
+}
+
+func TestGenerateIgnoreConfigKeepsRepoLayer(t *testing.T) {
+	xdg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	_, m := newModelRepo(t)
+	dir := m.repo.Dir
+	if err := os.WriteFile(diff.RepoIgnorePath(dir), []byte("!go.sum\n*.md\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Generating the global default config must keep the repository layer.
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'I'}})
+	m = nm.(model)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'I'}})
+	m = nm.(model)
+	if m.ignoreErr != "" {
+		t.Fatalf("ignoreErr after generate = %q", m.ignoreErr)
+	}
+	if m.ignore == nil || m.ignore.Match("go.sum") || !m.ignore.Match("notes.md") {
+		t.Fatal("repo layer should survive generating the global default config")
+	}
+}

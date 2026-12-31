@@ -235,7 +235,11 @@ func deriveStatsScope(repo *git.Repository, baseFlag, headFlag, compareFlag stri
 // (stats only needs counts), which avoids one git ls-tree/hash-object call
 // per changed file.
 func statsChangedFiles(repo *git.Repository, spec scopeSpec, stderr io.Writer) ([]diff.FileEntry, error) {
-	rules, ierr := diff.LoadIgnoreRules(diff.IgnoreConfigPath())
+	var repoDir string
+	if repo != nil {
+		repoDir = repo.Dir
+	}
+	rules, ierr := diff.LoadEffectiveIgnoreRules(diff.IgnoreConfigPath(), repoDir)
 	if ierr != nil {
 		fmt.Fprintf(stderr, "diffwalk stats: ignore config: %v\n", ierr)
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -102,9 +103,9 @@ func (c *doctorCLI) collect() doctorReport {
 	add(doctorCheck{"version", "ok", "diffwalk " + version})
 	add(c.checkGit())
 	add(c.checkDelta())
-	_, repoCheck := c.checkRepo()
+	repo, repoCheck := c.checkRepo()
 	add(repoCheck)
-	add(c.checkIgnore())
+	add(c.checkIgnore(repo))
 	add(c.checkStore())
 	add(c.checkClaude())
 	add(c.checkEnv())
@@ -166,21 +167,41 @@ func (c *doctorCLI) checkRepo() (*git.Repository, doctorCheck) {
 	return repo, doctorCheck{"repo", "ok", fmt.Sprintf("%s (branch %s)", repo.Dir, label)}
 }
 
-func (c *doctorCLI) checkIgnore() doctorCheck {
+func (c *doctorCLI) checkIgnore(repo *git.Repository) doctorCheck {
 	path := diff.IgnoreConfigPath()
 	if path == "" {
 		return doctorCheck{"ignore", "warn", "cannot resolve the ignore config path (HOME and XDG_CONFIG_HOME unset); built-in defaults apply"}
 	}
+	var base doctorCheck
 	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
-			return doctorCheck{"ignore", "ok", "defaults (no config at " + path + ")"}
+			base = doctorCheck{"ignore", "ok", "defaults (no config at " + path + ")"}
+		} else {
+			return doctorCheck{"ignore", "fail", fmt.Sprintf("%s: %v", path, err)}
 		}
+	} else if _, err := diff.LoadIgnoreRules(path); err != nil {
 		return doctorCheck{"ignore", "fail", fmt.Sprintf("%s: %v", path, err)}
+	} else {
+		base = doctorCheck{"ignore", "ok", "config: " + path}
 	}
-	if _, err := diff.LoadIgnoreRules(path); err != nil {
-		return doctorCheck{"ignore", "fail", fmt.Sprintf("%s: %v", path, err)}
+	if repo == nil {
+		return base
 	}
-	return doctorCheck{"ignore", "ok", "config: " + path}
+	repoPath := diff.RepoIgnorePath(repo.Dir)
+	info, err := os.Stat(repoPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return base
+		}
+		return doctorCheck{"ignore", "fail", fmt.Sprintf("%s: %v", repoPath, err)}
+	}
+	if info.IsDir() {
+		return doctorCheck{"ignore", "fail", fmt.Sprintf("%s is a directory", repoPath)}
+	}
+	if _, err := os.ReadFile(repoPath); err != nil {
+		return doctorCheck{"ignore", "fail", fmt.Sprintf("%s: %v", repoPath, err)}
+	}
+	return doctorCheck{"ignore", "ok", base.Detail + "; repo: " + repoPath}
 }
 
 func (c *doctorCLI) checkStore() doctorCheck {

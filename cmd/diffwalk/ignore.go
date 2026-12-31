@@ -43,8 +43,13 @@ path prints the global ignore config path and whether it exists.
 init writes the commented default rules to the global ignore config; it never
 overwrites an existing file and exits 1 when one is already there.
 
-The ignore config path is $XDG_CONFIG_HOME/diffwalk/ignore, or
-~/.config/diffwalk/ignore when XDG_CONFIG_HOME is unset.
+The global ignore config path is $XDG_CONFIG_HOME/diffwalk/ignore, or
+~/.config/diffwalk/ignore when XDG_CONFIG_HOME is unset. A .diffwalkignore
+file at the repository root is layered on top of it: its rules are appended
+after the global (or built-in default) rules, so a local rule can override a
+global one with !pattern. checks, rules and path report the local file when
+run inside a repository; init only writes the global config.
+
 `
 
 func runIgnoreCLI(args []string) int {
@@ -110,6 +115,38 @@ func activeIgnoreSource() (ignoreSource, error) {
 	}
 	src.Exists = true
 	src.Source = "file"
+	return src, nil
+}
+
+// repoIgnoreSource checks the repository-local .diffwalkignore file. A missing
+// file is not an error (Source "missing"); an unreadable path or a directory
+// is returned as an error.
+func repoIgnoreSource(repo *git.Repository) (ignoreSource, error) {
+	if repo == nil {
+		return ignoreSource{}, nil
+	}
+	return repoIgnoreSourceDir(repo.Dir)
+}
+
+// repoIgnoreSourceDir is repoIgnoreSource for a work tree directory.
+func repoIgnoreSourceDir(repoDir string) (ignoreSource, error) {
+	path := diff.RepoIgnorePath(repoDir)
+	src := ignoreSource{Path: path, Source: "missing"}
+	if path == "" {
+		return src, nil
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return src, nil
+		}
+		return src, err
+	}
+	if info.IsDir() {
+		return src, fmt.Errorf("repo ignore config %s is a directory", path)
+	}
+	src.Exists = true
+	src.Source = "repo"
 	return src, nil
 }
 
@@ -250,7 +287,11 @@ func (c *ignoreCLI) cmdCheck(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk ignore check: %v\n", serr)
 		return 2
 	}
-	rules, err := diff.LoadIgnoreRules(src.Path)
+	if _, rserr := repoIgnoreSource(repo); rserr != nil {
+		fmt.Fprintf(c.stderr, "diffwalk ignore check: %v\n", rserr)
+		return 2
+	}
+	rules, err := diff.LoadEffectiveIgnoreRules(src.Path, repo.Dir)
 	if err != nil {
 		// An unreadable config must not be reported as if its rules came from
 		// the file: fail instead of silently evaluating the defaults.
@@ -270,9 +311,13 @@ func (c *ignoreCLI) cmdCheck(args []string) int {
 		if low {
 			any = true
 		}
+		source := m.Source
+		if source == "" {
+			source = src.Source
+		}
 		items = append(items, ignoreCheckItem{
 			Path: rel, LowAttention: low, Matched: ok,
-			Line: m.Line, Pattern: m.Pattern, Source: src.Source,
+			Line: m.Line, Pattern: m.Pattern, Source: source,
 		})
 	}
 	switch {
@@ -358,10 +403,13 @@ func splitStdinPaths(data string, null bool) []string {
 
 // ignoreRulesResult is the --json shape of `ignore rules`.
 type ignoreRulesResult struct {
-	Source string                `json:"source"`
-	Path   string                `json:"path"`
-	Exists bool                  `json:"exists"`
-	Rules  []diff.IgnoreRuleInfo `json:"rules"`
+	Source     string                `json:"source"`
+	Path       string                `json:"path"`
+	Exists     bool                  `json:"exists"`
+	Rules      []diff.IgnoreRuleInfo `json:"rules"`
+	RepoPath   string                `json:"repoPath,omitempty"`
+	RepoExists *bool                 `json:"repoExists,omitempty"`
+	RepoRules  []diff.IgnoreRuleInfo `json:"repoRules,omitempty"`
 }
 
 func (c *ignoreCLI) cmdRules(args []string) int {
@@ -379,19 +427,51 @@ func (c *ignoreCLI) cmdRules(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk ignore rules: %v\n", serr)
 		return 1
 	}
+	// Optional repository context: outside a repository rules/path still
+	// report the global config only. The local file is read once and merged
+	// with the global rules, so the reported local rules and the combined
+	// list always come from the same snapshot.
+	var repoDir string
+	if repo, derr := discoverFromDir(c.dir); derr == nil {
+		repoDir = repo.Dir
+	}
+	var repoPath string
+	var repoExists *bool
+	var repoRules []diff.IgnoreRuleInfo
 	rules, err := diff.LoadIgnoreRules(src.Path)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk ignore rules: %v\n", err)
 		return 1
+	}
+	if repoDir != "" {
+		rsrc, rserr := repoIgnoreSourceDir(repoDir)
+		if rserr != nil {
+			fmt.Fprintf(c.stderr, "diffwalk ignore rules: %v\n", rserr)
+			return 1
+		}
+		repoPath = rsrc.Path
+		exists := rsrc.Exists
+		repoExists = &exists
+		if exists {
+			data, rerr := os.ReadFile(repoPath)
+			if rerr != nil {
+				fmt.Fprintf(c.stderr, "diffwalk ignore rules: %v\n", rerr)
+				return 1
+			}
+			local := diff.ParseIgnoreRulesWithSource(string(data), "repo")
+			repoRules = local.Rules()
+			rules = rules.Merge(local)
+		}
 	}
 	infos := rules.Rules()
 	if infos == nil {
 		infos = []diff.IgnoreRuleInfo{}
 	}
 	if pf.bools["json"] {
+		out := ignoreRulesResult{Source: src.Source, Path: src.Path, Exists: src.Exists, Rules: infos, RepoPath: repoPath, RepoExists: repoExists, RepoRules: repoRules}
 		enc := json.NewEncoder(c.stdout)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(ignoreRulesResult{Source: src.Source, Path: src.Path, Exists: src.Exists, Rules: infos}); err != nil {
+		if err := enc.Encode(out); err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk ignore rules: %v\n", err)
 			return 1
 		}
@@ -399,16 +479,30 @@ func (c *ignoreCLI) cmdRules(args []string) int {
 	}
 	fmt.Fprintf(c.stdout, "source: %s\n", src.Source)
 	fmt.Fprintf(c.stdout, "path: %s\n", src.Path)
+	if repoPath != "" {
+		exists := "no"
+		if repoExists != nil && *repoExists {
+			exists = "yes"
+		}
+		fmt.Fprintf(c.stdout, "repo: %s\n", repoPath)
+		fmt.Fprintf(c.stdout, "repo exists: %s\n", exists)
+	}
 	for _, r := range infos {
-		fmt.Fprintf(c.stdout, "%d: %s\n", r.Line, r.Pattern)
+		srcTag := ""
+		if r.Source == "repo" {
+			srcTag = "  [repo]"
+		}
+		fmt.Fprintf(c.stdout, "%d: %s%s\n", r.Line, r.Pattern, srcTag)
 	}
 	return 0
 }
 
 type ignorePathResult struct {
-	Path   string `json:"path"`
-	Exists bool   `json:"exists"`
-	Source string `json:"source"`
+	Path       string `json:"path"`
+	Exists     bool   `json:"exists"`
+	Source     string `json:"source"`
+	RepoPath   string `json:"repoPath,omitempty"`
+	RepoExists *bool  `json:"repoExists,omitempty"`
 }
 
 func (c *ignoreCLI) cmdPath(args []string) int {
@@ -426,10 +520,22 @@ func (c *ignoreCLI) cmdPath(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk ignore path: %v\n", serr)
 		return 1
 	}
+	var repoPath string
+	var repoExists *bool
+	if repo, derr := discoverFromDir(c.dir); derr == nil {
+		rsrc, rserr := repoIgnoreSource(repo)
+		if rserr != nil {
+			fmt.Fprintf(c.stderr, "diffwalk ignore path: %v\n", rserr)
+			return 1
+		}
+		repoPath = rsrc.Path
+		exists := rsrc.Exists
+		repoExists = &exists
+	}
 	if pf.bools["json"] {
 		enc := json.NewEncoder(c.stdout)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(ignorePathResult{Path: src.Path, Exists: src.Exists, Source: src.Source}); err != nil {
+		if err := enc.Encode(ignorePathResult{Path: src.Path, Exists: src.Exists, Source: src.Source, RepoPath: repoPath, RepoExists: repoExists}); err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk ignore path: %v\n", err)
 			return 1
 		}
@@ -442,6 +548,14 @@ func (c *ignoreCLI) cmdPath(args []string) int {
 	fmt.Fprintf(c.stdout, "path: %s\n", src.Path)
 	fmt.Fprintf(c.stdout, "exists: %s\n", exists)
 	fmt.Fprintf(c.stdout, "source: %s\n", src.Source)
+	if repoPath != "" {
+		rexists := "no"
+		if repoExists != nil && *repoExists {
+			rexists = "yes"
+		}
+		fmt.Fprintf(c.stdout, "repo: %s\n", repoPath)
+		fmt.Fprintf(c.stdout, "repo exists: %s\n", rexists)
+	}
 	return 0
 }
 

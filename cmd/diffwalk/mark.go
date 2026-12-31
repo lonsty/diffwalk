@@ -181,7 +181,11 @@ type markState struct {
 // unreadable ignore config is reported to stderr (prefixed with sub) and
 // falls back to the defaults, matching the TUI.
 func changedFilesForSpec(sub string, stderr io.Writer, repo *git.Repository, spec scopeSpec) ([]diff.FileEntry, map[string]string, error) {
-	rules, ierr := diff.LoadIgnoreRules(diff.IgnoreConfigPath())
+	var repoDir string
+	if repo != nil {
+		repoDir = repo.Dir
+	}
+	rules, ierr := diff.LoadEffectiveIgnoreRules(diff.IgnoreConfigPath(), repoDir)
 	if ierr != nil {
 		fmt.Fprintf(stderr, "%s: ignore config: %v\n", sub, ierr)
 	}

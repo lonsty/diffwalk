@@ -588,7 +588,9 @@ func (m *model) generateIgnoreConfig() {
 	}
 	switch err := diff.WriteDefaultIgnoreFile(path); {
 	case err == nil:
-		m.ignore, m.ignoreErr = diff.DefaultIgnoreRules(), ""
+		// Recompute the effective rules so a repository-local .diffwalkignore
+		// layer is kept after the global default file is created.
+		m.loadIgnore()
 		m.rebuild()
 		m.setNotice("ignore rules written to " + shortHome(path))
 	case errors.Is(err, os.ErrExist):

@@ -545,7 +545,11 @@ func (m *model) Reload() error {
 // means the built-in defaults; an unreadable one also keeps the defaults and
 // is reported on the tree page.
 func (m *model) loadIgnore() {
-	rules, err := diff.LoadIgnoreRules(diff.IgnoreConfigPath())
+	repoDir := ""
+	if m.repo != nil {
+		repoDir = m.repo.Dir
+	}
+	rules, err := diff.LoadEffectiveIgnoreRules(diff.IgnoreConfigPath(), repoDir)
 	m.ignore = rules
 	if err != nil {
 		m.ignoreErr = err.Error()

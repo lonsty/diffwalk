@@ -243,3 +243,91 @@ vendor/
 		t.Fatal("nil MatchInfo/Match should be false")
 	}
 }
+
+func TestRepoIgnoreLayerMergeAndOverrides(t *testing.T) {
+	base := ParseIgnoreRulesWithSource("*_test.go\ngo.sum\n", "default")
+	local := ParseIgnoreRulesWithSource("!go.sum\n*.md\n", "repo")
+	merged := base.Merge(local)
+	// Local negation wins over the base rule.
+	m, ok := merged.MatchInfo("go.sum")
+	if !ok || !m.Negate || m.Source != "repo" || m.Line != 1 {
+		t.Fatalf("go.sum match = %+v ok=%v", m, ok)
+	}
+	if merged.Match("go.sum") {
+		t.Fatal("local negation must clear the base low-attention state")
+	}
+	// Base rule still applies when the local file does not mention the path.
+	m, ok = merged.MatchInfo("pkg/x_test.go")
+	if !ok || m.Source != "default" || m.Line != 1 {
+		t.Fatalf("test match = %+v ok=%v", m, ok)
+	}
+	m, ok = merged.MatchInfo("notes.md")
+	if !ok || m.Source != "repo" || m.Line != 2 {
+		t.Fatalf("md match = %+v ok=%v", m, ok)
+	}
+	// Merge leaves the inputs untouched and is nil safe.
+	if base.Match("notes.md") || len(local.Rules()) != 2 {
+		t.Fatal("Merge must not mutate its inputs")
+	}
+	if len((*IgnoreRules)(nil).Merge(nil).Rules()) != 0 {
+		t.Fatal("nil merge should be empty")
+	}
+}
+
+func TestLoadEffectiveIgnoreRules(t *testing.T) {
+	global := filepath.Join(t.TempDir(), "ignore")
+	repo := t.TempDir()
+	// No global, no local: built-in defaults, source default.
+	rules, err := LoadEffectiveIgnoreRules(global, repo)
+	if err != nil || !rules.Match("go.sum") {
+		t.Fatalf("defaults: err=%v", err)
+	}
+	m, _ := rules.MatchInfo("go.sum")
+	if m.Source != "default" {
+		t.Fatalf("default source = %q", m.Source)
+	}
+	// Global replaces defaults (existing semantics).
+	if err := os.WriteFile(global, []byte("*.md\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rules, err = LoadEffectiveIgnoreRules(global, repo)
+	if err != nil || rules.Match("go.sum") || !rules.Match("README.md") {
+		t.Fatalf("global replace: err=%v", err)
+	}
+	// Local layers on top of the global file.
+	if err := os.WriteFile(RepoIgnorePath(repo), []byte("!README.md\ngo.sum\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rules, err = LoadEffectiveIgnoreRules(global, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rules.Match("README.md") || !rules.Match("go.sum") {
+		t.Fatal("local rules must override the global file in both directions")
+	}
+	m, _ = rules.MatchInfo("go.sum")
+	if m.Source != "repo" {
+		t.Fatalf("local match source = %q", m.Source)
+	}
+	// Local directory is reported while the base stays usable.
+	if err := os.Remove(RepoIgnorePath(repo)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(RepoIgnorePath(repo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rules, err = LoadEffectiveIgnoreRules(global, repo)
+	if err == nil || !strings.Contains(err.Error(), "directory") {
+		t.Fatalf("dir local: err=%v", err)
+	}
+	if rules == nil || !rules.Match("README.md") {
+		t.Fatal("base rules should stay usable when the local file is bad")
+	}
+	// Empty repo dir means no local layer.
+	if err := os.Remove(RepoIgnorePath(repo)); err != nil {
+		t.Fatal(err)
+	}
+	if rules, err := LoadEffectiveIgnoreRules(global, ""); err != nil || !rules.Match("README.md") {
+		t.Fatalf("empty repoDir: err=%v", err)
+	}
+}
