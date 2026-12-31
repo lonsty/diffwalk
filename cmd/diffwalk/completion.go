@@ -96,7 +96,7 @@ var completionGroups = []completionGroup{
 			"sessions": {"--json", "--match"},
 			"send":     {"--to", "--dry-run", "--json", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"scopes":   {"--json", "--empty", "--sort(updated|comments|key)", "--reverse", "--prune", "--dry-run", "--as"},
-			"summary":  {"--json", "--jsonl", "--sort(path|total|open|resolved|outdated|updated)", "--reverse", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
+			"summary":  {"--json", "--jsonl", "--by-dir", "--depth", "--sort(path|total|open|resolved|outdated|updated)", "--reverse", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"review":   {"--json", "--jsonl", "--markdown", "--out", "--check", "--sort(path|size|added|deleted|status|low|reviewed|unreviewed|comments)", "--reverse", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"show":     {"--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"reply":    {"--as", "--message", "--stdin", "--resolve", "--reopen", "--json"},
@@ -266,6 +266,7 @@ func buildZshCompletion() string {
 	b.WriteString("  if [[ \"${cmd}\" == \"completion\" ]]; then if (( CURRENT == 3 )); then compadd -- bash zsh fish help; fi; return; fi\n")
 	b.WriteString("  if [[ \"${cmd}\" == \"doctor\" ]]; then compadd -- --json help -h --help; return; fi\n")
 	b.WriteString("  if [[ \"${cmd}\" == \"stats\" ]]; then\n    case \"${words[CURRENT-1]}\" in\n      --compare) compadd -- two-dot three-dot ;;\n      --base|--head|--depth) ;;\n      --sort) compadd -- path files added deleted low ;;\n      --*) compadd -- --json --by-dir --depth --sort --reverse --base --head --compare --help ;;\n      *) compadd -- --json --by-dir --depth --sort path files added deleted low --reverse --base --head --compare help -h --help ;;\n    esac; return; fi\n")
+	b.WriteString("  if [[ \"${cmd}\" == \"comment\" && \"${sub}\" == \"summary\" ]]; then\n    case \"${words[CURRENT-1]}\" in\n      --depth|--scope|--base|--head|--compare|--path|--author|--text|--since|--until) ;;\n      --sort) compadd -- path total open resolved outdated updated ;;\n      --*) compadd -- --json --jsonl --by-dir --depth --sort --reverse --status --path --author --text --since --until --scope --base --head --compare --help ;;\n      *) compadd -- --json --jsonl --by-dir --depth --sort path total open resolved outdated updated --reverse --status open resolved outdated --path --author --text --since --until --scope --base --head --compare help -h --help ;;\n    esac; return; fi\n")
 	b.WriteString("  if [[ \"${cmd}\" == --* ]]; then return; fi\n")
 	b.WriteString("  if (( CURRENT == 3 )); then\n    case \"${cmd}\" in\n")
 	for _, g := range completionGroups {
@@ -309,6 +310,10 @@ func buildFishCompletion() string {
 	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from stats; and not __fish_seen_subcommand_from --base --head --compare --sort --depth' -a '--json --by-dir --depth --sort path files added deleted low --reverse --base --head --compare help -h --help'\n")
 	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from stats; and __fish_prev_arg_in --sort' -a 'path files added deleted low'\n")
 	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from stats; and __fish_prev_arg_in --compare' -a 'two-dot three-dot'\n")
+	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from comment; and __fish_seen_subcommand_from summary; and not __fish_seen_subcommand_from --depth --scope --base --head --compare --path --author --text --since --until --sort' -a '%s'\n", "--json --jsonl --by-dir --depth --sort path total open resolved outdated updated --reverse --status open resolved outdated --path --author --text --since --until --scope --base --head --compare help -h --help")
+	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from comment; and __fish_seen_subcommand_from summary; and __fish_prev_arg_in --sort' -a 'path total open resolved outdated updated'\n")
+	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from comment; and __fish_seen_subcommand_from summary; and __fish_prev_arg_in --status' -a 'open resolved outdated'\n")
+	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from comment; and __fish_seen_subcommand_from summary; and __fish_prev_arg_in --compare' -a 'two-dot three-dot'\n")
 	for _, f := range completionTopFlags {
 		i := strings.IndexByte(f, '(')
 		if i < 0 {

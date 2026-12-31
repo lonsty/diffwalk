@@ -25,7 +25,7 @@ const commentUsage = `usage:
   diffwalk comment sessions [--json] [--match QUERY]
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--prune [KEY]... [--dry-run] --as NAME]
-  diffwalk comment summary [--json|--jsonl] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--json]
@@ -121,7 +121,11 @@ removes empty scopes, optionally only the scope keys named as arguments, and
 --dry-run previews the selection without deleting (a key that still has
 comments rejects the whole batch with exit code 2);
 summary prints the scope overall counts (total/open/resolved/outdated) and
-per-path counts (optionally narrowed by --status/--path/--author/--text like list);
+per-path counts (optionally narrowed by --status/--path/--author/--text like list;
+--by-dir [--depth N] aggregates the rows by directory using the stats
+--by-dir key rule, replacing the per-path lines with per-directory lines and
+adding byDir/depth/dirs to --json; --depth needs --by-dir, --by-dir cannot
+combine with --sort updated);
 summary changes no comments, scopes or marks (only scopes --prune deletes).
 Read-only subcommands (list, export, summary, show, scopes without --prune) and
 all --dry-run previews (resolve/reopen/delete, scopes --prune, send) open the
@@ -297,6 +301,14 @@ type cliPathCounts struct {
 	LatestUpdated time.Time `json:"-"`
 }
 
+type cliDirCounts struct {
+	Dir      string `json:"dir"`
+	Total    int    `json:"total"`
+	Open     int    `json:"open"`
+	Resolved int    `json:"resolved"`
+	Outdated int    `json:"outdated"`
+}
+
 type cliSummary struct {
 	Repo          string          `json:"repo"`
 	Scope         string          `json:"scope"`
@@ -306,6 +318,9 @@ type cliSummary struct {
 	OutdatedKnown bool            `json:"outdatedKnown"`
 	Counts        cliCounts       `json:"counts"`
 	Paths         []cliPathCounts `json:"paths"`
+	ByDir         bool            `json:"byDir,omitempty"`
+	Depth         int             `json:"depth,omitempty"`
+	Dirs          *[]cliDirCounts `json:"dirs,omitempty"`
 }
 
 func timeStr(t *time.Time) string {
@@ -1642,6 +1657,15 @@ func sortSummaryPaths(paths []cliPathCounts, key string, reverse bool) {
 	}
 }
 
+// byDirDepth returns the depth recorded in --json only in --by-dir mode, so
+// the default summary JSON shape stays unchanged.
+func byDirDepth(byDir bool, depth int) int {
+	if !byDir {
+		return 0
+	}
+	return depth
+}
+
 // summaryCountLess orders two summary rows by count descending, ties by path
 // ascending.
 func summaryCountLess(ca, cb int, pathA, pathB string) bool {
@@ -1655,10 +1679,23 @@ func summaryCountLess(ca, cb int, pathA, pathB string) bool {
 // counts (optionally narrowed by the same --status/--path/--author/--text
 // filters as list) without modifying anything.
 func (c *commentCLI) cmdSummary(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort", "since", "until"}, []string{"json", "jsonl", "reverse"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort", "since", "until", "depth"}, []string{"json", "jsonl", "reverse", "by-dir"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
 		return 2
+	}
+	byDir := pf.bools["by-dir"]
+	depth := 1
+	if raw, ok := pf.values["depth"]; ok {
+		if !byDir {
+			fmt.Fprintln(c.stderr, "diffwalk comment summary: --depth only applies with --by-dir")
+			return 2
+		}
+		depth, err = parseStatsDepth(raw)
+		if err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
+			return 2
+		}
 	}
 	if pf.bools["json"] && pf.bools["jsonl"] {
 		fmt.Fprintln(c.stderr, "diffwalk comment summary: --jsonl cannot be combined with --json")
@@ -1690,6 +1727,10 @@ func (c *commentCLI) cmdSummary(args []string) int {
 	sortKey, err := cliSortKey(pf.values["sort"], cliSummarySortKeys)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
+		return 2
+	}
+	if byDir && sortKey == "updated" {
+		fmt.Fprintln(c.stderr, "diffwalk comment summary: --sort updated only applies without --by-dir")
 		return 2
 	}
 	if len(pf.pos) > 0 {
@@ -1743,7 +1784,38 @@ func (c *commentCLI) cmdSummary(args []string) int {
 			LatestUpdated: latest,
 		})
 	}
+	var dirsPtr *[]cliDirCounts
+	if byDir {
+		agg := map[string]*cliPathCounts{}
+		for _, pc := range paths {
+			key := statsDirKeyDepth(pc.Path, depth)
+			a := agg[key]
+			if a == nil {
+				a = &cliPathCounts{Path: key}
+				agg[key] = a
+			}
+			a.Total += pc.Total
+			a.Open += pc.Open
+			a.Resolved += pc.Resolved
+			a.Outdated += pc.Outdated
+		}
+		aggPaths := make([]cliPathCounts, 0, len(agg))
+		for _, a := range agg {
+			aggPaths = append(aggPaths, *a)
+		}
+		paths = aggPaths
+	}
 	sortSummaryPaths(paths, sortKey, pf.bools["reverse"])
+	if byDir {
+		dirs := make([]cliDirCounts, 0, len(paths))
+		for _, pc := range paths {
+			dirs = append(dirs, cliDirCounts{Dir: pc.Path, Total: pc.Total, Open: pc.Open, Resolved: pc.Resolved, Outdated: pc.Outdated})
+		}
+		dirsPtr = &dirs
+		// paths stays an empty JSON array in by-dir mode; the counts live
+		// in dirs.
+		paths = []cliPathCounts{}
+	}
 	if pf.bools["json"] {
 		out := cliSummary{
 			Repo: repo.ProjectName(), Scope: spec.key,
@@ -1751,6 +1823,9 @@ func (c *commentCLI) cmdSummary(args []string) int {
 			OutdatedKnown: known,
 			Counts:        cliCounts{Total: total.Total(), Open: total.Open, Resolved: total.Resolved, Outdated: total.Outdated},
 			Paths:         paths,
+			ByDir:         byDir,
+			Depth:         byDirDepth(byDir, depth),
+			Dirs:          dirsPtr,
 		}
 		enc := json.NewEncoder(c.stdout)
 		enc.SetIndent("", "  ")
@@ -1762,6 +1837,15 @@ func (c *commentCLI) cmdSummary(args []string) int {
 	}
 	if pf.bools["jsonl"] {
 		enc := json.NewEncoder(c.stdout)
+		if byDir {
+			for _, dc := range *dirsPtr {
+				if err := enc.Encode(dc); err != nil {
+					fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
+					return 1
+				}
+			}
+			return 0
+		}
 		for _, pc := range paths {
 			if err := enc.Encode(pc); err != nil {
 				fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
@@ -1776,6 +1860,12 @@ func (c *commentCLI) cmdSummary(args []string) int {
 	} else {
 		// Outdated state is unknown, so the reported total is open+resolved.
 		fmt.Fprintf(c.stdout, "total: %d (open %d, resolved %d) · outdated unknown\n", total.Open+total.Resolved, total.Open, total.Resolved)
+	}
+	if byDir {
+		for _, dc := range *dirsPtr {
+			fmt.Fprintf(c.stdout, "%s  total %d · open %d · resolved %d · outdated %d\n", dc.Dir, dc.Total, dc.Open, dc.Resolved, dc.Outdated)
+		}
+		return 0
 	}
 	for _, pc := range paths {
 		fmt.Fprintf(c.stdout, "%s  total %d · open %d · resolved %d · outdated %d\n", pc.Path, pc.Total, pc.Open, pc.Resolved, pc.Outdated)

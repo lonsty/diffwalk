@@ -912,7 +912,7 @@ diffwalk comment export [--json] [--include-resolved] [--include-patch] [--out F
 diffwalk comment sessions [--json] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--prune [KEY]... [--dry-run] --as Claude]
-diffwalk comment summary [--json|--jsonl] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--json]
@@ -1141,7 +1141,8 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   text lines follow the same order and an unknown value exits 2.
 - `list --jsonl` prints one compact JSON object per matching comment (same
   fields and `--sort`/`--reverse` order as the `--json` array; nothing when
-  no comment matches); `summary --jsonl` prints one compact line per path
+  no comment matches); `summary --jsonl` prints one compact line per path (or
+  one per directory object with `--by-dir`)
   with `path`/`total`/`open`/`resolved`/`outdated` in the same order as
   `summary --json`'s `paths`; `review --jsonl` prints a `{"type":"header",...}`
   line (scope/base/head/compare, `comments{...}`, `marks{...}`), one
@@ -1184,7 +1185,12 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   outputs `action`/`scope`/`scopes`/`count` (plus `dryRun` under
   `--dry-run`).
 - `summary` prints the scope's overall counts with the same three-type
-  definition (`total` = open + resolved + outdated) and one line per path in
+  definition (`total` = open + resolved + outdated); `--by-dir [--depth N]`
+  aggregates the rows by directory with the same key rule as `stats --by-dir`
+  (root files under `.`, default depth 1), printing one directory line per
+  group and adding `byDir`/`depth`/`dirs` to `--json` (`paths` becomes `[]`),
+  with `--depth` rejected without `--by-dir` and `--sort updated` rejected
+  with `--by-dir`; one line per path in
   sorted order (`path  total N · open X · resolved Y · outdated Z`); `--json`
   outputs `repo`/`scope`/`base`/`head`/`compare`/`outdatedKnown`/`counts`/
   `paths` (empty `paths` is `[]`). When outdated state is unknown (an explicit
