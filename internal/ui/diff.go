@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"os/exec"
+	"sort"
 	"strings"
 	"time"
 
@@ -1057,15 +1058,14 @@ func (m *model) jumpHunk(dir int) {
 // cached lines are rescanned synchronously, otherwise a command that reads
 // the file is returned.
 func (m *model) refreshSearch(moveToHit bool) tea.Cmd {
-	q := strings.ToLower(m.searchQuery)
-	if q == "" {
+	terms := diffSearchTerms(m.searchQuery)
+	if len(terms) == 0 {
 		m.searchHits = nil
 		m.searchIdx = 0
 		m.searchSpans = nil
 		m.clearFileHits()
 		return nil
 	}
-	qRunes := []rune(q)
 	m.searchHits = m.searchHits[:0]
 	if m.searchSpans == nil {
 		m.searchSpans = make(map[int][][2]int)
@@ -1080,15 +1080,17 @@ func (m *model) refreshSearch(moveToHit bool) tea.Cmd {
 		lower = lowerRuneLines(m.diffPlain)
 	}
 	for i, low := range lower {
-		if len(low) < len(qRunes) {
-			continue
-		}
-		spans := matchSpans(low, qRunes)
+		spans := lineSearchSpans(low, terms)
 		if len(spans) == 0 {
 			continue
 		}
+		if i < len(m.diffPlain) {
+			spans = guardGraphemeSpans(m.diffPlain[i], spans)
+		}
 		m.searchHits = append(m.searchHits, i)
-		m.searchSpans[i] = spans
+		if len(spans) > 0 {
+			m.searchSpans[i] = spans
+		}
 	}
 	if m.searchIdx >= len(m.searchHits) {
 		m.searchIdx = 0
@@ -1124,7 +1126,7 @@ func (m *model) clearDiffSearch() {
 // cache are dropped so the new file's load recomputes them. Without a query
 // this is clearDiffSearch.
 func (m *model) prepareDiffOpenSearch() {
-	if m.searchQuery == "" {
+	if strings.TrimSpace(m.searchQuery) == "" {
 		m.clearDiffSearch()
 		return
 	}
@@ -1223,7 +1225,7 @@ func (m *model) refreshFileSearch() tea.Cmd {
 // used right now: diff page, non-empty query, no diff match, changed-hunks
 // view, and a diff with rendered code lines to fall back from.
 func (m model) fileSearchFallbackEligible() bool {
-	if m.cur != pageDiff || m.searchQuery == "" || len(m.searchHits) > 0 || m.diffFull ||
+	if m.cur != pageDiff || strings.TrimSpace(m.searchQuery) == "" || len(m.searchHits) > 0 || m.diffFull ||
 		m.repo == nil || m.diffPath == "" || m.diffErr != "" {
 		return false
 	}
@@ -1236,8 +1238,9 @@ func (m model) fileSearchFallbackEligible() bool {
 // updateFileSearchHits counts the head-side file lines matching the current
 // lowercased query against the precomputed lowercase lines.
 func (m *model) updateFileSearchHits() {
-	q := strings.ToLower(m.searchQuery)
-	if q == "" || !m.fileSearchReady {
+	terms := queryTerms(m.searchQuery)
+	q := strings.ToLower(strings.TrimSpace(m.searchQuery))
+	if len(terms) == 0 || !m.fileSearchReady {
 		m.clearFileHits()
 		return
 	}
@@ -1246,7 +1249,7 @@ func (m *model) updateFileSearchHits() {
 	}
 	hits := 0
 	for _, low := range m.fileSearchLower {
-		if strings.Contains(low, q) {
+		if matchesQueryTerms(low, terms) {
 			hits++
 		}
 	}
@@ -1271,9 +1274,9 @@ func lowerStrings(lines []string) []string {
 // the shown diff but does have matches in the head-side whole file, so the
 // footer can offer (and Enter can perform) the whole-file fallback.
 func (m model) searchFallbackAvailable() bool {
-	return m.cur == pageDiff && !m.diffFull && m.searchQuery != "" &&
+	return m.cur == pageDiff && !m.diffFull && strings.TrimSpace(m.searchQuery) != "" &&
 		len(m.searchHits) == 0 && m.fileHits > 0 &&
-		m.fileSearchQ == strings.ToLower(m.searchQuery)
+		m.fileSearchQ == strings.ToLower(strings.TrimSpace(m.searchQuery))
 }
 
 // lowerRuneLines returns the lowercased rune slice of each line, computed once
@@ -1319,6 +1322,78 @@ func matchSpans(low, q []rune) [][2]int {
 		pos = found + len(q)
 	}
 	return spans
+}
+
+// guardGraphemeSpans drops spans that would split a multi-rune grapheme
+// cluster of the plain line (for example highlighting "e" inside "e\u0301"):
+// SGR codes inserted inside a cluster corrupt its rendering. The line itself
+// still counts as a hit; only the unsafe highlight range is dropped.
+func guardGraphemeSpans(plain string, spans [][2]int) [][2]int {
+	if len(spans) == 0 || strings.IndexByte(plain, '\033') >= 0 {
+		return spans
+	}
+	out := spans[:0]
+	for _, sp := range spans {
+		if cutsGraphemeCluster(plain, sp[0]) || cutsGraphemeCluster(plain, sp[1]) {
+			continue
+		}
+		out = append(out, sp)
+	}
+	return out
+}
+
+// diffSearchTerms splits a diff search query into lowercased whitespace
+// terms as rune slices (AND: every term must occur on a matching line). A
+// blank query returns nil, which means no search.
+func diffSearchTerms(q string) [][]rune {
+	terms := queryTerms(q)
+	if len(terms) == 0 {
+		return nil
+	}
+	out := make([][]rune, len(terms))
+	for i, t := range terms {
+		out[i] = []rune(t)
+	}
+	return out
+}
+
+// lineSearchSpans returns the merged rune ranges of every term's matches in
+// low (already lowercased): nil when any term is missing from the line (AND),
+// otherwise the per-term matchSpans ranges sorted and merged so overlapping
+// or adjacent matches share one span.
+func lineSearchSpans(low []rune, terms [][]rune) [][2]int {
+	if len(terms) == 0 {
+		return nil
+	}
+	var spans [][2]int
+	for _, t := range terms {
+		sp := matchSpans(low, t)
+		if len(sp) == 0 {
+			return nil
+		}
+		spans = append(spans, sp...)
+	}
+	if len(spans) < 2 {
+		return spans
+	}
+	sort.Slice(spans, func(i, j int) bool {
+		if spans[i][0] != spans[j][0] {
+			return spans[i][0] < spans[j][0]
+		}
+		return spans[i][1] < spans[j][1]
+	})
+	merged := spans[:1]
+	for _, sp := range spans[1:] {
+		last := &merged[len(merged)-1]
+		if sp[0] <= last[1] {
+			if sp[1] > last[1] {
+				last[1] = sp[1]
+			}
+			continue
+		}
+		merged = append(merged, sp)
+	}
+	return merged
 }
 
 func (m *model) jumpMatch(dir int) {
@@ -1601,7 +1676,7 @@ func matchDisplay(hits []int, idx int) int {
 // the match spans refreshSearch precomputed for lineIdx; there is no
 // per-frame lowercasing or matching scan.
 func (m model) highlightLine(line string, lineIdx int) string {
-	if m.searchQuery == "" {
+	if strings.TrimSpace(m.searchQuery) == "" {
 		return line
 	}
 	spans := m.searchSpans[lineIdx]
@@ -1609,7 +1684,7 @@ func (m model) highlightLine(line string, lineIdx int) string {
 		// Direct callers (tests, models built without refreshSearch) may set
 		// the query without populated spans: derive them for this line.
 		if lineIdx >= 0 && lineIdx < len(m.diffPlain) {
-			spans = matchSpans([]rune(strings.ToLower(m.diffPlain[lineIdx])), []rune(strings.ToLower(m.searchQuery)))
+			spans = guardGraphemeSpans(m.diffPlain[lineIdx], lineSearchSpans([]rune(strings.ToLower(m.diffPlain[lineIdx])), diffSearchTerms(m.searchQuery)))
 		}
 	}
 	if len(spans) == 0 {

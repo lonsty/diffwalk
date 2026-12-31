@@ -324,8 +324,11 @@ Press `:` on the diff page to jump to a file line number: type the number
 (new side first, then old side) and press `Enter`; `Esc` cancels and an
 unknown line reports `line N is not in this diff`.
 
-Diff search (`/`) normally scans the lines being shown. When the query has
-no match in the changed hunks (and the file has a hunk-rendered diff — not a
+Diff search (`/`) normally scans the lines being shown. The query is split
+on spaces into case-insensitive terms and a line matches only when every term
+occurs on it (AND; the matched characters of each term are highlighted, with
+adjacent or overlapping matches merged); a blank query is no search at all.
+When the query has no match in the changed hunks (and the file has a hunk-rendered diff — not a
 binary file, a pure rename, a `w` whitespace-only view or a failed load),
 diffwalk also looks at the head-side whole file: the footer then reads
 `/query  no match in diff · N lines in file` and the search input hint offers
@@ -648,7 +651,7 @@ the file to read when a terminal refuses OSC 52.
 | `Shift+←` | scroll long diff lines left |
 | `Shift+→` | scroll long diff lines right |
 | `[` / `]` | previous / next hunk |
-| `/` | search in diff (type to search, Enter keeps, Esc clears; when the diff has no match, Enter searches the whole file) |
+| `/` | search in diff: space-separated terms all match a line (AND; type to search, Enter keeps, Esc clears; when the diff has no match, Enter searches the whole file) |
 | `n` / `N` | next / previous search match (no-op without an active search match) |
 | `J` / `K` | next / previous file |
 | `f` | whole file vs changed hunks |

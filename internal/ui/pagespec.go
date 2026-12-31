@@ -434,10 +434,14 @@ func init() {
 				b.WriteString(formatCommentCounts(counts))
 				b.WriteString("  ")
 			}
-			if m.searchMode || m.searchQuery != "" {
+			if m.searchMode || strings.TrimSpace(m.searchQuery) != "" {
 				b.WriteString(" /")
 				b.WriteString(m.searchQuery)
-				if m.searchQuery != "" && len(m.searchHits) == 0 {
+				if strings.TrimSpace(m.searchQuery) == "" {
+					// Blank input while typing (or a blank committed query):
+					// no search and no counter.
+					b.WriteString("  ")
+				} else if len(m.searchHits) == 0 {
 					// No hit: a bare 0/0 reads like a broken counter; name
 					// the state in place without covering the footer hints.
 					// When the head-side whole file has matches, report them

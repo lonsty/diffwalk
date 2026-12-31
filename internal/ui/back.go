@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"strings"
+
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -34,7 +36,7 @@ func (m model) backStep(k string) (tea.Model, tea.Cmd, bool) {
 	}
 	switch m.cur {
 	case pageDiff:
-		if m.searchMode || m.searchQuery != "" {
+		if m.searchMode || strings.TrimSpace(m.searchQuery) != "" {
 			m.clearDiffSearch()
 			return m, nil, true
 		}
