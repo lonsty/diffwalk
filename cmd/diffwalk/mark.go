@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/lonsty/diffwalk/internal/diff"
 	"github.com/lonsty/diffwalk/internal/git"
@@ -16,15 +18,16 @@ import (
 type markCLI struct {
 	stdout io.Writer
 	stderr io.Writer
-	dir    string // working directory used for repository discovery
+	stdin  io.Reader // used by add/remove --stdin
+	dir    string    // working directory used for repository discovery
 }
 
 const markUsage = `usage:
   diffwalk mark list [--json] [--reviewed|--unreviewed] [--low-attention] [--sort KEY] [--reverse] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark list --stale [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark list --scope KEY [--json]
-  diffwalk mark add PATH... [--all] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
-  diffwalk mark remove PATH... [--all] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
+  diffwalk mark add [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
+  diffwalk mark remove [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark clear [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
 
 Review marks (the "reviewed" state shown in the tree) are stored per scope
@@ -49,8 +52,12 @@ add marks the named changed files reviewed, remove unmarks them, and clear
 drops every stored mark of the scope (including stale marks of files no
 longer in the change list); --all applies add/remove to every changed file.
 Paths are resolved against the working directory and must be changed files of
-the current comparison. --dry-run prints what would change without writing the
-store; list and --dry-run never create the database.
+the current comparison. --stdin appends paths read from standard input
+(newline-separated, trimmed; with --null NUL-separated and verbatim, for
+"git diff -z --name-only"); --null needs --stdin, cannot be combined with
+--json, and NUL-terminates text rows. --all is mutually exclusive with paths
+and --stdin. --dry-run prints what would change without writing the store;
+list and --dry-run never create the database.
 
 The comparison is derived from the work tree like the TUI and the comment CLI
 (DIFFWALK_BASE and DIFFWALK_COMPARE provide defaults); add/remove/clear do not
@@ -58,7 +65,7 @@ take --scope because they need the current change list and fingerprints.
 `
 
 func runMarkCLI(args []string) int {
-	c := &markCLI{stdout: os.Stdout, stderr: os.Stderr}
+	c := &markCLI{stdout: os.Stdout, stderr: os.Stderr, stdin: os.Stdin}
 	if len(args) == 0 {
 		fmt.Fprint(c.stderr, markUsage)
 		return 2
@@ -197,6 +204,12 @@ func (c *markCLI) resolveMarkState(sub string, pf parsedFlags) (*markState, int)
 		fmt.Fprintf(c.stderr, "diffwalk mark %s: %v\n", sub, err)
 		return nil, 1
 	}
+	return c.resolveMarkStateFor(sub, pf, repo, spec)
+}
+
+// resolveMarkStateFor completes the state load for an already-discovered
+// repository and derived scope (used by cmdSet after reading stdin).
+func (c *markCLI) resolveMarkStateFor(sub string, pf parsedFlags, repo *git.Repository, spec scopeSpec) (*markState, int) {
 	db, err := store.OpenReadOnly(repo)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk mark %s: %v\n", sub, err)
@@ -482,26 +495,99 @@ func (c *markCLI) cmdSet(args []string, add bool) int {
 	if add {
 		sub = "add"
 	}
-	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare"}, []string{"all", "json", "dry-run"})
+	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare"}, []string{"all", "json", "dry-run", "stdin", "null"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk mark %s: %v\n", sub, err)
 		return 2
 	}
-	if pf.bools["all"] && len(pf.pos) > 0 {
-		fmt.Fprintf(c.stderr, "diffwalk mark %s: --all and explicit paths are mutually exclusive\n", sub)
+	useStdin := pf.bools["stdin"]
+	nullIn := pf.bools["null"]
+	if pf.bools["all"] && (len(pf.pos) > 0 || useStdin) {
+		fmt.Fprintf(c.stderr, "diffwalk mark %s: --all and explicit paths or --stdin are mutually exclusive\n", sub)
+		return 2
+	}
+	if nullIn && !useStdin {
+		fmt.Fprintf(c.stderr, "diffwalk mark %s: --null is only supported with --stdin\n", sub)
+		return 2
+	}
+	if nullIn && pf.bools["json"] {
+		fmt.Fprintf(c.stderr, "diffwalk mark %s: --null cannot be combined with --json\n", sub)
 		return 2
 	}
 	if _, ok := pf.values["scope"]; ok {
 		fmt.Fprintf(c.stderr, "diffwalk mark %s: --scope is not supported; mark commands derive the current comparison from the work tree (use --base/--head)\n", sub)
 		return 2
 	}
-	if !pf.bools["all"] && len(pf.pos) == 0 {
-		fmt.Fprintf(c.stderr, "diffwalk mark %s: need at least one changed file path (or --all)\n", sub)
+	if !pf.bools["all"] && len(pf.pos) == 0 && !useStdin {
+		fmt.Fprintf(c.stderr, "diffwalk mark %s: need at least one changed file path (or --all, or --stdin)\n", sub)
 		return 2
 	}
-	st, code := c.resolveMarkState(sub, pf)
+	if useStdin && c.stdin == nil {
+		fmt.Fprintf(c.stderr, "diffwalk mark %s: --stdin needs a standard input stream\n", sub)
+		return 2
+	}
+	// Discover the repository and derive the comparison BEFORE reading
+	// standard input, so an invalid repo/ref fails fast instead of blocking
+	// on stdin.
+	repo, err := discoverFromDir(c.dir)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk mark %s: %v\n", sub, err)
+		return 1
+	}
+	spec, err := deriveScope(repo, pf.values["base"], pf.values["head"], pf.values["compare"])
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk mark %s: %v\n", sub, err)
+		return 1
+	}
+	var stdinPaths []string
+	if useStdin {
+		data, rerr := io.ReadAll(c.stdin)
+		if rerr != nil {
+			fmt.Fprintf(c.stderr, "diffwalk mark %s: read standard input: %v\n", sub, rerr)
+			return 2
+		}
+		fromStdin := splitStdinPaths(string(data), nullIn)
+		// A trailing newline after the final NUL record (e.g. printf 'a\0\n')
+		// is not a path: drop a lone newline/CR record in NUL mode.
+		if nullIn {
+			kept := fromStdin[:0]
+			for _, p := range fromStdin {
+				if p == "\n" || p == "\r\n" || p == "\r" {
+					continue
+				}
+				kept = append(kept, p)
+			}
+			fromStdin = kept
+		}
+		if len(fromStdin) == 0 {
+			fmt.Fprintf(c.stderr, "diffwalk mark %s: no paths on standard input\n", sub)
+			return 2
+		}
+		stdinPaths = fromStdin
+	}
+	st, code := c.resolveMarkStateFor(sub, pf, repo, spec)
 	if st == nil {
 		return code
+	}
+	// Stdin paths usually come from `git diff --name-only` (repo-root
+	// relative) but callers may also pass subdirectory-relative paths. When
+	// the cwd-relative reading is not a changed file, fall back to the
+	// repo-root reading before reporting the path as unknown.
+	if len(stdinPaths) > 0 {
+		changed := make(map[string]bool, len(st.files))
+		for i := range st.files {
+			changed[st.files[i].Path] = true
+		}
+		for _, p := range stdinPaths {
+			resolved := p
+			if norm, err := repoRelativePath(st.repo, c.dir, p); err != nil || !changed[norm] {
+				clean := strings.TrimPrefix(filepath.ToSlash(p), "./")
+				if changed[clean] {
+					resolved = filepath.Join(st.repo.Dir, filepath.FromSlash(clean))
+				}
+			}
+			pf.pos = append(pf.pos, resolved)
+		}
 	}
 	targets, ok := c.selectChanged(sub, st, pf.pos, pf.bools["all"], true)
 	if !ok {
@@ -586,15 +672,25 @@ func (c *markCLI) applyMarks(add bool, pf parsedFlags, st *markState, targets []
 		}
 		return 0
 	}
+	term := "\n"
+	if pf.bools["null"] {
+		term = "\x00"
+	}
 	if len(targets) == 0 {
-		fmt.Fprintln(c.stdout, "no files")
+		if _, err := fmt.Fprintf(c.stdout, "no files%s", term); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk mark: %v\n", err)
+			return 1
+		}
 		return 0
 	}
 	for _, p := range targets {
+		label := verb
 		if dryRun {
-			fmt.Fprintf(c.stdout, "%s %s\n", p, dryVerb)
-		} else {
-			fmt.Fprintf(c.stdout, "%s %s\n", p, verb)
+			label = dryVerb
+		}
+		if _, err := fmt.Fprintf(c.stdout, "%s %s%s", p, label, term); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk mark: %v\n", err)
+			return 1
 		}
 	}
 	return 0

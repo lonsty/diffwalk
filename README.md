@@ -1336,8 +1336,8 @@ the file tree) outside the TUI:
 diffwalk mark list [--json] [--reviewed|--unreviewed] [--low-attention] [--sort path|size|added|deleted|status] [--reverse] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark list --stale [--json] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark list --scope KEY [--json]
-diffwalk mark add PATH... [--all] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
-diffwalk mark remove PATH... [--all] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
+diffwalk mark add [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
+diffwalk mark remove [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark clear [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
 ```
 
@@ -1375,9 +1375,14 @@ diffwalk mark clear [--dry-run] [--json] [--base REF] [--head REF] [--compare MO
 - `add` marks the named changed files reviewed (with their current
   fingerprints), `remove` unmarks them and `clear` drops every stored mark of
   the scope (including stale marks of files no longer in the change list);
-  `--all` applies add/remove to all changed files. Paths are resolved against
-  the working directory (like git and `ignore check`) and must be changed
-  files of the current comparison (exit 2 naming the offender otherwise).
+  `--all` applies add/remove to all changed files. `--stdin` appends paths
+  read from standard input (newline-separated, trimmed; with `--null`
+  NUL-separated and verbatim, for `git diff -z --name-only | diffwalk mark add
+  --stdin --null`); `--null` requires `--stdin`, cannot combine with `--json`
+  and NUL-terminates the text rows; `--all` is mutually exclusive with paths
+  and `--stdin`. Paths are resolved against the working directory (like git
+  and `ignore check`) and must be changed files of the current comparison
+  (exit 2 naming the offender otherwise).
   Other files' marks are left untouched. Text rows are `<path> reviewed` /
   `<path> unreviewed` (dry-run: `would be reviewed` / `would be unmarked`);
   `--json` outputs `action` (`marked`/`unmarked`)/`scope`/`paths`/`count`

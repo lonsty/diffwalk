@@ -122,8 +122,8 @@ var completionGroups = []completionGroup{
 		subs: []string{"list", "add", "remove", "clear", "help"},
 		subFlags: map[string][]string{
 			"list":   {"--json", "--reviewed", "--unreviewed", "--low-attention", "--stale", "--scope", "--sort(path|size|added|deleted|status)", "--reverse", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"add":    {"--all", "--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"remove": {"--all", "--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
+			"add":    {"--all", "--stdin", "--null", "--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
+			"remove": {"--all", "--stdin", "--null", "--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"clear":  {"--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
 		},
 	},
