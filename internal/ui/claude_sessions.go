@@ -79,7 +79,13 @@ func (m model) openClaudePicker() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if !m.claudePage.sending {
-		m.prevPage = m.cur
+		// A diff opened from the comments overview returns to that opener
+		// after the picker closes, matching the diff back step.
+		if m.cur == pageDiff && m.diffFromOverview {
+			m.prevPage = pageComments
+		} else {
+			m.prevPage = m.cur
+		}
 	}
 	m.claudePage.sessions = m.claudeSessions()
 	m.claudePage.cursor = 0
@@ -97,6 +103,11 @@ func (m model) openClaudePicker() (tea.Model, tea.Cmd) {
 // closeClaudePicker closes the picker. A send already in flight still reports
 // its result, but no longer changes the page the user moved on to.
 func (m model) closeClaudePicker() (tea.Model, tea.Cmd) {
+	if m.prevPage == pageComments && m.cur == pageClaude {
+		// Returning to the overview from the picker does not pass through
+		// closeDiff; clear the diff-origin flag and restore the selection.
+		m.diffFromOverview = false
+	}
 	m.listClick.reset()
 	m.claudePage.filterMode = false
 	m.claudePage.filter = ""

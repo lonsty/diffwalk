@@ -287,11 +287,36 @@ func (m *model) syncTreeCursorToDiff() {
 }
 
 func (m *model) closeDiff() {
+	fromOverview := m.diffFromOverview
+	m.diffFromOverview = false
+	jumpID, jumpPath := m.commentsPage.jumpID, m.commentsPage.jumpPath
 	m.commentsPage.jumpSet = false
+	// Keep the tree cursor on the file just viewed in both cases: when the
+	// overview later closes to the tree the cursor is where the review left it.
 	m.syncTreeCursorToDiff()
 	m.resetTransient()
 	m.listClick.reset()
-	m.cur = pageTree
+	if fromOverview {
+		m.cur = pageComments
+		// Restore the selection by path+id against the rows that are visible
+		// now: the list may have reflowed while the diff was open (external
+		// writes, a filter change), so the saved index cannot be trusted.
+		vis := m.commentsVisible()
+		found := false
+		for i, row := range vis {
+			if row.c.ID == jumpID && row.path == jumpPath {
+				m.commentsPage.cursor = i
+				found = true
+				break
+			}
+		}
+		if !found {
+			m.commentsPage.cursor = 0
+		}
+		m.syncCommentsViewport()
+	} else {
+		m.cur = pageTree
+	}
 	m.diffRaw, m.diffLoading, m.diffOpened, m.diffErr = "", false, false, ""
 	m.diffLines = nil
 	m.diffPlain = nil
@@ -773,10 +798,13 @@ func (m model) diffFullKey(k string) (tea.Model, tea.Cmd) {
 
 func (m model) diffCompare(k string) (tea.Model, tea.Cmd) {
 	// Switch compare mode: the change list itself changes, so return to
-	// the tree after reloading it.
+	// the tree (or the comments overview when the diff was opened from it)
+	// after reloading it.
 	m.compare = otherCompare(m.compare)
 	m.closeDiff()
-	m.cursor, m.offset = 0, 0
+	if m.cur == pageTree {
+		m.cursor, m.offset = 0, 0
+	}
 	return m, m.reloadCmd()
 }
 

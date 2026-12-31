@@ -91,8 +91,8 @@ Running diffwalk **outside** a git repository opens the repository picker
 instead of failing: it scans the current directory up to two group levels
 deep (`group/subgroup/repo`), shows the repositories as a tree with their
 branch and a prompt-style status summary, and enters the usual single-repo
-view when you pick one. `Esc` / `q` inside a repository steps back one level (diff -> tree ->
-repository list), so a multi-repo review no longer needs a `cd` and a
+view when you pick one. `Esc` / `q` inside a repository steps back one level (diff -> tree (or the
+comments overview when the diff was opened from it) -> repository list), so a multi-repo review no longer needs a `cd` and a
 relaunch per project.
 
 Discovery rules:
@@ -586,7 +586,7 @@ the file to read when a terminal refuses OSC 52.
 
 | Key | Action |
 |---|---|
-| `Esc` / `q` | back one level: clear search/filter, close help, diff to tree, tree to repository list, quit at the top level |
+| `Esc` / `q` | back one level: clear search/filter, close help, diff to its opener (tree or comments overview), tree to repository list, quit at the top level |
 | `←` `→` / `Home` `End` / `Ctrl+A` `Ctrl+E` | while typing in a filter or search box: move inside the text (Home/End, Ctrl+A/Ctrl+E), move by word (Ctrl+←/→, Alt+←/→ or Alt+B/F), Backspace/Delete/Ctrl+D remove a character, Ctrl+W/Alt+Backspace delete the previous word, Alt+Delete deletes the next word, Ctrl+U clears to the line start; Enter keeps the query, Esc clears it |
 
 **Repository picker (outside a git repository)**
@@ -664,9 +664,9 @@ the file to read when a terminal refuses OSC 52.
 | `d` | delete the comment under the cursor (press twice to confirm) |
 | `y` | export open comments to clipboard and .git/diffwalk/comments.md |
 | `Y` | send open comments to a running Claude Code session |
-| `c` | switch compare mode and return to the tree |
+| `c` | switch compare mode and return to the tree (or the comments overview when the diff was opened from it) |
 | `b` / `h` | choose base / head ref and return to the tree |
-| `Esc` / `q` | back one level: clear the search query, then return to the tree |
+| `Esc` / `q` | back one level: clear the search query, then return to the tree (or to the comments overview when the diff was opened from it) |
 
 **Comment editor** (open from the diff page with `i` or double-click; `a` opens the reply editor)
 
@@ -880,7 +880,9 @@ recently updated first — newest-first, unlike the CLI's ascending `--sort
 updated`); the cursor stays on the selected comment by path and id and a
 non-default sort shows `o sort: <mode>` in the footer. The sort survives a
 jump to the diff and back. `Enter` jumps to the comment's line in the diff (unfolding a folded
-comment); `x` resolves or reopens it in place; `d` deletes it (press twice to
+comment) and `Esc`/`q` on that diff returns to the overview with the filters,
+state filter, sort and selected comment kept (opening a diff from the tree
+still returns to the tree); `x` resolves or reopens it in place; `d` deletes it (press twice to
 confirm); `y` and `Y` use the same export and Claude-session send paths as the
 diff page. `Esc`/`q` return to the tree; the mouse selects, double-clicks to
 jump and wheels the list.

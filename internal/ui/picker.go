@@ -543,6 +543,7 @@ func (m model) openPicker(side pickTarget) (tea.Model, tea.Cmd) {
 // ref never blocks the input loop.
 func (m model) finishPick() (tea.Model, tea.Cmd) {
 	m.listClick.reset()
+	m.diffFromOverview = false
 	m.cur = pageTree
 	m.cursor = 0
 	m.offset = 0

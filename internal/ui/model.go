@@ -236,20 +236,21 @@ type headerState struct {
 // current page, transient notice and its expiry dispatch, confirmation state
 // and help overlay scroll.
 type frameState struct {
-	width          int
-	height         int
-	cur            page
-	notice         string
-	noticeGen      int
-	dispatch       *statusDispatch // shared with the running program so expiry timers post back
-	pendingConfirm confirmKind     // destructive action waiting for a second press
-	showHelp       bool
-	helpSearching  bool   // help overlay's keymap search input is active
-	helpQuery      string // help overlay search query (kept after Enter)
-	helpCursor     int    // rune cursor in the help search input
-	helpOff        int
-	helpTotal      int            // cached helpLines length for the current render
-	helpCache      *helpLineCache // shared across model copies; see helpLineCache
+	width            int
+	height           int
+	cur              page
+	diffFromOverview bool // diff opened from the comments overview; Esc returns there
+	notice           string
+	noticeGen        int
+	dispatch         *statusDispatch // shared with the running program so expiry timers post back
+	pendingConfirm   confirmKind     // destructive action waiting for a second press
+	showHelp         bool
+	helpSearching    bool   // help overlay's keymap search input is active
+	helpQuery        string // help overlay search query (kept after Enter)
+	helpCursor       int    // rune cursor in the help search input
+	helpOff          int
+	helpTotal        int            // cached helpLines length for the current render
+	helpCache        *helpLineCache // shared across model copies; see helpLineCache
 }
 
 // helpLineCache memoizes the rendered help lines for one (query, width, theme)

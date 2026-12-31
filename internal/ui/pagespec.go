@@ -843,6 +843,7 @@ func (m model) handleTreeMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			m.refreshRows()
 			return m, nil
 		}
+		m.diffFromOverview = false
 		return m, m.openDiff(n)
 	}
 	m.cursor = row

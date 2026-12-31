@@ -476,7 +476,17 @@ func (m model) commentsOpenSelected(k string) (tea.Model, tea.Cmd) {
 	}
 	prev := m.commentsPage
 	m.commentsPage = commentsState{filter: prev.filter, filterCursor: prev.filterCursor, stateFilter: prev.stateFilter, sort: prev.sort, jumpPath: row.path, jumpLine: row.c.New, jumpOld: row.c.Old, jumpID: row.c.ID, jumpSet: true}
-	return m, m.openDiff(node)
+	// Remember the overview row the jump came from so returning to the
+	// overview restores the selection even if sorting/filtering reflows.
+	for i, r := range m.commentsVisible() {
+		if r.c.ID == row.c.ID && r.path == row.path {
+			m.commentsPage.cursor = i
+			break
+		}
+	}
+	cmd := m.openDiff(node)
+	m.diffFromOverview = true
+	return m, cmd
 }
 
 // commentsResolve toggles the selected comment's resolved state.

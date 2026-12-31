@@ -49,6 +49,7 @@ func (m model) treeOpen(k string) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	m.diffFromOverview = false
 	return m, m.openDiff(cur)
 }
 

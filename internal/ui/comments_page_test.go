@@ -971,3 +971,190 @@ func TestCommentsOverviewSortSurvivesJump(t *testing.T) {
 		t.Fatalf("sort hint after jump = %+v", h)
 	}
 }
+
+func TestCommentsOverviewJumpReturnsToOverview(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 30
+	m.comments = map[string]map[string]Comment{}
+	addTestComment(t, &m, "a.txt", 2, "jump target one")
+	addTestComment(t, &m, "b.txt", 1, "jump target two")
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'C'}})
+	m = nm.(model)
+	// Set a non-default state filter and sort, move to row 1, then jump.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
+	m = nm.(model) // status
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	m = nm.(model)
+	sel, _ := m.commentsSelectedRow()
+	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	if cmd == nil || m.cur != pageDiff {
+		t.Fatalf("jump failed: cur=%v cmd=%v", m.cur, cmd != nil)
+	}
+	if !m.diffFromOverview {
+		t.Fatal("jump should mark diffFromOverview")
+	}
+	// Esc returns to the overview, keeping the sort and the selected comment.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	if m.cur != pageComments {
+		t.Fatalf("Esc after jump: cur=%v, want pageComments", m.cur)
+	}
+	if m.diffFromOverview {
+		t.Fatal("return should clear diffFromOverview")
+	}
+	if m.commentsPage.sort != commentsSortStatus {
+		t.Fatalf("sort lost after return: %v", m.commentsPage.sort)
+	}
+	after, ok := m.commentsSelectedRow()
+	if !ok || after.c.ID != sel.c.ID || after.path != sel.path {
+		t.Fatalf("selection after return = %+v, want %+v", after, sel)
+	}
+}
+
+func TestCommentsOverviewJumpNextFileStillReturnsToOverview(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 30
+	m.comments = map[string]map[string]Comment{}
+	addTestComment(t, &m, "a.txt", 2, "one")
+	addTestComment(t, &m, "b.txt", 1, "two")
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'C'}})
+	m = nm.(model)
+	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	if cmd == nil || m.cur != pageDiff {
+		t.Fatalf("jump failed")
+	}
+	m = runCmd(m, cmd)
+	// J moves to the next file while keeping the overview origin.
+	nm, cmd2 := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'J'}})
+	m = nm.(model)
+	if m.cur != pageDiff {
+		t.Fatalf("J left diff: cur=%v", m.cur)
+	}
+	if cmd2 != nil {
+		m = runCmd(m, cmd2)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	if m.cur != pageComments {
+		t.Fatalf("Esc after J: cur=%v, want pageComments", m.cur)
+	}
+}
+
+func TestTreeOpenDiffStillReturnsToTree(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 30
+	m.comments = map[string]map[string]Comment{}
+	addTestComment(t, &m, "a.txt", 2, "one")
+	// Open the diff from the tree: the next Esc must go back to the tree.
+	m.cur = pageTree
+	m.diffFromOverview = false
+	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	if cmd == nil || m.cur != pageDiff {
+		t.Fatalf("tree open failed: cur=%v cmd=%v", m.cur, cmd != nil)
+	}
+	if m.diffFromOverview {
+		t.Fatal("tree-open diff must not set diffFromOverview")
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	if m.cur != pageTree {
+		t.Fatalf("Esc from tree-open diff: cur=%v, want pageTree", m.cur)
+	}
+}
+
+// Returning to the overview re-finds the jumped comment by path+id against the
+// rows visible then, so an external change while the diff was open cannot
+// leave the cursor on a different row.
+func TestCommentsOverviewJumpReturnRelocatesSelection(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 30
+	m.comments = map[string]map[string]Comment{}
+	addTestComment(t, &m, "a.txt", 2, "first")
+	c2 := addTestComment(t, &m, "b.txt", 1, "second")
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'C'}})
+	m = nm.(model)
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	m = nm.(model) // select b.txt
+	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	if cmd == nil {
+		t.Fatal("jump failed")
+	}
+	// While on the diff, a new comment sorted before b.txt is added.
+	m.comments["0.txt"] = map[string]Comment{"newone": {
+		ID: "newone", Path: "0.txt", New: 1, Quote: "x", Author: "ann",
+		Source: comment.SourceHuman, Messages: []Message{{Seq: 1, Body: "external"}},
+	}}
+	m.diffFromOverview = true
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	if m.cur != pageComments {
+		t.Fatalf("return cur = %v", m.cur)
+	}
+	sel, ok := m.commentsSelectedRow()
+	if !ok || sel.c.ID != c2.ID || sel.path != "b.txt" {
+		t.Fatalf("returned selection = %+v, want b.txt/%s", sel, c2.ID)
+	}
+}
+
+// The tree cursor follows the viewed file even when the diff returns to the
+// comments overview first.
+func TestCommentsOverviewJumpReturnSyncsTreeCursor(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 30
+	m.comments = map[string]map[string]Comment{}
+	addTestComment(t, &m, "b.txt", 1, "on b")
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'C'}})
+	m = nm.(model)
+	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	if cmd == nil {
+		t.Fatal("jump failed")
+	}
+	m = runCmd(m, cmd)
+	for i, r := range m.rows {
+		if r.Node != nil && !r.Node.IsDir && r.Node.Path == "b.txt" {
+			m.cursor = i
+		}
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	if m.cur != pageComments {
+		t.Fatalf("return cur = %v", m.cur)
+	}
+	if n := m.currentNode(); n == nil || n.Path != "b.txt" {
+		t.Fatalf("tree cursor after overview return = %+v, want b.txt", n)
+	}
+}
+
+func TestCommentsOverviewJumpClaudePickerReturnsToOverview(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 30
+	m.comments = map[string]map[string]Comment{}
+	addTestComment(t, &m, "a.txt", 2, "open")
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'C'}})
+	m = nm.(model)
+	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = nm.(model)
+	if cmd == nil {
+		t.Fatal("jump failed")
+	}
+	// Y opens the Claude picker from the jumped diff; closing it returns to
+	// the overview (the diff opener), not the diff.
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'Y'}})
+	m = nm.(model)
+	if m.cur != pageClaude {
+		t.Skipf("claude picker not opened (no sessions/stub): cur=%v", m.cur)
+	}
+	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = nm.(model)
+	if m.cur != pageComments {
+		t.Fatalf("picker close cur = %v, want pageComments", m.cur)
+	}
+	if m.diffFromOverview {
+		t.Fatal("diffFromOverview should be cleared when leaving via the picker")
+	}
+}

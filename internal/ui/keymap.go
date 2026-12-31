@@ -106,7 +106,7 @@ func bindKey(run func(model, string) (tea.Model, tea.Cmd), keys ...string) keyBi
 // handler is derived from it.
 var keymap = []keyEntry{
 	// ---- navigation (shared by every page) ----
-	{ID: "back", HelpSec: secNav, ReadmeSec: rmNav, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "esc", Short: "back", Long: "back one level: clear search/filter, close help, diff to tree, tree to repository list, quit at the top level", Usage: true},
+	{ID: "back", HelpSec: secNav, ReadmeSec: rmNav, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "esc", Short: "back", Long: "back one level: clear search/filter, close help, diff to its opener (tree or comments overview), tree to repository list, quit at the top level", Usage: true},
 
 	// ---- shared text-input editing (every filter/search box) ----
 	{ID: "input-edit", HelpSec: secNav, ReadmeSec: rmNav, Keys: "← → home end", ReadmeKeys: "`←` `→` / `Home` `End` / `Ctrl+A` `Ctrl+E`", Long: "while typing in a filter or search box: move inside the text (Home/End, Ctrl+A/Ctrl+E), move by word (Ctrl+←/→, Alt+←/→ or Alt+B/F), Backspace/Delete/Ctrl+D remove a character, Ctrl+W/Alt+Backspace delete the previous word, Alt+Delete deletes the next word, Ctrl+U clears to the line start; Enter keeps the query, Esc clears it", Notes: []string{"  (in the ref picker, Backspace removes the character before the cursor)"}, Usage: true},
@@ -211,9 +211,9 @@ var keymap = []keyEntry{
 	{ID: "diff-export", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "y", ReadmeKeys: "`y`", HintKey: "y", Short: "export", Long: "export open comments to clipboard and .git/diffwalk/comments.md", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffExport, "y")}},
 	{ID: "diff-send", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "Y", ReadmeKeys: "`Y`", HintKey: "Y", Short: "send", Long: "send open comments to a running Claude Code session", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffSend, "Y")}},
 	{ID: "diff-counts-note", HelpSec: secDiff, Keys: "", Long: "  counts: open / resolved / outdated are exclusive; tree: !N = file outdated, footer: current file"},
-	{ID: "diff-compare", ReadmeSec: rmDiff, Keys: "c", ReadmeKeys: "`c`", Long: "switch compare mode and return to the tree", Usage: false, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffCompare, "c")}},
+	{ID: "diff-compare", ReadmeSec: rmDiff, Keys: "c", ReadmeKeys: "`c`", Long: "switch compare mode and return to the tree (or the comments overview when the diff was opened from it)", Usage: false, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffCompare, "c")}},
 	{ID: "diff-refs", ReadmeSec: rmDiff, Keys: "b h", ReadmeKeys: "`b` / `h`", Long: "choose base / head ref and return to the tree", Usage: false, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffPickRef, "b", "h")}},
-	{ID: "diff-esc", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", Long: "back one level: clear the search query, then return to the tree", Usage: true},
+	{ID: "diff-esc", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", Long: "back one level: clear the search query, then return to the tree (or to the comments overview when the diff was opened from it)", Usage: true},
 	{ID: "diff-help", Keys: "?", ReadmeKeys: "`?`", HintKey: "?", Short: "help", Long: "show the keymap", Usage: false},
 	// Footer-only context hints for the diff page's modal states.
 	{ID: "search-type", HintKey: "type", Short: "to search"},
