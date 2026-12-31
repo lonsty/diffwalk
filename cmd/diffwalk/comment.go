@@ -24,7 +24,7 @@ const commentUsage = `usage:
   diffwalk comment export [--json] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment sessions [--json] [--match QUERY]
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment scopes [--json] [--empty] [--prune [KEY]... [--dry-run] --as NAME]
+  diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--prune [KEY]... [--dry-run] --as NAME]
   diffwalk comment summary [--json|--jsonl] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
@@ -112,6 +112,9 @@ display name, a session id prefix or a PID), writes .git/diffwalk/comments.md
 first and uses the same socket protocol as the TUI; --dry-run resolves the
 target and text without writing or connecting;
 scopes lists stored scope keys for this repository (discover --scope values);
+--sort updated|comments|key orders by latest update (default), comment count
+descending or scope key ascending, with --reverse flipping the final order
+(both apply to text and --json and are rejected with --prune);
 --empty narrows the list to scopes with no comments; --prune (with --as NAME)
 removes empty scopes, optionally only the scope keys named as arguments, and
 --dry-run previews the selection without deleting (a key that still has
@@ -1768,6 +1771,39 @@ func (c *commentCLI) cmdSummary(args []string) int {
 	return 0
 }
 
+// cliScopeSortKeys are the accepted --sort values for scopes.
+var cliScopeSortKeys = []string{"updated", "comments", "key"}
+
+// sortScopes orders the scope list: updated (default) is newest update first
+// with the key ascending as tie-breaker, comments is comment count descending
+// with the key ascending as tie-breaker, and key is scope key ascending;
+// reverse flips the final order (ties included).
+func sortScopes(scopes []store.ScopeInfo, key string, reverse bool) {
+	switch key {
+	case "comments":
+		sort.SliceStable(scopes, func(i, j int) bool {
+			if scopes[i].Comments != scopes[j].Comments {
+				return scopes[i].Comments > scopes[j].Comments
+			}
+			return scopes[i].Key < scopes[j].Key
+		})
+	case "key":
+		sort.SliceStable(scopes, func(i, j int) bool { return scopes[i].Key < scopes[j].Key })
+	default: // updated
+		sort.SliceStable(scopes, func(i, j int) bool {
+			if !scopes[i].UpdatedAt.Equal(scopes[j].UpdatedAt) {
+				return scopes[i].UpdatedAt.After(scopes[j].UpdatedAt)
+			}
+			return scopes[i].Key < scopes[j].Key
+		})
+	}
+	if reverse {
+		for i, j := 0, len(scopes)-1; i < j; i, j = i+1, j-1 {
+			scopes[i], scopes[j] = scopes[j], scopes[i]
+		}
+	}
+}
+
 // cliScopePruneResult is the --json shape of `comment scopes --prune`.
 type cliScopePruneResult struct {
 	Action string   `json:"action"`
@@ -1777,18 +1813,30 @@ type cliScopePruneResult struct {
 	DryRun bool     `json:"dryRun,omitempty"`
 }
 
-// cmdScopes lists the scope keys stored for the current repository, newest
-// update first, so callers can discover valid --scope values. With --empty
-// it lists only scopes that carry no comments; with --prune it removes empty
-// scopes (all of them, or just the keys named as arguments) after requiring
-// --as, with --dry-run previewing the selection.
+// cmdScopes lists the scope keys stored for the current repository so callers
+// can discover valid --scope values. --sort updated (default) orders newest
+// update first, comments orders by comment count and key by scope key, with
+// --reverse flipping the final order. With --empty it lists only scopes that
+// carry no comments; with --prune it removes empty scopes (all of them, or
+// just the keys named as arguments) after requiring --as, with --dry-run
+// previewing the selection.
 func (c *commentCLI) cmdScopes(args []string) int {
-	pf, err := parseFlags(args, []string{"as"}, []string{"json", "empty", "prune", "dry-run"})
+	pf, err := parseFlags(args, []string{"as", "sort"}, []string{"json", "empty", "prune", "dry-run", "reverse"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment scopes: %v\n", err)
 		return 2
 	}
 	prune := pf.bools["prune"]
+	if prune {
+		if _, ok := pf.values["sort"]; ok {
+			fmt.Fprintln(c.stderr, "diffwalk comment scopes: --sort only applies when listing (not with --prune)")
+			return 2
+		}
+		if pf.bools["reverse"] {
+			fmt.Fprintln(c.stderr, "diffwalk comment scopes: --reverse only applies when listing (not with --prune)")
+			return 2
+		}
+	}
 	if !prune {
 		if _, ok := pf.values["as"]; ok {
 			fmt.Fprintln(c.stderr, "diffwalk comment scopes: --as only applies with --prune")
@@ -1802,6 +1850,11 @@ func (c *commentCLI) cmdScopes(args []string) int {
 			fmt.Fprintf(c.stderr, "diffwalk comment scopes: unexpected argument %q\n", pf.pos[0])
 			return 2
 		}
+	}
+	sortKey, err := cliSortKey(pf.values["sort"], cliScopeSortKeys)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment scopes: %v\n", err)
+		return 2
 	}
 	var actor store.Actor
 	if prune {
@@ -1835,6 +1888,7 @@ func (c *commentCLI) cmdScopes(args []string) int {
 		}
 		scopes = kept
 	}
+	sortScopes(scopes, sortKey, pf.bools["reverse"])
 	if pf.bools["json"] {
 		out := make([]cliScope, 0, len(scopes))
 		for _, si := range scopes {

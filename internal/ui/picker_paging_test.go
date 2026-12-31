@@ -13,7 +13,8 @@ import (
 )
 
 // makeCommitRepo builds a repository with n linear commits on the checked-out
-// branch. Subjects are "c0", "c1", ..., newest last.
+// branch. Subjects are "commit-c0", "commit-c1", ..., newest last; the
+// non-hex prefix keeps a subject from matching another row's short hash.
 func makeCommitRepo(t *testing.T, n int) gitRepository {
 	t.Helper()
 	dir := t.TempDir()
@@ -34,7 +35,7 @@ func makeCommitRepo(t *testing.T, n int) gitRepository {
 			t.Fatal(err)
 		}
 		run("add", "-A")
-		run("commit", "-qm", "c"+itoa(i))
+		run("commit", "-qm", "commit-c"+itoa(i))
 	}
 	for i := 0; i < n; i++ {
 		write(i)
@@ -48,16 +49,16 @@ func TestListCommitsPageSkipsAndLimits(t *testing.T) {
 	repo := makeCommitRepo(t, 5)
 	r := git.Open(repo.dir)
 	all := r.ListCommitsPage("main", 0, 2)
-	if len(all) != 2 || all[0].Subject != "c4" || all[1].Subject != "c3" {
-		t.Fatalf("first page = %+v, want c4,c3", all)
+	if len(all) != 2 || all[0].Subject != "commit-c4" || all[1].Subject != "commit-c3" {
+		t.Fatalf("first page = %+v, want commit-c4,commit-c3", all)
 	}
 	next := r.ListCommitsPage("main", 2, 2)
-	if len(next) != 2 || next[0].Subject != "c2" || next[1].Subject != "c1" {
-		t.Fatalf("second page = %+v, want c2,c1", next)
+	if len(next) != 2 || next[0].Subject != "commit-c2" || next[1].Subject != "commit-c1" {
+		t.Fatalf("second page = %+v, want commit-c2,commit-c1", next)
 	}
 	last := r.ListCommitsPage("main", 4, 2)
-	if len(last) != 1 || last[0].Subject != "c0" {
-		t.Fatalf("last page = %+v, want c0", last)
+	if len(last) != 1 || last[0].Subject != "commit-c0" {
+		t.Fatalf("last page = %+v, want commit-c0", last)
 	}
 	if got := r.ListCommitsPage("main", 5, 2); len(got) != 0 {
 		t.Fatalf("past end = %+v, want empty", got)
@@ -97,7 +98,7 @@ func TestPickerPagesByVisibleHeightAndWheel(t *testing.T) {
 		nm, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, X: leftW + 4, Y: pickerBodyY()})
 		m = nm.(model)
 		m = runCmd(m, cmd)
-		if strings.Contains(stripANSI(m.View()), "c"+itoa(60-loadedBefore-1)) {
+		if strings.Contains(stripANSI(m.View()), "commit-c"+itoa(60-loadedBefore-1)) {
 			scrolled = true
 			break
 		}
@@ -128,10 +129,10 @@ func TestPickerCursorNearEndLoadsNextPageAndNoHardCap(t *testing.T) {
 	if !m.picker.commitExhausted {
 		t.Fatalf("history not exhausted; loaded %d commits", len(m.picker.commits))
 	}
-	// Every commit reachable: the oldest subject c0 is present.
+	// Every commit reachable: the oldest subject commit-c0 is present.
 	found := false
 	for _, it := range m.picker.commits {
-		if it.subject == "c0" {
+		if it.subject == "commit-c0" {
 			found = true
 			break
 		}

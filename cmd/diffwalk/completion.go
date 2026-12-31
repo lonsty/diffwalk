@@ -95,7 +95,7 @@ var completionGroups = []completionGroup{
 			"export":   {"--json", "--include-resolved", "--include-patch", "--out", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"sessions": {"--json", "--match"},
 			"send":     {"--to", "--dry-run", "--json", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"scopes":   {"--json", "--empty", "--prune", "--dry-run", "--as"},
+			"scopes":   {"--json", "--empty", "--sort(updated|comments|key)", "--reverse", "--prune", "--dry-run", "--as"},
 			"summary":  {"--json", "--jsonl", "--sort(path|total|open|resolved|outdated|updated)", "--reverse", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"review":   {"--json", "--jsonl", "--markdown", "--out", "--check", "--sort(path|size|added|deleted|status)", "--reverse", "--status(open|resolved|outdated)", "--path", "--author", "--text", "--since", "--until", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"show":     {"--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},

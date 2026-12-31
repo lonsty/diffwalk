@@ -911,7 +911,7 @@ diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated
 diffwalk comment export [--json] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment sessions [--json] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment scopes [--json] [--empty] [--prune [KEY]... [--dry-run] --as Claude]
+diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--prune [KEY]... [--dry-run] --as Claude]
 diffwalk comment summary [--json|--jsonl] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
@@ -1159,7 +1159,11 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   (up to three keys, then `…`) after `no comments` so the valid `--scope`
   keys are discoverable without leaving the command; `--json` stays `[]`.
 - `scopes` lists the comment scopes stored for this repository, newest
-  update first, so a script can discover valid `--scope` keys: text output
+  update first by default, so a script can discover valid `--scope` keys;
+  `--sort updated|comments|key` orders by latest update (default), comment
+  count (descending) or scope key (ascending), with ties broken by key
+  ascending, and `--reverse` flips the final order (both outputs follow the
+  sort; scopes --prune rejects --sort/--reverse): text output
   prints one line per scope (key, kind, mode, baseline short hash, comment
   count, update time) and `--json` outputs `key`/`mode`/`kind`/`base`/
   `comments`/`updatedAt` fields (`[]` when none, text says

@@ -40,7 +40,7 @@
 
 ### Requirement: 补全脚本给出值型选项的固定取值
 
-三种 shell 的补全脚本 MUST 为值型选项给出固定取值提示：顶层与子命令层的 `--compare` 给出 `two-dot`/`three-dot`，`--status` 给出 `open`/`resolved`/`outdated`；`--sort` 在 list 给出 `path|line|created|updated|status`、在 summary 给出 `path|total|open|resolved|outdated|updated`，summary 另提供 `--reverse` 标志。bash 的平铺候选 MUST 包含这些取值词；zsh/fish MUST 能单独补全这些取值。
+三种 shell 的补全脚本 MUST 为值型选项给出固定取值提示：顶层与子命令层的 `--compare` 给出 `two-dot`/`three-dot`，`--status` 给出 `open`/`resolved`/`outdated`；`--sort` 在 list 给出 `path|line|created|updated|status`、在 summary 给出 `path|total|open|resolved|outdated|updated`、在 scopes 给出 `updated|comments|key`，summary 与 scopes 另提供 `--reverse` 标志。bash 的平铺候选 MUST 包含这些取值词；zsh/fish MUST 能单独补全这些取值。
 
 #### Scenario: 顶层 --compare 取值
 - **WHEN** 用户运行 `diffwalk completion bash|zsh|fish`
