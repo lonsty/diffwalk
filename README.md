@@ -952,7 +952,16 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   The range must be derived from the work tree, so `--scope` is rejected
   (`--base`/`--head`/`--compare` work); the message may be read from standard
   input with `--message -`, and `--json` prints the same comment object as
-  `show --json`.
+  `show --json`. `add --stdin` reads JSONL rows
+  `{"path":"a.txt","new":2,"message":"..."}` (or `"old"` instead of `"new"`;
+  blank lines skipped) from standard input and creates the whole batch
+  atomically: every row is validated before anything is written, a missing
+  row message falls back to `--message`, and duplicate anchors, conflicts or
+  a failed write leave no partial comments (`--message -`, `--path`, `--new`
+  and `--old` are rejected with `--stdin`; input errors exit 2 and path or
+  conflict errors exit 1 naming the input line). Text prints one
+  `added <id> (<path> <loc>, open)` line per comment and `--json` prints an
+  array of comment objects.
 - `move` reattaches an existing comment to another line of the current range's
   diff using the same `--path`/`--new`/`--old` rules as `add`: its quote and
   blob follow the target line while the id, messages and resolved state stay.

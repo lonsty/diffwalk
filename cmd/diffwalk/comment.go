@@ -30,6 +30,7 @@ const commentUsage = `usage:
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--json]
   diffwalk comment edit <id> [--seq N] --as NAME --message TEXT|- [--json]
   diffwalk comment add --path PATH (--new N | --old N) --as NAME --message TEXT|- [--json] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment add --stdin [--message TEXT] --as NAME [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment move <id> --path PATH (--new N | --old N) --as NAME [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
@@ -54,6 +55,13 @@ its raw diff (context lines, additions and deletions included); the quote and
 blob come from that line, and a line that already carries a comment (active
 or outdated) is rejected naming the existing id. It needs the range derived
 from the work tree, so --scope is not accepted (use --base/--head instead).
+add --stdin reads JSONL rows {"path","new"|"old","message"} from standard
+input (blank lines skipped; a missing row message falls back to --message;
+--message - and --path/--new/--old are rejected with --stdin), validates every
+row before writing and creates the batch atomically: a bad row, duplicate
+anchor, conflict or write failure leaves no partial comments (exit 2 for input
+errors, 1 for path/conflict errors, naming the input line); text prints one
+"added <id> ..." line per comment, --json prints an array.
 move reattaches an existing comment in the current range to a target line
 with the same --path/--new/--old rules (the path may differ from the
 comment's file), refreshing its quote and blob while keeping its id, messages
@@ -2248,6 +2256,304 @@ func (c *commentCLI) resolveLineTarget(sub string, repo *git.Repository, spec sc
 	return hit, true
 }
 
+// commentBatchLine is one JSONL row of `comment add --stdin`. Line is the
+// 1-based input line number for error messages (filled by parseCommentBatch).
+type commentBatchLine struct {
+	Line       int    `json:"-"`
+	Path       string `json:"path"`
+	New        *int   `json:"new,omitempty"`
+	Old        *int   `json:"old,omitempty"`
+	Message    string `json:"message,omitempty"`
+	HasMessage bool   `json:"-"`
+}
+
+// UnmarshalJSON decodes a batch row and records whether the message key was
+// present, so an explicit blank "message": "  " is an error instead of
+// silently falling back to the --message default.
+func (l *commentBatchLine) UnmarshalJSON(data []byte) error {
+	type plain commentBatchLine
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	if _, ok := raw["message"]; ok {
+		p.HasMessage = true
+	}
+	*l = commentBatchLine(p)
+	return nil
+}
+
+// commentBatchItem is one validated row: the resolved diff anchor plus the
+// comment body to create.
+type commentBatchItem struct {
+	line int
+	path string
+	hit  lineTarget
+	body string
+}
+
+// batchAnchors caches the change list and per-file diff anchors for one
+// `comment add --stdin` batch so a batch does not re-read the change list or
+// re-run the file diff for every row.
+type batchAnchors struct {
+	repo    *git.Repository
+	spec    scopeSpec
+	files   []diff.FileEntry
+	anchors map[string][]diffLineAnchor
+	blobs   map[string]string
+}
+
+// resolveBatchLineTarget resolves a batch row's line to its diff anchor using
+// the cached change list and per-file diff, with the same error messages as
+// resolveLineTarget.
+func (c *commentCLI) resolveBatchLineTarget(b *batchAnchors, path string, hasNew bool, lineNum int) (lineTarget, bool) {
+	const sub = "add"
+	var target *diff.FileEntry
+	for i := range b.files {
+		if b.files[i].Path == path {
+			target = &b.files[i]
+			break
+		}
+	}
+	if target == nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: path %q is not in the change set\n", sub, path)
+		return lineTarget{}, false
+	}
+	anchors, cached := b.anchors[path]
+	if !cached {
+		raw, err := b.repo.FileDiff(b.spec.mode, b.spec.baseRev, b.spec.head.Rev(), path, target.OldPath, false)
+		if err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
+			return lineTarget{}, false
+		}
+		anchors = parseUnifiedDiffAnchors(raw)
+		b.anchors[path] = anchors
+	}
+	var hit lineTarget
+	found := false
+	for _, a := range anchors {
+		if hasNew {
+			if a.new == lineNum {
+				hit = lineTarget{old: a.old, new: a.new, quote: a.quote}
+				found = true
+				break
+			}
+		} else if a.old == lineNum {
+			hit = lineTarget{old: a.old, new: a.new, quote: a.quote}
+			found = true
+			break
+		}
+	}
+	if !found {
+		side := "new"
+		if !hasNew {
+			side = "old"
+		}
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: line %s:%d is not in this file's diff\n", sub, side, lineNum)
+		return lineTarget{}, false
+	}
+	blobPath, blobRev := path, b.spec.head.Rev()
+	if hit.new <= 0 {
+		blobRev = b.spec.base
+		blobPath = target.OldPath
+		if blobPath == "" {
+			blobPath = path
+		}
+	}
+	blobKey := blobRev + "\x00" + blobPath
+	blob, ok := b.blobs[blobKey]
+	if !ok {
+		blob = b.repo.Fingerprints(blobRev, []string{blobPath})[blobPath]
+		b.blobs[blobKey] = blob
+	}
+	hit.blob = blob
+	return hit, true
+}
+
+// parseCommentBatch decodes JSONL rows, skipping blank lines, and validates
+// each row's fields (path, new|old, message). It returns the parsed rows and
+// a human-readable error naming the 1-based input line.
+func parseCommentBatch(data, defaultMsg string) ([]commentBatchLine, error) {
+	lines := strings.Split(data, "\n")
+	out := make([]commentBatchLine, 0, len(lines))
+	for i, raw := range lines {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		var row commentBatchLine
+		dec := json.NewDecoder(strings.NewReader(raw))
+		if err := dec.Decode(&row); err != nil {
+			return nil, fmt.Errorf("line %d: invalid JSON: %v", i+1, err)
+		}
+		row.Line = i + 1
+		if strings.TrimSpace(row.Path) == "" {
+			return nil, fmt.Errorf("line %d: path is required", i+1)
+		}
+		if (row.New == nil) == (row.Old == nil) {
+			return nil, fmt.Errorf("line %d: need exactly one of new or old", i+1)
+		}
+		if row.New != nil && *row.New <= 0 {
+			return nil, fmt.Errorf("line %d: new needs a positive line number", i+1)
+		}
+		if row.Old != nil && *row.Old <= 0 {
+			return nil, fmt.Errorf("line %d: old needs a positive line number", i+1)
+		}
+		if row.HasMessage && strings.TrimSpace(row.Message) == "" {
+			return nil, fmt.Errorf("line %d: message is empty", i+1)
+		}
+		if strings.TrimSpace(row.Message) == "" {
+			row.Message = defaultMsg
+		}
+		if strings.TrimSpace(row.Message) == "" {
+			return nil, fmt.Errorf("line %d: message is required (in the row or --message)", i+1)
+		}
+		out = append(out, row)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no comments on standard input")
+	}
+	return out, nil
+}
+
+// cmdAddBatch creates one comment per JSONL row from standard input. Every
+// row is validated before anything is written; a conflict in any row aborts
+// the whole batch, and a failed write rolls back the rows already created.
+func (c *commentCLI) cmdAddBatch(pf parsedFlags) int {
+	if msg, has := pf.values["message"]; has && msg == "-" {
+		fmt.Fprintln(c.stderr, "diffwalk comment add: --stdin cannot be combined with --message -")
+		return 2
+	}
+	if _, hasNew := pf.values["new"]; hasNew {
+		fmt.Fprintln(c.stderr, "diffwalk comment add: --stdin cannot be combined with --new or --old")
+		return 2
+	}
+	if _, hasOld := pf.values["old"]; hasOld {
+		fmt.Fprintln(c.stderr, "diffwalk comment add: --stdin cannot be combined with --new or --old")
+		return 2
+	}
+	if _, hasPath := pf.values["path"]; hasPath {
+		fmt.Fprintln(c.stderr, "diffwalk comment add: --stdin cannot be combined with --path")
+		return 2
+	}
+	actor, ok := requireActor(c, pf)
+	if !ok {
+		return 2
+	}
+	if c.rejectExplicitScope("add", pf) {
+		return 1
+	}
+	if c.stdin == nil {
+		fmt.Fprintln(c.stderr, "diffwalk comment add: --stdin needs a standard input stream")
+		return 2
+	}
+	data, err := io.ReadAll(c.stdin)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment add: read stdin: %v\n", err)
+		return 1
+	}
+	rows, err := parseCommentBatch(string(data), pf.values["message"])
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
+		return 2
+	}
+	repo, db, ok := c.openRepoDB()
+	if !ok {
+		return 1
+	}
+	defer db.Close()
+	spec, err := deriveScope(repo, pf.values["base"], pf.values["head"], pf.values["compare"])
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
+		return 1
+	}
+	existing, err := db.LoadCommentsChecked(spec.key)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
+		return 1
+	}
+	// The change list, per-file diff anchors and blob hashes are computed once
+	// for the whole batch instead of once per row.
+	files, err := repo.ListChanged(spec.mode, spec.baseRev, spec.head.Rev(), nil)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
+		return 1
+	}
+	batch := &batchAnchors{repo: repo, spec: spec, files: files, anchors: map[string][]diffLineAnchor{}, blobs: map[string]string{}}
+	items := make([]commentBatchItem, 0, len(rows))
+	// seen keys every row by its resolved physical anchor (comment.AnchorKey
+	// uses the new side when present, else the old side, so a new-side and an
+	// old-side row on the same context line collide on the same key).
+	seen := map[string]int{}
+	for _, row := range rows {
+		hasNew := row.New != nil
+		lineNum := 0
+		if hasNew {
+			lineNum = *row.New
+		} else {
+			lineNum = *row.Old
+		}
+		hit, ok := c.resolveBatchLineTarget(batch, row.Path, hasNew, lineNum)
+		if !ok {
+			return 1
+		}
+		key := row.Path + "\x00" + comment.AnchorKey(hit.old, hit.new)
+		if prev, dup := seen[key]; dup {
+			fmt.Fprintf(c.stderr, "diffwalk comment add: line %d: duplicate anchor %s %s (already on line %d)\n", row.Line, row.Path, comment.LocationShort(&comment.Comment{Old: hit.old, New: hit.new}), prev)
+			return 2
+		}
+		seen[key] = row.Line
+		if cid, outdated, resolved, loc, conflict := anchorConflict(spec, existing, row.Path, hit.old, hit.new); conflict {
+			fmt.Fprintf(c.stderr, "diffwalk comment add: line %d: ", row.Line)
+			c.reportAnchorConflict("add", fmt.Sprintf("; use reply %s --as ... (or edit/resolve)", cid), cid, outdated, resolved, loc)
+			return 1
+		}
+		items = append(items, commentBatchItem{line: row.Line, path: row.Path, hit: hit, body: strings.TrimSpace(row.Message)})
+	}
+	created := make([]comment.Comment, 0, len(items))
+	for _, it := range items {
+		cm, err := db.CreateComment(store.NewComment{
+			Scope: spec.key, Mode: spec.mode.String(), Kind: spec.kind, Base: spec.base,
+			Path: it.path, Old: it.hit.old, New: it.hit.new, Quote: it.hit.quote, Blob: it.hit.blob, Body: it.body,
+		}, actor)
+		if err != nil {
+			ids := make([]string, 0, len(created))
+			for _, c0 := range created {
+				ids = append(ids, c0.ID)
+			}
+			if len(ids) > 0 {
+				if _, _, rerr := db.DeleteCommentsMany(ids); rerr != nil {
+					fmt.Fprintf(c.stderr, "diffwalk comment add: rollback failed for %s: %v\n", strings.Join(ids, ", "), rerr)
+				}
+			}
+			fmt.Fprintf(c.stderr, "diffwalk comment add: line %d: %v\n", it.line, err)
+			return 1
+		}
+		created = append(created, cm)
+	}
+	if pf.bools["json"] {
+		out := make([]cliComment, 0, len(created))
+		for _, cm := range created {
+			out = append(out, toCLIComment(cm, spec.key, false, false))
+		}
+		enc := json.NewEncoder(c.stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(out); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	for _, cm := range created {
+		fmt.Fprintf(c.stdout, "added %s (%s %s, open)\n", cm.ID, cm.Path, comment.LocationShort(&cm))
+	}
+	return 0
+}
+
 // anchorToken takes the shared --path/--new/--old flags and returns the
 // path, whether --new was chosen and the positive line number. Usage errors
 // are written with the subcommand prefix and reported as ok=false.
@@ -2415,7 +2721,7 @@ func (c *commentCLI) cmdMove(args []string) int {
 // all computed from it), the path must be in the change set and the line must
 // appear in the file's raw unified diff.
 func (c *commentCLI) cmdAdd(args []string) int {
-	pf, err := parseFlags(args, []string{"path", "new", "old", "as", "message", "scope", "base", "head", "compare"}, []string{"json"})
+	pf, err := parseFlags(args, []string{"path", "new", "old", "as", "message", "scope", "base", "head", "compare"}, []string{"json", "stdin"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
 		return 2
@@ -2423,6 +2729,9 @@ func (c *commentCLI) cmdAdd(args []string) int {
 	if len(pf.pos) > 0 {
 		fmt.Fprintf(c.stderr, "diffwalk comment add: unexpected argument %q\n", pf.pos[0])
 		return 2
+	}
+	if pf.bools["stdin"] {
+		return c.cmdAddBatch(pf)
 	}
 	path, hasNew, lineNum, ok := c.anchorToken("add", pf)
 	if !ok {

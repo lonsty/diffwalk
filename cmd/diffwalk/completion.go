@@ -101,7 +101,7 @@ var completionGroups = []completionGroup{
 			"show":     {"--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"reply":    {"--as", "--message", "--resolve", "--reopen", "--json"},
 			"edit":     {"--seq", "--as", "--message", "--json"},
-			"add":      {"--path", "--new", "--old", "--as", "--message", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
+			"add":      {"--path", "--new", "--old", "--stdin", "--as", "--message", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"move":     {"--path", "--new", "--old", "--as", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"resolve":  {"--all", "--path", "--author", "--text", "--since", "--until", "--dry-run", "--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)", "--as"},
 			"reopen":   {"--all", "--path", "--author", "--text", "--since", "--until", "--dry-run", "--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)", "--as"},
