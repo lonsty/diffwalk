@@ -14,6 +14,11 @@ type FormatOptions struct {
 	// IncludeResolved keeps resolved threads in the body (the header count
 	// includes them) instead of skipping them like Format does.
 	IncludeResolved bool
+	// PatchForHunk, when set, returns a unified diff hunk excerpt to render
+	// as a ```diff code block after the thread's messages (empty = no
+	// excerpt). The path is the file path and c the thread (callers can
+	// pick the hunk around the comment's anchor line).
+	PatchForHunk func(path string, c Comment) string
 }
 
 // Format renders the given comment threads as compact Markdown for LLM-based
@@ -125,6 +130,13 @@ func formatWithOptions(repoName, scope string, base, head git.Ref, mode git.Comp
 		if len(it.c.Messages) == 0 {
 			b.WriteString(strings.TrimRight(it.c.RootText(), "\n"))
 			b.WriteString("\n")
+		}
+		if opts.PatchForHunk != nil {
+			if patch := strings.TrimRight(opts.PatchForHunk(it.path, it.c), "\n"); patch != "" {
+				b.WriteString("\n```diff\n")
+				b.WriteString(patch)
+				b.WriteString("\n```\n")
+			}
 		}
 	}
 	return strings.TrimRight(b.String(), "\n") + "\n", len(items)

@@ -881,7 +881,7 @@ through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
 diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment export [--json] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment sessions [--json] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json] [--empty] [--prune [KEY]... [--dry-run] --as Claude]
@@ -1043,6 +1043,14 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   standard output. Exporting a `--scope` whose outdated state is unknown (a
   scope passed by key rather than derived from the current work tree) warns on
   standard error and skips outdated filtering unless `--status` is given.
+  `--include-patch` appends the unified diff hunk around each comment's
+  anchor line (new side first, then old; falling back to the file's first up
+  to 3 hunks with `... (N more hunks)` when more were omitted) as a fenced
+  `diff` block after its messages, truncated to 60 lines with
+  `... (truncated)` when cut, and adds a `patch` field to each `--json`
+  comment; a comment on a file without a diff in the derived range is
+  exported without a block, and an explicit `--scope` warns on stderr that
+  the diff context is unavailable and skips the blocks.
 - `list --sort KEY` orders the filtered comments by `path` (default:
   path → line → created time → id), `line`, `created`, `updated`, or
   `status` (open < outdated < resolved, then path → line → created → id);

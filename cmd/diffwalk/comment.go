@@ -20,7 +20,7 @@ import (
 
 const commentUsage = `usage:
   diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment export [--json] [--include-resolved] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment export [--json] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment sessions [--json] [--match QUERY]
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json] [--empty] [--prune [KEY]... [--dry-run] --as NAME]
@@ -122,7 +122,14 @@ the default set and Markdown body (with --status it only affects rendering,
 the class filter stays); with --out FILE it writes the text to that file;
 --json prints a structured object whose text field matches the Markdown. A
 resolved-only export without --include-resolved has a header and no bodies
-and says so on standard error.
+and says so on standard error. --include-patch appends the unified diff hunk
+around each comment's anchor line as a fenced diff code block after its messages
+(truncated to 60 lines, with "... (truncated)" when cut; when the anchor is
+in no hunk, the file's first up to 3 hunks are shown, followed by
+"... (N more hunks)" if any were omitted) and adds a "patch" field to each
+--json comment; a comment whose file has no diff in the derived range is
+exported without a block, and an explicit --scope warns that the diff context
+is unavailable.
 --jsonl prints one compact JSON object per line: list emits one comment per
 line in the same filtered/sorted order as --json, summary emits one path
 counts line (path/total/open/resolved/outdated) per path; no matches print
@@ -177,6 +184,7 @@ type cliComment struct {
 	UpdatedAt       string       `json:"updatedAt"`
 	Outdated        bool         `json:"outdated"`
 	OutdatedUnknown bool         `json:"outdatedUnknown,omitempty"`
+	Patch           string       `json:"patch,omitempty"`
 	Messages        []cliMessage `json:"messages"`
 }
 
@@ -963,7 +971,7 @@ func exportSelection(comments map[string]map[string]comment.Comment, outdated ma
 }
 
 func (c *commentCLI) cmdExport(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "out", "since", "until"}, []string{"json", "include-resolved"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "out", "since", "until"}, []string{"json", "include-resolved", "include-patch"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment export: %v\n", err)
 		return 2
@@ -1017,7 +1025,17 @@ func (c *commentCLI) cmdExport(args []string) int {
 	includeResolved := pf.bools["include-resolved"]
 	filtered := filterCommentsByTime(filterCommentsByText(filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"]), pf.multi["text"]), timeWin)
 	selected := exportSelection(filtered, outdated, known, filterSet, includeResolved)
-	text, rendered := comment.FormatWithOptionsCount(repo.ProjectName(), spec.key, spec.baseRef, spec.head, spec.mode, selected, comment.FormatOptions{IncludeResolved: includeResolved})
+	formatOpts := comment.FormatOptions{IncludeResolved: includeResolved}
+	var patchProv *filePatchProvider
+	if pf.bools["include-patch"] {
+		patchProv = newFilePatchProvider(repo, spec)
+		if patchProv.unavailable {
+			warnPatchUnavailable(c.stderr)
+		} else {
+			formatOpts.PatchForHunk = patchProv.patchFor
+		}
+	}
+	text, rendered := comment.FormatWithOptionsCount(repo.ProjectName(), spec.key, spec.baseRef, spec.head, spec.mode, selected, formatOpts)
 	if !includeResolved && rendered == 0 && len(filterSet) == 1 && filterSet["resolved"] && countCommentsIn(selected) > 0 {
 		if pf.bools["json"] {
 			fmt.Fprintln(c.stderr, "diffwalk comment export: the Markdown text field skips resolved threads (add --include-resolved to render them)")
@@ -1027,7 +1045,11 @@ func (c *commentCLI) cmdExport(args []string) int {
 	}
 	outText := text
 	if pf.bools["json"] {
-		jsonText, err := exportJSON(repo.ProjectName(), spec, selected, outdated, known, text)
+		var patchFor func(path string, c comment.Comment) string
+		if patchProv != nil && patchProv.derived() {
+			patchFor = patchProv.patchFor
+		}
+		jsonText, err := exportJSON(repo.ProjectName(), spec, selected, outdated, known, text, patchFor)
 		if err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk comment export: %v\n", err)
 			return 1
@@ -1175,7 +1197,7 @@ func reverseCommentEntries(items []commentEntry) {
 // exportJSON builds the structured export payload (indented JSON with a
 // trailing newline). Comments are ordered path, line, created time, id,
 // matching comment.Format, and the text field is the Markdown export itself.
-func exportJSON(repoName string, spec scopeSpec, selected map[string]map[string]comment.Comment, outdated map[string]map[string]bool, known bool, text string) (string, error) {
+func exportJSON(repoName string, spec scopeSpec, selected map[string]map[string]comment.Comment, outdated map[string]map[string]bool, known bool, text string, patchFor func(path string, c comment.Comment) string) (string, error) {
 	var items []commentEntry
 	for path, byID := range selected {
 		for _, cm := range byID {
@@ -1191,7 +1213,11 @@ func exportJSON(repoName string, spec scopeSpec, selected map[string]map[string]
 	for _, it := range items {
 		cm := it.c
 		cm.Path = it.path
-		res.Comments = append(res.Comments, toCLIComment(cm, spec.key, known && outdated[it.path][cm.ID], !known))
+		cc := toCLIComment(cm, spec.key, known && outdated[it.path][cm.ID], !known)
+		if patchFor != nil {
+			cc.Patch = patchFor(it.path, cm)
+		}
+		res.Comments = append(res.Comments, cc)
 		res.IDs = append(res.IDs, cm.ID)
 	}
 	var b strings.Builder
