@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -22,7 +23,7 @@ type statsCLI struct {
 }
 
 const statsUsage = `usage:
-  diffwalk stats [--json] [--by-dir] [--sort path|files|added|deleted] [--reverse] [--base REF] [--head REF] [--compare MODE]
+  diffwalk stats [--json] [--by-dir [--depth N]] [--sort path|files|added|deleted|low] [--reverse] [--base REF] [--head REF] [--compare MODE]
 
 Prints a read-only size summary of the current change set: total files and
 low-attention files, added/deleted lines, and the split between normal
@@ -32,8 +33,12 @@ provide defaults); the same ignore rules as the TUI decide low-attention files.
 
   --by-dir        append a table grouped by the first path segment of each
                   changed file (root files are grouped under ".")
+  --depth N       with --by-dir, group by the first N path segments instead
+                  (default 1; directories are joined with "/", root files
+                  stay under "."; a file with fewer segments uses its parent)
   --sort KEY      order the --by-dir rows: path (default, name ascending),
-                  files, added or deleted (counts descending; ties by name)
+                  files, added, deleted or low (counts descending; ties by
+                  name)
   --reverse       flip the final row order
   --json          print one JSON object with the same numbers instead of text
                   (base/head are display labels, baseRev/headRev the commit
@@ -91,7 +96,7 @@ func runStatsCLI(args []string) int {
 }
 
 func (c *statsCLI) run(args []string) int {
-	pf, err := parseFlags(args, []string{"base", "head", "compare", "scope", "sort"}, []string{"json", "by-dir", "reverse", "help"})
+	pf, err := parseFlags(args, []string{"base", "head", "compare", "scope", "sort", "depth"}, []string{"json", "by-dir", "reverse", "help"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
 		return 2
@@ -120,6 +125,19 @@ func (c *statsCLI) run(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
 		return 2
 	}
+	depth := 1
+	if raw, has := pf.values["depth"]; has {
+		if !pf.bools["by-dir"] {
+			fmt.Fprintln(c.stderr, "diffwalk stats: --depth only applies with --by-dir")
+			return 2
+		}
+		n, derr := parseStatsDepth(raw)
+		if derr != nil {
+			fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", derr)
+			return 2
+		}
+		depth = n
+	}
 	repo, err := discoverFromDir(c.dir)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
@@ -135,7 +153,7 @@ func (c *statsCLI) run(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
 		return 1
 	}
-	res := buildStatsResult(spec, files, pf.bools["by-dir"])
+	res := buildStatsResult(spec, files, pf.bools["by-dir"], depth)
 	if res.Dirs != nil {
 		sortStatsDirs(*res.Dirs, sortKey, pf.bools["reverse"])
 	}
@@ -156,10 +174,10 @@ func (c *statsCLI) run(args []string) int {
 }
 
 // buildStatsResult aggregates the changed files into totals, the
-// attention/low split and, when byDir is set, the first-segment directory
-// table. The directory table is always initialized to an empty slice when
+// attention/low split and, when byDir is set, the directory table grouped by
+// the first depth path segments (statsDirKeyDepth). The directory table is always initialized to an empty slice when
 // byDir is set so the JSON output carries "dirs": [].
-func buildStatsResult(spec scopeSpec, files []diff.FileEntry, byDir bool) statsResult {
+func buildStatsResult(spec scopeSpec, files []diff.FileEntry, byDir bool, depth int) statsResult {
 	res := statsResult{
 		Base: spec.baseRef.Label(), Head: spec.head.Label(),
 		BaseRev: spec.baseRef.Rev(), HeadRev: spec.head.Rev(),
@@ -183,7 +201,7 @@ func buildStatsResult(spec scopeSpec, files []diff.FileEntry, byDir bool) statsR
 		if !byDir {
 			continue
 		}
-		key := statsDirKey(f.Path)
+		key := statsDirKeyDepth(f.Path, depth)
 		d := dirs[key]
 		if d == nil {
 			d = &statsDirJSON{Dir: key}
@@ -208,7 +226,16 @@ func buildStatsResult(spec scopeSpec, files []diff.FileEntry, byDir bool) statsR
 }
 
 // statsSortKeys are the accepted --sort values for stats.
-var statsSortKeys = []string{"path", "files", "added", "deleted"}
+var statsSortKeys = []string{"path", "files", "added", "deleted", "low"}
+
+// parseStatsDepth validates --depth: a positive integer.
+func parseStatsDepth(raw string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("--depth needs a positive integer (got %q)", raw)
+	}
+	return n, nil
+}
 
 // parseStatsSort validates stats' --sort value; an empty value means the
 // default path order.
@@ -226,8 +253,8 @@ func parseStatsSort(raw string) (string, error) {
 }
 
 // sortStatsDirs orders the --by-dir rows in place: path ascending by name
-// (default) or files/added/deleted descending with name ascending as the tie
-// break; reverse flips the final order (ties included).
+// (default) or files/added/deleted/low descending with name ascending as the
+// tie break; reverse flips the final order (ties included).
 func sortStatsDirs(dirs []statsDirJSON, key string, reverse bool) {
 	sort.SliceStable(dirs, func(i, j int) bool {
 		a, b := dirs[i], dirs[j]
@@ -243,6 +270,10 @@ func sortStatsDirs(dirs []statsDirJSON, key string, reverse bool) {
 		case "deleted":
 			if a.Deleted != b.Deleted {
 				return a.Deleted > b.Deleted
+			}
+		case "low":
+			if a.LowAttention != b.LowAttention {
+				return a.LowAttention > b.LowAttention
 			}
 		}
 		return a.Dir < b.Dir
@@ -304,14 +335,22 @@ func statsChangedFiles(repo *git.Repository, spec scopeSpec, stderr io.Writer) (
 	return repo.ListChangedOpts(spec.mode, spec.baseRef.Rev(), spec.head.Rev(), rules.Match, false)
 }
 
-// statsDirKey groups a repo-relative path under its first path segment; root
-// files use ".".
-func statsDirKey(path string) string {
-	i := strings.IndexByte(path, '/')
-	if i < 0 {
+// statsDirKeyDepth groups a repo-relative path under its first depth path
+// segments joined with "/"; root files use "." and a file with fewer segments
+// than depth is grouped under its actual parent directory.
+func statsDirKeyDepth(path string, depth int) string {
+	if depth < 1 {
+		depth = 1
+	}
+	segs := strings.Split(path, "/")
+	if len(segs) < 2 {
 		return "."
 	}
-	return path[:i]
+	n := depth
+	if n > len(segs)-1 {
+		n = len(segs) - 1
+	}
+	return strings.Join(segs[:n], "/")
 }
 
 func pluralFiles(n int) string {

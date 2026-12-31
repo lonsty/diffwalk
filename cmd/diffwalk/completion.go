@@ -225,9 +225,9 @@ func buildBashCompletion() string {
 	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"stats\" ]]; then\n")
 	fmt.Fprintf(&b, "    case \"${prev}\" in\n")
 	fmt.Fprintf(&b, "      --compare) COMPREPLY=( $(compgen -W %q -- \"${cur}\") ) ;;\n", "two-dot three-dot")
-	fmt.Fprintf(&b, "      --base|--head) ;;\n")
-	fmt.Fprintf(&b, "      --sort) COMPREPLY=( $(compgen -W %q -- \"${cur}\") ) ;;\n", "path files added deleted")
-	fmt.Fprintf(&b, "      *) COMPREPLY=( $(compgen -W %q -- \"${cur}\") ) ;;\n", "--json --by-dir --sort --reverse --base --head --compare two-dot three-dot help -h --help")
+	fmt.Fprintf(&b, "      --base|--head|--depth) ;;\n")
+	fmt.Fprintf(&b, "      --sort) COMPREPLY=( $(compgen -W %q -- \"${cur}\") ) ;;\n", "path files added deleted low")
+	fmt.Fprintf(&b, "      *) COMPREPLY=( $(compgen -W %q -- \"${cur}\") ) ;;\n", "--json --by-dir --depth --sort --reverse --base --head --compare two-dot three-dot help -h --help")
 	fmt.Fprintf(&b, "    esac; return 0; fi\n")
 	fmt.Fprintf(&b, "  if [[ \"--compare\" == \"${cmd}\" || \"--debug-diff\" == \"${cmd}\" ]]; then return 0; fi\n")
 	fmt.Fprintf(&b, "  if [[ ${COMP_CWORD} -eq 2 ]]; then case \"${cmd}\" in\n")
@@ -265,7 +265,7 @@ func buildZshCompletion() string {
 	b.WriteString("  local cmd=\"${words[2]}\" sub=\"${words[3]}\"\n")
 	b.WriteString("  if [[ \"${cmd}\" == \"completion\" ]]; then if (( CURRENT == 3 )); then compadd -- bash zsh fish help; fi; return; fi\n")
 	b.WriteString("  if [[ \"${cmd}\" == \"doctor\" ]]; then compadd -- --json help -h --help; return; fi\n")
-	b.WriteString("  if [[ \"${cmd}\" == \"stats\" ]]; then\n    case \"${words[CURRENT-1]}\" in\n      --compare) compadd -- two-dot three-dot ;;\n      --base|--head) ;;\n      --sort) compadd -- path files added deleted ;;\n      --*) compadd -- --json --by-dir --sort --reverse --base --head --compare --help ;;\n      *) compadd -- --json --by-dir --sort path files added deleted --reverse --base --head --compare help -h --help ;;\n    esac; return; fi\n")
+	b.WriteString("  if [[ \"${cmd}\" == \"stats\" ]]; then\n    case \"${words[CURRENT-1]}\" in\n      --compare) compadd -- two-dot three-dot ;;\n      --base|--head|--depth) ;;\n      --sort) compadd -- path files added deleted low ;;\n      --*) compadd -- --json --by-dir --depth --sort --reverse --base --head --compare --help ;;\n      *) compadd -- --json --by-dir --depth --sort path files added deleted low --reverse --base --head --compare help -h --help ;;\n    esac; return; fi\n")
 	b.WriteString("  if [[ \"${cmd}\" == --* ]]; then return; fi\n")
 	b.WriteString("  if (( CURRENT == 3 )); then\n    case \"${cmd}\" in\n")
 	for _, g := range completionGroups {
@@ -306,8 +306,8 @@ func buildFishCompletion() string {
 	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from doctor' -a '--json help -h --help'\n")
 	// stats: flags are offered only when the previous token is not a
 	// value-taking option; --compare offers its fixed values.
-	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from stats; and not __fish_seen_subcommand_from --base --head --compare --sort' -a '--json --by-dir --sort path files added deleted --reverse --base --head --compare help -h --help'\n")
-	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from stats; and __fish_prev_arg_in --sort' -a 'path files added deleted'\n")
+	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from stats; and not __fish_seen_subcommand_from --base --head --compare --sort --depth' -a '--json --by-dir --depth --sort path files added deleted low --reverse --base --head --compare help -h --help'\n")
+	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from stats; and __fish_prev_arg_in --sort' -a 'path files added deleted low'\n")
 	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from stats; and __fish_prev_arg_in --compare' -a 'two-dot three-dot'\n")
 	for _, f := range completionTopFlags {
 		i := strings.IndexByte(f, '(')

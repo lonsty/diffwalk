@@ -404,3 +404,184 @@ func TestStatsSortAndReverse(t *testing.T) {
 		t.Fatalf("unknown sort message: code=%d errs=%q", code, errs)
 	}
 }
+
+// --depth groups by the first N path segments; root files stay under "." and
+// shallow files use their parent directory.
+func TestStatsByDirDepth(t *testing.T) {
+	dir := t.TempDir()
+	cfg := t.TempDir()
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("DIFFWALK_BASE", "")
+	t.Setenv("DIFFWALK_COMPARE", "")
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(name, body string) {
+		t.Helper()
+		full := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("init", "-q", "-b", "master")
+	write("main.go", "package main\n")
+	write("internal/ui/a.go", "package ui\n")
+	write("internal/ui/sub/b.go", "package sub\n")
+	write("internal/git/c.go", "package git\n")
+	write("pkg/x_test.go", "package pkg\n")
+	run("add", "-A")
+	run("commit", "-qm", "base")
+	run("checkout", "-qb", "feature/x")
+	write("main.go", "package main\nvar x = 1\n")
+	write("internal/ui/a.go", "package ui\nvar a = 1\n")
+	write("internal/ui/sub/b.go", "package sub\nvar b = 1\n")
+	write("internal/git/c.go", "package git\nvar c = 1\n")
+	write("pkg/x_test.go", "package pkg\nvar t = 1\n")
+	run("add", "-A")
+	run("commit", "-qm", "feature")
+
+	depthDirs := func(jsonOut string) []statsDirJSON {
+		t.Helper()
+		var res statsResult
+		if err := json.Unmarshal([]byte(jsonOut), &res); err != nil || res.Dirs == nil {
+			t.Fatalf("json: %v\n%s", err, jsonOut)
+		}
+		return *res.Dirs
+	}
+	// depth 1 (default) groups by the first segment: internal has 3 files,
+	// pkg 1 (low), "." 1.
+	code, out, errs := runStats(t, dir, "--by-dir", "--json")
+	if code != 0 {
+		t.Fatalf("default: code=%d errs=%q", code, errs)
+	}
+	rows := depthDirs(out)
+	if len(rows) != 3 || rows[0].Dir != "." || rows[1].Dir != "internal" || rows[1].Files != 3 || rows[2].Dir != "pkg" || rows[2].LowAttention != 1 {
+		t.Fatalf("depth 1 rows = %+v", rows)
+	}
+	// depth 2: internal splits into internal/git and internal/ui (ui has the
+	// nested sub/b.go too, so 2 files).
+	code, out, errs = runStats(t, dir, "--by-dir", "--depth", "2", "--json")
+	if code != 0 {
+		t.Fatalf("depth 2: code=%d errs=%q", code, errs)
+	}
+	rows = depthDirs(out)
+	byDir := map[string]statsDirJSON{}
+	for _, r := range rows {
+		byDir[r.Dir] = r
+	}
+	if len(rows) != 4 {
+		t.Fatalf("depth 2 rows = %+v", rows)
+	}
+	if byDir["."].Files != 1 || byDir["internal/git"].Files != 1 || byDir["internal/ui"].Files != 2 || byDir["pkg"].Files != 1 || byDir["pkg"].LowAttention != 1 {
+		t.Fatalf("depth 2 byDir = %+v", byDir)
+	}
+	// depth 3: sub/b.go splits out; internal/ui keeps a.go only.
+	code, out, errs = runStats(t, dir, "--by-dir", "--depth", "3", "--json")
+	if code != 0 {
+		t.Fatalf("depth 3: code=%d errs=%q", code, errs)
+	}
+	rows = depthDirs(out)
+	byDir = map[string]statsDirJSON{}
+	for _, r := range rows {
+		byDir[r.Dir] = r
+	}
+	if byDir["internal/ui"].Files != 1 || byDir["internal/ui/sub"].Files != 1 || len(rows) != 5 {
+		t.Fatalf("depth 3 rows = %+v", rows)
+	}
+	// Depth larger than any path equals the full parent directory grouping.
+	code, out, errs = runStats(t, dir, "--by-dir", "--depth", "99", "--json")
+	if code != 0 {
+		t.Fatalf("depth 99: code=%d errs=%q", code, errs)
+	}
+	if got := depthDirs(out); len(got) != 5 {
+		t.Fatalf("depth 99 rows = %+v", got)
+	}
+	// Text output uses the same depth grouping.
+	code, out, errs = runStats(t, dir, "--by-dir", "--depth", "2")
+	if code != 0 || !strings.Contains(out, "internal/ui") || !strings.Contains(out, "internal/git") || strings.Contains(out, "\ninternal  ") {
+		t.Fatalf("depth 2 text: code=%d errs=%q\n%s", code, errs, out)
+	}
+	// Usage errors: --depth without --by-dir and bad values.
+	for _, args := range [][]string{
+		{"--depth", "2"},
+		{"--by-dir", "--depth", "0"},
+		{"--by-dir", "--depth", "-1"},
+		{"--by-dir", "--depth", "abc"},
+		{"--by-dir", "--depth", "1.5"},
+		{"--by-dir", "--depth="},
+	} {
+		code, out, errs := runStats(t, dir, args...)
+		if code != 2 || out != "" || errs == "" {
+			t.Fatalf("args %v: code=%d out=%q errs=%q", args, code, out, errs)
+		}
+	}
+}
+
+func TestStatsSortLowAndReverse(t *testing.T) {
+	dir, _ := newStatsRepo(t)
+	// Fixture low counts per first-segment dir: "." has 1 (go.sum), pkg has 1
+	// (x_test.go), sub has 0. low descending ties by name: "." then pkg, then
+	// sub.
+	if got := statsDirOrder(t, dir, "--by-dir", "--json", "--sort", "low"); strings.Join(got, ",") != ".,pkg,sub" {
+		t.Fatalf("sort low = %v", got)
+	}
+	if got := statsDirOrder(t, dir, "--by-dir", "--json", "--sort", "low", "--reverse"); strings.Join(got, ",") != "sub,pkg,." {
+		t.Fatalf("sort low --reverse = %v", got)
+	}
+	// The text table follows the same order.
+	code, out, errs := runStats(t, dir, "--by-dir", "--sort", "low")
+	if code != 0 {
+		t.Fatalf("text sort low: code=%d errs=%q", code, errs)
+	}
+	if i, j, k := strings.Index(out, "\n. "), strings.Index(out, "\npkg"), strings.Index(out, "\nsub"); i < 0 || j < 0 || k < 0 || !(i < j && j < k) {
+		t.Fatalf("text order wrong:\n%s", out)
+	}
+	// Completion offers the new value and flag in every shell script.
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		var o, e bytes.Buffer
+		cc := &completionCLI{stdout: &o, stderr: &e}
+		if code := cc.run([]string{shell}); code != 0 {
+			t.Fatalf("completion %s: code=%d errs=%q", shell, code, e.String())
+		}
+		script := o.String()
+		// Every shell must mention --depth and the low sort key for stats.
+		if !strings.Contains(script, "--depth") || !strings.Contains(script, "deleted low") {
+			t.Fatalf("completion %s missing stats --depth or low:\n%s", shell, script)
+		}
+	}
+}
+
+func TestStatsDirKeyDepth(t *testing.T) {
+	cases := []struct {
+		path  string
+		depth int
+		want  string
+	}{
+		{"main.go", 1, "."},
+		{"main.go", 3, "."},
+		{"a/b.go", 1, "a"},
+		{"a/b.go", 2, "a"},
+		{"a/b.go", 5, "a"},
+		{"a/b/c.go", 1, "a"},
+		{"a/b/c.go", 2, "a/b"},
+		{"a/b/c.go", 3, "a/b"},
+		{"a/b/c.go", 0, "a"},
+		{"a/b/c.go", -3, "a"},
+		{"internal/ui/sub/x.go", 3, "internal/ui/sub"},
+	}
+	for _, c := range cases {
+		if got := statsDirKeyDepth(c.path, c.depth); got != c.want {
+			t.Fatalf("statsDirKeyDepth(%q, %d) = %q, want %q", c.path, c.depth, got, c.want)
+		}
+	}
+}
