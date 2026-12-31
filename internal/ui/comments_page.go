@@ -85,9 +85,16 @@ const (
 	commentsSortPath commentsSort = iota
 	commentsSortStatus
 	commentsSortUpdated
+	commentsSortUnresolved
+	commentsSortOpen
+	commentsSortOutdated
+	commentsSortReplies
 )
 
-var commentsSorts = []commentsSort{commentsSortPath, commentsSortStatus, commentsSortUpdated}
+var commentsSorts = []commentsSort{
+	commentsSortPath, commentsSortStatus, commentsSortUpdated,
+	commentsSortUnresolved, commentsSortOpen, commentsSortOutdated, commentsSortReplies,
+}
 
 func (s commentsSort) next(dir int) commentsSort {
 	for i, v := range commentsSorts {
@@ -105,6 +112,14 @@ func (s commentsSort) label() string {
 		return "status"
 	case commentsSortUpdated:
 		return "updated"
+	case commentsSortUnresolved:
+		return "unresolved"
+	case commentsSortOpen:
+		return "open"
+	case commentsSortOutdated:
+		return "outdated"
+	case commentsSortReplies:
+		return "replies"
 	}
 	return "path"
 }
@@ -172,7 +187,8 @@ func (m model) commentRows() []commentRow {
 				return ra < rb
 			}
 		}
-		if mode == commentsSortUpdated {
+		switch mode {
+		case commentsSortUpdated:
 			ua, ub := a.c.UpdatedAt, b.c.UpdatedAt
 			if !ua.Equal(ub) {
 				if ua.IsZero() != ub.IsZero() {
@@ -180,10 +196,46 @@ func (m model) commentRows() []commentRow {
 				}
 				return ua.After(ub)
 			}
+		case commentsSortUnresolved:
+			ra, rb := unresolvedRank(m.commentRowStatus(a)), unresolvedRank(m.commentRowStatus(b))
+			if ra != rb {
+				return ra < rb
+			}
+		case commentsSortOpen:
+			ra, rb := statusIsRank(m.commentRowStatus(a), "open"), statusIsRank(m.commentRowStatus(b), "open")
+			if ra != rb {
+				return ra < rb
+			}
+		case commentsSortOutdated:
+			ra, rb := statusIsRank(m.commentRowStatus(a), "outdated"), statusIsRank(m.commentRowStatus(b), "outdated")
+			if ra != rb {
+				return ra < rb
+			}
+		case commentsSortReplies:
+			na, nb := len(a.c.Messages), len(b.c.Messages)
+			if na != nb {
+				return na > nb
+			}
 		}
 		return commentRowPathLess(a, b)
 	})
 	return rows
+}
+
+// unresolvedRank puts open and outdated ahead of resolved (0 vs 1).
+func unresolvedRank(status string) int {
+	if status == "resolved" {
+		return 1
+	}
+	return 0
+}
+
+// statusIsRank ranks rows matching status first (0) and the rest after (1).
+func statusIsRank(status, want string) int {
+	if status == want {
+		return 0
+	}
+	return 1
 }
 
 // commentRowStatusRankValue mirrors the CLI's open < outdated < resolved

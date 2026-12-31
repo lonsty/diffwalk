@@ -699,7 +699,7 @@ the file to read when a terminal refuses OSC 52.
 | `Ctrl+U` / `PgUp` | half page up |
 | `Enter` / `l` / `→` | jump to the comment's diff line |
 | `/` | filter comments by path, text or author: space-separated terms all match (AND, each term may hit any field; type to filter, Enter keeps, Esc clears) |
-| `o` / `O` | cycle comment sort: path / status / updated (O cycles backwards) |
+| `o` / `O` | cycle comment sort: path / status / updated / unresolved / open / outdated / replies (O cycles backwards) |
 | `s` / `S` | cycle comment state filter: all / open / resolved / outdated / unresolved (S cycles backwards) |
 | `x` | mark the selected comment resolved / reopened (with a text or state filter active: every visible comment) |
 | `d` | delete the selected comment (press twice to confirm; with a text or state filter active: every visible comment) |
@@ -881,9 +881,12 @@ unresolved, where unresolved is open + outdated); the two filters combine,
 the title appends `<state> only`, the footer badge shows `state: <state>`, and
 `Esc` clears the query first, then the state filter, then returns to the tree.
 `o`/`O` cycle the row order between `path` (default: path, line, created, id),
-`status` (open, outdated, resolved, then path order) and `updated` (most
+`status` (open, outdated, resolved, then path order), `updated` (most
 recently updated first — newest-first, unlike the CLI's ascending `--sort
-updated`); the cursor stays on the selected comment by path and id and a
+updated`), `unresolved` (open and outdated before resolved), `open` (open
+first), `outdated` (outdated first) and `replies` (most messages first);
+ties fall back to path order; the cursor stays on the selected comment by
+path and id and a
 non-default sort shows `o sort: <mode>` in the footer. The sort survives a
 jump to the diff and back. `Enter` jumps to the comment's line in the diff (unfolding a folded
 comment) and `Esc`/`q` on that diff returns to the overview with the filters,

@@ -915,7 +915,10 @@ func TestCommentsOverviewSortKeepsCursorAndFilters(t *testing.T) {
 	m = nm.(model) // open filter
 	before := len(m.commentsVisible())
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
-	m = nm.(model) // path sort
+	m = nm.(model) // unresolved sort (next in the cycle after updated)
+	if m.commentsPage.sort != commentsSortUnresolved {
+		t.Fatalf("sort after o = %v, want unresolved", m.commentsPage.sort)
+	}
 	if got := len(m.commentsVisible()); got != before || got != 2 {
 		t.Fatalf("filtered rows changed across sort: %d -> %d (want 2)", before, got)
 	}
@@ -1156,5 +1159,145 @@ func TestCommentsOverviewJumpClaudePickerReturnsToOverview(t *testing.T) {
 	}
 	if m.diffFromOverview {
 		t.Fatal("diffFromOverview should be cleared when leaving via the picker")
+	}
+}
+
+// TestCommentsOverviewSortTriageKeys checks the unresolved / open / outdated /
+// replies sort modes added to the cycle, the O reverse cycle and the cursor
+// follow across them.
+func TestCommentsOverviewSortTriageKeys(t *testing.T) {
+	_, m := newModelRepo(t)
+	m.width, m.height = 100, 20
+	m.comments = map[string]map[string]Comment{}
+	// a.txt resolved, b.txt outdated, c.txt open (2 messages), d.txt open
+	// (3 messages) — path order a,b,c,d; open sorts c,d ahead of a,b.
+	res := addTestComment(t, &m, "a.txt", 1, "resolved one")
+	out := addTestComment(t, &m, "b.txt", 1, "outdated one")
+	open1 := addTestComment(t, &m, "c.txt", 2, "open one message")
+	open3 := addTestComment(t, &m, "d.txt", 1, "open three messages")
+	_, _ = open1, open3
+	// Open the comments overview page so o/O reach the sort cycle; the
+	// overview rereads comments from the store, so apply the sort-relevant
+	// state on the model's live copies afterwards.
+	if nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'C'}}); true {
+		m = nm.(model)
+	}
+	for _, path := range []string{"a.txt", "b.txt", "c.txt", "d.txt"} {
+		for id, cc := range m.comments[path] {
+			switch path {
+			case "a.txt":
+				cc.Resolved = true
+			case "c.txt":
+				cc.Messages = append(cc.Messages, Message{Seq: 2, Body: "r1"})
+			case "d.txt":
+				cc.Messages = append(cc.Messages, Message{Seq: 2, Body: "r1"}, Message{Seq: 3, Body: "r2"})
+			}
+			m.comments[path][id] = cc
+		}
+	}
+	m.outdatedComments = map[string]map[string]bool{"b.txt": {out.ID: true}}
+	_ = res
+	paths := func() string {
+		t.Helper()
+		var ps []string
+		for _, r := range m.commentRows() {
+			ps = append(ps, r.path)
+		}
+		return strings.Join(ps, ",")
+	}
+	// Default path order.
+	if got := paths(); got != "a.txt,b.txt,c.txt,d.txt" {
+		t.Fatalf("path order = %s", got)
+	}
+	// o: status -> updated -> unresolved -> open -> outdated -> replies.
+	for _, want := range []commentsSort{
+		commentsSortStatus, commentsSortUpdated, commentsSortUnresolved,
+		commentsSortOpen, commentsSortOutdated, commentsSortReplies,
+	} {
+		nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
+		m = nm.(model)
+		if m.commentsPage.sort != want {
+			t.Fatalf("sort after o = %v, want %v", m.commentsPage.sort, want)
+		}
+		if h := commentsSortHint(m); h.skip || h.desc != "sort: "+want.label() {
+			t.Fatalf("hint for %v = %+v", want, h)
+		}
+		switch want {
+		case commentsSortUnresolved:
+			// resolved a.txt last; open/outdated before, path tie-break.
+			if got := paths(); got != "b.txt,c.txt,d.txt,a.txt" {
+				t.Fatalf("unresolved order = %s", got)
+			}
+		case commentsSortOpen:
+			// open c.txt,d.txt jump ahead of resolved/outdated a.txt,b.txt.
+			if got := paths(); got != "c.txt,d.txt,a.txt,b.txt" {
+				t.Fatalf("open order = %s", got)
+			}
+		case commentsSortOutdated:
+			// outdated b.txt first.
+			if got := paths(); got != "b.txt,a.txt,c.txt,d.txt" {
+				t.Fatalf("outdated order = %s", got)
+			}
+		case commentsSortReplies:
+			// d.txt (3 messages) first, c.txt (2), then a/b (1 each, path order).
+			if got := paths(); got != "d.txt,c.txt,a.txt,b.txt" {
+				t.Fatalf("replies order = %s", got)
+			}
+		}
+	}
+	// One more o wraps back to path.
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
+	m = nm.(model)
+	if m.commentsPage.sort != commentsSortPath {
+		t.Fatalf("sort wrapped to %v, want path", m.commentsPage.sort)
+	}
+	if commentsSortHint(m).skip != true {
+		t.Fatal("path sort should skip the footer hint")
+	}
+	// O from path goes backwards to replies, then outdated, open, unresolved,
+	// updated, status, path.
+	wantBack := []commentsSort{
+		commentsSortReplies, commentsSortOutdated, commentsSortOpen,
+		commentsSortUnresolved, commentsSortUpdated, commentsSortStatus, commentsSortPath,
+	}
+	for _, want := range wantBack {
+		nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'O'}})
+		m = nm.(model)
+		if m.commentsPage.sort != want {
+			t.Fatalf("sort after O = %v, want %v", m.commentsPage.sort, want)
+		}
+	}
+	// Cursor follows the selected comment across the new sorts: select
+	// c.txt (path cursor 2), cycle to replies where c.txt moves to index 1.
+	m.commentsPage.cursor = 2
+	sel, ok := m.commentsSelectedRow()
+	if !ok || sel.path != "c.txt" {
+		t.Fatalf("setup: cursor did not select c.txt: %+v", sel)
+	}
+	for i := 0; i < 6; i++ {
+		nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
+		m = nm.(model)
+	}
+	if m.commentsPage.sort != commentsSortReplies {
+		t.Fatalf("sort = %v, want replies", m.commentsPage.sort)
+	}
+	sel, ok = m.commentsSelectedRow()
+	if !ok || sel.path != "c.txt" {
+		t.Fatalf("cursor did not follow c.txt into replies: %+v", sel)
+	}
+	if m.commentsPage.cursor != 1 {
+		t.Fatalf("cursor index after replies sort = %d, want 1", m.commentsPage.cursor)
+	}
+	// State filter + new sort: open filter hides resolved/outdated and shows
+	// only open rows even under outdated sort.
+	m.commentsPage.stateFilter = commentsFilterOpen
+	m.commentsPage.sort = commentsSortOutdated
+	if vis := m.commentsVisible(); len(vis) != 2 {
+		t.Fatalf("open filter + outdated sort rows = %d, want 2", len(vis))
+	}
+	for _, row := range m.commentsVisible() {
+		if m.commentRowStatus(row) != "open" {
+			t.Fatalf("filtered row not open: %+v", row)
+		}
 	}
 }
