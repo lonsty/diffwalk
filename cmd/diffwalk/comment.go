@@ -25,7 +25,7 @@ const commentUsage = `usage:
   diffwalk comment sessions [--json] [--match QUERY]
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json] [--empty] [--prune [KEY]... [--dry-run] --as NAME]
-  diffwalk comment summary [--json|--jsonl] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment summary [--json|--jsonl] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--json]
@@ -164,8 +164,9 @@ entries by path (default), line, created, updated or status (open, outdated,
 resolved), and --reverse flips the final order; list --limit N and --offset N
 page the ordered result (offset skips the first N entries, limit keeps at most
 N; both apply to text, --json, --jsonl and --count; invalid values exit 2);
-summary --sort orders its path
-lines by path (default), total or updated (latest comment). export keeps the
+summary --sort orders its path lines by path (default), total, open, resolved,
+outdated (counts descending) or updated (latest comment), and --reverse flips
+the final order. export keeps the
 fixed path-grouped Markdown order. export prints the same
 compact Markdown the TUI copies with y; without --status it exports open
 comments (not outdated), --include-resolved also includes resolved threads in
@@ -1584,19 +1585,29 @@ func nonEmpty(s, fallback string) string {
 }
 
 // cliSummarySortKeys are the accepted --sort values for summary.
-var cliSummarySortKeys = []string{"path", "total", "updated"}
+var cliSummarySortKeys = []string{"path", "total", "open", "resolved", "outdated", "updated"}
 
 // sortSummaryPaths orders the summary's per-path counts: path ascending
-// (default), total descending or latest comment update descending, with the
-// path ascending as tie-breaker.
-func sortSummaryPaths(paths []cliPathCounts, key string) {
+// (default), total/open/resolved/outdated descending or latest comment update
+// descending, with the path ascending as tie-breaker; reverse flips the final
+// order (ties included).
+func sortSummaryPaths(paths []cliPathCounts, key string, reverse bool) {
 	switch key {
 	case "total":
 		sort.SliceStable(paths, func(i, j int) bool {
-			if paths[i].Total != paths[j].Total {
-				return paths[i].Total > paths[j].Total
-			}
-			return paths[i].Path < paths[j].Path
+			return summaryCountLess(paths[i].Total, paths[j].Total, paths[i].Path, paths[j].Path)
+		})
+	case "open":
+		sort.SliceStable(paths, func(i, j int) bool {
+			return summaryCountLess(paths[i].Open, paths[j].Open, paths[i].Path, paths[j].Path)
+		})
+	case "resolved":
+		sort.SliceStable(paths, func(i, j int) bool {
+			return summaryCountLess(paths[i].Resolved, paths[j].Resolved, paths[i].Path, paths[j].Path)
+		})
+	case "outdated":
+		sort.SliceStable(paths, func(i, j int) bool {
+			return summaryCountLess(paths[i].Outdated, paths[j].Outdated, paths[i].Path, paths[j].Path)
 		})
 	case "updated":
 		sort.SliceStable(paths, func(i, j int) bool {
@@ -1609,13 +1620,27 @@ func sortSummaryPaths(paths []cliPathCounts, key string) {
 	default:
 		sort.SliceStable(paths, func(i, j int) bool { return paths[i].Path < paths[j].Path })
 	}
+	if reverse {
+		for i, j := 0, len(paths)-1; i < j; i, j = i+1, j-1 {
+			paths[i], paths[j] = paths[j], paths[i]
+		}
+	}
+}
+
+// summaryCountLess orders two summary rows by count descending, ties by path
+// ascending.
+func summaryCountLess(ca, cb int, pathA, pathB string) bool {
+	if ca != cb {
+		return ca > cb
+	}
+	return pathA < pathB
 }
 
 // cmdSummary prints the evaluated scope's three-type counts and per-path
 // counts (optionally narrowed by the same --status/--path/--author/--text
 // filters as list) without modifying anything.
 func (c *commentCLI) cmdSummary(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort", "since", "until"}, []string{"json", "jsonl"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort", "since", "until"}, []string{"json", "jsonl", "reverse"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
 		return 2
@@ -1703,7 +1728,7 @@ func (c *commentCLI) cmdSummary(args []string) int {
 			LatestUpdated: latest,
 		})
 	}
-	sortSummaryPaths(paths, sortKey)
+	sortSummaryPaths(paths, sortKey, pf.bools["reverse"])
 	if pf.bools["json"] {
 		out := cliSummary{
 			Repo: repo.ProjectName(), Scope: spec.key,

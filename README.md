@@ -909,7 +909,7 @@ diffwalk comment export [--json] [--include-resolved] [--include-patch] [--out F
 diffwalk comment sessions [--json] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json] [--empty] [--prune [KEY]... [--dry-run] --as Claude]
-diffwalk comment summary [--json|--jsonl] [--sort path|total|updated] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment summary [--json|--jsonl] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status] [--reverse] [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--json]
@@ -1128,9 +1128,11 @@ diffwalk comment delete <id> --seq N --as Claude [--json]
   to text, `--json`, `--jsonl` and `--count`; `--limit` must be a positive
   integer and `--offset` a non-negative integer, other values exit 2). `export` keeps the fixed path-grouped Markdown order.
 - `summary --sort KEY` orders the per-path lines by `path` (default),
-  `total` (comment count descending) or `updated` (latest update among the
-  comments included by `--status`/filters, descending), ties broken by path;
-  `--json`'s `paths` array follows the same order and an unknown value exits 2.
+  `total`, `open`, `resolved` or `outdated` (that count descending) or
+  `updated` (latest update among the comments included by
+  `--status`/filters, descending), ties broken by path; `--reverse` flips the
+  final order (ties included); `--json`'s `paths` array, `--jsonl` and the
+  text lines follow the same order and an unknown value exits 2.
 - `list --jsonl` prints one compact JSON object per matching comment (same
   fields and `--sort`/`--reverse` order as the `--json` array; nothing when
   no comment matches); `summary --jsonl` prints one compact line per path
