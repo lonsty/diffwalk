@@ -31,7 +31,7 @@ usage:
   diffwalk mark <list|add|remove|clear|prune> [options]
   diffwalk completion <bash|zsh|fish>
   diffwalk doctor [--json]
-  diffwalk stats [--json] [--by-dir [--depth N]] [--sort path|files|added|deleted|low] [--reverse] [--base REF] [--head REF] [--compare MODE]
+  diffwalk stats [--json] [--by-dir [--depth N]] [--sort path|files|added|deleted|low] [--reverse] [--limit N] [--offset N] [--base REF] [--head REF] [--compare MODE]
 
   With no argument the base ref is detected:
   origin/main, origin/master, origin/HEAD, the upstream branch,

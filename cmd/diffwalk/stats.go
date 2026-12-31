@@ -23,7 +23,7 @@ type statsCLI struct {
 }
 
 const statsUsage = `usage:
-  diffwalk stats [--json] [--by-dir [--depth N]] [--sort path|files|added|deleted|low] [--reverse] [--base REF] [--head REF] [--compare MODE]
+  diffwalk stats [--json] [--by-dir [--depth N]] [--sort path|files|added|deleted|low] [--reverse] [--limit N] [--offset N] [--base REF] [--head REF] [--compare MODE]
 
 Prints a read-only size summary of the current change set: total files and
 low-attention files, added/deleted lines, and the split between normal
@@ -40,6 +40,10 @@ provide defaults); the same ignore rules as the TUI decide low-attention files.
                   files, added, deleted or low (counts descending; ties by
                   name)
   --reverse       flip the final row order
+  --limit N       with --by-dir, keep at most the first N rows of the table
+                  (positive integer)
+  --offset N      with --by-dir, skip the first N rows of the table
+                  (non-negative integer); the summary still covers every file
   --json          print one JSON object with the same numbers instead of text
                   (base/head are display labels, baseRev/headRev the commit
                   revs); the dirs array is included only with --by-dir
@@ -88,6 +92,8 @@ type statsResult struct {
 	Attention statsGroupJSON  `json:"attention"`
 	Low       statsGroupJSON  `json:"low"`
 	Dirs      *[]statsDirJSON `json:"dirs,omitempty"`
+	Limit     *int            `json:"limit,omitempty"`
+	Offset    *int            `json:"offset,omitempty"`
 }
 
 func runStatsCLI(args []string) int {
@@ -96,7 +102,7 @@ func runStatsCLI(args []string) int {
 }
 
 func (c *statsCLI) run(args []string) int {
-	pf, err := parseFlags(args, []string{"base", "head", "compare", "scope", "sort", "depth"}, []string{"json", "by-dir", "reverse", "help"})
+	pf, err := parseFlags(args, []string{"base", "head", "compare", "scope", "sort", "depth", "limit", "offset"}, []string{"json", "by-dir", "reverse", "help"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
 		return 2
@@ -138,6 +144,16 @@ func (c *statsCLI) run(args []string) int {
 		}
 		depth = n
 	}
+	for _, f := range []string{"limit", "offset"} {
+		if _, has := pf.values[f]; has && !pf.bools["by-dir"] {
+			fmt.Fprintf(c.stderr, "diffwalk stats: --%s only applies with --by-dir\n", f)
+			return 2
+		}
+	}
+	limit, offset, pageOK := parsePageFlags(c.stderr, "stats", pf)
+	if !pageOK {
+		return 2
+	}
 	repo, err := discoverFromDir(c.dir)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
@@ -156,6 +172,14 @@ func (c *statsCLI) run(args []string) int {
 	res := buildStatsResult(spec, files, pf.bools["by-dir"], depth)
 	if res.Dirs != nil {
 		sortStatsDirs(*res.Dirs, sortKey, pf.bools["reverse"])
+		paged := pageRows(*res.Dirs, offset, limit)
+		res.Dirs = &paged
+	}
+	if _, has := pf.values["limit"]; has {
+		res.Limit = &limit
+	}
+	if _, has := pf.values["offset"]; has {
+		res.Offset = &offset
 	}
 	if pf.bools["json"] {
 		enc := json.NewEncoder(c.stdout)

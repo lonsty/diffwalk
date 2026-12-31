@@ -25,8 +25,8 @@ const commentUsage = `usage:
   diffwalk comment export [--json|--diff] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment sessions [--json] [--match QUERY]
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--prune [KEY]... [--dry-run] --as NAME]
-  diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as NAME]
+  diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--json]
@@ -193,7 +193,11 @@ page the ordered result (offset skips the first N entries, limit keeps at most
 N; both apply to text, --json, --jsonl and --count; invalid values exit 2);
 summary --sort orders its path lines by path (default), total, open, resolved,
 outdated (counts descending) or updated (latest comment), and --reverse flips
-the final order. export keeps the
+the final order; --limit N and --offset N page the path lines (with --by-dir
+the dir lines) while total and the other counts stay full; --json echoes
+limit/offset when given, --jsonl lines do not carry them. scopes --limit N /
+--offset N page the listed scopes (with --empty and sort applied; an empty
+page says no scopes on this page); both are rejected with --prune. export keeps the
 fixed path-grouped Markdown order. export prints the same
 compact Markdown the TUI copies with y; without --status it exports open
 comments (not outdated), --include-resolved also includes resolved threads in
@@ -343,6 +347,8 @@ type cliSummary struct {
 	ByDir         bool            `json:"byDir,omitempty"`
 	Depth         int             `json:"depth,omitempty"`
 	Dirs          *[]cliDirCounts `json:"dirs,omitempty"`
+	Limit         *int            `json:"limit,omitempty"`
+	Offset        *int            `json:"offset,omitempty"`
 }
 
 func timeStr(t *time.Time) string {
@@ -1896,7 +1902,7 @@ func summaryCountLess(ca, cb int, pathA, pathB string) bool {
 // counts (optionally narrowed by the same --status/--path/--author/--text
 // filters as list) without modifying anything.
 func (c *commentCLI) cmdSummary(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort", "since", "until", "depth"}, []string{"json", "jsonl", "reverse", "by-dir"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort", "since", "until", "depth", "limit", "offset"}, []string{"json", "jsonl", "reverse", "by-dir"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
 		return 2
@@ -1950,6 +1956,12 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		fmt.Fprintln(c.stderr, "diffwalk comment summary: --sort updated only applies without --by-dir")
 		return 2
 	}
+	limit, offset, pageOK := parsePageFlags(c.stderr, "comment summary", pf)
+	if !pageOK {
+		return 2
+	}
+	_, hasLimit := pf.values["limit"]
+	_, hasOffset := pf.values["offset"]
 	if len(pf.pos) > 0 {
 		fmt.Fprintf(c.stderr, "diffwalk comment summary: unexpected argument %q\n", pf.pos[0])
 		return 2
@@ -2023,6 +2035,7 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		paths = aggPaths
 	}
 	sortSummaryPaths(paths, sortKey, pf.bools["reverse"])
+	paths = pageRows(paths, offset, limit)
 	if byDir {
 		dirs := make([]cliDirCounts, 0, len(paths))
 		for _, pc := range paths {
@@ -2032,6 +2045,13 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		// paths stays an empty JSON array in by-dir mode; the counts live
 		// in dirs.
 		paths = []cliPathCounts{}
+	}
+	var limitPtr, offsetPtr *int
+	if hasLimit {
+		limitPtr = &limit
+	}
+	if hasOffset {
+		offsetPtr = &offset
 	}
 	if pf.bools["json"] {
 		out := cliSummary{
@@ -2043,6 +2063,8 @@ func (c *commentCLI) cmdSummary(args []string) int {
 			ByDir:         byDir,
 			Depth:         byDirDepth(byDir, depth),
 			Dirs:          dirsPtr,
+			Limit:         limitPtr,
+			Offset:        offsetPtr,
 		}
 		enc := json.NewEncoder(c.stdout)
 		enc.SetIndent("", "  ")
@@ -2140,7 +2162,7 @@ type cliScopePruneResult struct {
 // just the keys named as arguments) after requiring --as, with --dry-run
 // previewing the selection.
 func (c *commentCLI) cmdScopes(args []string) int {
-	pf, err := parseFlags(args, []string{"as", "sort"}, []string{"json", "empty", "prune", "dry-run", "reverse"})
+	pf, err := parseFlags(args, []string{"as", "sort", "limit", "offset"}, []string{"json", "empty", "prune", "dry-run", "reverse"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment scopes: %v\n", err)
 		return 2
@@ -2154,6 +2176,12 @@ func (c *commentCLI) cmdScopes(args []string) int {
 		if pf.bools["reverse"] {
 			fmt.Fprintln(c.stderr, "diffwalk comment scopes: --reverse only applies when listing (not with --prune)")
 			return 2
+		}
+		for _, f := range []string{"limit", "offset"} {
+			if _, ok := pf.values[f]; ok {
+				fmt.Fprintf(c.stderr, "diffwalk comment scopes: --%s only applies when listing (not with --prune)\n", f)
+				return 2
+			}
 		}
 	}
 	if !prune {
@@ -2175,6 +2203,12 @@ func (c *commentCLI) cmdScopes(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment scopes: %v\n", err)
 		return 2
 	}
+	limit, offset, pageOK := parsePageFlags(c.stderr, "comment scopes", pf)
+	if !pageOK {
+		return 2
+	}
+	_, hasLimit := pf.values["limit"]
+	_, hasOffset := pf.values["offset"]
 	var actor store.Actor
 	if prune {
 		var ok bool
@@ -2208,6 +2242,9 @@ func (c *commentCLI) cmdScopes(args []string) int {
 		scopes = kept
 	}
 	sortScopes(scopes, sortKey, pf.bools["reverse"])
+	allBeforePage := scopes
+	paged := hasLimit || hasOffset
+	scopes = pageRows(scopes, offset, limit)
 	if pf.bools["json"] {
 		out := make([]cliScope, 0, len(scopes))
 		for _, si := range scopes {
@@ -2225,9 +2262,17 @@ func (c *commentCLI) cmdScopes(args []string) int {
 		return 0
 	}
 	if len(scopes) == 0 {
-		if pf.bools["empty"] {
+		// Paging an existing list past its end is not the same as an empty
+		// store: say the page is empty instead of claiming no scopes exist.
+		pagedAway := paged && len(allBeforePage) > 0
+		switch {
+		case pf.bools["empty"] && pagedAway:
+			fmt.Fprintln(c.stdout, "no empty scopes on this page")
+		case pf.bools["empty"]:
 			fmt.Fprintln(c.stdout, "no empty scopes")
-		} else {
+		case pagedAway:
+			fmt.Fprintln(c.stdout, "no scopes on this page")
+		default:
 			fmt.Fprintln(c.stdout, "no stored scopes")
 		}
 		return 0

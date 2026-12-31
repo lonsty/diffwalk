@@ -917,8 +917,8 @@ diffwalk comment list [--json|--jsonl|--count] [--sort path|line|created|updated
 diffwalk comment export [--json|--diff] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment sessions [--json] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--prune [KEY]... [--dry-run] --as Claude]
-diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as Claude]
+diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--json]
@@ -1181,7 +1181,17 @@ diffwalk comment delete --stdin --as Claude [--json]  # batch JSONL {"id","seq"}
   `updated` (latest update among the comments included by
   `--status`/filters, descending), ties broken by path; `--reverse` flips the
   final order (ties included); `--json`'s `paths` array, `--jsonl` and the
-  text lines follow the same order and an unknown value exits 2.
+  text lines follow the same order and an unknown value exits 2. `--limit N`
+  and `--offset N` page the path lines (with `--by-dir` the directory lines)
+  in text, `--json` (`paths`/`dirs`) and `--jsonl` while the `total` counts
+  stay full; `--json` echoes `limit`/`offset` when given (including
+  `--offset 0`), `--jsonl` lines do not carry them, an out-of-range page
+  prints no path rows (the text `scope`/`total` header stays), invalid values
+  exit 2. `comment scopes --limit N --offset N` pages the listed scopes after
+  `--empty` and `--sort`/`--reverse` (text and `--json`), is rejected with
+  `--prune` (exit 2), prints `no scopes on this page` / `no empty scopes on
+  this page` when an existing list is paged past its end, and invalid values
+  exit 2.
 - `list --jsonl` prints one compact JSON object per matching comment (same
   fields and `--sort`/`--reverse` order as the `--json` array; nothing when
   no comment matches); `summary --jsonl` prints one compact line per path (or
@@ -1590,7 +1600,7 @@ git command.
 
 ## Stats
 
-`diffwalk stats [--json] [--by-dir [--depth N]] [--sort path|files|added|deleted|low] [--reverse] [--base REF] [--head REF] [--compare MODE]`
+`diffwalk stats [--json] [--by-dir [--depth N]] [--sort path|files|added|deleted|low] [--reverse] [--limit N] [--offset N] [--base REF] [--head REF] [--compare MODE]`
 prints a read-only size summary of the current change set, derived from the
 work tree with the same comparison and ignore rules as the TUI and the
 mark/comment CLIs:
@@ -1611,7 +1621,12 @@ non-integer value exits 2). Rows are ordered by directory name by default;
 `--sort files|added|deleted|low` orders by that count descending (ties by
 name; `low` is the low-attention file count) and `--reverse` flips the final
 order (the same order applies to the text table and the `--json` `dirs`
-array; an unknown `--sort` value exits 2):
+array; an unknown `--sort` value exits 2). `--limit N` and `--offset N`
+page the sorted table rows (text and the `--json` `dirs` array) while the
+`files`/`added`/`deleted`/`attention`/`low` summary stays full; `--json`
+echoes `limit`/`offset` when given (including `--offset 0`), an
+out-of-range page keeps only the table header, invalid values exit 2, and
+both flags require `--by-dir` (exit 2 without it):
 
 ```
 dir    files  added  deleted    low
