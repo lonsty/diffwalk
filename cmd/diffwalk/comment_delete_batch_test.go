@@ -155,6 +155,8 @@ func TestCommentDeleteBatchRollbackAndErrors(t *testing.T) {
 		{`{"id":"` + c1 + `"} {"id":"` + c2 + `"}`, "invalid JSON"},
 		{`{"id":"` + c1 + `"} trailing`, "invalid JSON"},
 		{`{"id":"` + c1 + `","sq":2}`, "invalid JSON"},
+		{`{"id":"` + c1 + `","id":"` + c1 + `"}`, "duplicate key"},
+		{`{"ID":"` + c1 + `"}`, "unknown field"},
 	} {
 		code, _, errs := r.run(t, tc.input, "delete", "--stdin", "--as", "Claude")
 		if code != 2 || !strings.Contains(errs, tc.want) {

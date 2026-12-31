@@ -1325,6 +1325,67 @@ func (e *MissingCommentError) Error() string {
 // Unwrap makes errors.Is(err, ErrCommentNotFound) hold for a missing id.
 func (e *MissingCommentError) Unwrap() error { return ErrCommentNotFound }
 
+// ResolveInput is one row of a batch resolve/reopen: the target comment and
+// its desired resolved state (true resolves, false reopens).
+type ResolveInput struct {
+	ID       string
+	Resolved bool
+}
+
+// SetResolvedEach applies the per-row resolved state in input order inside a
+// single transaction, using the same updated rows as SetResolvedMany. A
+// missing or foreign-repository id returns a *MissingCommentError naming it
+// and rolls the whole batch back, so either every row applies or none do. The
+// updated comments and their scope keys are read back inside the transaction
+// in input order.
+func (d *DB) SetResolvedEach(inputs []ResolveInput, actor Actor) ([]comment.Comment, []string, error) {
+	out := make([]comment.Comment, 0, len(inputs))
+	scopes := make([]string, 0, len(inputs))
+	if len(inputs) == 0 {
+		return out, scopes, nil
+	}
+	err := d.inTx(func(tx *sql.Tx) error {
+		out = out[:0]
+		scopes = scopes[:0]
+		now := nowMillis()
+		for _, in := range inputs {
+			var res sql.Result
+			var err error
+			if in.Resolved {
+				res, err = tx.Exec(`UPDATE comments SET resolved=1, resolved_by=?, resolved_source=?, resolved_at=?, updated_at=? WHERE repo_key=? AND id=?`,
+					actor.Name, string(actor.Source), now, now, d.repoKey, in.ID)
+			} else {
+				res, err = tx.Exec(`UPDATE comments SET resolved=0, resolved_by='', resolved_source='', resolved_at=NULL, updated_at=? WHERE repo_key=? AND id=?`,
+					now, d.repoKey, in.ID)
+			}
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				return &MissingCommentError{ID: in.ID}
+			}
+			var scopeKey string
+			if err := tx.QueryRow(`SELECT scope_key FROM comments WHERE repo_key=? AND id=?`, d.repoKey, in.ID).Scan(&scopeKey); err != nil {
+				return &MissingCommentError{ID: in.ID}
+			}
+			if err := d.touchScopeTx(tx, in.ID); err != nil {
+				return err
+			}
+			cm, err := d.getCommentTx(tx, in.ID)
+			if err != nil {
+				return err
+			}
+			out = append(out, cm)
+			scopes = append(scopes, scopeKey)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, scopes, nil
+}
+
 // SetResolvedMany marks every id resolved (recording actor and time) or
 // reopened (clearing the resolver fields) in one transaction. A missing or
 // foreign-repository id returns a *MissingCommentError naming it and rolls the

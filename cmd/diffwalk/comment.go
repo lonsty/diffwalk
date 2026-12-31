@@ -37,7 +37,9 @@ const commentUsage = `usage:
   diffwalk comment move <id> --path PATH (--new N | --old N) --as NAME [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment move --stdin --as NAME [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
+  diffwalk comment resolve --stdin --as NAME [--json]
   diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
+  diffwalk comment reopen --stdin --as NAME [--json]
   diffwalk comment delete <id>... [--all [--status open|resolved|outdated]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
   diffwalk comment delete <id> --seq N --as NAME [--json]
   diffwalk comment delete --stdin --as NAME [--json]
@@ -48,7 +50,13 @@ errors (exit code 2).
 resolve/reopen take one or more ids (comma-separated too) atomically, or
 --all [--path PATH]... [--author NAME]... [--text SUBSTR]... to act on every open/resolved comment in the scope
 (--path, --author and --text apply only with --all). --dry-run previews the batch
-(prints would-be changes) without modifying the database.
+(prints would-be changes) without modifying the database. resolve --stdin and
+reopen --stdin read JSONL rows {"id"} (apply the subcommand's action) or
+{"id","resolve":true|false} (per-row override) from standard input in one
+transaction: a bad row, duplicate id, missing id or unknown field rejects or
+rolls back the whole batch naming the input line; text prints one
+"<id> resolved by <as>" / "<id> reopened by <as>" line per row and --json
+prints an array of comment objects.
 --message - reads the message body from standard input (reply or edit).
 reply --stdin reads JSONL rows {"id","message"} from standard input (blank
 lines skipped; a row id and non-empty message are required; the same id may
@@ -3741,10 +3749,13 @@ func (c *commentCLI) cmdResolve(args []string, resolved bool) int {
 		sub = "reopen"
 		action = "reopened"
 	}
-	pf, err := parseFlagsMulti(args, []string{"as", "scope", "base", "head", "compare", "since", "until"}, []string{"all", "json", "dry-run"}, []string{"path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"as", "scope", "base", "head", "compare", "since", "until"}, []string{"all", "json", "dry-run", "stdin"}, []string{"path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
 		return 2
+	}
+	if pf.bools["stdin"] {
+		return c.cmdResolveBatch(sub, resolved, pf)
 	}
 	ids := splitIDArgs(pf.pos)
 	// Validate flag combinations before value checks so a caller who forgot
@@ -3872,6 +3883,206 @@ func bulkVerb(action string, dryRun bool) string {
 		return "would be " + action
 	}
 	return action
+}
+
+// commentResolveLine is one JSONL row of `comment resolve/reopen --stdin`.
+// Line is the 1-based input line number; a nil Resolve applies the
+// subcommand's action.
+type commentResolveLine struct {
+	Line    int    `json:"-"`
+	ID      string `json:"id"`
+	Resolve *bool  `json:"resolve,omitempty"`
+}
+
+// decodeStrictObject decodes exactly one JSON object from raw into v,
+// rejecting unknown fields, duplicate or mixed-case keys (a plain json
+// unmarshal would silently keep the last one) and trailing content. It is
+// used by the destructive batch commands so a key such as
+// {"id":"c1","resolve":true,"resolve":false} cannot silently win.
+func decodeStrictObject(raw []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return fmt.Errorf("unexpected trailing content")
+	}
+	// Second pass: check the raw top-level keys for duplicates and non-lower
+	// case spellings; decoding into a map would collapse duplicates first.
+	dec2 := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec2.Token()
+	if err != nil {
+		return err
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return fmt.Errorf("not a JSON object")
+	}
+	seen := map[string]bool{}
+	for dec2.More() {
+		kt, err := dec2.Token()
+		if err != nil {
+			return err
+		}
+		key, ok := kt.(string)
+		if !ok {
+			return fmt.Errorf("invalid object key")
+		}
+		if key != strings.ToLower(key) {
+			return fmt.Errorf("unknown field %q", key)
+		}
+		if seen[key] {
+			return fmt.Errorf("duplicate key %q", key)
+		}
+		seen[key] = true
+		var skip json.RawMessage
+		if err := dec2.Decode(&skip); err != nil {
+			return err
+		}
+	}
+	if _, err := dec2.Token(); err != nil {
+		return err
+	}
+	return nil
+}
+
+// parseCommentResolveBatch decodes JSONL rows, skipping blank lines, and
+// validates each row (id required, resolve a boolean when present, unique
+// ids, no unknown fields). Errors name the input line.
+func parseCommentResolveBatch(data string) ([]commentResolveLine, error) {
+	lines := strings.Split(data, "\n")
+	out := make([]commentResolveLine, 0, len(lines))
+	seen := map[string]int{}
+	for i, raw := range lines {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		var decoded struct {
+			ID      string          `json:"id"`
+			Resolve json.RawMessage `json:"resolve"`
+		}
+		if err := decodeStrictObject([]byte(raw), &decoded); err != nil {
+			return nil, fmt.Errorf("line %d: invalid JSON: %v", i+1, err)
+		}
+		row := commentResolveLine{Line: i + 1, ID: strings.TrimSpace(decoded.ID)}
+		if row.ID == "" {
+			return nil, fmt.Errorf("line %d: id is required", i+1)
+		}
+		if len(decoded.Resolve) > 0 {
+			if string(decoded.Resolve) == "null" {
+				return nil, fmt.Errorf("line %d: resolve needs true or false", i+1)
+			}
+			var b bool
+			if err := json.Unmarshal(decoded.Resolve, &b); err != nil {
+				return nil, fmt.Errorf("line %d: resolve needs true or false", i+1)
+			}
+			row.Resolve = &b
+		}
+		if prev, dup := seen[row.ID]; dup {
+			return nil, fmt.Errorf("line %d: duplicate action for %s (already on line %d)", i+1, row.ID, prev)
+		}
+		seen[row.ID] = i + 1
+		out = append(out, row)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no actions on standard input")
+	}
+	return out, nil
+}
+
+// cmdResolveBatch applies resolve/reopen --stdin rows in one transaction, so
+// a bad row or a missing comment leaves every comment unchanged.
+func (c *commentCLI) cmdResolveBatch(sub string, resolved bool, pf parsedFlags) int {
+	if len(pf.pos) > 0 {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: --stdin does not take comment ids\n", sub)
+		return 2
+	}
+	if pf.bools["all"] {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: --stdin cannot be combined with --all\n", sub)
+		return 2
+	}
+	if pf.bools["dry-run"] {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: --stdin does not support --dry-run\n", sub)
+		return 2
+	}
+	for _, f := range []string{"scope", "base", "head", "compare", "since", "until"} {
+		if _, ok := pf.values[f]; ok {
+			fmt.Fprintf(c.stderr, "diffwalk comment %s: --%s only applies with --all\n", sub, f)
+			return 2
+		}
+	}
+	for _, f := range []string{"path", "author", "text"} {
+		if pf.bools["__seen_"+f] {
+			fmt.Fprintf(c.stderr, "diffwalk comment %s: --%s only applies with --all\n", sub, f)
+			return 2
+		}
+	}
+	actor, ok := requireActor(c, pf)
+	if !ok {
+		return 2
+	}
+	if c.stdin == nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: --stdin needs a standard input stream\n", sub)
+		return 2
+	}
+	data, err := io.ReadAll(c.stdin)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: read stdin: %v\n", sub, err)
+		return 1
+	}
+	rows, err := parseCommentResolveBatch(string(data))
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
+		return 2
+	}
+	repo, db, ok := c.openRepoDB()
+	if !ok {
+		return 1
+	}
+	defer db.Close()
+	inputs := make([]store.ResolveInput, 0, len(rows))
+	verbs := make([]string, 0, len(rows))
+	for _, row := range rows {
+		want := resolved
+		if row.Resolve != nil {
+			want = *row.Resolve
+		}
+		inputs = append(inputs, store.ResolveInput{ID: row.ID, Resolved: want})
+		if want {
+			verbs = append(verbs, "resolved")
+		} else {
+			verbs = append(verbs, "reopened")
+		}
+	}
+	updated, scopes, err := db.SetResolvedEach(inputs, actor)
+	if err != nil {
+		var missing *store.MissingCommentError
+		if errors.As(err, &missing) {
+			line := 0
+			for _, row := range rows {
+				if row.ID == missing.ID {
+					line = row.Line
+					break
+				}
+			}
+			if line > 0 {
+				fmt.Fprintf(c.stderr, "diffwalk comment %s: line %d: comment %q not found in this repository; batch rolled back, nothing changed\n", sub, line, missing.ID)
+			} else {
+				fmt.Fprintf(c.stderr, "diffwalk comment %s: comment %q not found in this repository; batch rolled back, nothing changed\n", sub, missing.ID)
+			}
+			return 1
+		}
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
+		return 1
+	}
+	if pf.bools["json"] {
+		return c.encodeCLICommentsScoped(repo, db, updated, scopes, sub)
+	}
+	for i, cm := range updated {
+		fmt.Fprintf(c.stdout, "%s %s by %s\n", cm.ID, verbs[i], actor.Name)
+	}
+	return 0
 }
 
 // cmdResolveAll resolves (or reopens) every open (or resolved) comment in the
@@ -4201,13 +4412,8 @@ func parseCommentDeleteBatch(data string) ([]commentDeleteLine, error) {
 		}
 		// Delete is destructive: reject unknown fields so a typo like
 		// {"id":"c1","sq":2} cannot silently delete the whole thread.
-		dec := json.NewDecoder(bytes.NewReader([]byte(raw)))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&decoded); err != nil {
+		if err := decodeStrictObject([]byte(raw), &decoded); err != nil {
 			return nil, fmt.Errorf("line %d: invalid JSON: %v", i+1, err)
-		}
-		if _, err := dec.Token(); err != io.EOF {
-			return nil, fmt.Errorf("line %d: invalid JSON: unexpected trailing content", i+1)
 		}
 		row := commentDeleteLine{Line: i + 1, ID: strings.TrimSpace(decoded.ID)}
 		if row.ID == "" {
