@@ -64,7 +64,11 @@ the change list, the same set as list --stale) and keeps still-valid marks;
 with no stale marks it prints "no files" and writes nothing.
 Paths are resolved against the working directory and must be changed files of
 the current comparison. --stdin appends paths read from standard input
-(newline-separated, trimmed; with --null NUL-separated and verbatim, for
+(newline-separated, trimmed; a line starting with "{" is parsed as a JSONL
+object whose "path" field is taken, and the other mark list --jsonl fields
+status/added/deleted/lowAttention/reviewed/stale/stored are accepted (any JSON
+type) and ignored, so "mark list --jsonl | mark add --stdin" works; unknown fields, duplicate keys or an empty path
+exit 2 naming the line; with --null NUL-separated and verbatim, for
 "git diff -z --name-only"); --null needs --stdin, cannot be combined with
 --json, and NUL-terminates text rows. --all is mutually exclusive with paths
 and --stdin. --dry-run prints what would change without writing the store;
@@ -555,6 +559,61 @@ func (c *markCLI) selectChanged(sub string, st *markState, paths []string, all b
 	return out, true
 }
 
+// markStdinRow is the JSONL object form accepted by `mark add/remove
+// --stdin`: "path" is required; the other fields of the mark list --jsonl
+// shapes (status/added/deleted/lowAttention/reviewed for the default list,
+// stale for --stale, stored for --scope) are accepted as raw JSON and
+// ignored, so piping any of them into mark add/remove --stdin works.
+type markStdinRow struct {
+	Path         string          `json:"path"`
+	Status       json.RawMessage `json:"status,omitempty"`
+	Added        json.RawMessage `json:"added,omitempty"`
+	Deleted      json.RawMessage `json:"deleted,omitempty"`
+	LowAttention json.RawMessage `json:"lowAttention,omitempty"`
+	Reviewed     json.RawMessage `json:"reviewed,omitempty"`
+	Stale        json.RawMessage `json:"stale,omitempty"`
+	Stored       json.RawMessage `json:"stored,omitempty"`
+}
+
+// splitMarkStdinPaths reads mark add/remove stdin records: with null the
+// NUL-separated verbatim paths (git diff -z --name-only), otherwise one
+// trimmed record per line where a line starting with "{" is parsed as a JSONL
+// object and any other line is a plain path. JSONL errors name the 1-based
+// line number.
+func splitMarkStdinPaths(data string, null bool) ([]string, error) {
+	if null {
+		var out []string
+		for _, p := range strings.Split(data, "\x00") {
+			if p != "" {
+				out = append(out, p)
+			}
+		}
+		return out, nil
+	}
+	lines := strings.Split(data, "\n")
+	out := make([]string, 0, len(lines))
+	for i, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "{") {
+			var row markStdinRow
+			if err := decodeStrictObject([]byte(line), &row); err != nil {
+				return nil, fmt.Errorf("line %d: invalid JSON: %v", i+1, err)
+			}
+			row.Path = strings.TrimSpace(row.Path)
+			if row.Path == "" {
+				return nil, fmt.Errorf("line %d: path is required", i+1)
+			}
+			out = append(out, row.Path)
+			continue
+		}
+		out = append(out, line)
+	}
+	return out, nil
+}
+
 func (c *markCLI) cmdSet(args []string, add bool) int {
 	sub := "remove"
 	if add {
@@ -611,7 +670,11 @@ func (c *markCLI) cmdSet(args []string, add bool) int {
 			fmt.Fprintf(c.stderr, "diffwalk mark %s: read standard input: %v\n", sub, rerr)
 			return 2
 		}
-		fromStdin := splitStdinPaths(string(data), nullIn)
+		fromStdin, perr := splitMarkStdinPaths(string(data), nullIn)
+		if perr != nil {
+			fmt.Fprintf(c.stderr, "diffwalk mark %s: %v\n", sub, perr)
+			return 2
+		}
 		// A trailing newline after the final NUL record (e.g. printf 'a\0\n')
 		// is not a path: drop a lone newline/CR record in NUL mode.
 		if nullIn {

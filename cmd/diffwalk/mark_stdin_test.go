@@ -171,3 +171,93 @@ func TestMarkStdinOutputWriteFailure(t *testing.T) {
 type failWriter struct{}
 
 func (failWriter) Write([]byte) (int, error) { return 0, errors.New("write failed") }
+
+// TestMarkStdinJSONLLines checks JSONL {"path"} rows (alone, mixed with plain
+// paths, and piped from mark list --jsonl) plus error handling with line
+// numbers.
+func TestMarkStdinJSONLLines(t *testing.T) {
+	r := newMarkRepo(t)
+	// JSONL rows mark a.txt and b.txt; blank lines skipped.
+	input := "{\"path\":\"a.txt\"}\n\n{\"path\":\"b.txt\"}\n"
+	code, out, errs := runMarkIn(t, r.dir, input, "add", "--stdin")
+	if code != 0 || out != "a.txt reviewed\nb.txt reviewed\n" {
+		t.Fatalf("jsonl add: code=%d out=%q stderr=%q", code, out, errs)
+	}
+	if got := markListPaths(t, r.dir, "--reviewed"); strings.Join(got, ",") != "a.txt,b.txt" {
+		t.Fatalf("reviewed = %v", got)
+	}
+	// A marked mark list --jsonl output piped straight back into remove
+	// unmarks every row (other fields ignored).
+	code, listing, errs := runMark(t, r.dir, "list", "--jsonl")
+	if code != 0 {
+		t.Fatalf("list --jsonl: code=%d stderr=%q", code, errs)
+	}
+	code, out, errs = runMarkIn(t, r.dir, listing, "remove", "--stdin")
+	if code != 0 || !strings.Contains(out, "a.txt unreviewed") || !strings.Contains(out, "pkg/x_test.go unreviewed") {
+		t.Fatalf("piped remove: code=%d out=%q stderr=%q", code, out, errs)
+	}
+	if got := markListPaths(t, r.dir, "--reviewed"); len(got) != 0 {
+		t.Fatalf("still reviewed: %v", got)
+	}
+	// Mixed plain and JSONL lines; duplicates deduped.
+	code, out, errs = runMarkIn(t, r.dir, "a.txt\n{\"path\":\"b.txt\"}\n{\"path\":\"a.txt\"}\n", "add", "--stdin")
+	if code != 0 || out != "a.txt reviewed\nb.txt reviewed\n" {
+		t.Fatalf("mixed add: code=%d out=%q stderr=%q", code, out, errs)
+	}
+	// JSONL rows with the full markFileJSON field set are accepted.
+	full := `{"path":"pkg/x_test.go","status":"M","added":1,"deleted":0,"lowAttention":true,"reviewed":false}` + "\n"
+	code, out, errs = runMarkIn(t, r.dir, full, "add", "--stdin")
+	if code != 0 || out != "pkg/x_test.go reviewed\n" {
+		t.Fatalf("full jsonl add: code=%d out=%q stderr=%q", code, out, errs)
+	}
+	// --dry-run works with JSONL input.
+	code, out, _ = runMarkIn(t, r.dir, `{"path":"a.txt"}`, "remove", "--stdin", "--dry-run")
+	if code != 0 || out != "a.txt would be unmarked\n" {
+		t.Fatalf("jsonl dry-run: code=%d out=%q", code, out)
+	}
+	if got := markListPaths(t, r.dir, "--reviewed"); len(got) != 3 {
+		t.Fatalf("dry-run changed marks: %v", got)
+	}
+	// Errors exit 2 naming the line and write nothing.
+	for _, tc := range []struct{ input, want string }{
+		{"{\"id\":\"a.txt\"}\n{\"path\":\"b.txt\"}", "line 1: invalid JSON"},
+		{"{\"path\":\"a.txt\"}\n{\"path\":\"\"}", "line 2: path is required"},
+		{"{\"path\":\"a.txt\"}\n{\"path\":\"b.txt\",\"path\":\"c.txt\"}", "line 2: invalid JSON: duplicate key"},
+		{"{\"PATH\":\"a.txt\"}", "line 1: invalid JSON"},
+		{"{\"path\":\"a.txt\"} trailing", "line 1: invalid JSON"},
+	} {
+		code, _, errs := runMarkIn(t, r.dir, tc.input, "remove", "--stdin")
+		if code != 2 || !strings.Contains(errs, tc.want) {
+			t.Fatalf("input %q: code=%d stderr=%q (want %q)", tc.input, code, errs, tc.want)
+		}
+	}
+	if got := markListPaths(t, r.dir, "--reviewed"); len(got) != 3 {
+		t.Fatalf("errors changed marks: %v", got)
+	}
+	// Ignored fields may hold any JSON type, and --stale/--scope jsonl rows
+	// (extra stale/stored fields) pipe in too.
+	for _, input := range []string{
+		`{"path":"a.txt","added":"3"}` + "\n",
+		`{"path":"a.txt","stale":true}` + "\n",
+		`{"path":"a.txt","stored":true}` + "\n",
+	} {
+		if code, out, errs := runMarkIn(t, r.dir, input, "remove", "--stdin"); code != 0 || out != "a.txt unreviewed\n" {
+			t.Fatalf("input %q: code=%d out=%q stderr=%q", input, code, out, errs)
+		}
+	}
+	// --null mode does NOT parse JSONL: a NUL-separated JSON record is kept
+	// verbatim as a path and fails the changed-file check instead of being
+	// decoded to a.txt.
+	code, _, errs = runMarkIn(t, r.dir, `{"path":"a.txt"}`+"\x00", "add", "--stdin", "--null")
+	if code != 2 || !strings.Contains(errs, "not a changed file") {
+		t.Fatalf("null json literal: code=%d stderr=%q", code, errs)
+	}
+	// Plain NUL-separated path still works.
+	code, _, _ = runMarkIn(t, r.dir, "a.txt\x00", "add", "--stdin", "--null")
+	if code != 0 {
+		t.Fatalf("null add failed")
+	}
+	if got := markListPaths(t, r.dir, "--reviewed"); len(got) != 3 {
+		t.Fatalf("reviewed after null add = %v", got)
+	}
+}

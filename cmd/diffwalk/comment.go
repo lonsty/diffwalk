@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -3895,10 +3896,10 @@ type commentResolveLine struct {
 }
 
 // decodeStrictObject decodes exactly one JSON object from raw into v,
-// rejecting unknown fields, duplicate or mixed-case keys (a plain json
-// unmarshal would silently keep the last one) and trailing content. It is
-// used by the destructive batch commands so a key such as
-// {"id":"c1","resolve":true,"resolve":false} cannot silently win.
+// rejecting unknown fields, duplicate keys and trailing content (a plain json
+// unmarshal would silently keep the last duplicate). Keys must match a
+// struct JSON tag exactly (case-sensitively): Go's decoder matches field
+// names case-insensitively, so {"ID":"c1"} would otherwise be accepted.
 func decodeStrictObject(raw []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -3908,8 +3909,9 @@ func decodeStrictObject(raw []byte, v any) error {
 	if _, err := dec.Token(); err != io.EOF {
 		return fmt.Errorf("unexpected trailing content")
 	}
-	// Second pass: check the raw top-level keys for duplicates and non-lower
-	// case spellings; decoding into a map would collapse duplicates first.
+	// Second pass: check the raw top-level keys against the struct's exact
+	// JSON tag names and spot duplicates; decoding into a map would collapse
+	// duplicates first.
 	dec2 := json.NewDecoder(bytes.NewReader(raw))
 	tok, err := dec2.Token()
 	if err != nil {
@@ -3918,6 +3920,7 @@ func decodeStrictObject(raw []byte, v any) error {
 	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
 		return fmt.Errorf("not a JSON object")
 	}
+	allowed := jsonFieldNames(v)
 	seen := map[string]bool{}
 	for dec2.More() {
 		kt, err := dec2.Token()
@@ -3928,7 +3931,11 @@ func decodeStrictObject(raw []byte, v any) error {
 		if !ok {
 			return fmt.Errorf("invalid object key")
 		}
-		if key != strings.ToLower(key) {
+		if allowed != nil {
+			if !allowed[key] {
+				return fmt.Errorf("unknown field %q", key)
+			}
+		} else if key != strings.ToLower(key) {
 			return fmt.Errorf("unknown field %q", key)
 		}
 		if seen[key] {
@@ -3944,6 +3951,49 @@ func decodeStrictObject(raw []byte, v any) error {
 		return err
 	}
 	return nil
+}
+
+// jsonFieldNames returns the exact JSON tag names of a struct pointer (nil
+// when v is not a struct pointer), so decodeStrictObject can reject keys that
+// only matched a field case-insensitively (Go's decoder matches case-wise).
+func jsonFieldNames(v any) map[string]bool {
+	t := reflect.TypeOf(v)
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == nil || t.Kind() != reflect.Struct {
+		return nil
+	}
+	names := map[string]bool{}
+	var add func(t reflect.Type)
+	add = func(t reflect.Type) {
+		for i := 0; i < t.NumField(); i++ {
+			f := t.Field(i)
+			if !f.IsExported() {
+				continue
+			}
+			tag := strings.Split(f.Tag.Get("json"), ",")[0]
+			if tag == "-" {
+				continue
+			}
+			if f.Anonymous && tag == "" {
+				ft := f.Type
+				for ft.Kind() == reflect.Pointer {
+					ft = ft.Elem()
+				}
+				if ft.Kind() == reflect.Struct {
+					add(ft)
+					continue
+				}
+			}
+			if tag == "" {
+				tag = f.Name
+			}
+			names[tag] = true
+		}
+	}
+	add(t)
+	return names
 }
 
 // parseCommentResolveBatch decodes JSONL rows, skipping blank lines, and

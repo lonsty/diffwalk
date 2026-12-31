@@ -1509,7 +1509,12 @@ diffwalk mark prune [--dry-run] [--json] [--base REF] [--head REF] [--compare MO
   fingerprints), `remove` unmarks them and `clear` drops every stored mark of
   the scope (including stale marks of files no longer in the change list);
   `--all` applies add/remove to all changed files. `--stdin` appends paths
-  read from standard input (newline-separated, trimmed; with `--null`
+  read from standard input (newline-separated, trimmed; a line starting with
+  `{` is parsed as a JSONL object and its `path` field is taken, with the
+  other `mark list --jsonl` fields `status`/`added`/`deleted`/`lowAttention`/
+  `reviewed`/`stale`/`stored` accepted (any JSON type) and ignored so
+  `mark list [--stale|--scope KEY] --jsonl | diffwalk mark add --stdin` works; unknown fields, duplicate keys, trailing content or an empty
+  `path` exit 2 naming the line; with `--null`
   NUL-separated and verbatim, for `git diff -z --name-only | diffwalk mark add
   --stdin --null`); `--null` requires `--stdin`, cannot combine with `--json`
   and NUL-terminates the text rows; `--all` is mutually exclusive with paths
