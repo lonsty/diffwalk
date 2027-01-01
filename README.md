@@ -1663,7 +1663,7 @@ git command.
 
 ## Stats
 
-`diffwalk stats [--json|--jsonl] [--by-dir [--depth N]] [--sort path|files|added|deleted|low|avg|attention] [--reverse] [--limit N] [--offset N] [--base REF] [--head REF] [--compare MODE]`
+`diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status] [--sort path|files|added|deleted|low|avg|attention] [--reverse] [--limit N] [--offset N] [--base REF] [--head REF] [--compare MODE]`
 prints a read-only size summary of the current change set, derived from the
 work tree with the same comparison and ignore rules as the TUI and the
 mark/comment CLIs:
@@ -1690,12 +1690,12 @@ the `--json` `dirs` array and `--jsonl`; an unknown `--sort` value exits 2
 listing the accepted keys). `--by-dir --jsonl` prints one compact directory
 object (`dir`/`files`/`added`/`deleted`/`lowAttention`) per line in the
 sorted, paged order (no lines when there are no directories); `--jsonl`
-without `--by-dir` or combined with `--json` exits 2. `--limit N` and `--offset N`
-page the sorted table rows (text and the `--json` `dirs` array) while the
+without a grouping flag or combined with `--json` exits 2. `--limit N` and `--offset N`
+page the sorted table rows (text and the `--json` `dirs`/`statuses` array) while the
 `files`/`added`/`deleted`/`attention`/`low` summary stays full; `--json`
 echoes `limit`/`offset` when given (including `--offset 0`), an
 out-of-range page keeps only the table header, invalid values exit 2, and
-both flags require `--by-dir` (exit 2 without it):
+both flags require `--by-dir` or `--by-status` (exit 2 without one):
 
 ```
 dir    files  added  deleted    low
@@ -1704,11 +1704,27 @@ pkg        1     +1     -0      1
 sub        1     +1     -0      0
 ```
 
+`--by-status` appends a table grouped by each file's status letter (`A`/`M`/
+`D`/`R`/`?`, the same letters the file list shows; copies and typechanges are
+reported as A/M by the parser) with the same columns, ordering keys, reverse,
+paging and JSONL rules as `--by-dir`; default order follows the file list's
+status order A, D, M, R, then `?`. It cannot be combined with `--by-dir`
+(exit 2), and `--jsonl` emits one compact
+`status`/`files`/`added`/`deleted`/`lowAttention` object per line:
+
+```
+status  files  added  deleted    low
+A           1     +2     -0      0
+D           1     +0     -2      0
+M           2     +3     -1      1
+```
+
 `--json` prints one object with the same numbers (display labels `base` and
 `head`, resolvable commit revs `baseRev`/`headRev` — `headRev` is empty for
 the working tree — `compare`, `files{total,lowAttention}`, `added`, `deleted`,
 `attention{files,added,deleted}`, `low{files,added,deleted}`); the `dirs` array
-is included only with `--by-dir`. With no changed files the text output is
+is included only with `--by-dir`, and `byStatus: true` plus the `statuses`
+array only with `--by-status`. With no changed files the text output is
 `no files` (exit 0) and the JSON counts are zero. Binary and untracked files
 count as files with zero added/deleted lines. In a repository with no
 main/master or remote branch the base falls back to `HEAD` (HEAD versus the

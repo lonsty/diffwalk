@@ -23,7 +23,7 @@ type statsCLI struct {
 }
 
 const statsUsage = `usage:
-  diffwalk stats [--json|--jsonl] [--by-dir [--depth N]] [--sort path|files|added|deleted|low|avg|attention] [--reverse] [--limit N] [--offset N] [--base REF] [--head REF] [--compare MODE]
+  diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status] [--sort path|files|added|deleted|low|avg|attention] [--reverse] [--limit N] [--offset N] [--base REF] [--head REF] [--compare MODE]
 
 Prints a read-only size summary of the current change set: total files and
 low-attention files, added/deleted lines, and the split between normal
@@ -33,24 +33,29 @@ provide defaults); the same ignore rules as the TUI decide low-attention files.
 
   --by-dir        append a table grouped by the first path segment of each
                   changed file (root files are grouped under ".")
+  --by-status     append a table grouped by each file's status letter
+                  (A/M/D/R/?; copies/typechanges show as A/M); cannot be
+                  combined with --by-dir
   --depth N       with --by-dir, group by the first N path segments instead
                   (default 1; directories are joined with "/", root files
                   stay under "."; a file with fewer segments uses its parent)
-  --sort KEY      order the --by-dir rows: path (default, name ascending),
-                  files, added, deleted, low, avg (average changed lines per
-                  file) or attention (non-low-attention files) (counts
-                  descending; ties by name)
+  --sort KEY      order the --by-dir/--by-status rows: path (default, name
+                  ascending), files, added, deleted, low, avg (average changed
+                  lines per file) or attention (non-low-attention files)
+                  (counts descending; ties by name)
   --reverse       flip the final row order
-  --limit N       with --by-dir, keep at most the first N rows of the table
-                  (positive integer)
-  --offset N      with --by-dir, skip the first N rows of the table
-                  (non-negative integer); the summary still covers every file
+  --limit N       with --by-dir/--by-status, keep at most the first N rows
+                  of the table (positive integer)
+  --offset N      with --by-dir/--by-status, skip the first N rows of the
+                  table (non-negative integer); the summary still covers every file
   --json          print one JSON object with the same numbers instead of text
                   (base/head are display labels, baseRev/headRev the commit
-                  revs); the dirs array is included only with --by-dir
-  --jsonl         with --by-dir, print one compact JSON object per table row
-                  (dir/files/added/deleted/lowAttention) in the sorted, paged
-                  order; cannot be combined with --json
+                  revs); the dirs array is included only with --by-dir and
+                  byStatus/statuses only with --by-status
+  --jsonl         with --by-dir/--by-status, print one compact JSON object
+                  per table row (dir or status/files/added/deleted/
+                  lowAttention) in the sorted, paged order; cannot be
+                  combined with --json
   --base REF      base ref (default: derived like the TUI)
   --head REF      head ref (default: the working tree)
   --compare MODE  two-dot (default) or three-dot
@@ -83,21 +88,32 @@ type statsDirJSON struct {
 	LowAttention int    `json:"lowAttention"`
 }
 
+// statsStatusJSON is one row of the --by-status breakdown.
+type statsStatusJSON struct {
+	Status       string `json:"status"`
+	Files        int    `json:"files"`
+	Added        int    `json:"added"`
+	Deleted      int    `json:"deleted"`
+	LowAttention int    `json:"lowAttention"`
+}
+
 // statsResult is the JSON object of `stats --json`.
 type statsResult struct {
-	Base      string          `json:"base"`
-	Head      string          `json:"head"`
-	BaseRev   string          `json:"baseRev"`
-	HeadRev   string          `json:"headRev"`
-	Compare   string          `json:"compare"`
-	Files     statsFilesJSON  `json:"files"`
-	Added     int             `json:"added"`
-	Deleted   int             `json:"deleted"`
-	Attention statsGroupJSON  `json:"attention"`
-	Low       statsGroupJSON  `json:"low"`
-	Dirs      *[]statsDirJSON `json:"dirs,omitempty"`
-	Limit     *int            `json:"limit,omitempty"`
-	Offset    *int            `json:"offset,omitempty"`
+	Base      string             `json:"base"`
+	Head      string             `json:"head"`
+	BaseRev   string             `json:"baseRev"`
+	HeadRev   string             `json:"headRev"`
+	Compare   string             `json:"compare"`
+	Files     statsFilesJSON     `json:"files"`
+	Added     int                `json:"added"`
+	Deleted   int                `json:"deleted"`
+	Attention statsGroupJSON     `json:"attention"`
+	Low       statsGroupJSON     `json:"low"`
+	Dirs      *[]statsDirJSON    `json:"dirs,omitempty"`
+	ByStatus  bool               `json:"byStatus,omitempty"`
+	Statuses  *[]statsStatusJSON `json:"statuses,omitempty"`
+	Limit     *int               `json:"limit,omitempty"`
+	Offset    *int               `json:"offset,omitempty"`
 }
 
 func runStatsCLI(args []string) int {
@@ -106,7 +122,7 @@ func runStatsCLI(args []string) int {
 }
 
 func (c *statsCLI) run(args []string) int {
-	pf, err := parseFlags(args, []string{"base", "head", "compare", "scope", "sort", "depth", "limit", "offset"}, []string{"json", "jsonl", "by-dir", "reverse", "help"})
+	pf, err := parseFlags(args, []string{"base", "head", "compare", "scope", "sort", "depth", "limit", "offset"}, []string{"json", "jsonl", "by-dir", "by-status", "reverse", "help"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
 		return 2
@@ -148,17 +164,24 @@ func (c *statsCLI) run(args []string) int {
 		}
 		depth = n
 	}
+	byDir := pf.bools["by-dir"]
+	byStatus := pf.bools["by-status"]
+	if byDir && byStatus {
+		fmt.Fprintln(c.stderr, "diffwalk stats: --by-dir cannot be combined with --by-status")
+		return 2
+	}
+	grouped := byDir || byStatus
 	if pf.bools["json"] && pf.bools["jsonl"] {
 		fmt.Fprintln(c.stderr, "diffwalk stats: --jsonl cannot be combined with --json")
 		return 2
 	}
-	if pf.bools["jsonl"] && !pf.bools["by-dir"] {
-		fmt.Fprintln(c.stderr, "diffwalk stats: --jsonl only applies with --by-dir")
+	if pf.bools["jsonl"] && !grouped {
+		fmt.Fprintln(c.stderr, "diffwalk stats: --jsonl only applies with --by-dir or --by-status")
 		return 2
 	}
 	for _, f := range []string{"limit", "offset"} {
-		if _, has := pf.values[f]; has && !pf.bools["by-dir"] {
-			fmt.Fprintf(c.stderr, "diffwalk stats: --%s only applies with --by-dir\n", f)
+		if _, has := pf.values[f]; has && !grouped {
+			fmt.Fprintf(c.stderr, "diffwalk stats: --%s only applies with --by-dir or --by-status\n", f)
 			return 2
 		}
 	}
@@ -181,7 +204,14 @@ func (c *statsCLI) run(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
 		return 1
 	}
-	res := buildStatsResult(spec, files, pf.bools["by-dir"], depth)
+	res := buildStatsResult(spec, files, byDir, depth)
+	if byStatus {
+		statuses := buildStatsStatuses(files)
+		sortStatsStatuses(statuses, sortKey, pf.bools["reverse"])
+		paged := pageRows(statuses, offset, limit)
+		res.ByStatus = true
+		res.Statuses = &paged
+	}
 	if res.Dirs != nil {
 		sortStatsDirs(*res.Dirs, sortKey, pf.bools["reverse"])
 		paged := pageRows(*res.Dirs, offset, limit)
@@ -212,9 +242,17 @@ func (c *statsCLI) run(args []string) int {
 				}
 			}
 		}
+		if res.Statuses != nil {
+			for _, st := range *res.Statuses {
+				if err := enc.Encode(st); err != nil {
+					fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
+					return 1
+				}
+			}
+		}
 		return 0
 	}
-	if _, err := io.WriteString(c.stdout, renderStatsText(res, pf.bools["by-dir"])); err != nil {
+	if _, err := io.WriteString(c.stdout, renderStatsText(res, byDir, byStatus)); err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
 		return 1
 	}
@@ -273,6 +311,51 @@ func buildStatsResult(spec scopeSpec, files []diff.FileEntry, byDir bool, depth 
 	return res
 }
 
+// fileStatusKey returns the status letter used to group a file in
+// --by-status: the same letter the file tree/list shows (A/M/D/R/?; a
+// zero-value Status displays as M, matching statusOf).
+func fileStatusKey(st diff.Status) string {
+	if st == 0 {
+		return "M"
+	}
+	if k := st.String(); k != "" && k != "\x00" {
+		return k
+	}
+	return "?"
+}
+
+// buildStatsStatuses aggregates files by status letter, sorted by status name
+// so the default --sort path order is ascending letters.
+func buildStatsStatuses(files []diff.FileEntry) []statsStatusJSON {
+	byKey := map[string]*statsStatusJSON{}
+	for _, f := range files {
+		key := fileStatusKey(f.Status)
+		row := byKey[key]
+		if row == nil {
+			row = &statsStatusJSON{Status: key}
+			byKey[key] = row
+		}
+		row.Files++
+		row.Added += f.Added
+		row.Deleted += f.Deleted
+		if f.LowAttention {
+			row.LowAttention++
+		}
+	}
+	list := make([]statsStatusJSON, 0, len(byKey))
+	for _, row := range byKey {
+		list = append(list, *row)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		ri, rj := fileStatusRank(list[i].Status), fileStatusRank(list[j].Status)
+		if ri != rj {
+			return ri < rj
+		}
+		return list[i].Status < list[j].Status
+	})
+	return list
+}
+
 // statsSortKeys are the accepted --sort values for stats.
 var statsSortKeys = []string{"path", "files", "added", "deleted", "low", "avg", "attention"}
 
@@ -300,50 +383,88 @@ func parseStatsSort(raw string) (string, error) {
 	return "", fmt.Errorf("unknown --sort %q (use %s)", raw, strings.Join(statsSortKeys, ", "))
 }
 
-// sortStatsDirs orders the --by-dir rows in place: path ascending by name
-// (default) or files/added/deleted/low/avg/attention descending with name
-// ascending as the tie break; reverse flips the final order (ties included).
-func sortStatsDirs(dirs []statsDirJSON, key string, reverse bool) {
-	sort.SliceStable(dirs, func(i, j int) bool {
-		a, b := dirs[i], dirs[j]
+// statsGroupRow is the shared shape of one --by-dir/--by-status row (name
+// plus counts), so both use the same ordering rules.
+type statsGroupRow struct {
+	name                                string
+	files, added, deleted, lowAttention int
+	rank                                int // name comparator: status rank for --by-status
+	orig                                int // original slice index, so sort-back never collapses duplicates
+}
+
+// sortStatsGroupRows orders rows in place: name ascending (default, and the
+// tie break; rank first when set) or files/added/deleted/low/avg/attention
+// descending; reverse flips the final order (ties included).
+func sortStatsGroupRows(rows []statsGroupRow, key string, reverse bool) {
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
 		switch key {
 		case "files":
-			if a.Files != b.Files {
-				return a.Files > b.Files
+			if a.files != b.files {
+				return a.files > b.files
 			}
 		case "added":
-			if a.Added != b.Added {
-				return a.Added > b.Added
+			if a.added != b.added {
+				return a.added > b.added
 			}
 		case "deleted":
-			if a.Deleted != b.Deleted {
-				return a.Deleted > b.Deleted
+			if a.deleted != b.deleted {
+				return a.deleted > b.deleted
 			}
 		case "low":
-			if a.LowAttention != b.LowAttention {
-				return a.LowAttention > b.LowAttention
+			if a.lowAttention != b.lowAttention {
+				return a.lowAttention > b.lowAttention
 			}
 		case "avg":
 			// Average changed lines per file: compare ca/fa vs cb/fb by
 			// cross-multiplying in int64 (each operand widened before adding)
 			// so equal averages tie exactly instead of drifting on rounding.
 			// Rows built by buildStatsResult always have Files >= 1.
-			ca, cb := int64(a.Added)+int64(a.Deleted), int64(b.Added)+int64(b.Deleted)
-			if lhs, rhs := ca*int64(b.Files), cb*int64(a.Files); lhs != rhs {
+			ca, cb := int64(a.added)+int64(a.deleted), int64(b.added)+int64(b.deleted)
+			if lhs, rhs := ca*int64(b.files), cb*int64(a.files); lhs != rhs {
 				return lhs > rhs
 			}
 		case "attention":
-			aa, ab := a.Files-a.LowAttention, b.Files-b.LowAttention
+			aa, ab := a.files-a.lowAttention, b.files-b.lowAttention
 			if aa != ab {
 				return aa > ab
 			}
 		}
-		return a.Dir < b.Dir
+		if a.rank != b.rank {
+			return a.rank < b.rank
+		}
+		return a.name < b.name
 	})
 	if reverse {
-		for i, j := 0, len(dirs)-1; i < j; i, j = i+1, j-1 {
-			dirs[i], dirs[j] = dirs[j], dirs[i]
+		for i, j := 0, len(rows)-1; i < j; i, j = i+1, j-1 {
+			rows[i], rows[j] = rows[j], rows[i]
 		}
+	}
+}
+
+// sortStatsDirs orders the --by-dir rows (see sortStatsGroupRows).
+func sortStatsDirs(dirs []statsDirJSON, key string, reverse bool) {
+	orig := append([]statsDirJSON(nil), dirs...)
+	rows := make([]statsGroupRow, len(orig))
+	for i, d := range orig {
+		rows[i] = statsGroupRow{name: d.Dir, files: d.Files, added: d.Added, deleted: d.Deleted, lowAttention: d.LowAttention, orig: i}
+	}
+	sortStatsGroupRows(rows, key, reverse)
+	for i, r := range rows {
+		dirs[i] = orig[r.orig]
+	}
+}
+
+// sortStatsStatuses orders the --by-status rows (see sortStatsGroupRows).
+func sortStatsStatuses(statuses []statsStatusJSON, key string, reverse bool) {
+	orig := append([]statsStatusJSON(nil), statuses...)
+	rows := make([]statsGroupRow, len(orig))
+	for i, st := range orig {
+		rows[i] = statsGroupRow{name: st.Status, files: st.Files, added: st.Added, deleted: st.Deleted, lowAttention: st.LowAttention, rank: fileStatusRank(st.Status), orig: i}
+	}
+	sortStatsGroupRows(rows, key, reverse)
+	for i, r := range rows {
+		statuses[i] = orig[r.orig]
 	}
 }
 
@@ -429,10 +550,10 @@ func plusPrefix(n int) string  { return fmt.Sprintf("+%d", n) }
 func minusPrefix(n int) string { return fmt.Sprintf("-%d", n) }
 
 // renderStatsText formats the text report: the summary block and, when
-// byDir is set and there are files, the aligned directory table.
-func renderStatsText(res statsResult, byDir bool) string {
-	// byDir is only true when res.Dirs was populated by buildStatsResult; the
-	// caller passes the flag so an empty change set still skips the table.
+// byDir or byStatus is set and there are files, the aligned table.
+func renderStatsText(res statsResult, byDir, byStatus bool) string {
+	// byDir/byStatus are only true when the rows were populated; the caller
+	// passes the flags so an empty change set still skips the table.
 	if res.Files.Total == 0 {
 		return "no files\n"
 	}
@@ -442,28 +563,39 @@ func renderStatsText(res statsResult, byDir bool) string {
 	fmt.Fprintf(&b, "deleted   : %s\n", minusPrefix(res.Deleted))
 	fmt.Fprintf(&b, "attention : %s  (%s %s)\n", pluralFiles(res.Attention.Files), plusPrefix(res.Attention.Added), minusPrefix(res.Attention.Deleted))
 	fmt.Fprintf(&b, "low       : %s  (%s %s)\n", pluralFiles(res.Low.Files), plusPrefix(res.Low.Added), minusPrefix(res.Low.Deleted))
-	if !byDir || res.Dirs == nil {
-		return b.String()
+	if byDir && res.Dirs != nil {
+		b.WriteString("\n")
+		rows := make([][5]string, 0, len(*res.Dirs))
+		for _, d := range *res.Dirs {
+			rows = append(rows, [5]string{d.Dir, fmt.Sprint(d.Files), plusPrefix(d.Added), minusPrefix(d.Deleted), fmt.Sprint(d.LowAttention)})
+		}
+		writeStatsTable(&b, "dir", rows)
 	}
-	b.WriteString("\n")
-	writeStatsDirTable(&b, *res.Dirs)
+	if byStatus && res.Statuses != nil {
+		b.WriteString("\n")
+		rows := make([][5]string, 0, len(*res.Statuses))
+		for _, st := range *res.Statuses {
+			rows = append(rows, [5]string{st.Status, fmt.Sprint(st.Files), plusPrefix(st.Added), minusPrefix(st.Deleted), fmt.Sprint(st.LowAttention)})
+		}
+		writeStatsTable(&b, "status", rows)
+	}
 	return b.String()
 }
 
-// writeStatsDirTable renders the --by-dir table with right-aligned numbers
-// under fixed minimum column widths (dir 5, files/added/deleted/low 5 each).
-// The last column is right-aligned without trailing padding.
-func writeStatsDirTable(b *strings.Builder, dirs []statsDirJSON) {
+// writeStatsTable renders a five-column breakdown table (header + rows) with
+// right-aligned numbers under fixed minimum column widths; the last column is
+// right-aligned without trailing padding.
+func writeStatsTable(b *strings.Builder, header string, rows [][5]string) {
 	widths := [5]int{5, 5, 5, 5, 5}
-	rows := make([][5]string, 0, len(dirs))
-	for _, d := range dirs {
-		cells := [5]string{d.Dir, fmt.Sprint(d.Files), plusPrefix(d.Added), minusPrefix(d.Deleted), fmt.Sprint(d.LowAttention)}
+	if w := ansi.StringWidth(header); w > widths[0] {
+		widths[0] = w
+	}
+	for _, cells := range rows {
 		for i, c := range cells {
 			if w := ansi.StringWidth(c); w > widths[i] {
 				widths[i] = w
 			}
 		}
-		rows = append(rows, cells)
 	}
 	writeRow := func(cells [5]string) {
 		var line strings.Builder
@@ -486,7 +618,7 @@ func writeStatsDirTable(b *strings.Builder, dirs []statsDirJSON) {
 		b.WriteString(strings.TrimRight(line.String(), " "))
 		b.WriteByte('\n')
 	}
-	writeRow([5]string{"dir", "files", "added", "deleted", "low"})
+	writeRow([5]string{header, "files", "added", "deleted", "low"})
 	for _, cells := range rows {
 		writeRow(cells)
 	}

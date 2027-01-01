@@ -227,7 +227,7 @@ func buildBashCompletion() string {
 	fmt.Fprintf(&b, "      --compare) COMPREPLY=( $(compgen -W %q -- \"${cur}\") ) ;;\n", "two-dot three-dot")
 	fmt.Fprintf(&b, "      --base|--head|--depth|--limit|--offset) ;;\n")
 	fmt.Fprintf(&b, "      --sort) COMPREPLY=( $(compgen -W %q -- \"${cur}\") ) ;;\n", "path files added deleted low avg attention")
-	fmt.Fprintf(&b, "      *) COMPREPLY=( $(compgen -W %q -- \"${cur}\") ) ;;\n", "--json --jsonl --by-dir --depth --sort --reverse --limit --offset --base --head --compare two-dot three-dot help -h --help")
+	fmt.Fprintf(&b, "      *) COMPREPLY=( $(compgen -W %q -- \"${cur}\") ) ;;\n", "--json --jsonl --by-dir --by-status --depth --sort --reverse --limit --offset --base --head --compare two-dot three-dot help -h --help")
 	fmt.Fprintf(&b, "    esac; return 0; fi\n")
 	fmt.Fprintf(&b, "  if [[ \"--compare\" == \"${cmd}\" || \"--debug-diff\" == \"${cmd}\" ]]; then return 0; fi\n")
 	fmt.Fprintf(&b, "  if [[ ${COMP_CWORD} -eq 2 ]]; then case \"${cmd}\" in\n")
@@ -265,7 +265,7 @@ func buildZshCompletion() string {
 	b.WriteString("  local cmd=\"${words[2]}\" sub=\"${words[3]}\"\n")
 	b.WriteString("  if [[ \"${cmd}\" == \"completion\" ]]; then if (( CURRENT == 3 )); then compadd -- bash zsh fish help; fi; return; fi\n")
 	b.WriteString("  if [[ \"${cmd}\" == \"doctor\" ]]; then compadd -- --json help -h --help; return; fi\n")
-	b.WriteString("  if [[ \"${cmd}\" == \"stats\" ]]; then\n    case \"${words[CURRENT-1]}\" in\n      --compare) compadd -- two-dot three-dot ;;\n      --base|--head|--depth|--limit|--offset) ;;\n      --sort) compadd -- path files added deleted low avg attention ;;\n      --*) compadd -- --json --jsonl --by-dir --depth --sort --reverse --limit --offset --base --head --compare --help ;;\n      *) compadd -- --json --jsonl --by-dir --depth --sort path files added deleted low avg attention --reverse --limit --offset --base --head --compare help -h --help ;;\n    esac; return; fi\n")
+	b.WriteString("  if [[ \"${cmd}\" == \"stats\" ]]; then\n    case \"${words[CURRENT-1]}\" in\n      --compare) compadd -- two-dot three-dot ;;\n      --base|--head|--depth|--limit|--offset) ;;\n      --sort) compadd -- path files added deleted low avg attention ;;\n      --*) compadd -- --json --jsonl --by-dir --by-status --depth --sort --reverse --limit --offset --base --head --compare --help ;;\n      *) compadd -- --json --jsonl --by-dir --by-status --depth --sort path files added deleted low avg attention --reverse --limit --offset --base --head --compare help -h --help ;;\n    esac; return; fi\n")
 	b.WriteString("  if [[ \"${cmd}\" == \"comment\" && \"${sub}\" == \"summary\" ]]; then\n    case \"${words[CURRENT-1]}\" in\n      --depth|--scope|--base|--head|--compare|--path|--author|--text|--since|--until|--limit|--offset) ;;\n      --status) compadd -- open resolved outdated unresolved ;;\n      --sort) compadd -- path total open resolved outdated updated ;;\n      --*) compadd -- --json --jsonl --by-dir --by-author --depth --sort --reverse --limit --offset --status --path --author --text --since --until --scope --base --head --compare --help ;;\n      *) compadd -- --json --jsonl --by-dir --by-author --depth --sort path total open resolved outdated updated --reverse --limit --offset --status open resolved outdated --path --author --text --since --until --scope --base --head --compare help -h --help ;;\n    esac; return; fi\n")
 	b.WriteString("  if [[ \"${cmd}\" == --* ]]; then return; fi\n")
 	b.WriteString("  if (( CURRENT == 3 )); then\n    case \"${cmd}\" in\n")
@@ -307,7 +307,7 @@ func buildFishCompletion() string {
 	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from doctor' -a '--json help -h --help'\n")
 	// stats: flags are offered only when the previous token is not a
 	// value-taking option; --compare offers its fixed values.
-	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from stats; and not __fish_seen_subcommand_from --base --head --compare --sort --depth --limit --offset' -a '--json --jsonl --by-dir --depth --sort path files added deleted low avg attention --reverse --limit --offset --base --head --compare help -h --help'\n")
+	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from stats; and not __fish_seen_subcommand_from --base --head --compare --sort --depth --limit --offset' -a '--json --jsonl --by-dir --by-status --depth --sort path files added deleted low avg attention --reverse --limit --offset --base --head --compare help -h --help'\n")
 	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from stats; and __fish_prev_arg_in --sort' -a 'path files added deleted low avg attention'\n")
 	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from stats; and __fish_prev_arg_in --compare' -a 'two-dot three-dot'\n")
 	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from comment; and __fish_seen_subcommand_from summary; and not __fish_seen_subcommand_from --depth --scope --base --head --compare --path --author --text --since --until --sort --limit --offset' -a '%s'\n", "--json --jsonl --by-dir --by-author --depth --sort path total open resolved outdated updated --reverse --limit --offset --status open resolved outdated --path --author --text --since --until --scope --base --head --compare help -h --help")
