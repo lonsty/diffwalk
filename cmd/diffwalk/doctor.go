@@ -21,9 +21,13 @@ const doctorUsage = `usage:
   diffwalk doctor [--json|--jsonl]
 
 Checks the runtime environment read-only, in this fixed order: version, git,
-delta, repo, ignore, store, claude, env. Each line is "<name>  <status>  <detail>"
-with status ok, warn or fail. Exit code 0 when nothing failed, 1 when any check
-is fail, 2 on usage errors. --json prints {"checks":[{name,status,detail}],"ok":bool}
+delta, repo, ignore, store, claude, env, config, history. Each line is
+"<name>  <status>  <detail>" with status ok, warn or fail. config reports the
+global config file path, whether it exists and parses, and the settings that
+override defaults as "key=value (file|env)"; history reports
+$DIFFWALK_HOME/history.json (absent = ok; corrupt JSON = fail; an unsupported
+version = warn, never overwritten). Exit code 0 when nothing failed, 1 when any
+check is fail, 2 on usage errors. --json prints {"checks":[{name,status,detail}],"ok":bool}
 instead; --jsonl prints one compact {name,status,detail} object per check (no
 outer ok) and cannot be combined with --json. doctor never creates the
 database or any directory and never runs a writing git command.
@@ -131,6 +135,8 @@ func (c *doctorCLI) collect() doctorReport {
 	add(c.checkStore())
 	add(c.checkClaude())
 	add(c.checkEnv())
+	add(c.checkConfig())
+	add(c.checkHistory())
 	return rep
 }
 
@@ -303,4 +309,125 @@ func (c *doctorCLI) checkEnv() doctorCheck {
 		return doctorCheck{"env", "warn", baseDetail + "; config invalid: " + err.Error()}
 	}
 	return doctorCheck{"env", "ok", baseDetail + "; config: " + path}
+}
+
+// doctorConfigKeys are the config file keys reported by checkConfig, in a
+// stable order. Each maps to its DIFFWALK_* environment override.
+var doctorConfigKeys = []struct{ key, env string }{
+	{"base", "DIFFWALK_BASE"},
+	{"compare", "DIFFWALK_COMPARE"},
+	{"layout", "DIFFWALK_LAYOUT"},
+	{"theme", "DIFFWALK_THEME"},
+	{"icons", "DIFFWALK_ICONS"},
+	{"whitespace", "DIFFWALK_WHITESPACE"},
+}
+
+// checkConfig reports the global config file state and every setting that
+// overrides the built-in default, env first (DIFFWALK_*) then the file, as
+// "key=value (env|file)". A malformed file is a warn (like the env check's
+// config note) so a broken file is visible without failing doctor.
+func (c *doctorCLI) checkConfig() doctorCheck {
+	path := config.Path()
+	if path == "" {
+		return doctorCheck{"config", "warn", "cannot resolve the config path (HOME and XDG_CONFIG_HOME unset)"}
+	}
+	cfg, err := config.LoadFile(path)
+	if _, statErr := os.Stat(path); statErr != nil && os.IsNotExist(statErr) {
+		detail := "absent (" + path + ")"
+		detail += doctorConfigOverridesSuffix(config.Config{})
+		return doctorCheck{"config", "ok", detail}
+	}
+	if err != nil {
+		return doctorCheck{"config", "warn", "config invalid: " + err.Error() + doctorConfigOverridesSuffix(config.Config{})}
+	}
+	return doctorCheck{"config", "ok", "config: " + path + doctorConfigOverridesSuffix(cfg)}
+}
+
+// doctorConfigOverridesSuffix renders "; overrides: ..." or "; defaults".
+func doctorConfigOverridesSuffix(cfg config.Config) string {
+	if over := doctorConfigOverrides(cfg); over != "" {
+		return "; overrides: " + over
+	}
+	return "; defaults"
+}
+
+// doctorConfigOverrides lists the settings that differ from the built-in
+// defaults using the same resolution as `config show` (resolveSetting):
+// env wins over the file, an invalid env value falls back to the default
+// rather than being reported as active, and NO_COLOR forces theme=mono (env).
+// File values were validated on load, so they are always normalized.
+func doctorConfigOverrides(cfg config.Config) string {
+	var parts []string
+	for _, kv := range doctorConfigKeys {
+		envVal := ""
+		if v := strings.TrimSpace(os.Getenv(kv.env)); v != "" {
+			envVal = v
+		}
+		fileVal := strings.TrimSpace(cfg.Get(kv.key))
+		set := resolveSetting(kv.key, envVal, fileVal)
+		if set.Source == "default" && set.Value == configDefaults[kv.key] {
+			continue
+		}
+		src := "file"
+		if set.Source == "env" {
+			src = "env"
+		}
+		parts = append(parts, kv.key+"="+set.Value+" ("+src+")")
+	}
+	return strings.Join(parts, " ")
+}
+
+// doctorHistoryFile mirrors $DIFFWALK_HOME/history.json (ui historyFile).
+type doctorHistoryFile struct {
+	Version   int                 `json:"version"`
+	Histories map[string][]string `json:"histories"`
+}
+
+// checkHistory reports the persisted query-history file: a missing file is
+// ok (absent), corrupt JSON is a fail (the UI reports it and starts empty), an
+// unsupported version is a warn because it is never overwritten, and a valid
+// file reports its input kinds and entry counts.
+// doctorHistoryKinds are the history.json keys the UI actually loads
+// (ui.historyKey); unknown keys are ignored at load time and not counted.
+var doctorHistoryKinds = map[string]bool{
+	"tree-filter": true, "diff-search": true, "picker-search": true,
+	"repo-filter": true, "help-search": true, "claude-filter": true,
+	"comments-filter": true,
+}
+
+func (c *doctorCLI) checkHistory() doctorCheck {
+	home := store.HomeDir()
+	path := filepath.Join(home, "history.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return doctorCheck{"history", "ok", "absent (" + path + ")"}
+		}
+		return doctorCheck{"history", "fail", fmt.Sprintf("%s: %v", path, err)}
+	}
+	var hf doctorHistoryFile
+	if err := json.Unmarshal(data, &hf); err != nil {
+		return doctorCheck{"history", "fail", fmt.Sprintf("%s: %v", path, err)}
+	}
+	if hf.Version != 1 {
+		return doctorCheck{"history", "warn", fmt.Sprintf("unsupported history version %d (not overwritten): %s", hf.Version, path)}
+	}
+	kinds, entries := 0, 0
+	for key, list := range hf.Histories {
+		if !doctorHistoryKinds[key] {
+			continue
+		}
+		n := 0
+		for _, e := range list {
+			if strings.TrimSpace(e) != "" {
+				n++
+			}
+		}
+		if n == 0 {
+			continue
+		}
+		kinds++
+		entries += n
+	}
+	return doctorCheck{"history", "ok", fmt.Sprintf("%s (%d inputs, %d entries)", path, kinds, entries)}
 }

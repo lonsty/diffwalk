@@ -52,7 +52,7 @@ func TestDoctorTextAndJSON(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("doctor: code=%d stderr=%q\n%s", code, errs, out)
 	}
-	names := []string{"version", "git", "delta", "repo", "ignore", "store", "claude", "env"}
+	names := []string{"version", "git", "delta", "repo", "ignore", "store", "claude", "env", "config", "history"}
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	if len(lines) != len(names) {
 		t.Fatalf("lines = %d: %q", len(lines), out)

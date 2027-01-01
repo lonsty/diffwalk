@@ -1808,7 +1808,18 @@ order, one line per check (`<name>  <status>  <detail>`, status `ok`/`warn`/
 - `claude` — the Claude sessions directory used by `comment sessions`/`send`
   (`warn` when missing);
 - `env` — any non-empty `DIFFWALK_*` overrides (including the plugin's
-  `DIFFWALK_PANE_SIZE`/`DIFFWALK_PLUGIN_NEW`, plus `NO_COLOR`) in effect.
+  `DIFFWALK_PANE_SIZE`/`DIFFWALK_PLUGIN_NEW`, plus `NO_COLOR`) in effect;
+- `config` — the global config file (`$XDG_CONFIG_HOME/diffwalk/config`):
+  `ok` `absent (<path>)` when missing, `ok` with the path and the settings
+  that override defaults as `key=value (file)` / `key=value (env)` (env wins,
+  invalid env values are ignored like `config show`, `NO_COLOR` reports
+  `theme=mono (env)`; `; defaults` when none override), `warn`
+  `config invalid: ...` when it does not parse, `warn` when the path cannot be
+  resolved;
+- `history` — `$DIFFWALK_HOME/history.json` (query input history): `ok`
+  `absent (<path>)` when missing, `ok` with `<K> inputs, <N> entries` when
+  readable (only the UI's known input kinds and non-blank entries count), `warn` `unsupported history version N (not overwritten)` for a
+  newer schema, `fail` when the JSON is corrupt.
 
 Exit code 0 when nothing failed, 1 when any check is `fail`, 2 on usage errors.
 `--json` prints `{"checks":[{name,status,detail}],"ok":bool}` in the same order;
