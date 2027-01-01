@@ -20,7 +20,7 @@ The zsh script registers itself with compdef, so eval "$(diffwalk completion zsh
 also works in the current shell.
 
 The scripts complete the top-level options and subcommands (comment, ignore,
-mark, completion, doctor, stats, config), each subcommand's sub-subcommands and
+mark, bookmark, completion, doctor, stats, config), each subcommand's sub-subcommands and
 flags, and the fixed values of value-taking options (--compare, --status,
 --sort, --source): after such an option only its values are offered, and
 after a free-form value option (--path, --base, ...) no flag words are offered.
@@ -328,6 +328,36 @@ var completionGroups = []completionGroup{
 		},
 	},
 	{
+		name: "bookmark",
+		subs: []string{"list", "add", "remove", "clear", "help"},
+		subOpts: map[string][]completionOpt{
+			"list": {
+				completionBool("--json"), completionBool("--jsonl"), completionValue("--scope"),
+				completionValue("--path"),
+				completionEnum("--sort", "path", "line"), completionBool("--reverse"),
+				completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+			},
+			"add": {
+				completionValue("--path"), completionValue("--new"), completionValue("--old"),
+				completionBool("--dry-run"), completionBool("--json"),
+				completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+			},
+			"remove": {
+				completionValue("--path"), completionValue("--new"), completionValue("--old"),
+				completionBool("--dry-run"), completionBool("--json"),
+				completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+			},
+			"clear": {
+				completionBool("--dry-run"), completionBool("--json"),
+				completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+			},
+		},
+	},
+	{
 		name: "config",
 		subs: []string{"path", "show", "init", "set", "unset", "help"},
 		subOpts: map[string][]completionOpt{
@@ -403,7 +433,7 @@ func topCompareValues() []string {
 }
 
 func completionTopWords() []string {
-	words := []string{"comment", "ignore", "mark", "completion", "doctor", "stats", "config"}
+	words := []string{"comment", "ignore", "mark", "bookmark", "completion", "doctor", "stats", "config"}
 	return append(words, optNames(completionTopOpts)...)
 }
 

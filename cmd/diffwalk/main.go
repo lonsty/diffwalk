@@ -30,6 +30,7 @@ usage:
   diffwalk comment <list|export|scopes|summary|show|add|move|reply|edit|resolve|reopen|delete> [options]
   diffwalk ignore <check|rules|path|init> [options]
   diffwalk mark <list|add|remove|clear|prune> [options]
+  diffwalk bookmark <list|add|remove|clear> [options]
   diffwalk completion <bash|zsh|fish>
   diffwalk doctor [--json|--jsonl]
   diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status|--by-file] [--path PATTERN]... [--sort path|files|added|deleted|low|avg|attention|status] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
@@ -106,6 +107,9 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "mark" {
 		os.Exit(runMarkCLI(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "bookmark" {
+		os.Exit(runBookmarkCLI(os.Args[2:]))
 	}
 	if len(os.Args) > 1 && os.Args[1] == "completion" {
 		os.Exit(runCompletionCLI(os.Args[2:]))

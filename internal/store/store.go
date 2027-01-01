@@ -510,6 +510,12 @@ func (d *DB) MarkedPaths(scope string) []string {
 	return out
 }
 
+// BookmarkRow is one deleted bookmark row returned by DeleteBookmarks.
+type BookmarkRow struct {
+	Path      string
+	AnchorKey string
+}
+
 // LoadBookmarks returns every stored bookmark of scope as path ->
 // anchor key -> true. Read errors and a nil/empty scope yield an empty map.
 func (d *DB) LoadBookmarks(scope string) map[string]map[string]bool {
@@ -564,6 +570,53 @@ func (d *DB) SetBookmark(scope, mode, kind, baseCommit, path, anchorKey string, 
 			d.repoKey, scope, path, anchorKey)
 		return err
 	})
+}
+
+// DeleteBookmarks removes every bookmark of scope in one transaction and
+// returns the deleted (path, anchor key) rows in path/anchor order, so a
+// caller can report exactly what was removed even when a concurrent writer
+// added or removed a bookmark between its read and this delete. A missing
+// scope removes nothing and is not created; when rows were deleted the
+// scope's updated_at is advanced so the scope list reflects the change.
+func (d *DB) DeleteBookmarks(scope string) ([]BookmarkRow, error) {
+	if d == nil || d.sql == nil {
+		return nil, fmt.Errorf("bookmark store is not available")
+	}
+	if scope == "" {
+		return nil, fmt.Errorf("bookmark needs a scope key")
+	}
+	var removed []BookmarkRow
+	err := d.inTx(func(tx *sql.Tx) error {
+		rows, err := tx.Query(`SELECT path, anchor_key FROM bookmarks WHERE repo_key=? AND scope_key=? ORDER BY path, anchor_key`, d.repoKey, scope)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var r BookmarkRow
+			if err := rows.Scan(&r.Path, &r.AnchorKey); err != nil {
+				rows.Close()
+				return err
+			}
+			removed = append(removed, r)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		if len(removed) == 0 {
+			return nil
+		}
+		if _, err := tx.Exec(`DELETE FROM bookmarks WHERE repo_key=? AND scope_key=?`, d.repoKey, scope); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE scopes SET updated_at=? WHERE repo_key=? AND scope_key=?`, nowMillis(), d.repoKey, scope)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return removed, nil
 }
 
 // SaveMarks persists the mark changes for scope: reviewed paths in files are

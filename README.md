@@ -1824,6 +1824,51 @@ diffwalk mark prune [--dry-run] [--json] [--base REF] [--head REF] [--compare MO
   (plus `dryRun: true` under `--dry-run`); `--dry-run` writes nothing; a
   failed store write exits 1 without printing success rows.
 
+## Bookmark CLI
+
+`diffwalk bookmark` reads and updates diff page bookmarks (the `B` key in the
+TUI) outside the TUI:
+
+Every `diffwalk bookmark` subcommand accepts `-h` / `--help` anywhere and
+prints this usage with exit 0.
+
+```bash
+diffwalk bookmark list [--json|--jsonl] [--scope KEY] [--path PATTERN]... [--sort path|line] [--reverse] [--base REF] [--head REF] [--compare MODE]
+diffwalk bookmark add (PATH:LINE | --path PATH (--new N | --old M)) [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
+diffwalk bookmark remove (PATH:LINE | --path PATH (--new N | --old M)) [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
+diffwalk bookmark clear [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
+```
+
+- Bookmarks are stored per repository and review scope in the same global
+  SQLite database as marks and comments, keyed by repo-relative path and line
+  anchor (`n:<new>` new side, `o:<old>` deletions). The comparison is derived
+  from the work tree like the mark and comment CLIs (`DIFFWALK_BASE` and
+  `DIFFWALK_COMPARE` provide defaults). `--scope` is only accepted by `list`
+  (`add`/`remove`/`clear` reject it with exit 2).
+- `list` prints `<path>:<line>  new N` (or `old M`) rows in path order;
+  `--sort line` orders by line first, `--reverse` flips either order;
+  `--path PATTERN` (repeatable, the same gitignore-style glob as `mark`
+  `--path`, union) keeps matching paths. No bookmarks prints `no bookmarks`.
+  `--json` outputs `{scope,base,head,compare,bookmarks:[{path,old,new,line,anchorKey}]}`;
+  `--jsonl` prints one bookmark object per line. `--scope KEY` lists an
+  explicit stored scope without deriving the comparison (`--json` carries
+  `stored:true` and omits base/head/compare).
+- `add`/`remove` take a new-side `PATH:LINE` or `--path PATH` with
+  `--new N` / `--old M` (mutually exclusive, positive integers) and are
+  idempotent (`changed:false` when the bookmark already has the requested
+  state). Text output is `bookmarked <path>:<line>` / `unbookmarked
+  <path>:<line>` (dry-run: `would be bookmarked` / `would be unbookmarked`);
+  `--json` outputs `{action,scope,path,old,new,anchorKey,changed}` plus
+  `dryRun:true` under `--dry-run`.
+- `clear` removes every bookmark of the current derived scope: text prints
+  one `<path>:<line>  cleared` row per bookmark (`no bookmarks` when none,
+  dry-run rows read `would be cleared`); `--json` outputs
+  `{action:"cleared",scope,paths,count}` plus `dryRun:true` under
+  `--dry-run`.
+- Read-only commands (`list`, every `--dry-run`) and a `clear` with nothing
+  to remove open the store read-only and never create the database; usage
+  errors exit 2 and repository/scope errors exit 1.
+
 ## Doctor
 
 `diffwalk doctor [--json|--jsonl]` checks the runtime environment read-only, in a fixed
@@ -2020,7 +2065,7 @@ diffwalk completion fish > ~/.config/fish/completions/diffwalk.fish
 ```
 
 It completes the top-level options and subcommands (`comment`, `ignore`,
-`mark`, `completion`, `doctor`, `stats`, `config`), each subcommand's sub-subcommands and flags, and the
+`mark`, `bookmark`, `completion`, `doctor`, `stats`, `config`), each subcommand's sub-subcommands and flags, and the
 fixed values of value-taking options (`--compare`, `--status`, `--sort`,
 `--source`) at every level where they apply: after such an option only its
 values are offered, and after a free-form value option (`--path`, `--base`,

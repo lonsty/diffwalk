@@ -141,6 +141,7 @@ func TestAllUsageConstantsFitAtWidth(t *testing.T) {
 	usages := map[string]string{
 		"comment":    commentUsage,
 		"mark":       markUsage,
+		"bookmark":   bookmarkUsage,
 		"ignore":     ignoreUsage,
 		"stats":      statsUsage,
 		"config":     configUsage,

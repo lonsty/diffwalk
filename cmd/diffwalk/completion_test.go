@@ -17,7 +17,7 @@ func runCompletion(t *testing.T, args ...string) (int, string, string) {
 }
 
 func TestCompletionScriptsCoverSubcommandsAndFlags(t *testing.T) {
-	wantSubs := []string{"comment", "ignore", "mark", "completion", "doctor", "stats",
+	wantSubs := []string{"comment", "ignore", "mark", "bookmark", "completion", "doctor", "stats",
 		"list", "export", "sessions", "send", "scopes", "summary", "review", "show", "reply", "edit", "add", "move", "resolve", "reopen", "delete",
 		"check", "rules", "path", "init", "remove", "clear"}
 	wantFlags := []string{"--json", "--status", "--base", "--head", "--compare", "--scope", "--dry-run", "--stale", "--markdown", "--check"}
@@ -74,7 +74,7 @@ func TestCompletionShellSpecificShapes(t *testing.T) {
 		t.Fatalf("fish script disables file completion globally")
 	}
 	// fish lists `completion` exactly once as a subcommand candidate.
-	if strings.Count(fish, "-a 'completion doctor stats comment ignore mark config'") != 1 {
+	if strings.Count(fish, "-a 'completion doctor stats comment ignore mark bookmark config'") != 1 {
 		t.Fatalf("fish top-level subcommand list wrong")
 	}
 }
@@ -268,4 +268,15 @@ func TestCompletionStatsOmitsScope(t *testing.T) {
 			t.Fatalf("fish stats completion advertises unsupported --scope: %s", line)
 		}
 	}
+}
+
+// completionGroupByName looks a group up by name so tests do not depend on
+// the declaration order of completionGroups.
+func completionGroupByName(name string) completionGroup {
+	for _, g := range completionGroups {
+		if g.name == name {
+			return g
+		}
+	}
+	return completionGroup{}
 }

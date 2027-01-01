@@ -351,7 +351,7 @@ func TestCommentReviewLimitOffset(t *testing.T) {
 // TestCompletionLimitOffsetFlags asserts the three shells advertise --limit
 // and --offset for both mark list and comment review.
 func TestCompletionLimitOffsetFlags(t *testing.T) {
-	groups := []completionGroup{completionGroups[0], completionGroups[2]} // comment, mark
+	groups := []completionGroup{completionGroupByName("comment"), completionGroupByName("mark")}
 	for _, shell := range []string{"bash", "zsh", "fish"} {
 		var o, e strings.Builder
 		cc := &completionCLI{stdout: &o, stderr: &e}
@@ -368,7 +368,7 @@ func TestCompletionLimitOffsetFlags(t *testing.T) {
 			key := g.name + ":" + sub
 			found := false
 			for _, line := range strings.Split(script, "\n") {
-				if strings.Contains(line, key) || (shell == "fish" && strings.Contains(line, `-n '__fish_seen_subcommand_from `+g.name+`; and __fish_seen_subcommand_from `+sub+`;`)) {
+				if strings.Contains(line, `"`+key+`"`) || (shell == "fish" && strings.Contains(line, `-n '__fish_seen_subcommand_from `+g.name+`; and __fish_seen_subcommand_from `+sub+`;`)) {
 					found = true
 					if shell == "fish" && strings.Contains(line, "-l '") {
 						continue // per-flag value hint lines follow the flag list

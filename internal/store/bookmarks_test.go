@@ -115,3 +115,48 @@ func TestLoadBookmarksReadOnlyMissingTable(t *testing.T) {
 		t.Fatalf("OpenReadOnly created the bookmarks table (count=%d)", n)
 	}
 }
+
+// TestDeleteBookmarksScopeIsolation guards DeleteBookmarks: it removes all
+// rows of one scope, returns the deleted count, leaves other scopes alone,
+// is a no-op for a missing scope, and validates empty scope / nil db.
+func TestDeleteBookmarksScopeIsolation(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	repo, _ := testRepo(t)
+	db, err := Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.DeleteBookmarks(""); err == nil {
+		t.Fatal("empty scope should error")
+	}
+	var nilDB *DB
+	if _, err := nilDB.DeleteBookmarks("s"); err == nil {
+		t.Fatal("nil db should error")
+	}
+	if rows, err := db.DeleteBookmarks("missing"); err != nil || len(rows) != 0 {
+		t.Fatalf("missing scope delete = %v, %v", rows, err)
+	}
+	scopeA, scopeB := "master...feature/a", "master...feature/b"
+	for _, sc := range []string{scopeA, scopeB} {
+		if err := db.SetBookmark(sc, "two-dot", "mr", "base1", "a.txt", "n:2", true); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.SetBookmark(sc, "two-dot", "mr", "base1", "b.txt", "o:3", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := db.DeleteBookmarks(scopeA)
+	if err != nil || len(rows) != 2 || rows[0].Path != "a.txt" || rows[0].AnchorKey != "n:2" || rows[1].Path != "b.txt" || rows[1].AnchorKey != "o:3" {
+		t.Fatalf("DeleteBookmarks(A) = %+v, %v", rows, err)
+	}
+	if got := db.LoadBookmarks(scopeA); len(got) != 0 {
+		t.Fatalf("scope A rows survive: %+v", got)
+	}
+	if got := db.LoadBookmarks(scopeB); len(got) != 2 {
+		t.Fatalf("scope B touched: %+v", got)
+	}
+	if again, err := db.DeleteBookmarks(scopeA); err != nil || len(again) != 0 {
+		t.Fatalf("second delete = %v, %v", again, err)
+	}
+}

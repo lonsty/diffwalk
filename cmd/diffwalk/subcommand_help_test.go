@@ -20,6 +20,7 @@ func TestSubcommandHelpFlag(t *testing.T) {
 	commentSubs := []string{"list", "export", "sessions", "send", "scopes", "summary", "review", "show", "reply", "edit", "add", "move", "resolve", "reopen", "delete"}
 	ignoreSubs := []string{"check", "rules", "path", "init"}
 	markSubs := []string{"list", "add", "remove", "clear", "prune"}
+	bookmarkSubs := []string{"list", "add", "remove", "clear"}
 	configSubs := []string{"path", "show", "init", "set", "unset"}
 
 	for _, flag := range []string{"-h", "--help"} {
@@ -42,6 +43,13 @@ func TestSubcommandHelpFlag(t *testing.T) {
 			code := (&markCLI{stdout: &out, stderr: &errb, dir: nonRepo}).run([]string{sub, flag})
 			if code != 0 || errb.Len() != 0 || !strings.Contains(out.String(), "diffwalk mark") {
 				t.Fatalf("mark %s %s: code=%d stderr=%q out=%.80q", sub, flag, code, errb.String(), out.String())
+			}
+		}
+		for _, sub := range bookmarkSubs {
+			var out, errb strings.Builder
+			code := (&bookmarkCLI{stdout: &out, stderr: &errb, dir: nonRepo}).run([]string{sub, flag})
+			if code != 0 || errb.Len() != 0 || !strings.Contains(out.String(), "diffwalk bookmark") {
+				t.Fatalf("bookmark %s %s: code=%d stderr=%q out=%.80q", sub, flag, code, errb.String(), out.String())
 			}
 		}
 		for _, sub := range configSubs {

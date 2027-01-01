@@ -478,7 +478,7 @@ func TestCompletionSummaryScopesStatsLimitOffset(t *testing.T) {
 			key := "comment:" + sub
 			found := false
 			for _, line := range strings.Split(script, "\n") {
-				if strings.Contains(line, key) || (shell == "fish" && strings.Contains(line, `-n '__fish_seen_subcommand_from comment; and __fish_seen_subcommand_from `+sub+`;`)) {
+				if strings.Contains(line, `"`+key+`"`) || (shell == "fish" && strings.Contains(line, `-n '__fish_seen_subcommand_from comment; and __fish_seen_subcommand_from `+sub+`;`)) {
 					found = true
 					if shell == "fish" && strings.Contains(line, "-l '") {
 						continue
