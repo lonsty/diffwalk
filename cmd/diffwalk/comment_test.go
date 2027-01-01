@@ -3702,10 +3702,6 @@ func TestCommentCLIDeleteMessage(t *testing.T) {
 	if code != 2 {
 		t.Fatalf("--seq two ids: code=%d errs=%q", code, errs)
 	}
-	code, _, errs = r.run(t, "", "delete", id, "--seq", "3", "--as", "Claude", "--dry-run")
-	if code != 2 {
-		t.Fatalf("--seq --dry-run: code=%d errs=%q", code, errs)
-	}
 	code, _, errs = r.run(t, "", "delete", id, "--seq", "3", "--as", "Claude", "--status", "open")
 	if code != 2 || !strings.Contains(errs, "only applies with --all") {
 		t.Fatalf("--seq --status: code=%d errs=%q", code, errs)

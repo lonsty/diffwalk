@@ -168,7 +168,6 @@ func TestCommentDeleteBatchRollbackAndErrors(t *testing.T) {
 		{"delete", "--stdin", c1, "--as", "Claude"},
 		{"delete", "--stdin", "--all", "--as", "Claude"},
 		{"delete", "--stdin", "--seq", "2", "--as", "Claude"},
-		{"delete", "--stdin", "--dry-run", "--as", "Claude"},
 		{"delete", "--stdin", "--status", "open", "--as", "Claude"},
 		{"delete", "--stdin", "--scope", "x", "--as", "Claude"},
 		{"delete", "--stdin", "--base", "master", "--as", "Claude"},

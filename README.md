@@ -948,8 +948,8 @@ diffwalk comment resolve --stdin --as Claude [--dry-run] [--json]  # batch JSONL
 diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
 diffwalk comment reopen --stdin --as Claude [--dry-run] [--json]  # batch JSONL {"id","resolve"}
 diffwalk comment delete <id>... [--all [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as Claude
-diffwalk comment delete <id> --seq N --as Claude [--json]
-diffwalk comment delete --stdin --as Claude [--json]  # batch JSONL {"id","seq"}
+diffwalk comment delete <id> --seq N --as Claude [--dry-run] [--json]
+diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL {"id","seq"}
 ```
 
 - `edit --stdin` reads JSONL rows `{"id","seq","message"}` (blank lines
@@ -1096,10 +1096,15 @@ diffwalk comment delete --stdin --as Claude [--json]  # batch JSONL {"id","seq"}
   non-numeric, missing or empty `--seq` exits 2, and a seq past the thread
   exits 2 naming the missing message and the thread's message count; an
   unknown id exits 1. `--seq` needs exactly one id, `--as`, and rejects
-  `--all`, `--dry-run`, `--scope`/`--base`/`--head`/`--compare` and the
+  `--all`, `--scope`/`--base`/`--head`/`--compare` and the
   `--all`-only filters with exit code 2. Text output is
   `deleted <id> message N (<K> messages)` (K = remaining messages) and
   `--json` prints the remaining comment object in the `show --json` shape.
+  `--dry-run` checks the comment and message seq exist (same exit codes:
+  1 for unknown id, 2 for a missing seq) with the store opened read-only
+  without deleting: text prints `<id> message N would be deleted by <actor>
+  (<K> messages)` and `--json` prints the comment object without that
+  message.
   `delete --stdin --as NAME` reads JSONL rows `{"id":"..."}` (delete the
   whole thread) or `{"id":"...","seq":N}` (N >= 2, delete that reply
   message) from standard input and applies them in input order in one
@@ -1107,10 +1112,16 @@ diffwalk comment delete --stdin --as Claude [--json]  # batch JSONL {"id","seq"}
   >= 2, duplicate `(id, seq)` rows rejected, empty input exits 2) and any
   missing id, root-message seq or missing message rolls the whole batch back
   with exit code 1 naming the input line and `batch rolled back, nothing
-  deleted`. `--stdin` rejects positional ids, `--all`, `--seq`, `--dry-run`
+  deleted`. `--stdin` rejects positional ids, `--all`, `--seq`
   and the `--all`-only flags with exit code 2; text prints `<id> deleted`
   or `deleted <id> message <seq> (<n> messages)` per row and `--json` prints
-  the array of comment objects.
+  the array of comment objects. `--dry-run` with `--stdin` opens the store
+  read-only, simulates the rows in input order (a thread deleted earlier is
+  gone for later rows; message rows accumulate the remaining count) and
+  deletes nothing: text prints `<id> would be deleted by <actor>` or `<id>
+  message <N> would be deleted by <actor> (<K> messages)` per row and
+  `--json` prints the array of comment objects as they would look after each
+  row.
 - `reply` appends a message to the thread (`--message -` reads standard input
   for multi-line replies) and may resolve or reopen in the same transaction;
   without those flags the comment stays in its current state. `edit` replaces
