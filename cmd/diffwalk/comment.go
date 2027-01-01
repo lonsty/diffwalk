@@ -25,10 +25,10 @@ const commentUsage = `usage:
   diffwalk comment export [--json|--jsonl|--diff] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment sessions [--json] [--match QUERY]
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as NAME]
+  diffwalk comment scopes [--json|--jsonl] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as NAME]
   diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment show <id>... [--json|--jsonl] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--dry-run] [--json]
   diffwalk comment reply --stdin --as NAME [--resolve|--reopen] [--dry-run] [--json]
   diffwalk comment edit <id> [--seq N] --as NAME --message TEXT|- [--dry-run] [--json]
@@ -155,9 +155,11 @@ display name, a session id prefix or a PID), writes .git/diffwalk/comments.md
 first and uses the same socket protocol as the TUI; --dry-run resolves the
 target and text without writing or connecting;
 scopes lists stored scope keys for this repository (discover --scope values);
+--jsonl prints one compact scope object per line in the same order and shape
+as --json (nothing when none; cannot be combined with --json or --prune);
 --sort updated|comments|key orders by latest update (default), comment count
 descending or scope key ascending, with --reverse flipping the final order
-(both apply to text and --json and are rejected with --prune);
+(both apply to text, --json and --jsonl and are rejected with --prune);
 --empty narrows the list to scopes with no comments; --prune (with --as NAME)
 removes empty scopes, optionally only the scope keys named as arguments, and
 --dry-run previews the selection without deleting (a key that still has
@@ -199,7 +201,9 @@ stay full).
 Without --scope, list/export/summary/show derive the current scope from the
 work tree the same way the TUI does. show accepts one or more comment ids
 (space or comma separated); one id prints one comment, several print each in
-input order (--json becomes an array).
+input order (--json becomes an array; --jsonl prints one compact comment
+object per id in input order, a single id as one line, and cannot be combined
+with --json).
 --status filters list/export/summary/review/delete to open, resolved, outdated or unresolved (open+outdated) comments
 (repeatable or comma-separated); --path filters to a file or directory prefix
 (repeatable or comma-separated); --since/--until filter by creation time
@@ -255,11 +259,14 @@ is unavailable.
 line in the same filtered/sorted order as --json, export emits one selected
 comment object per line in the same order and shape as --json's comments array
 (empty selection prints nothing), summary emits one path
-counts line (path/total/open/resolved/outdated) per path, and review emits a
-type "header" line, one type "file" line per changed file and (with --check)
-a trailing type "check" line; no matches print nothing beyond the review
-header. --jsonl cannot be combined with --json, --markdown nor --count for
-list, with --json, --diff or --out for export, and exits 2.
+counts line (path/total/open/resolved/outdated) per path, scopes emits one
+scope object per line in the same order and shape as --json, show emits one
+comment object per id in input order (a single id is still one line), and
+review emits a type "header" line, one type "file" line per changed file and
+(with --check) a trailing type "check" line; no matches print nothing beyond
+the review header. --jsonl cannot be combined with --json, --markdown nor
+--count for list, with --json, --diff or --out for export, with --json or
+--prune for scopes, and exits 2.
 `
 
 // commentCLI holds the injectable environment for testing.
@@ -2357,18 +2364,28 @@ type cliScopePruneResult struct {
 // cmdScopes lists the scope keys stored for the current repository so callers
 // can discover valid --scope values. --sort updated (default) orders newest
 // update first, comments orders by comment count and key by scope key, with
-// --reverse flipping the final order. With --empty it lists only scopes that
+// --reverse flipping the final order. --json prints the scope array and
+// --jsonl one compact scope object per line (same fields and order; --jsonl
+// rejects --json and --prune). With --empty it lists only scopes that
 // carry no comments; with --prune it removes empty scopes (all of them, or
 // just the keys named as arguments) after requiring --as, with --dry-run
 // previewing the selection.
 func (c *commentCLI) cmdScopes(args []string) int {
-	pf, err := parseFlags(args, []string{"as", "sort", "limit", "offset"}, []string{"json", "empty", "prune", "dry-run", "reverse"})
+	pf, err := parseFlags(args, []string{"as", "sort", "limit", "offset"}, []string{"json", "jsonl", "empty", "prune", "dry-run", "reverse"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment scopes: %v\n", err)
 		return 2
 	}
+	if pf.bools["jsonl"] && pf.bools["json"] {
+		fmt.Fprintln(c.stderr, "diffwalk comment scopes: --jsonl cannot be combined with --json")
+		return 2
+	}
 	prune := pf.bools["prune"]
 	if prune {
+		if pf.bools["jsonl"] {
+			fmt.Fprintln(c.stderr, "diffwalk comment scopes: --jsonl only applies when listing (not with --prune)")
+			return 2
+		}
 		if _, ok := pf.values["sort"]; ok {
 			fmt.Fprintln(c.stderr, "diffwalk comment scopes: --sort only applies when listing (not with --prune)")
 			return 2
@@ -2458,6 +2475,19 @@ func (c *commentCLI) cmdScopes(args []string) int {
 		if err := enc.Encode(out); err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk comment scopes: %v\n", err)
 			return 1
+		}
+		return 0
+	}
+	if pf.bools["jsonl"] {
+		enc := json.NewEncoder(c.stdout)
+		for _, si := range scopes {
+			if err := enc.Encode(cliScope{
+				Key: si.Key, Mode: si.Mode, Kind: si.Kind, Base: si.BaseCommit,
+				Comments: si.Comments, UpdatedAt: timeVal(si.UpdatedAt),
+			}); err != nil {
+				fmt.Fprintf(c.stderr, "diffwalk comment scopes: %v\n", err)
+				return 1
+			}
 		}
 		return 0
 	}
@@ -2598,9 +2628,13 @@ func pluralize(n int, noun string) string {
 }
 
 func (c *commentCLI) cmdShow(args []string) int {
-	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare"}, []string{"json"})
+	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare"}, []string{"json", "jsonl"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment show: %v\n", err)
+		return 2
+	}
+	if pf.bools["jsonl"] && pf.bools["json"] {
+		fmt.Fprintln(c.stderr, "diffwalk comment show: --jsonl cannot be combined with --json")
 		return 2
 	}
 	ids := splitIDArgs(pf.pos)
@@ -2666,13 +2700,22 @@ func (c *commentCLI) cmdShow(args []string) int {
 		}
 		return evalOutdated[path][id], false
 	}
-	if pf.bools["json"] {
+	if pf.bools["json"] || pf.bools["jsonl"] {
 		out := make([]cliComment, 0, len(cms))
 		for i, cm := range cms {
 			outdated, outdatedUnknown := outdatedFor(cm.Path, cm.ID, scopes[i])
 			out = append(out, toCLIComment(cm, scopes[i], outdated, outdatedUnknown))
 		}
 		enc := json.NewEncoder(c.stdout)
+		if pf.bools["jsonl"] {
+			for _, cc := range out {
+				if err := enc.Encode(cc); err != nil {
+					fmt.Fprintf(c.stderr, "diffwalk comment show: %v\n", err)
+					return 1
+				}
+			}
+			return 0
+		}
 		enc.SetIndent("", "  ")
 		var payload any = out
 		if len(out) == 1 {

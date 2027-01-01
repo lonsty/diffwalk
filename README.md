@@ -934,10 +934,10 @@ diffwalk comment list [--json|--jsonl|--count [--json]] [--sort path|line|create
 diffwalk comment export [--json|--jsonl|--diff] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment sessions [--json] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as Claude]
+diffwalk comment scopes [--json|--jsonl] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as Claude]
 diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment show <id>... [--json|--jsonl] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--dry-run] [--json]
 diffwalk comment reply --stdin --as Claude [--resolve|--reopen] [--dry-run] [--json]  # batch JSONL {"id","message"}
 diffwalk comment edit <id> [--seq N] --as Claude --message "clarified wording" [--dry-run] [--json]
@@ -1248,7 +1248,7 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
   it combines with `--sort`/`--reverse`, `--limit`/`--offset` and the
   filters, while `--by-dir` (exit 2), `--depth` and `--sort updated` are
   rejected. `comment scopes --limit N --offset N` pages the listed scopes after
-  `--empty` and `--sort`/`--reverse` (text and `--json`), is rejected with
+  `--empty` and `--sort`/`--reverse` (text, `--json` and `--jsonl`), is rejected with
   `--prune` (exit 2), prints `no scopes on this page` / `no empty scopes on
   this page` when an existing list is paged past its end, and invalid values
   exit 2.
@@ -1262,9 +1262,11 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
   line (scope/base/head/compare, `comments{...}`, `marks{...}`), one
   `{"type":"file",...}` line per changed file in the same order as the
   `--json` `files` array, and with `--check` a trailing `{"type":"check",...}`
-  line (exit code follows `--check`); `export --jsonl` is described under
-  `export` below. `--jsonl` is rejected with exit code 2 when combined with
-  `--json`, `--markdown`, (for `list`) `--count` or (for `export`) `--diff`/`--out`.
+  line (exit code follows `--check`); `scopes --jsonl` and `show --jsonl` are
+  described with those commands, and `export --jsonl` under `export` below.
+  `--jsonl` is rejected with exit code 2 when combined with `--json`,
+  `--markdown`, (for `list`) `--count`, (for `export`) `--diff`/`--out` or
+  (for `scopes`) `--prune`.
 - `list --count --json` prints one JSON object `{total, open, resolved,
   outdated, outdatedKnown}` counting the filtered (and paged) entries by
   their exclusive three-type state; `outdated` is 0 and `outdatedKnown` false
@@ -1284,16 +1286,18 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
   update first by default, so a script can discover valid `--scope` keys;
   `--sort updated|comments|key` orders by latest update (default), comment
   count (descending) or scope key (ascending), with ties broken by key
-  ascending, and `--reverse` flips the final order (both outputs follow the
-  sort; scopes --prune rejects --sort/--reverse): text output
+  ascending, and `--reverse` flips the final order (text, `--json` and
+  `--jsonl` follow the sort; scopes --prune rejects --sort/--reverse): text output
   prints one line per scope (key, kind, mode, baseline short hash, comment
   count, update time) and `--json` outputs `key`/`mode`/`kind`/`base`/
   `comments`/`updatedAt` fields (`[]` when none, text says
-  `no stored scopes`). `updatedAt` follows comment activity (create, reply,
+  `no stored scopes`); `--jsonl` prints one compact object per scope in the
+  same order and shape (nothing when none; cannot be combined with `--json` or
+  `--prune`). `updatedAt` follows comment activity (create, reply,
   resolve, reopen, edit, reattach, delete, mark or baseline changes); like the
   other read commands it changes no comment, scope or mark rows (opening the
   shared database may create and register it on first use). `--empty` narrows
-  the list (text or `--json`) to scopes with no comments (text says
+  the list (text, `--json` or `--jsonl`) to scopes with no comments (text says
   `no empty scopes` when there are none). `--prune --as NAME` deletes empty
   scopes together with their marks (only the scope keys passed as arguments,
   or every empty scope when none are given); `--dry-run` prints
@@ -1375,7 +1379,9 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
   more ids (space or comma separated, duplicates dropped in order): one id
   prints the same text block or JSON object as before, several ids print one
   block per id in input order separated by a blank line (JSON becomes an array
-  in the same order); a missing id fails with code 1 naming it and prints no
+  in the same order); `--jsonl` prints one compact JSON object per id in input
+  order (a single id is still one line, not a wrapped object) and cannot be
+  combined with `--json` (exit 2); a missing id fails with code 1 naming it and prints no
   partial output, and no id is a usage error (code 2).
 - Errors (unknown id, missing `--as`, empty message, comment in another
   repository) exit non-zero with a readable message. An explicitly empty
