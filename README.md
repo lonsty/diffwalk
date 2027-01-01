@@ -1635,7 +1635,7 @@ $XDG_CONFIG_HOME/diffwalk/ignore   (fallback: ~/.config/diffwalk/ignore)
 the file tree) outside the TUI:
 
 ```bash
-diffwalk mark list [--json|--jsonl] [--reviewed|--unreviewed] [--low-attention] [--sort path|size|added|deleted|status|low|reviewed|unreviewed] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
+diffwalk mark list [--json|--jsonl|--count [--json]] [--reviewed|--unreviewed] [--low-attention] [--sort path|size|added|deleted|status|low|reviewed|unreviewed] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark list --stale [--json|--jsonl] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark list --scope KEY [--json|--jsonl]
 diffwalk mark add [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
@@ -1672,7 +1672,7 @@ diffwalk mark prune [--dry-run] [--json] [--base REF] [--head REF] [--compare MO
   the order applies to the text rows and the `--json` `files` array.
   `--limit N` (positive integer) and `--offset N` (non-negative integer) page
   the filtered, sorted file rows (text, `--json` `files`, `--jsonl`; `total`
-  and the reviewed/unreviewed counts stay the full filtered totals, `--json`
+  and the reviewed/unreviewed/lowAttention counts stay the full filtered totals, `--json`
   adds `limit`/`offset` when given (an explicit `--offset 0` is echoed), an
   out-of-range page prints `files: []`,
   nothing in `--jsonl`, or `no files`), and are rejected with `--stale` and
@@ -1692,8 +1692,13 @@ diffwalk mark prune [--dry-run] [--json] [--base REF] [--head REF] [--compare MO
   prints `no files`. `--json` outputs `scope`/`base`/`head`/`compare`/
   optional `baseline` (the scope's recorded baseline commit, first 8
   characters, omitted when none is recorded; same value as `comment review
-  --json`)/`total`/`reviewed`/`unreviewed`/`files` where `total` counts the listed
-  rows and the reviewed/unreviewed counts cover all changed files.
+  --json`)/`total`/`reviewed`/`unreviewed`/`lowAttention`/`files` where `total`
+  counts the listed rows and the reviewed/unreviewed/lowAttention counts cover
+  the listed view's changed files (whitespace-only files hidden by the view are
+  excluded). `--count` prints `<N> files` and with `--json`
+  `{total,reviewed,unreviewed,lowAttention}` counted over the filtered rows
+  before paging; it cannot be combined with `--jsonl`, `--stale` or `--scope`
+  (exit 2).
   `--jsonl` prints one compact object per listed file row (`path`, `status`,
   `added`, `deleted`, `lowAttention`, `reviewed`) in the same order (filters and `--sort`/`--reverse` apply; no rows print
   nothing); with `--stale` it prints `{"path":...,"stale":true}` per path and

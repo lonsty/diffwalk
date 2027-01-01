@@ -24,7 +24,7 @@ type markCLI struct {
 }
 
 const markUsage = `usage:
-  diffwalk mark list [--json|--jsonl] [--reviewed|--unreviewed] [--low-attention] [--sort KEY] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
+  diffwalk mark list [--json|--jsonl|--count [--json]] [--reviewed|--unreviewed] [--low-attention] [--sort KEY] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark list --stale [--json|--jsonl] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark list --scope KEY [--json|--jsonl]
   diffwalk mark add [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
@@ -41,7 +41,10 @@ state (text: "<reviewed|unreviewed>  <status>  <path>  +A -D"); --reviewed and
 --unreviewed narrow the list (mutually exclusive), --low-attention keeps only
 low-attention files, and --json prints one object with scope/base/head/compare,
 optional baseline (the scope's recorded baseline commit, first 8 characters,
-omitted when none is recorded), counts and the files array; --jsonl prints one compact JSON object per file
+omitted when none is recorded), counts (including lowAttention, over the
+listed view's changed files) and the files array; --count prints "<N> files" and with
+--json {total,reviewed,unreviewed,lowAttention} counted over the filtered rows
+before paging (rejected with --jsonl, --stale and --scope); --jsonl prints one compact JSON object per file
 row in the same order (--stale: {"path":...,"stale":true} per path, --scope:
 {"path":...,"stored":true} per path; no matches print nothing) and cannot be
 combined with --json; --sort path|size|added|deleted|status|low|reviewed|unreviewed
@@ -50,7 +53,7 @@ reviewed / unreviewed putting matching files first, ties by path; comments,
 open, outdated and unresolved are only supported by comment review) and --reverse flips the final order (not
 with --stale or --scope). --limit N (positive integer) and --offset N
 (non-negative integer) page the filtered, sorted file rows in text, --json
-and --jsonl; the counts stay the full filtered totals and --json adds
+and --jsonl; the counts (reviewed, unreviewed, lowAttention) stay the full filtered totals and --json adds
 limit/offset when given (out-of-range pages print no rows); they are
 rejected with --stale and --scope (exit 2). --ignore-whitespace /
 --no-ignore-whitespace (mutually exclusive) hide files whose changes are
@@ -137,20 +140,30 @@ type markFileJSON struct {
 }
 
 type markListResult struct {
-	Scope      string         `json:"scope"`
-	Base       string         `json:"base"`
-	Head       string         `json:"head"`
-	Compare    string         `json:"compare"`
-	Baseline   string         `json:"baseline,omitempty"`
-	Total      int            `json:"total"`
-	Reviewed   int            `json:"reviewed"`
-	Unreviewed int            `json:"unreviewed"`
-	Files      []markFileJSON `json:"files"`
-	Limit      *int           `json:"limit,omitempty"`
-	Offset     *int           `json:"offset,omitempty"`
+	Scope        string         `json:"scope"`
+	Base         string         `json:"base"`
+	Head         string         `json:"head"`
+	Compare      string         `json:"compare"`
+	Baseline     string         `json:"baseline,omitempty"`
+	Total        int            `json:"total"`
+	Reviewed     int            `json:"reviewed"`
+	Unreviewed   int            `json:"unreviewed"`
+	LowAttention int            `json:"lowAttention"`
+	Files        []markFileJSON `json:"files"`
+	Limit        *int           `json:"limit,omitempty"`
+	Offset       *int           `json:"offset,omitempty"`
 	// IgnoreWhitespace is emitted only when the whitespace-ignoring view is
 	// active (flag or DIFFWALK_WHITESPACE).
 	IgnoreWhitespace bool `json:"ignoreWhitespace,omitempty"`
+}
+
+// markCountResult is `mark list --count --json`: the reviewed/unreviewed/
+// lowAttention counts of the filtered rows (before paging).
+type markCountResult struct {
+	Total        int `json:"total"`
+	Reviewed     int `json:"reviewed"`
+	Unreviewed   int `json:"unreviewed"`
+	LowAttention int `json:"lowAttention"`
 }
 
 type markSetResult struct {
@@ -281,7 +294,7 @@ func (c *markCLI) resolveMarkStateFor(sub string, pf parsedFlags, repo *git.Repo
 }
 
 func (c *markCLI) cmdList(args []string) int {
-	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare", "sort", "limit", "offset"}, []string{"json", "jsonl", "reviewed", "unreviewed", "low-attention", "stale", "reverse", "ignore-whitespace", "no-ignore-whitespace"})
+	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare", "sort", "limit", "offset"}, []string{"json", "jsonl", "count", "reviewed", "unreviewed", "low-attention", "stale", "reverse", "ignore-whitespace", "no-ignore-whitespace"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", err)
 		return 2
@@ -293,6 +306,20 @@ func (c *markCLI) cmdList(args []string) int {
 	if pf.bools["jsonl"] && pf.bools["json"] {
 		fmt.Fprintln(c.stderr, "diffwalk mark list: --jsonl cannot be combined with --json")
 		return 2
+	}
+	if pf.bools["count"] && pf.bools["jsonl"] {
+		fmt.Fprintln(c.stderr, "diffwalk mark list: --count cannot be combined with --jsonl")
+		return 2
+	}
+	if pf.bools["count"] && pf.bools["stale"] {
+		fmt.Fprintln(c.stderr, "diffwalk mark list: --count cannot be combined with --stale")
+		return 2
+	}
+	if pf.bools["count"] {
+		if _, ok := pf.values["scope"]; ok {
+			fmt.Fprintln(c.stderr, "diffwalk mark list: --count cannot be combined with --scope")
+			return 2
+		}
 	}
 	if pf.bools["reviewed"] && pf.bools["unreviewed"] {
 		fmt.Fprintln(c.stderr, "diffwalk mark list: --reviewed and --unreviewed are mutually exclusive")
@@ -394,6 +421,9 @@ func (c *markCLI) cmdList(args []string) int {
 		} else {
 			res.Unreviewed++
 		}
+		if f.LowAttention {
+			res.LowAttention++
+		}
 		if pf.bools["reviewed"] && !rv {
 			continue
 		}
@@ -430,12 +460,39 @@ func (c *markCLI) cmdList(args []string) int {
 		res.Files = sorted
 	}
 	res.Total = len(res.Files)
+	filteredFiles := res.Files
 	res.Files = pageRows(res.Files, offset, limit)
 	if hasLimit {
 		res.Limit = &limit
 	}
 	if hasOffset {
 		res.Offset = &offset
+	}
+	if pf.bools["count"] {
+		// Filtered, pre-paging counts (same rows --json's files would list
+		// without paging).
+		cnt := markCountResult{Total: len(filteredFiles)}
+		for _, f := range filteredFiles {
+			if f.Reviewed {
+				cnt.Reviewed++
+			} else {
+				cnt.Unreviewed++
+			}
+			if f.LowAttention {
+				cnt.LowAttention++
+			}
+		}
+		if pf.bools["json"] {
+			enc := json.NewEncoder(c.stdout)
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(cnt); err != nil {
+				fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", err)
+				return 1
+			}
+			return 0
+		}
+		fmt.Fprintf(c.stdout, "%d files\n", cnt.Total)
+		return 0
 	}
 	if pf.bools["json"] {
 		enc := json.NewEncoder(c.stdout)

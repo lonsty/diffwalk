@@ -122,7 +122,7 @@ var completionGroups = []completionGroup{
 		name: "mark",
 		subs: []string{"list", "add", "remove", "clear", "prune", "help"},
 		subFlags: map[string][]string{
-			"list":   {"--json", "--jsonl", "--reviewed", "--unreviewed", "--low-attention", "--stale", "--scope", "--sort(path|size|added|deleted|status|low|reviewed|unreviewed)", "--reverse", "--limit", "--offset", "--ignore-whitespace", "--no-ignore-whitespace", "--base", "--head", "--compare(two-dot|three-dot)"},
+			"list":   {"--json", "--jsonl", "--count", "--reviewed", "--unreviewed", "--low-attention", "--stale", "--scope", "--sort(path|size|added|deleted|status|low|reviewed|unreviewed)", "--reverse", "--limit", "--offset", "--ignore-whitespace", "--no-ignore-whitespace", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"add":    {"--all", "--stdin", "--null", "--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"remove": {"--all", "--stdin", "--null", "--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"clear":  {"--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
