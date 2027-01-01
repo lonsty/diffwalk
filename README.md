@@ -1665,7 +1665,7 @@ Every `diffwalk mark` subcommand accepts `-h` / `--help` anywhere and prints thi
 usage with exit 0.
 
 ```bash
-diffwalk mark list [--json|--jsonl|--count [--json]] [--reviewed|--unreviewed] [--low-attention] [--sort path|size|added|deleted|status|low|reviewed|unreviewed] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
+diffwalk mark list [--json|--jsonl|--count [--json]] [--reviewed|--unreviewed] [--low-attention] [--path PATTERN]... [--sort path|size|added|deleted|status|low|reviewed|unreviewed] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark list --stale [--json|--jsonl] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark list --scope KEY [--json|--jsonl]
 diffwalk mark add [PATH...] [--all] [--path PATTERN]... [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
@@ -1700,6 +1700,14 @@ diffwalk mark prune [--dry-run] [--json] [--base REF] [--head REF] [--compare MO
   `comment review` and rejected here)
   and `--reverse` flips the final order;
   the order applies to the text rows and the `--json` `files` array.
+  `--path PATTERN` (repeatable, the same gitignore-style glob as
+  `mark add --path`: `*`/`?`/`[...]` within one path segment, `**` across
+  segments, case-sensitive; each flag is one whole pattern, no comma split;
+  several patterns form a union) keeps only matching changed files, combined
+  with `--reviewed`/`--unreviewed`/`--low-attention`, counting (`--count`
+  reports the filtered, pre-paging totals) and the flags below; an invalid
+  glob or missing value exits 2, `--path` is rejected with `--stale`/`--scope`
+  (exit 2), and when nothing matches the output is `no files` (exit 0).
   `--limit N` (positive integer) and `--offset N` (non-negative integer) page
   the filtered, sorted file rows (text, `--json` `files`, `--jsonl`; `total`
   and the reviewed/unreviewed/lowAttention counts stay the full filtered totals, `--json`

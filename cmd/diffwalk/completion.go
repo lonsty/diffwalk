@@ -122,7 +122,7 @@ var completionGroups = []completionGroup{
 		name: "mark",
 		subs: []string{"list", "add", "remove", "clear", "prune", "help"},
 		subFlags: map[string][]string{
-			"list":   {"--json", "--jsonl", "--count", "--reviewed", "--unreviewed", "--low-attention", "--stale", "--scope", "--sort(path|size|added|deleted|status|low|reviewed|unreviewed)", "--reverse", "--limit", "--offset", "--ignore-whitespace", "--no-ignore-whitespace", "--base", "--head", "--compare(two-dot|three-dot)"},
+			"list":   {"--json", "--jsonl", "--count", "--reviewed", "--unreviewed", "--low-attention", "--stale", "--scope", "--path", "--sort(path|size|added|deleted|status|low|reviewed|unreviewed)", "--reverse", "--limit", "--offset", "--ignore-whitespace", "--no-ignore-whitespace", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"add":    {"--all", "--path", "--stdin", "--null", "--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"remove": {"--all", "--path", "--stdin", "--null", "--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"clear":  {"--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
@@ -254,6 +254,12 @@ func buildBashCompletion() string {
 				continue
 			}
 			words := completionFlagWordsFor(g, sub)
+			if g.name == "mark" && sub == "list" {
+				// After --path the next token is the glob pattern: offer no
+				// flag words (file completion stays on).
+				fmt.Fprintf(&b, "    %q) if [[ \"${prev}\" == \"--path\" ]]; then return 0; fi; COMPREPLY=( $(compgen -W %q -- \"${cur}\") ) ;;\n", g.name+":"+sub, strings.Join(words, " "))
+				continue
+			}
 			fmt.Fprintf(&b, "    %q) COMPREPLY=( $(compgen -W %q -- \"${cur}\") ) ;;\n", g.name+":"+sub, strings.Join(words, " "))
 		}
 	}
@@ -292,7 +298,11 @@ func buildZshCompletion() string {
 				continue
 			}
 			words := completionFlagWordsFor(g, sub)
-			fmt.Fprintf(&b, "    %q) compadd -- %s\n", g.name+":"+sub, quoteWords(words))
+			if g.name == "mark" && sub == "list" {
+				fmt.Fprintf(&b, "    %q) if [[ \"${words[CURRENT-1]}\" == \"--path\" ]]; then return; fi; compadd -- %s\n", g.name+":"+sub, quoteWords(words))
+			} else {
+				fmt.Fprintf(&b, "    %q) compadd -- %s\n", g.name+":"+sub, quoteWords(words))
+			}
 			hints := flagValueHints(g.subFlags[sub])
 			if len(hints) > 0 {
 				fmt.Fprintf(&b, "      compadd -- %s ;;\n", quoteWords(hints))
@@ -302,6 +312,7 @@ func buildZshCompletion() string {
 		}
 	}
 	b.WriteString("  esac\n")
+	b.WriteString("  if [[ \"${cmd}\" == \"mark\" && \"${sub}\" == \"list\" && \"${words[CURRENT-1]}\" == \"--path\" ]]; then return; fi\n")
 	b.WriteString("}\n\n")
 	b.WriteString("if [ \"$funcstack[1]\" = \"_diffwalk\" ]; then\n  _diffwalk \"$@\"\nelse\n  compdef _diffwalk diffwalk\nfi\n")
 	return b.String()
@@ -349,7 +360,13 @@ func buildFishCompletion() string {
 				continue
 			}
 			words := completionFlagWordsFor(g, sub)
-			fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from %s; and __fish_seen_subcommand_from %s' -a '%s'\n", g.name, sub, strings.Join(words, " "))
+			cond := fmt.Sprintf("__fish_seen_subcommand_from %s; and __fish_seen_subcommand_from %s", g.name, sub)
+			if g.name == "mark" && sub == "list" {
+				// After --path the next token is the glob pattern: suppress
+				// flag words (file completion remains available).
+				cond += "; and not __fish_prev_arg_in --path"
+			}
+			fmt.Fprintf(&b, "complete -c diffwalk -n '%s' -a '%s'\n", cond, strings.Join(words, " "))
 			for _, h := range flagValueHints(g.subFlags[sub]) {
 				parts := strings.SplitN(h, "=", 2)
 				fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from %s; and __fish_seen_subcommand_from %s' -l '%s' -a '%s'\n", g.name, sub, strings.TrimLeft(parts[0], "-"), strings.ReplaceAll(parts[1], "|", " "))

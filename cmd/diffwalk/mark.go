@@ -25,7 +25,7 @@ type markCLI struct {
 }
 
 const markUsage = `usage:
-  diffwalk mark list [--json|--jsonl|--count [--json]] [--reviewed|--unreviewed] [--low-attention] [--sort KEY] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
+  diffwalk mark list [--json|--jsonl|--count [--json]] [--reviewed|--unreviewed] [--low-attention] [--path PATTERN]... [--sort KEY] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark list --stale [--json|--jsonl] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark list --scope KEY [--json|--jsonl]
   diffwalk mark add [PATH...] [--all] [--path PATTERN]... [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
@@ -40,7 +40,10 @@ mark stops applying when the file's content changes.
 list prints every changed file of the current comparison with its review
 state (text: "<reviewed|unreviewed>  <status>  <path>  +A -D"); --reviewed and
 --unreviewed narrow the list (mutually exclusive), --low-attention keeps only
-low-attention files, and --json prints one object with scope/base/head/compare,
+low-attention files, --path PATTERN (repeatable; gitignore-style glob, * and ?
+within one segment, ** across segments, case-sensitive; each flag is one whole
+pattern, no comma split; patterns form a union) keeps only matching paths
+(rejected with --stale and --scope), and --json prints one object with scope/base/head/compare,
 optional baseline (the scope's recorded baseline commit, first 8 characters,
 omitted when none is recorded), counts (including lowAttention, over the
 listed view's changed files) and the files array; --count prints "<N> files" and with
@@ -300,14 +303,28 @@ func (c *markCLI) resolveMarkStateFor(sub string, pf parsedFlags, repo *git.Repo
 }
 
 func (c *markCLI) cmdList(args []string) int {
-	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare", "sort", "limit", "offset"}, []string{"json", "jsonl", "count", "reviewed", "unreviewed", "low-attention", "stale", "reverse", "ignore-whitespace", "no-ignore-whitespace"})
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, markUsage)
+		return 0
+	}
+	// --path patterns are pulled out before flag parsing, matching
+	// mark add/remove --path and stats --path (one whole glob per flag, no
+	// comma split); several paths form a union.
+	pathPatterns, rest, perr := extractMarkPaths(args)
+	if perr != nil {
+		fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", perr)
+		return 2
+	}
+	for _, pat := range pathPatterns {
+		if verr := validateMarkGlob(pat); verr != nil {
+			fmt.Fprintf(c.stderr, "diffwalk mark list: --path %q: %v\n", pat, verr)
+			return 2
+		}
+	}
+	pf, err := parseFlags(rest, []string{"scope", "base", "head", "compare", "sort", "limit", "offset"}, []string{"json", "jsonl", "count", "reviewed", "unreviewed", "low-attention", "stale", "reverse", "ignore-whitespace", "no-ignore-whitespace"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", err)
 		return 2
-	}
-	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, markUsage)
-		return 0
 	}
 	if len(pf.pos) > 0 {
 		fmt.Fprintf(c.stderr, "diffwalk mark list: unexpected argument %q\n", pf.pos[0])
@@ -364,6 +381,10 @@ func (c *markCLI) cmdList(args []string) int {
 	_, hasScope := pf.values["scope"]
 	hasWSFlag := pf.bools["ignore-whitespace"] || pf.bools["no-ignore-whitespace"]
 	if pf.bools["stale"] {
+		if len(pathPatterns) > 0 {
+			fmt.Fprintln(c.stderr, "diffwalk mark list: --path cannot be combined with --stale")
+			return 2
+		}
 		if hasScope {
 			fmt.Fprintln(c.stderr, "diffwalk mark list: --stale cannot be combined with --scope")
 			return 2
@@ -387,6 +408,10 @@ func (c *markCLI) cmdList(args []string) int {
 		return c.cmdListStale(pf)
 	}
 	if hasScope {
+		if len(pathPatterns) > 0 {
+			fmt.Fprintln(c.stderr, "diffwalk mark list: --path cannot be combined with --scope")
+			return 2
+		}
 		if pf.bools["reviewed"] || pf.bools["unreviewed"] || pf.bools["low-attention"] {
 			fmt.Fprintln(c.stderr, "diffwalk mark list: --scope cannot be combined with --reviewed, --unreviewed or --low-attention")
 			return 2
@@ -424,7 +449,8 @@ func (c *markCLI) cmdList(args []string) int {
 		res.Baseline = shortBaseline(db.MetaBase(st.spec.key))
 		db.Close()
 	}
-	for _, f := range st.files {
+	files := filterFilesByPatterns(st.files, pathPatterns)
+	for _, f := range files {
 		rv := st.marked[f.Path]
 		if rv {
 			res.Reviewed++
@@ -1168,7 +1194,17 @@ func extractMarkPaths(args []string) (paths []string, rest []string, err error) 
 // path.Match, so a malformed glob is a usage error instead of matching
 // nothing.
 func validateMarkGlob(pattern string) error {
-	for _, seg := range strings.Split(strings.Trim(pattern, "/"), "/") {
+	trimmed := strings.TrimLeft(strings.TrimPrefix(pattern, "./"), "/")
+	if trimmed == "" {
+		return fmt.Errorf("invalid pattern: empty pattern")
+	}
+	if strings.HasSuffix(trimmed, "/") {
+		return fmt.Errorf("invalid pattern: trailing slash")
+	}
+	for _, seg := range strings.Split(trimmed, "/") {
+		if seg == "" {
+			return fmt.Errorf("invalid pattern: empty path segment")
+		}
 		if seg == "**" {
 			continue
 		}
@@ -1185,7 +1221,9 @@ func validateMarkGlob(pattern string) error {
 // (*, ?, [...]) within that segment. Matching is case-sensitive like git.
 func matchMarkGlob(path, pattern string) bool {
 	pseg := strings.Split(strings.TrimPrefix(path, "./"), "/")
-	pat := strings.Split(strings.Trim(pattern, "/"), "/")
+	trimmed := strings.Trim(pattern, "/")
+	trimmed = strings.TrimPrefix(trimmed, "./")
+	pat := strings.Split(trimmed, "/")
 	return matchGlobSegs(pseg, pat)
 }
 
