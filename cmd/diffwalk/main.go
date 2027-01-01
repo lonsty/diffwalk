@@ -13,6 +13,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/lonsty/diffwalk/internal/comment"
+	"github.com/lonsty/diffwalk/internal/config"
 	"github.com/lonsty/diffwalk/internal/diff"
 	"github.com/lonsty/diffwalk/internal/git"
 	"github.com/lonsty/diffwalk/internal/store"
@@ -32,6 +33,7 @@ usage:
   diffwalk completion <bash|zsh|fish>
   diffwalk doctor [--json|--jsonl]
   diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status] [--sort path|files|added|deleted|low|avg|attention] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
+  diffwalk config <path|show|init> [--json|--jsonl] [options]
 
   With no argument the base ref is detected:
   origin/main, origin/master, origin/HEAD, the upstream branch,
@@ -59,6 +61,10 @@ $XDG_CONFIG_HOME/diffwalk/ignore (~/.config/diffwalk/ignore), using
 gitignore-style syntax; without that file the built-in defaults apply. A
 .diffwalkignore file at the repository root is layered on top of them (its
 rules are appended, so !pattern can clear a default or global rule).
+
+config file ($XDG_CONFIG_HOME/diffwalk/config, default ~/.config/diffwalk/config):
+  "key = value" lines for base, compare, layout, theme, icons and whitespace;
+  flags override DIFFWALK_* environment variables, which override the file.
 
 environment:
   DIFFWALK_HOME     data directory for diffwalk.db (default ~/.diffwalk)
@@ -101,6 +107,9 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "stats" {
 		os.Exit(runStatsCLI(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "config" {
+		os.Exit(runConfigCLI(os.Args[2:]))
 	}
 	debugArgs := make([]string, 0, len(os.Args))
 	for _, a := range os.Args[1:] {
@@ -156,7 +165,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "diffwalk: this repository has no commits yet")
 			os.Exit(1)
 		}
-		base := os.Getenv("DIFFWALK_BASE")
+		base := opts.Base
 		if base == "" {
 			base = repo.AutoBase()
 		}
@@ -377,10 +386,15 @@ func runDebugDiff(args []string, stdout, stderr io.Writer, getwd func() (string,
 		fmt.Fprintln(stderr, "diffwalk:", perr)
 		return 1
 	}
+	cfg, cfgErr := config.Load()
+	if cfgErr != nil {
+		fmt.Fprintln(stderr, "diffwalk:", cfgErr)
+		return 1
+	}
 	if compare == "" {
-		// Match the TUI and the comment CLI: DIFFWALK_COMPARE selects the
-		// mode when --compare is not given.
-		compare = os.Getenv("DIFFWALK_COMPARE")
+		// Match the TUI and the comment CLI: DIFFWALK_COMPARE (or the config
+		// file) selects the mode when --compare is not given.
+		compare = envOrConfig("DIFFWALK_COMPARE", cfg.Compare)
 	}
 	mode, merr := git.ParseCompareMode(compare)
 	if merr != nil {
@@ -391,7 +405,7 @@ func runDebugDiff(args []string, stdout, stderr io.Writer, getwd func() (string,
 	if len(args) > 0 {
 		base = args[0]
 	} else {
-		base = os.Getenv("DIFFWALK_BASE")
+		base = envOrConfig("DIFFWALK_BASE", cfg.Base)
 		if base == "" {
 			base = repo.AutoBase()
 		}
@@ -628,4 +642,13 @@ func flushTTYInput() {
 		flushFD(int(f.Fd()))
 		_ = f.Close()
 	}
+}
+
+// envOrConfig returns the environment variable when non-empty, otherwise the
+// config file value.
+func envOrConfig(envName, cfgValue string) string {
+	if v := os.Getenv(envName); v != "" {
+		return v
+	}
+	return cfgValue
 }

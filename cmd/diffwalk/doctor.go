@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/lonsty/diffwalk/internal/claude"
+	"github.com/lonsty/diffwalk/internal/config"
 	"github.com/lonsty/diffwalk/internal/diff"
 	"github.com/lonsty/diffwalk/internal/git"
 	"github.com/lonsty/diffwalk/internal/store"
@@ -280,8 +281,26 @@ func (c *doctorCLI) checkEnv() doctorCheck {
 			set = append(set, k+"="+v)
 		}
 	}
-	if len(set) == 0 {
-		return doctorCheck{"env", "ok", "defaults (no DIFFWALK_* overrides set)"}
+	baseDetail := "defaults (no DIFFWALK_* overrides set)"
+	if len(set) > 0 {
+		baseDetail = "set: " + strings.Join(set, " ")
 	}
-	return doctorCheck{"env", "ok", "set: " + strings.Join(set, " ")}
+	// The config file is checked alongside the env overrides: a readable file
+	// is named in the detail; an unreadable or malformed one is a warn so a
+	// broken file is visible without failing doctor. The IO error is kept
+	// path-prefixed like the ignore check.
+	path := config.Path()
+	if path == "" {
+		return doctorCheck{"env", "ok", baseDetail}
+	}
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return doctorCheck{"env", "ok", baseDetail}
+		}
+		return doctorCheck{"env", "warn", baseDetail + "; config invalid: " + fmt.Sprintf("%s: %v", path, err)}
+	}
+	if _, err := config.LoadFile(path); err != nil {
+		return doctorCheck{"env", "warn", baseDetail + "; config invalid: " + err.Error()}
+	}
+	return doctorCheck{"env", "ok", baseDetail + "; config: " + path}
 }

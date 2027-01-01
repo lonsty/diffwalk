@@ -54,17 +54,29 @@ Runtime requirements:
 
 ### Configuration
 
-All configuration is by environment variable.
+Settings can be stored in a global config file and overridden by environment
+variables (command-line flags win over both). The file is
+`$XDG_CONFIG_HOME/diffwalk/config` (or `~/.config/diffwalk/config`): one
+`key = value` per line, `#` comments, keys `base`, `compare`, `layout`,
+`theme`, `icons` (`0`/`1`/`true`/`false`) and `whitespace` (`ignore`/`1`/
+`true`/`false`/`0`). A missing file means defaults; an unreadable or
+malformed file is reported on the tree page status bar as `config: <err>`
+(CLIs exit 1) and its settings are not applied. `diffwalk config init` writes
+a commented template (never overwrites), `diffwalk config show` prints each
+setting's effective value and source (`env`/`config`/`default`), and
+`diffwalk config path` prints the file path.
+
+Environment variables override the config file when non-empty:
 
 | Variable | Values | Default | Meaning |
 |---|---|---|---|
 | `DIFFWALK_HOME` | any directory path | `~/.diffwalk` | data directory for `diffwalk.db` (review marks and comments) |
-| `DIFFWALK_BASE` | any ref | auto-detected | initial base ref |
-| `DIFFWALK_COMPARE` | `two-dot`, `three-dot` | `two-dot` | comparison mode |
-| `DIFFWALK_LAYOUT` | `auto`, `unified`, `split` | `auto` | diff layout; `auto` uses side-by-side at 150+ columns |
-| `DIFFWALK_WHITESPACE` | `ignore`, `1`, `true` | unset | start on the diff page ignoring whitespace-only changes (`git diff -w`; the tree page's `W` toggles the same view); also the default for the read-only CLIs `stats`, `comment review` and the plain `mark list` (`--ignore-whitespace` / `--no-ignore-whitespace` override it; `mark list --stale`/`--scope` and the mark write commands always use the full change set) |
-| `DIFFWALK_THEME` | `auto`, `dark`, `light` | `auto` | colour theme; `auto` follows the terminal background |
-| `DIFFWALK_ICONS` | `0`, `1` | `1` | `0` turns off Nerd Font icons |
+| `DIFFWALK_BASE` | any ref | auto-detected | initial base ref (also `base` in the config file) |
+| `DIFFWALK_COMPARE` | `two-dot`, `three-dot` | `two-dot` | comparison mode (also `compare`) |
+| `DIFFWALK_LAYOUT` | `auto`, `unified`, `split` | `auto` | diff layout; `auto` uses side-by-side at 150+ columns (also `layout`) |
+| `DIFFWALK_WHITESPACE` | `ignore`, `1`, `true` | unset | start on the diff page ignoring whitespace-only changes (`git diff -w`; the tree page's `W` toggles the same view); also the default for the read-only CLIs `stats`, `comment review` and the plain `mark list` (`--ignore-whitespace` / `--no-ignore-whitespace` override it; `mark list --stale`/`--scope` and the mark write commands always use the full change set); also `whitespace` in the config file |
+| `DIFFWALK_THEME` | `auto`, `dark`, `light` | `auto` | colour theme; `auto` follows the terminal background (also `theme`) |
+| `DIFFWALK_ICONS` | `0`, `1` | `1` | `0` turns off Nerd Font icons (also `icons`) |
 | `NO_COLOR` | any non-empty value | unset | disables colour output in the UI and diff; takes precedence over `DIFFWALK_THEME` |
 
 Low-attention files are configured in a separate file, not an environment
@@ -1803,6 +1815,36 @@ default (`ignore`/`1`/`true`, case-insensitive). The summary, `--by-dir` /
 filtered files; `--json` adds `ignoreWhitespace: true` only when the view is
 active.
 
+## Config CLI
+
+`diffwalk config` manages the global configuration file
+`$XDG_CONFIG_HOME/diffwalk/config` (or `~/.config/diffwalk/config`):
+
+```bash
+diffwalk config path [--json|--jsonl]   # path and whether it exists
+diffwalk config show [--json|--jsonl]   # effective settings and their source
+diffwalk config init                    # write the commented template (no overwrite)
+```
+
+- `path` prints `path:` and `exists:` lines (`--json`:
+  `{"path","exists"}`; `--jsonl`: one compact line); it exits 1 when neither
+  `XDG_CONFIG_HOME` nor `HOME` resolves a path.
+- `show` prints the six settings `base`, `compare`, `layout`, `theme`,
+  `icons` and `whitespace` as `key: value (source)` where the source is
+  `env`, `config` or `default` (`icons` and `whitespace` are shown as
+  `on`/`off`; an unset `base` shows as `(auto)`). `--json` prints
+  `{"path","exists","settings":{key:{"value","source"}}}`; `--jsonl` prints
+  one `{"key","value","source"}` object per setting in the fixed order
+  above. Priority matches the TUI: non-empty environment variables override
+  the config file, which overrides the built-in defaults. A malformed or
+  unreadable config file exits 1 naming the error instead of falling back to
+  defaults.
+- `init` writes the commented template, creating the config directory as
+  needed, and never overwrites an existing file (exit 1 when one is there).
+- `--jsonl` with `--json`, unknown flags and unexpected arguments exit 2.
+  `path` and `show` are read-only and never create the database or any
+  directory.
+
 ## Shell completion
 
 `diffwalk completion <bash|zsh|fish>` prints a static completion script built
@@ -1815,7 +1857,7 @@ diffwalk completion fish > ~/.config/fish/completions/diffwalk.fish
 ```
 
 It completes the top-level options and subcommands (`comment`, `ignore`,
-`mark`, `completion`, `doctor`, `stats`), each subcommand's sub-subcommands and flags, and the
+`mark`, `completion`, `doctor`, `stats`, `config`), each subcommand's sub-subcommands and flags, and the
 fixed values of `--compare` (`two-dot`/`three-dot`) and `--status`
 (`open`/`resolved`/`outdated`) at every level where they apply. The zsh
 script registers itself with `compdef`, so `eval "$(diffwalk completion zsh)"`

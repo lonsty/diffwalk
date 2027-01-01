@@ -244,6 +244,9 @@ func init() {
 			if m.ignoreErr != "" {
 				return "ignore config: " + m.ignoreErr, errColor
 			}
+			if m.opts.ConfigErr != "" {
+				return "config: " + m.opts.ConfigErr, errColor
+			}
 			if m.fetchErr != "" {
 				return "fetch failed: " + m.fetchErr, errColor
 			}

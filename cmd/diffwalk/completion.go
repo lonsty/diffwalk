@@ -20,7 +20,7 @@ The zsh script registers itself with compdef, so eval "$(diffwalk completion zsh
 also works in the current shell.
 
 The scripts complete the top-level options and subcommands (comment, ignore,
-mark, completion, doctor, stats), each subcommand's sub-subcommands and flags, and the
+mark, completion, doctor, stats, config), each subcommand's sub-subcommands and flags, and the
 fixed values of --compare (two-dot|three-dot) and --status
 (open|resolved|outdated|unresolved).
 `
@@ -129,6 +129,15 @@ var completionGroups = []completionGroup{
 			"prune":  {"--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
 		},
 	},
+	{
+		name: "config",
+		subs: []string{"path", "show", "init", "help"},
+		subFlags: map[string][]string{
+			"path": {"--json", "--jsonl"},
+			"show": {"--json", "--jsonl"},
+			"init": {},
+		},
+	},
 }
 
 // flagWords strips a value hint from a "flag(a|b)" entry.
@@ -161,7 +170,7 @@ func flagValueHints(entries []string) []string {
 }
 
 func completionTopWords() []string {
-	words := []string{"comment", "ignore", "mark", "completion", "doctor", "stats"}
+	words := []string{"comment", "ignore", "mark", "completion", "doctor", "stats", "config"}
 	return append(words, flagWords(completionTopFlags)...)
 }
 
@@ -303,6 +312,8 @@ func buildZshCompletion() string {
 func buildFishCompletion() string {
 	var b strings.Builder
 	b.WriteString("# fish completion for diffwalk\n")
+	// config joins the flat top-level commands (its subcommands are listed by
+	// the group loop below).
 	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_use_subcommand' -a '%s'\n", strings.Join(append([]string{"completion", "doctor", "stats"}, completionSubWordsOfAll()...), " "))
 	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from completion' -a 'bash zsh fish help'\n")
 	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from doctor' -a '--json --jsonl help -h --help'\n")

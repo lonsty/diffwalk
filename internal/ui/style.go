@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 
+	"github.com/lonsty/diffwalk/internal/config"
 	"github.com/lonsty/diffwalk/internal/diff"
 	"github.com/lonsty/diffwalk/internal/git"
 )
@@ -144,8 +145,14 @@ type Options struct {
 	Compare git.CompareMode
 	Layout  diffLayout
 	// IgnoreWhitespace starts the diff page with whitespace-only changes
-	// hidden (git -w) when set (DIFFWALK_WHITESPACE).
+	// hidden (git -w) when set (DIFFWALK_WHITESPACE or the config file).
 	IgnoreWhitespace bool
+	// Base is the initial base ref from DIFFWALK_BASE or the config file
+	// (empty means auto-detect in the caller).
+	Base string
+	// ConfigErr is the configuration file load error, shown on the tree page
+	// status bar; the remaining options fall back to defaults.
+	ConfigErr string
 	// NoColor disables colour output (NO_COLOR set): the theme carries no
 	// colours and the diff renderer's ANSI output is stripped.
 	NoColor bool
@@ -190,35 +197,69 @@ func themeForValue(v string) Theme {
 // the colourless theme.
 func OptionsFromEnv() Options {
 	opts := DefaultOptions()
+	cfg, cfgErr := config.Load()
+	if cfgErr != nil {
+		opts.ConfigErr = cfgErr.Error()
+		cfg = config.Config{}
+	}
 	if os.Getenv("NO_COLOR") != "" {
 		opts.NoColor = true
 		opts.Theme = monoTheme
 	} else {
-		opts.Theme = themeForValue(os.Getenv("DIFFWALK_THEME"))
+		opts.Theme = themeForValue(envOr("DIFFWALK_THEME", cfg.Theme))
 	}
-	if os.Getenv("DIFFWALK_ICONS") == "0" {
+	// icons: a non-empty DIFFWALK_ICONS wins over the config file, where "0"
+	// turns icons off (the historical env rule) and the config key also
+	// accepts the boolean words.
+	if v := os.Getenv("DIFFWALK_ICONS"); v != "" {
+		if v == "0" {
+			opts.Icons = false
+		}
+	} else if cfg.Icons != "" && !config.BoolWord(cfg.Icons) {
 		opts.Icons = false
 	}
-	if mode, err := git.ParseCompareMode(os.Getenv("DIFFWALK_COMPARE")); err == nil {
+	if mode, err := git.ParseCompareMode(envOr("DIFFWALK_COMPARE", cfg.Compare)); err == nil {
 		opts.Compare = mode
 	}
-	if layout, ok := parseDiffLayout(os.Getenv("DIFFWALK_LAYOUT")); ok {
+	if layout, ok := parseDiffLayout(envOr("DIFFWALK_LAYOUT", cfg.Layout)); ok {
 		opts.Layout = layout
 	}
-	opts.IgnoreWhitespace = IgnoreWhitespaceFromEnv()
+	opts.Base = envOr("DIFFWALK_BASE", cfg.Base)
+	// The config-file fallback only applies to whitespace values the config
+	// parser accepts (ignore/1/true/false/0); a DIFFWALK_WHITESPACE value
+	// outside that set (for example "off") is still treated as off rather
+	// than falling back to the file.
+	if v := os.Getenv("DIFFWALK_WHITESPACE"); v != "" {
+		opts.IgnoreWhitespace = config.BoolWord(v)
+	} else {
+		opts.IgnoreWhitespace = config.BoolWord(cfg.Whitespace)
+	}
 	return opts
 }
 
-// IgnoreWhitespaceFromEnv reports whether DIFFWALK_WHITESPACE enables the
-// whitespace-ignoring view: "ignore", "1" or "true" (case-insensitive,
-// surrounding whitespace trimmed). Shared by the TUI's OptionsFromEnv and the
-// read-only CLI commands (stats, mark list, comment review).
-func IgnoreWhitespaceFromEnv() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("DIFFWALK_WHITESPACE"))) {
-	case "ignore", "1", "true":
-		return true
+// envOr returns the environment variable when set to a non-empty value,
+// otherwise the configuration file value.
+func envOr(envName, cfgValue string) string {
+	if v := os.Getenv(envName); v != "" {
+		return v
 	}
-	return false
+	return cfgValue
+}
+
+// IgnoreWhitespaceFromEnv reports whether DIFFWALK_WHITESPACE (or, when unset,
+// the whitespace key of the config file) enables the whitespace-ignoring
+// view: "ignore", "1" or "true" (case-insensitive, surrounding whitespace
+// trimmed). It returns false on a config load error; CLI callers that need to
+// report config errors load the config explicitly.
+func IgnoreWhitespaceFromEnv() bool {
+	if v := os.Getenv("DIFFWALK_WHITESPACE"); v != "" {
+		return config.BoolWord(v)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return false
+	}
+	return config.BoolWord(cfg.Whitespace)
 }
 
 // parseHexColor splits a "#rrggbb" colour into its channel values.

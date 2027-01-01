@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -9,6 +8,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/lonsty/diffwalk/internal/claude"
+	"github.com/lonsty/diffwalk/internal/config"
 	"github.com/lonsty/diffwalk/internal/git"
 )
 
@@ -352,7 +352,8 @@ func (m model) openRepo(path string) (tea.Model, tea.Cmd) {
 		m.rps.openErr = path + ": repository has no commits yet"
 		return m, nil
 	}
-	base := os.Getenv("DIFFWALK_BASE")
+	cfg, _ := config.Load()
+	base := envOr("DIFFWALK_BASE", cfg.Base)
 	if base == "" {
 		base = repo.AutoBase()
 	}

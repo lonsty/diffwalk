@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -126,7 +127,10 @@ func (c *commentCLI) cmdReview(args []string) int {
 	ignoreWS, wsErr := cliIgnoreWhitespace(pf)
 	if wsErr != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", wsErr)
-		return 2
+		if errors.Is(wsErr, errWhitespaceFlagsConflict) {
+			return 2
+		}
+		return 1
 	}
 	if pf.bools["__seen_path"] && len(pf.multi["path"]) == 0 {
 		fmt.Fprintln(c.stderr, `diffwalk comment review: --path needs a value`)

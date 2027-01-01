@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/lonsty/diffwalk/internal/config"
 	"github.com/lonsty/diffwalk/internal/diff"
 	"github.com/lonsty/diffwalk/internal/git"
 )
@@ -159,7 +161,10 @@ func (c *statsCLI) run(args []string) int {
 	ignoreWS, wsErr := cliIgnoreWhitespace(pf)
 	if wsErr != nil {
 		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", wsErr)
-		return 2
+		if errors.Is(wsErr, errWhitespaceFlagsConflict) {
+			return 2
+		}
+		return 1
 	}
 	sortKey, err := parseStatsSort(pf.values["sort"])
 	if err != nil {
@@ -493,11 +498,15 @@ func deriveStatsScope(repo *git.Repository, baseFlag, headFlag, compareFlag stri
 	if err == nil {
 		return spec, nil
 	}
-	if baseFlag != "" || os.Getenv("DIFFWALK_BASE") != "" {
+	cfg, cfgErr := config.Load()
+	if cfgErr != nil {
+		return scopeSpec{}, err
+	}
+	if baseFlag != "" || envOrConfig("DIFFWALK_BASE", cfg.Base) != "" {
 		return scopeSpec{}, err
 	}
 	if compareFlag == "" {
-		compareFlag = os.Getenv("DIFFWALK_COMPARE")
+		compareFlag = envOrConfig("DIFFWALK_COMPARE", cfg.Compare)
 	}
 	mode, merr := git.ParseCompareMode(compareFlag)
 	if merr != nil {

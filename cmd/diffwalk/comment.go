@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/lonsty/diffwalk/internal/comment"
+	"github.com/lonsty/diffwalk/internal/config"
 	"github.com/lonsty/diffwalk/internal/diff"
 	"github.com/lonsty/diffwalk/internal/git"
 	"github.com/lonsty/diffwalk/internal/store"
@@ -502,8 +503,12 @@ type scopeSpec struct {
 // deriveScope computes the review scope from the repository's current refs
 // using the same rules as the TUI startup path.
 func deriveScope(repo *git.Repository, baseFlag, headFlag, compareFlag string) (scopeSpec, error) {
+	cfg, cfgErr := config.Load()
+	if cfgErr != nil {
+		return scopeSpec{}, cfgErr
+	}
 	if compareFlag == "" {
-		compareFlag = os.Getenv("DIFFWALK_COMPARE")
+		compareFlag = envOrConfig("DIFFWALK_COMPARE", cfg.Compare)
 	}
 	mode, err := git.ParseCompareMode(compareFlag)
 	if err != nil {
@@ -511,7 +516,7 @@ func deriveScope(repo *git.Repository, baseFlag, headFlag, compareFlag string) (
 	}
 	base := baseFlag
 	if base == "" {
-		base = os.Getenv("DIFFWALK_BASE")
+		base = envOrConfig("DIFFWALK_BASE", cfg.Base)
 	}
 	if base == "" {
 		base = repo.AutoBase()

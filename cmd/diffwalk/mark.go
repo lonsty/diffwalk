@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -297,7 +298,10 @@ func (c *markCLI) cmdList(args []string) int {
 	ignoreWS, wsErr := cliIgnoreWhitespace(pf)
 	if wsErr != nil {
 		fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", wsErr)
-		return 2
+		if errors.Is(wsErr, errWhitespaceFlagsConflict) {
+			return 2
+		}
+		return 1
 	}
 	_, hasSort := pf.values["sort"]
 	switch strings.ToLower(strings.TrimSpace(pf.values["sort"])) {
