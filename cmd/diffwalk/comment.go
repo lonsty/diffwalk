@@ -26,7 +26,7 @@ const commentUsage = `usage:
   diffwalk comment export [--json|--jsonl|--diff] [--include-resolved] [--exclude-outdated] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment sessions [--json|--jsonl] [--match QUERY]
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment scopes [--json|--jsonl] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as NAME]
+  diffwalk comment scopes [--json|--jsonl] [--empty] [--match QUERY] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as NAME]
   diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--stale [--by-dir [--depth N]]] [--sort path|total|open|resolved|outdated|unresolved|author|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json|--jsonl] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
@@ -162,6 +162,9 @@ as --json (nothing when none; cannot be combined with --json or --prune);
 --sort updated|comments|key orders by latest update (default), comment count
 descending or scope key ascending, with --reverse flipping the final order
 (both apply to text, --json and --jsonl and are rejected with --prune);
+--match QUERY keeps only scopes whose key, kind or mode contains every
+space-separated term (case-insensitive); with --prune it limits the candidates
+(named keys outside the match are treated as not found);
 --empty narrows the list to scopes with no comments; --prune (with --as NAME)
 removes empty scopes, optionally only the scope keys named as arguments, and
 --dry-run previews the selection without deleting (a key that still has
@@ -2549,8 +2552,39 @@ type cliScopePruneResult struct {
 // carry no comments; with --prune it removes empty scopes (all of them, or
 // just the keys named as arguments) after requiring --as, with --dry-run
 // previewing the selection.
+// scopeMatchesQuery reports whether every space-separated term of query
+// (case-insensitive) appears in the scope's key, kind or mode.
+func scopeMatchesQuery(si store.ScopeInfo, terms []string) bool {
+	if len(terms) == 0 {
+		return true
+	}
+	hay := strings.ToLower(si.Key + " " + si.Kind + " " + si.Mode)
+	for _, t := range terms {
+		if !strings.Contains(hay, t) {
+			return false
+		}
+	}
+	return true
+}
+
+// filterScopesByQuery keeps the scopes matching every term of the --match
+// query (space-separated; empty query keeps all).
+func filterScopesByQuery(scopes []store.ScopeInfo, query string) []store.ScopeInfo {
+	terms := strings.Fields(strings.ToLower(query))
+	if len(terms) == 0 {
+		return scopes
+	}
+	kept := make([]store.ScopeInfo, 0, len(scopes))
+	for _, si := range scopes {
+		if scopeMatchesQuery(si, terms) {
+			kept = append(kept, si)
+		}
+	}
+	return kept
+}
+
 func (c *commentCLI) cmdScopes(args []string) int {
-	pf, err := parseFlags(args, []string{"as", "sort", "limit", "offset"}, []string{"json", "jsonl", "empty", "prune", "dry-run", "reverse"})
+	pf, err := parseFlags(args, []string{"as", "sort", "limit", "offset", "match"}, []string{"json", "jsonl", "empty", "prune", "dry-run", "reverse"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment scopes: %v\n", err)
 		return 2
@@ -2625,6 +2659,7 @@ func (c *commentCLI) cmdScopes(args []string) int {
 	}
 	defer db.Close()
 	scopes := db.ListScopes()
+	scopes = filterScopesByQuery(scopes, pf.values["match"])
 	if prune {
 		return c.pruneScopes(pf, db, scopes, actor)
 	}

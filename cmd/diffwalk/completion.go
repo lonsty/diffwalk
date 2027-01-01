@@ -95,7 +95,7 @@ var completionGroups = []completionGroup{
 			"export":   {"--json", "--jsonl", "--diff", "--include-resolved", "--exclude-outdated", "--include-patch", "--out", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"sessions": {"--json", "--jsonl", "--match"},
 			"send":     {"--to", "--dry-run", "--json", "--status(open)", "--path", "--author", "--text", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"scopes":   {"--json", "--jsonl", "--empty", "--sort(updated|comments|key)", "--reverse", "--limit", "--offset", "--prune", "--dry-run", "--as"},
+			"scopes":   {"--json", "--jsonl", "--empty", "--match", "--sort(updated|comments|key)", "--reverse", "--limit", "--offset", "--prune", "--dry-run", "--as"},
 			"summary":  {"--json", "--jsonl", "--by-dir", "--by-author", "--stale", "--depth", "--sort(path|total|open|resolved|outdated|unresolved|author|updated)", "--reverse", "--limit", "--offset", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"review":   {"--json", "--jsonl", "--markdown", "--out", "--check", "--sort(path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved)", "--reverse", "--limit", "--offset", "--ignore-whitespace", "--no-ignore-whitespace", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"show":     {"--json", "--jsonl", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},

@@ -984,7 +984,7 @@ diffwalk comment list [--json|--jsonl|--count [--json]] [--sort path|line|create
 diffwalk comment export [--json|--jsonl|--diff] [--include-resolved] [--exclude-outdated] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment sessions [--json|--jsonl] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment scopes [--json|--jsonl] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as Claude]
+diffwalk comment scopes [--json|--jsonl] [--empty] [--match QUERY] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as Claude]
 diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--stale [--by-dir [--depth N]]] [--sort path|total|open|resolved|outdated|unresolved|author|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json|--jsonl] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
@@ -1360,7 +1360,12 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
   other read commands it changes no comment, scope or mark rows (opening the
   shared database may create and register it on first use). `--empty` narrows
   the list (text, `--json` or `--jsonl`) to scopes with no comments (text says
-  `no empty scopes` when there are none). `--prune --as NAME` deletes empty
+  `no empty scopes` when there are none). `--match QUERY` keeps only scopes
+  whose key, kind or mode contains every space-separated term
+  (case-insensitive); it combines with `--empty`, `--sort`, `--reverse`,
+  paging and `--json`/`--jsonl`, and with `--prune` limits the candidates to
+  the matching scopes (named keys outside the match count as not found).
+  `--prune --as NAME` deletes empty
   scopes together with their marks (only the scope keys passed as arguments,
   or every empty scope when none are given); `--dry-run` prints
   `<key> would be pruned by <as>` without touching the database, a named key
