@@ -255,3 +255,10 @@
 #### Scenario: -- 之后不识别 help、未知 flag 仍失败
 - **WHEN** 运行 `diffwalk comment list -- --help` 或 `diffwalk comment list --bogus`
 - **THEN** 均以退出码 2 失败
+
+### Requirement: 补全脚本包含 stats 的 --path
+三种 shell 的补全脚本 MUST 为 `stats` 提供 `--path` 选项。
+
+#### Scenario: 补全含 stats --path
+- **WHEN** 用户运行 `diffwalk completion bash|zsh|fish`
+- **THEN** `stats` 的选项列表中出现 `--path`

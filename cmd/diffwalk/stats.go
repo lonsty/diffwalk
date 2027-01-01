@@ -25,7 +25,7 @@ type statsCLI struct {
 }
 
 const statsUsage = `usage:
-  diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status] [--sort path|files|added|deleted|low|avg|attention] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
+  diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status] [--path PATTERN]... [--sort path|files|added|deleted|low|avg|attention] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
 
 Prints a read-only size summary of the current change set: total files and
 low-attention files, added/deleted lines, and the split between normal
@@ -41,6 +41,11 @@ provide defaults); the same ignore rules as the TUI decide low-attention files.
   --depth N       with --by-dir, group by the first N path segments instead
                   (default 1; directories are joined with "/", root files
                   stay under "."; a file with fewer segments uses its parent)
+  --path PATTERN  keep only changed files matching a gitignore-style glob
+                  (repeatable; values are whole patterns, no comma split;
+                  * and ? within one segment, ** across segments,
+                  case-sensitive; union of all patterns); an invalid pattern
+                  exits 2; when nothing matches the output is "no files"
   --sort KEY      order the --by-dir/--by-status rows: path (default, name
                   ascending), files, added, deleted, low, avg (average changed
                   lines per file) or attention (non-low-attention files)
@@ -134,19 +139,33 @@ func runStatsCLI(args []string) int {
 }
 
 func (c *statsCLI) run(args []string) int {
-	pf, err := parseFlags(args, []string{"base", "head", "compare", "scope", "sort", "depth", "limit", "offset"}, []string{"json", "jsonl", "by-dir", "by-status", "reverse", "ignore-whitespace", "no-ignore-whitespace", "help"})
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, statsUsage)
+		return 0
+	}
+	// --path patterns are pulled out before flag parsing: a glob may contain
+	// commas or spaces, and each occurrence is one whole pattern (verbatim,
+	// no comma split), matching `mark add/remove --path`.
+	pathPatterns, rest, perr := extractMarkPaths(args)
+	if perr != nil {
+		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", perr)
+		return 2
+	}
+	for _, pat := range pathPatterns {
+		if verr := validateMarkGlob(pat); verr != nil {
+			fmt.Fprintf(c.stderr, "diffwalk stats: --path %q: %v\n", pat, verr)
+			return 2
+		}
+	}
+	pf, err := parseFlags(rest, []string{"base", "head", "compare", "scope", "sort", "depth", "limit", "offset"}, []string{"json", "jsonl", "by-dir", "by-status", "reverse", "ignore-whitespace", "no-ignore-whitespace", "help"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
 		return 2
 	}
-	// "help"/-h only count as a help request in the command-word position
-	// (the first argument); a branch named "help" passed to --base must not
-	// be swallowed as help. --help is accepted anywhere via the parser.
-	if len(pf.pos) > 0 && len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help") {
-		fmt.Fprint(c.stdout, statsUsage)
-		return 0
-	}
-	if pf.bools["help"] {
+	// -h/--help anywhere before "--" was handled by hasHelpFlag above. The
+	// bare word "help" only counts in the command-word position so a branch
+	// named "help" passed to --base is not swallowed as help.
+	if len(pf.pos) > 0 && len(args) > 0 && args[0] == "help" {
 		fmt.Fprint(c.stdout, statsUsage)
 		return 0
 	}
@@ -224,6 +243,7 @@ func (c *statsCLI) run(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
 		return 1
 	}
+	files = filterFilesByPatterns(files, pathPatterns)
 	res := buildStatsResult(spec, files, byDir, depth)
 	res.IgnoreWhitespace = ignoreWS
 	if byStatus {
@@ -278,6 +298,24 @@ func (c *statsCLI) run(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// filterFilesByPatterns keeps the files matching any of the --path globs, in
+// their original order. With no patterns the list is returned unchanged.
+func filterFilesByPatterns(files []diff.FileEntry, patterns []string) []diff.FileEntry {
+	if len(patterns) == 0 {
+		return files
+	}
+	out := make([]diff.FileEntry, 0, len(files))
+	for i := range files {
+		for _, pat := range patterns {
+			if matchMarkGlob(files[i].Path, pat) {
+				out = append(out, files[i])
+				break
+			}
+		}
+	}
+	return out
 }
 
 // buildStatsResult aggregates the changed files into totals, the

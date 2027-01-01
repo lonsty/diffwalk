@@ -1799,7 +1799,7 @@ git command.
 
 ## Stats
 
-`diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status] [--sort path|files|added|deleted|low|avg|attention] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]`
+`diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status] [--path PATTERN]... [--sort path|files|added|deleted|low|avg|attention] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]`
 prints a read-only size summary of the current change set, derived from the
 work tree with the same comparison and ignore rules as the TUI and the
 mark/comment CLIs:
@@ -1839,6 +1839,15 @@ dir    files  added  deleted    low
 pkg        1     +1     -0      1
 sub        1     +1     -0      0
 ```
+
+`--path PATTERN` (repeatable) keeps only changed files matching the gitignore-style
+glob (the same semantics as `mark add --path`: `*`/`?`/`[...]` within one path
+segment, `**` across segments, case-sensitive; each flag is one whole pattern
+and is not split on commas, so `--path '[a,b].txt'` works; several patterns
+form a union). The summary, split, `--by-dir`/`--by-status` tables, sorting,
+paging and `--json`/`--jsonl` all follow the filtered files; an invalid glob or
+a missing value exits 2, and when nothing matches the text output is `no files`
+(exit 0) with zero counts in JSON.
 
 `--by-status` appends a table grouped by each file's status letter (`A`/`M`/
 `D`/`R`/`?`, the same letters the file list shows; copies and typechanges are
