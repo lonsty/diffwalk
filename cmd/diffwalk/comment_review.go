@@ -106,6 +106,10 @@ func (c *commentCLI) cmdReview(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
 		return 2
 	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, commentUsage)
+		return 0
+	}
 	if pf.bools["json"] && pf.bools["markdown"] {
 		fmt.Fprintln(c.stderr, "diffwalk comment review: --markdown cannot be combined with --json")
 		return 2

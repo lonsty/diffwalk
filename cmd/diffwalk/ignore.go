@@ -59,6 +59,7 @@ after the global (or built-in default) rules, so a local rule can override a
 global one with !pattern. checks, rules and path report the local file when
 run inside a repository; init without --repo only writes the global config.
 
+Every subcommand accepts -h/--help and prints this usage on stdout (exit 0).
 `
 
 func runIgnoreCLI(args []string) int {
@@ -255,6 +256,10 @@ func (c *ignoreCLI) cmdCheck(args []string) int {
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk ignore check: %v\n", err)
 		return 2
+	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, ignoreUsage)
+		return 0
 	}
 	jsonOut, jsonl := pf.bools["json"], pf.bools["jsonl"]
 	quiet, nullOut := pf.bools["quiet"], pf.bools["null"]
@@ -462,6 +467,10 @@ func (c *ignoreCLI) cmdRules(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk ignore rules: %v\n", err)
 		return 2
 	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, ignoreUsage)
+		return 0
+	}
 	if pf.bools["json"] && pf.bools["jsonl"] {
 		fmt.Fprintln(c.stderr, "diffwalk ignore rules: --jsonl cannot be combined with --json")
 		return 2
@@ -617,6 +626,10 @@ func (c *ignoreCLI) cmdPath(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk ignore path: %v\n", err)
 		return 2
 	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, ignoreUsage)
+		return 0
+	}
 	if pf.bools["json"] && pf.bools["jsonl"] {
 		fmt.Fprintln(c.stderr, "diffwalk ignore path: --jsonl cannot be combined with --json")
 		return 2
@@ -677,6 +690,10 @@ func (c *ignoreCLI) cmdInit(args []string) int {
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk ignore init: %v\n", err)
 		return 2
+	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, ignoreUsage)
+		return 0
 	}
 	if len(pf.pos) > 0 {
 		fmt.Fprintf(c.stderr, "diffwalk ignore init: unexpected argument %q\n", pf.pos[0])

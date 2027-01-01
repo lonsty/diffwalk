@@ -1015,6 +1015,10 @@ diffwalk comment delete <id> --seq N --as Claude [--dry-run] [--json]
 diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL {"id","seq"}
 ```
 
+Every subcommand above accepts `-h` / `--help` anywhere on its command line and
+prints this usage on stdout with exit 0 (without touching a repository, the
+database or the config file).
+
 - `edit --stdin` reads JSONL rows `{"id","seq","message"}` (blank lines
   skipped; `seq` defaults to 1, the root message; `id` required and `message`
   non-empty; each `(id, seq)` may appear once). `--stdin` rejects positional
@@ -1657,6 +1661,9 @@ $XDG_CONFIG_HOME/diffwalk/ignore   (fallback: ~/.config/diffwalk/ignore)
 `diffwalk mark` reads and updates review marks (the "reviewed" state shown in
 the file tree) outside the TUI:
 
+Every `diffwalk mark` subcommand accepts `-h` / `--help` anywhere and prints this
+usage with exit 0.
+
 ```bash
 diffwalk mark list [--json|--jsonl|--count [--json]] [--reviewed|--unreviewed] [--low-attention] [--sort path|size|added|deleted|status|low|reviewed|unreviewed] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark list --stale [--json|--jsonl] [--base REF] [--head REF] [--compare MODE]
@@ -1874,6 +1881,9 @@ active.
 `diffwalk config` manages the global configuration file
 `$XDG_CONFIG_HOME/diffwalk/config` (or `~/.config/diffwalk/config`):
 
+Every `diffwalk config` subcommand accepts `-h` / `--help` and prints this
+usage with exit 0.
+
 ```bash
 diffwalk config path [--json|--jsonl]   # path and whether it exists
 diffwalk config show [--json|--jsonl]   # effective settings and their source
@@ -1941,6 +1951,9 @@ unknown shell exits 2.
 `diffwalk ignore` exposes the low-attention rule engine and the
 `$XDG_CONFIG_HOME/diffwalk/ignore` (plus the repository `.diffwalkignore`)
 config files without starting the TUI:
+
+Every `diffwalk ignore` subcommand accepts `-h` / `--help` and prints this
+usage with exit 0.
 
 ```bash
 diffwalk ignore check [PATH...] [--stdin] [--null] [--json|--jsonl] [--quiet]  # is a path low-attention, and why

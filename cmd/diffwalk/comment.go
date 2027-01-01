@@ -293,6 +293,7 @@ object per line; no matches print nothing beyond the review header. --jsonl
 cannot be combined with --json (also for sessions), --markdown nor --count
 for list, with --diff or --out for export, with --prune for scopes, and
 exits 2.
+Every subcommand accepts -h/--help and prints this usage on stdout (exit 0).
 `
 
 // commentCLI holds the injectable environment for testing.
@@ -753,6 +754,20 @@ func parseFlags(args []string, valueFlags, boolFlags []string) (parsedFlags, err
 	return parseFlagsMulti(args, valueFlags, boolFlags, nil)
 }
 
+// hasHelpFlag reports whether args carries -h or --help before the "--"
+// terminator, the single rule every subcommand uses to print its usage.
+func hasHelpFlag(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if a == "-h" || a == "--help" {
+			return true
+		}
+	}
+	return false
+}
+
 // parseFlagsMulti is parseFlags with a set of repeatable value flags: each
 // occurrence (including comma-separated values) is collected into multi.
 // The text-like multi flags "author" and "text" are the exceptions: each
@@ -771,6 +786,13 @@ func parseFlagsMulti(args []string, valueFlags, boolFlags, multiFlags []string) 
 		isBool[f] = true
 	}
 	p := parsedFlags{values: map[string]string{}, multi: map[string][]string{}, bools: map[string]bool{}}
+	if hasHelpFlag(args) {
+		// -h/--help works anywhere before "--" and wins over other flags
+		// (even a missing value or an unknown flag): callers print the group
+		// usage and exit 0 instead of running.
+		p.bools["help"] = true
+		return p, nil
+	}
 	addMulti := func(key, val string) {
 		if key == "author" {
 			// Author names (git user names) may contain commas, so each
@@ -1264,6 +1286,10 @@ func (c *commentCLI) cmdExport(args []string) int {
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment export: %v\n", err)
 		return 2
+	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, commentUsage)
+		return 0
 	}
 	if pf.bools["jsonl"] {
 		if pf.bools["json"] {
@@ -1911,6 +1937,10 @@ func (c *commentCLI) cmdList(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment list: %v\n", err)
 		return 2
 	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, commentUsage)
+		return 0
+	}
 	if pf.bools["jsonl"] && (pf.bools["json"] || pf.bools["count"]) {
 		fmt.Fprintln(c.stderr, "diffwalk comment list: --jsonl cannot be combined with --json or --count")
 		return 2
@@ -2206,6 +2236,10 @@ func (c *commentCLI) cmdSummary(args []string) int {
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
 		return 2
+	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, commentUsage)
+		return 0
 	}
 	byDir := pf.bools["by-dir"]
 	byAuthor := pf.bools["by-author"]
@@ -2594,6 +2628,10 @@ func (c *commentCLI) cmdScopes(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment scopes: %v\n", err)
 		return 2
 	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, commentUsage)
+		return 0
+	}
 	if pf.bools["jsonl"] && pf.bools["json"] {
 		fmt.Fprintln(c.stderr, "diffwalk comment scopes: --jsonl cannot be combined with --json")
 		return 2
@@ -2852,6 +2890,10 @@ func (c *commentCLI) cmdShow(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment show: %v\n", err)
 		return 2
 	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, commentUsage)
+		return 0
+	}
 	if pf.bools["jsonl"] && pf.bools["json"] {
 		fmt.Fprintln(c.stderr, "diffwalk comment show: --jsonl cannot be combined with --json")
 		return 2
@@ -3052,6 +3094,10 @@ func (c *commentCLI) cmdEdit(args []string) int {
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment edit: %v\n", err)
 		return 2
+	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, commentUsage)
+		return 0
 	}
 	if pf.bools["stdin"] {
 		return c.cmdEditBatch(pf)
@@ -3762,6 +3808,10 @@ func (c *commentCLI) cmdMove(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment move: %v\n", err)
 		return 2
 	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, commentUsage)
+		return 0
+	}
 	if pf.bools["stdin"] {
 		return c.cmdMoveBatch(pf)
 	}
@@ -4074,6 +4124,10 @@ func (c *commentCLI) cmdAdd(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment add: %v\n", err)
 		return 2
 	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, commentUsage)
+		return 0
+	}
 	if len(pf.pos) > 0 {
 		fmt.Fprintf(c.stderr, "diffwalk comment add: unexpected argument %q\n", pf.pos[0])
 		return 2
@@ -4183,6 +4237,10 @@ func (c *commentCLI) cmdReply(args []string) int {
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment reply: %v\n", err)
 		return 2
+	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, commentUsage)
+		return 0
 	}
 	if pf.bools["stdin"] {
 		return c.cmdReplyBatch(pf)
@@ -4756,6 +4814,10 @@ func (c *commentCLI) cmdResolve(args []string, resolved bool) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment %s: %v\n", sub, err)
 		return 2
 	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, commentUsage)
+		return 0
+	}
 	if pf.bools["stdin"] {
 		return c.cmdResolveBatch(sub, resolved, pf)
 	}
@@ -5274,6 +5336,10 @@ func (c *commentCLI) cmdDelete(args []string) int {
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment delete: %v\n", err)
 		return 2
+	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, commentUsage)
+		return 0
 	}
 	if pf.bools["stdin"] {
 		return c.cmdDeleteBatch(pf)

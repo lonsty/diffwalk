@@ -96,6 +96,7 @@ list and --dry-run never create the database.
 The comparison is derived from the work tree like the TUI and the comment CLI
 (DIFFWALK_BASE and DIFFWALK_COMPARE provide defaults); add/remove/clear/prune
 do not take --scope because they need the current change list and fingerprints.
+Every subcommand accepts -h/--help and prints this usage on stdout (exit 0).
 `
 
 func runMarkCLI(args []string) int {
@@ -303,6 +304,10 @@ func (c *markCLI) cmdList(args []string) int {
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", err)
 		return 2
+	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, markUsage)
+		return 0
 	}
 	if len(pf.pos) > 0 {
 		fmt.Fprintf(c.stderr, "diffwalk mark list: unexpected argument %q\n", pf.pos[0])
@@ -748,6 +753,12 @@ func (c *markCLI) cmdSet(args []string, add bool) int {
 	// --path patterns are pulled out before parseFlagsMulti because a glob
 	// may contain commas or spaces: each --path occurrence is one whole
 	// pattern (verbatim, no comma split) and must be validated.
+	if hasHelpFlag(args) {
+		// Help wins even with a malformed --path next to it: the user is
+		// asking for usage, not running add/remove.
+		fmt.Fprint(c.stdout, markUsage)
+		return 0
+	}
 	pathPatterns, rest, perr := extractMarkPaths(args)
 	if perr != nil {
 		fmt.Fprintf(c.stderr, "diffwalk mark %s: %v\n", sub, perr)
@@ -757,6 +768,10 @@ func (c *markCLI) cmdSet(args []string, add bool) int {
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk mark %s: %v\n", sub, err)
 		return 2
+	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, markUsage)
+		return 0
 	}
 	useStdin := pf.bools["stdin"]
 	nullIn := pf.bools["null"]
@@ -918,6 +933,10 @@ func (c *markCLI) cmdClear(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk mark clear: %v\n", err)
 		return 2
 	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, markUsage)
+		return 0
+	}
 	if len(pf.pos) > 0 {
 		fmt.Fprintf(c.stderr, "diffwalk mark clear: unexpected argument %q\n", pf.pos[0])
 		return 2
@@ -945,6 +964,10 @@ func (c *markCLI) cmdPrune(args []string) int {
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk mark prune: %v\n", err)
 		return 2
+	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, markUsage)
+		return 0
 	}
 	if len(pf.pos) > 0 {
 		fmt.Fprintf(c.stderr, "diffwalk mark prune: unexpected argument %q\n", pf.pos[0])

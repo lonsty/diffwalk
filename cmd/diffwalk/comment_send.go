@@ -62,6 +62,10 @@ func (c *commentCLI) cmdSessions(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment sessions: %v\n", err)
 		return 2
 	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, commentUsage)
+		return 0
+	}
 	if pf.bools["jsonl"] && pf.bools["json"] {
 		fmt.Fprintln(c.stderr, "diffwalk comment sessions: --jsonl cannot be combined with --json")
 		return 2
@@ -192,6 +196,10 @@ func (c *commentCLI) cmdSend(args []string) int {
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment send: %v\n", err)
 		return 2
+	}
+	if pf.bools["help"] {
+		fmt.Fprint(c.stdout, commentUsage)
+		return 0
 	}
 	if len(pf.pos) > 0 {
 		fmt.Fprintf(c.stderr, "diffwalk comment send: unexpected argument %q\n", pf.pos[0])
