@@ -442,7 +442,7 @@ func (m *model) setPageLineInput(l lineInput, textChanged bool) tea.Cmd {
 		s := &m.commentsPage
 		s.filter, s.filterCursor = l.text, l.cursor
 		if textChanged {
-			s.cursor = clamp(s.cursor, 0, max(0, len(m.commentsVisible())-1))
+			s.cursor = clamp(s.cursor, 0, max(0, len(m.commentsVisibleCached())-1))
 			s.offset = 0
 		}
 	}

@@ -88,6 +88,7 @@ func (m *model) deleteCommentInMemory(path, id string) bool {
 		delete(m.comments, path)
 	}
 	m.invalidateAnchorIndex()
+	m.invalidateCommentsCache()
 	delete(m.foldedComments, foldKey(path, id))
 	if m.outdatedComments != nil && m.outdatedComments[path] != nil {
 		delete(m.outdatedComments[path], id)
@@ -129,6 +130,7 @@ func (m *model) toggleResolveCommentByID(path, id string) (resolved, found bool)
 		c.Resolved = !c.Resolved
 	}
 	byFile[id] = c
+	m.invalidateCommentsCache()
 	delete(m.foldedComments, foldKey(path, id))
 	return c.Resolved, true
 }
@@ -819,6 +821,7 @@ func (m *model) applyAnchorUpdate(id string, c Comment) {
 	}
 	m.comments[m.diffPath][id] = c
 	m.invalidateAnchorIndex()
+	m.invalidateCommentsCache()
 	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
 		delete(m.outdatedComments[m.diffPath], id)
 		if len(m.outdatedComments[m.diffPath]) == 0 {

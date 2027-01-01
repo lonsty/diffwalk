@@ -228,6 +228,7 @@ func (m *model) rereadComments() {
 	m.comments = fresh
 	m.loadedIDs = dbIDs
 	m.invalidateAnchorIndex()
+	m.invalidateCommentsCache()
 	if changed || m.revFilter == filterOutdated {
 		// The outdated filter depends on which comments are outdated, not
 		// only on whether a file has comments, so it rebuilds on every
@@ -315,6 +316,7 @@ func (m *model) applyDelete(c Comment) {
 			delete(m.comments, m.diffPath)
 		}
 		m.invalidateAnchorIndex()
+		m.invalidateCommentsCache()
 	}
 	delete(m.loadedIDs, c.ID)
 	delete(m.foldedComments, foldKey(m.diffPath, c.ID))
@@ -354,6 +356,7 @@ func (m *model) applyEditRoot(prev Comment, body string) {
 	}
 	m.comments[m.diffPath][prev.ID] = c
 	m.invalidateAnchorIndex()
+	m.invalidateCommentsCache()
 	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
 		delete(m.outdatedComments[m.diffPath], prev.ID)
 	}
@@ -400,6 +403,7 @@ func (m *model) applyCreate(old, new int, quote, body string) {
 	}
 	m.comments[m.diffPath][c.ID] = c
 	m.invalidateAnchorIndex()
+	m.invalidateCommentsCache()
 	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
 		delete(m.outdatedComments[m.diffPath], c.ID)
 	}
@@ -457,6 +461,7 @@ func (m *model) addReply(id, body string) (Comment, bool) {
 	}
 	m.comments[m.diffPath][id] = c
 	m.invalidateAnchorIndex()
+	m.invalidateCommentsCache()
 	return c, true
 }
 
@@ -526,6 +531,7 @@ func (m *model) toggleCommentResolved() (resolved, found bool) {
 	}
 	if byFile := m.comments[m.diffPath]; byFile != nil {
 		byFile[c.ID] = c
+		m.invalidateCommentsCache()
 	}
 	return c.Resolved, true
 }
@@ -613,6 +619,7 @@ func (m *model) applyOutdated(next map[string]map[string]bool) {
 func (m *model) applyReloadOutdated(next map[string]map[string]bool, baseBefore, baseAfter string, total int) {
 	added := comment.NewlyOutdated(m.outdatedComments, next, m.comments)
 	m.outdatedComments = next
+	m.invalidateCommentsCache()
 	// Visibility under the outdated tree filter depends on this snapshot.
 	m.rebuildIfCommentedFilter()
 	outdatedNotice := ""

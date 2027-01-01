@@ -135,7 +135,7 @@ func (m model) overviewFilterActive() bool {
 // filtered visible set is empty. Resolved rows stay rendered when the state
 // filter admits them.
 func (m model) overviewFilteredText() (text string, ok bool) {
-	vis := m.commentsVisible()
+	vis := m.commentsVisibleCached()
 	if len(vis) == 0 {
 		return "", false
 	}
@@ -157,7 +157,7 @@ func (m model) overviewFilteredText() (text string, ok bool) {
 // overviewHasVisible reports whether the comments overview has at least one
 // visible row under its active text/state filter.
 func (m model) overviewHasVisible() bool {
-	return len(m.commentsVisible()) > 0
+	return len(m.commentsVisibleCached()) > 0
 }
 
 // exportComments copies all comments to the clipboard (OSC 52), writes the
@@ -170,7 +170,7 @@ func (m *model) exportComments() {
 			m.setNotice("no visible comments to export")
 			return
 		}
-		n := len(m.commentsVisible())
+		n := len(m.commentsVisibleCached())
 		out := m.clipOut
 		if out == nil {
 			out = os.Stdout

@@ -305,7 +305,7 @@ func (m *model) closeDiff() {
 		// Restore the selection by path+id against the rows that are visible
 		// now: the list may have reflowed while the diff was open (external
 		// writes, a filter change), so the saved index cannot be trusted.
-		vis := m.commentsVisible()
+		vis := m.commentsVisibleCached()
 		found := false
 		for i, row := range vis {
 			if row.c.ID == jumpID && row.path == jumpPath {

@@ -105,6 +105,7 @@ func (m *model) batchResolveComments(vis []commentRow, resolved bool) bool {
 			delete(m.foldedComments, foldKey(row.path, row.c.ID))
 		}
 	}
+	m.invalidateCommentsCache()
 	verb := "reopened"
 	if resolved {
 		verb = "resolved"
@@ -148,7 +149,7 @@ func (m *model) batchDeleteComments(vis []commentRow) bool {
 // commentsDeleteAll arms the batch delete confirmation for every visible
 // comment (the X key), regardless of whether a filter is active.
 func (m model) commentsDeleteAll(k string) (tea.Model, tea.Cmd) {
-	vis := m.commentsVisible()
+	vis := m.commentsVisibleCached()
 	if len(vis) == 0 {
 		return m, nil
 	}

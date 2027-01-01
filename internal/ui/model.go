@@ -236,21 +236,22 @@ type headerState struct {
 // current page, transient notice and its expiry dispatch, confirmation state
 // and help overlay scroll.
 type frameState struct {
-	width            int
-	height           int
-	cur              page
-	diffFromOverview bool // diff opened from the comments overview; Esc returns there
-	notice           string
-	noticeGen        int
-	dispatch         *statusDispatch // shared with the running program so expiry timers post back
-	pendingConfirm   confirmKind     // destructive action waiting for a second press
-	showHelp         bool
-	helpSearching    bool   // help overlay's keymap search input is active
-	helpQuery        string // help overlay search query (kept after Enter)
-	helpCursor       int    // rune cursor in the help search input
-	helpOff          int
-	helpTotal        int            // cached helpLines length for the current render
-	helpCache        *helpLineCache // shared across model copies; see helpLineCache
+	width             int
+	height            int
+	cur               page
+	diffFromOverview  bool // diff opened from the comments overview; Esc returns there
+	notice            string
+	noticeGen         int
+	dispatch          *statusDispatch // shared with the running program so expiry timers post back
+	pendingConfirm    confirmKind     // destructive action waiting for a second press
+	showHelp          bool
+	helpSearching     bool   // help overlay's keymap search input is active
+	helpQuery         string // help overlay search query (kept after Enter)
+	helpCursor        int    // rune cursor in the help search input
+	helpOff           int
+	helpTotal         int                   // cached helpLines length for the current render
+	helpCache         *helpLineCache        // shared across model copies; see helpLineCache
+	commentsRowsCache *commentsVisibleCache // shared across model copies; see commentsVisibleCache
 }
 
 // helpLineCache memoizes the rendered help lines for one (query, width, theme)
@@ -506,16 +507,17 @@ func New(repo *git.Repository, base string, opts Options) (model, error) {
 		opts.Theme = DefaultOptions().Theme
 	}
 	m := model{
-		repo:          repo,
-		opts:          opts,
-		theme:         opts.Theme,
-		base:          git.Ref{Branch: base},
-		compare:       opts.Compare,
-		store:         NewReviewStore(repo),
-		commentState:  commentState{actor: store.Actor{Name: repo.UserIdentity(), Source: comment.SourceHuman}, cardWrapCache: &cardWrapCache{}},
-		dispatch:      &statusDispatch{},
-		helpCache:     &helpLineCache{},
-		rangeKeyCache: &rangeKeyCacheEntry{},
+		repo:              repo,
+		opts:              opts,
+		theme:             opts.Theme,
+		base:              git.Ref{Branch: base},
+		compare:           opts.Compare,
+		store:             NewReviewStore(repo),
+		commentState:      commentState{actor: store.Actor{Name: repo.UserIdentity(), Source: comment.SourceHuman}, cardWrapCache: &cardWrapCache{}},
+		dispatch:          &statusDispatch{},
+		helpCache:         &helpLineCache{},
+		rangeKeyCache:     &rangeKeyCacheEntry{},
+		commentsRowsCache: &commentsVisibleCache{},
 	}
 	m.lastN = 1
 	m.layout = opts.Layout
@@ -748,6 +750,7 @@ func (m *model) applyReloadResult(res reloadResult) {
 		m.comments = nil
 		m.loadedIDs = nil
 	}
+	m.invalidateCommentsCache()
 	if m.store != nil && !m.store.Available() {
 		merged := map[string]map[string]Comment{}
 		for path, byID := range prevComments {
@@ -769,6 +772,7 @@ func (m *model) applyReloadResult(res reloadResult) {
 	m.maxChange = maxChangeOf(res.files)
 	m.listErr = ""
 	m.invalidateAnchorIndex()
+	m.invalidateCommentsCache()
 	// Record the baseline for this entry so the next load only reports a move
 	// when the baseline actually advanced.
 	if m.store != nil && res.scope != "" && res.baseCommit != "" {
@@ -821,6 +825,7 @@ func (m *model) reload() error {
 		m.status, m.statusOK = git.RepoStatus{}, false
 	}
 	m.outdatedComments = res.outdated
+	m.invalidateCommentsCache()
 	// applyReloadResult rebuilt the tree with the previous snapshot; rebuild
 	// again for the fresh outdated state so the outdated filter's rows match.
 	m.rebuildIfCommentedFilter()
@@ -1181,7 +1186,7 @@ func (m *model) syncAfter(before model, msg tea.Msg) {
 			m.claudePage.offset = m.claudeViewport().clamp(m.claudePage.offset, nv)
 		}
 	case pageComments:
-		nv, ov := len(m.commentsVisible()), len(before.commentsVisible())
+		nv, ov := len(m.commentsVisibleCached()), len(before.commentsVisible())
 		if resized || m.commentsPage.cursor != before.commentsPage.cursor || nv != ov || m.commentFilterActive() != before.commentFilterActive() {
 			m.syncCommentsViewport()
 		} else {
@@ -1216,7 +1221,7 @@ func (m *model) clampViewports() {
 	m.claudePage.offset = cvp.clamp(m.claudePage.offset, len(m.claudeVisibleSessions()))
 
 	cmp := m.commentsViewport()
-	m.commentsPage.offset = cmp.clamp(m.commentsPage.offset, len(m.commentsVisible()))
+	m.commentsPage.offset = cmp.clamp(m.commentsPage.offset, len(m.commentsVisibleCached()))
 }
 
 func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {

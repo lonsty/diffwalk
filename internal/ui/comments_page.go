@@ -170,6 +170,104 @@ func (m model) commentRowStatus(row commentRow) string {
 	return "open"
 }
 
+// commentsVisibleCache is a pointer-shared memo of the overview's sorted rows
+// and filtered visible rows. The model is copied by value on every Update and
+// View, so the memo lives behind a pointer and is invalidated by a revision
+// bump (invalidateCommentsCache) whenever m.comments or m.outdatedComments
+// changes. Sort mode, text filter and state filter are separate keys for the
+// rows and the visible slice so recomputing one never validates the other.
+type commentsVisibleCache struct {
+	rev uint64
+
+	rowsSet  bool
+	rowsRev  uint64
+	rowsSort commentsSort
+	rows     []commentRow
+
+	visibleSet bool
+	visRev     uint64
+	visSort    commentsSort
+	visFilter  string
+	visState   commentsStateFilter
+	visible    []commentRow
+
+	// computes counts visible-set recomputations; tests use it to prove a
+	// render frame computes the visible set at most once per key.
+	computes int
+}
+
+// invalidateCommentsCache drops every memoized overview result; call it after
+// any change to m.comments or m.outdatedComments.
+func (m *model) invalidateCommentsCache() {
+	if m.commentsRowsCache != nil {
+		c := m.commentsRowsCache
+		c.rev++
+		c.rowsSet = false
+		c.rows = nil
+		c.visibleSet = false
+		c.visible = nil
+	}
+}
+
+// commentRowsCached returns the sorted overview rows, reusing the memo when
+// the data revision and sort mode match.
+func (m model) commentRowsCached() []commentRow {
+	c := m.commentsRowsCache
+	if c == nil {
+		return m.commentRows()
+	}
+	mode := m.commentsPage.sort
+	if c.rowsSet && c.rowsRev == c.rev && c.rowsSort == mode {
+		return c.rows
+	}
+	rows := m.commentRows()
+	c.rows = rows
+	c.rowsRev = c.rev
+	c.rowsSort = mode
+	c.rowsSet = true
+	return rows
+}
+
+// commentsVisibleCached returns the filtered, sorted visible rows from the
+// shared memo; it recomputes only when the data revision, sort mode, text
+// filter or state filter changed.
+func (m model) commentsVisibleCached() []commentRow {
+	c := m.commentsRowsCache
+	if c == nil {
+		return m.commentsVisible()
+	}
+	q := strings.TrimSpace(m.commentsPage.filter)
+	sf := m.commentsPage.stateFilter
+	mode := m.commentsPage.sort
+	if c.visibleSet && c.visRev == c.rev && c.visSort == mode && c.visFilter == q && c.visState == sf {
+		return c.visible
+	}
+	rows := m.commentRowsCached()
+	var vis []commentRow
+	if q == "" && sf == commentsFilterAll {
+		vis = rows
+	} else {
+		terms := queryTerms(q)
+		vis = make([]commentRow, 0, len(rows))
+		for _, row := range rows {
+			if !sf.matches(m.commentRowStatus(row)) {
+				continue
+			}
+			if commentRowMatchesTerms(row, terms) {
+				vis = append(vis, row)
+			}
+		}
+	}
+	c.visible = vis
+	c.visRev = c.rev
+	c.visSort = mode
+	c.visFilter = q
+	c.visState = sf
+	c.visibleSet = true
+	c.computes++
+	return vis
+}
+
 // commentRows returns every comment in the current range ordered by path,
 // anchor line, creation time and id.
 func (m model) commentRows() []commentRow {
@@ -277,7 +375,7 @@ func (m model) commentsSortKey(k string) (tea.Model, tea.Cmd) {
 	prev, hasPrev := m.commentsSelectedRow()
 	m.commentsPage.sort = m.commentsPage.sort.next(dir)
 	if hasPrev {
-		vis := m.commentsVisible()
+		vis := m.commentsVisibleCached()
 		for i, row := range vis {
 			if row.c.ID == prev.c.ID && row.path == prev.path {
 				m.commentsPage.cursor = i
@@ -421,7 +519,7 @@ func (m model) commentsViewport() viewport {
 func (m *model) syncCommentsViewport() {
 	vp := m.commentsViewport()
 	s := &m.commentsPage
-	n := len(m.commentsVisible())
+	n := len(m.commentsVisibleCached())
 	s.cursor = clamp(s.cursor, 0, max(0, n-1))
 	s.offset = vp.top(s.offset, s.cursor, n)
 }
@@ -454,7 +552,7 @@ func (m *model) closeCommentsOverview() {
 
 // commentsSelectedRow returns the selected visible row, if any.
 func (m model) commentsSelectedRow() (commentRow, bool) {
-	vis := m.commentsVisible()
+	vis := m.commentsVisibleCached()
 	if len(vis) == 0 {
 		return commentRow{}, false
 	}
@@ -464,7 +562,7 @@ func (m model) commentsSelectedRow() (commentRow, bool) {
 // commentsMove handles up/down/home/end in the visible list.
 func (m model) commentsMove(k string) (tea.Model, tea.Cmd) {
 	s := &m.commentsPage
-	vis := m.commentsVisible()
+	vis := m.commentsVisibleCached()
 	switch k {
 	case "up", "k":
 		if s.cursor > 0 {
@@ -485,7 +583,7 @@ func (m model) commentsMove(k string) (tea.Model, tea.Cmd) {
 
 // commentsHalfPage moves the cursor half a visible page within the list.
 func (m model) commentsHalfPage(k string) (tea.Model, tea.Cmd) {
-	vis := m.commentsVisible()
+	vis := m.commentsVisibleCached()
 	if len(vis) == 0 {
 		return m, nil
 	}
@@ -513,7 +611,7 @@ func (m *model) clearCommentsFilter() {
 	s.filterMode = false
 	s.filter = ""
 	s.filterCursor = 0
-	vis := m.commentsVisible()
+	vis := m.commentsVisibleCached()
 	s.cursor = clamp(s.cursor, 0, max(0, len(vis)-1))
 	s.offset = 0
 }
@@ -569,7 +667,7 @@ func (m model) commentsOpenSelected(k string) (tea.Model, tea.Cmd) {
 	m.commentsPage = commentsState{filter: prev.filter, filterCursor: prev.filterCursor, stateFilter: prev.stateFilter, sort: prev.sort, jumpPath: row.path, jumpLine: row.c.New, jumpOld: row.c.Old, jumpID: row.c.ID, jumpSet: true}
 	// Remember the overview row the jump came from so returning to the
 	// overview restores the selection even if sorting/filtering reflows.
-	for i, r := range m.commentsVisible() {
+	for i, r := range m.commentsVisibleCached() {
 		if r.c.ID == row.c.ID && r.path == row.path {
 			m.commentsPage.cursor = i
 			break
@@ -588,7 +686,7 @@ func (m model) commentsResolve(k string) (tea.Model, tea.Cmd) {
 		// Re-read first so external (CLI/agent) writes are merged before the
 		// visible set and direction are computed.
 		m.rereadComments()
-		vis := m.commentsVisible()
+		vis := m.commentsVisibleCached()
 		if len(vis) == 0 {
 			return m, nil
 		}
@@ -611,7 +709,7 @@ func (m model) commentsResolve(k string) (tea.Model, tea.Cmd) {
 // targets every visible comment (batch), otherwise the selected one.
 func (m model) commentsDelete(k string) (tea.Model, tea.Cmd) {
 	if m.commentsBatchActive() {
-		vis := m.commentsVisible()
+		vis := m.commentsVisibleCached()
 		if len(vis) == 0 {
 			return m, nil
 		}
@@ -776,12 +874,12 @@ func (m model) viewComments() string {
 	bodyH := m.bodyHeight()
 	w := m.width
 	s := &m.commentsPage
-	vis := m.commentsVisible()
+	vis := m.commentsVisibleCached()
 	vp := m.commentsViewport()
 	start := vp.clamp(s.offset, len(vis))
 	lines := make([]string, 0, bodyH)
 	if len(vis) == 0 {
-		if (m.commentFilterActive() || m.commentsStateFiltered()) && len(m.commentRows()) > 0 {
+		if (m.commentFilterActive() || m.commentsStateFiltered()) && len(m.commentRowsCached()) > 0 {
 			hint := "Esc clear filter"
 			if s.filterMode {
 				hint = "type to filter · ⏎ keep · esc clear"
@@ -814,7 +912,7 @@ func (m model) viewComments() string {
 func (m model) handleCommentsMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	s := &m.commentsPage
 	isPress := msg.Action == tea.MouseActionPress
-	visible := len(m.commentsVisible())
+	visible := len(m.commentsVisibleCached())
 	if isPress && msg.Button == tea.MouseButtonWheelDown {
 		vp := m.commentsViewport()
 		s.offset = vp.scroll(s.offset, visible, 3)
@@ -868,7 +966,7 @@ func (m model) commentsNoMatchText() string {
 // hoverCommentsAt updates hover state for the overview page.
 func (m model) hoverCommentsAt(msg tea.MouseMsg) model {
 	s := &m.commentsPage
-	visible := len(m.commentsVisible())
+	visible := len(m.commentsVisibleCached())
 	if visible == 0 {
 		return m
 	}

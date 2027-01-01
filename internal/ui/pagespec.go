@@ -676,11 +676,11 @@ func init() {
 	commentsPage = pageSpec{
 		Title: segsTitle,
 		TitleSegs: func(m model) []pageTitleSeg {
-			vis := m.commentsVisible()
+			vis := m.commentsVisibleCached()
 			visible := len(vis)
 			detail := countNoun(visible, "comment")
 			if m.commentFilterActive() || m.commentsStateFiltered() {
-				detail += " · " + itoa(visible) + " of " + itoa(len(m.commentRows()))
+				detail += " · " + itoa(visible) + " of " + itoa(len(m.commentRowsCached()))
 			}
 			if m.commentsStateFiltered() {
 				detail += " · " + m.commentsPage.stateFilter.label() + " only"
@@ -720,7 +720,7 @@ func init() {
 			return m.hintGroupItems(hint("comments-move"), hint("comments-open"), hint("comments-filter"), commentsSortHint(m), hint("comments-resolve"), hint("comments-delete"), hint("comments-cancel"))
 		},
 		Tail: func(m model) string {
-			vis := m.commentsVisible()
+			vis := m.commentsVisibleCached()
 			if len(vis) == 0 {
 				return ""
 			}

@@ -174,7 +174,7 @@ func (m *model) sendToSelected() tea.Cmd {
 	if s.filtered {
 		text, ok = m.overviewFilteredText()
 		if ok {
-			count, filtered = len(m.commentsVisible()), true
+			count, filtered = len(m.commentsVisibleCached()), true
 		} else {
 			s.err = "no visible comments to send"
 		}
