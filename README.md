@@ -712,6 +712,7 @@ the file to read when a terminal refuses OSC 52.
 | `/` | filter comments by path, text or author: space-separated terms all match (AND, each term may hit any field; type to filter, Enter keeps, Esc clears) |
 | `o` / `O` | cycle comment sort: path / status / updated / unresolved / open / outdated / replies / author (O cycles backwards) |
 | `s` / `S` | cycle comment state filter: all / open / resolved / outdated / unresolved (S cycles backwards) |
+| `e` | edit the selected comment's root message (inline editor) |
 | `a` | reply to the selected comment thread (inline reply editor) |
 | `x` | mark the selected comment resolved / reopened (with a text or state filter active: every visible comment) |
 | `d` | delete the selected comment (press twice to confirm; with a text or state filter active: every visible comment) |
@@ -898,7 +899,10 @@ when nothing is visible; it follows the text and state filters).
 `a` opens the inline reply editor for the selected thread (the same editor
 as the diff page's `a`: thread history above the input, `Enter` saves,
 empty replies are ignored, `Esc` cancels; the box renders at the bottom of
-the overview and the cursor stays on the thread after saving).
+the overview and the cursor stays on the thread after saving). `e` opens the
+same inline editor prefilled with the thread's root message (`Enter` replaces
+the root text while keeping id, replies and resolved state; an empty save
+deletes the comment; `Esc` cancels, asking again when the text was changed).
 `o`/`O` cycle the row order between `path` (default: path, line, created, id),
 `status` (open, outdated, resolved, then path order), `updated` (most
 recently updated first — newest-first, unlike the CLI's ascending `--sort

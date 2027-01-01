@@ -331,15 +331,42 @@ func (m *model) applyDelete(c Comment) {
 
 // applyEditRoot replaces the root message body of prev through the store.
 func (m *model) applyEditRoot(prev Comment, body string) {
-	c := prev
+	if prev.Path == "" {
+		prev.Path = m.diffPath
+	}
+	m.editRootIn(prev.Path, prev.ID, body)
+}
+
+// editRootIn replaces the root message body of thread id in path and persists
+// it. The comment keeps its id, replies, resolved state and author. It
+// reports the updated comment, whether the thread existed and whether the
+// edit reached the store (memory-only models count as persisted; an
+// unavailable store already showed its notice). A thread deleted externally
+// is not resurrected.
+func (m *model) editRootIn(path, id, body string) (Comment, bool, bool) {
+	if path == "" {
+		path = m.diffPath
+	}
+	m.noteSessionOnlyWrites()
+	m.rereadComments()
+	c, ok := m.commentByID(path, id)
+	if !ok {
+		return Comment{}, false, false
+	}
+	// persisted is true when the edit reached the store or no store is
+	// configured at all (memory-only models); an available store without a
+	// repo cannot persist, and a failed write must not look saved.
+	persisted := m.store == nil
 	if m.store != nil && m.store.Available() && m.repo != nil {
-		updated, err := m.store.UpdateRoot(prev.ID, body)
+		updated, err := m.store.UpdateRoot(id, body)
 		if err == nil {
 			c = updated
-			c.Path = prev.Path
+			c.Path = path
 			m.markCommentLoaded(c.ID)
+			persisted = true
 		} else if !ignorableStoreErr(err) {
 			m.setNotice("save comment failed: " + err.Error())
+			return c, true, false
 		}
 	}
 	if c.Messages == nil {
@@ -349,17 +376,15 @@ func (m *model) applyEditRoot(prev Comment, body string) {
 		c.Messages[0].Body = body
 	}
 	if c.Path == "" {
-		c.Path = m.diffPath
+		c.Path = path
 	}
-	if m.comments[m.diffPath] == nil {
-		m.comments[m.diffPath] = map[string]Comment{}
+	if m.comments[path] == nil {
+		m.comments[path] = map[string]Comment{}
 	}
-	m.comments[m.diffPath][prev.ID] = c
+	m.comments[path][id] = c
 	m.invalidateAnchorIndex()
 	m.invalidateCommentsCache()
-	if m.outdatedComments != nil && m.outdatedComments[m.diffPath] != nil {
-		delete(m.outdatedComments[m.diffPath], prev.ID)
-	}
+	return c, true, persisted
 }
 
 // applyCreate inserts a new comment thread through the store (or in memory

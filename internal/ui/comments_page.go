@@ -704,6 +704,34 @@ func (m model) commentsOpenSelected(k string) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+// commentsEdit opens the inline editor for the selected overview row's root
+// message (comment mode, prefilled with the root body). The row's path is
+// remembered on the editor so saving edits that thread even when it is not
+// the open diff file.
+func (m model) commentsEdit(k string) (tea.Model, tea.Cmd) {
+	row, ok := m.commentsSelectedRow()
+	if !ok {
+		return m, nil
+	}
+	m.rereadComments()
+	c, found := m.commentByID(row.path, row.c.ID)
+	if !found {
+		m.setNotice("comment not found")
+		m.syncCommentsViewport()
+		return m, nil
+	}
+	m.resetTransient()
+	m.editor = commentEditor{
+		open: true, mode: editorComment, replyTo: c.ID, path: row.path,
+		old: c.Old, new: c.New, quote: c.Quote,
+		rootAuthor: c.RootAuthor(), resolved: c.Resolved, resolvedBy: c.ResolvedBy,
+	}
+	m.editor.setText(c.RootText())
+	m.editor.orig = m.editor.text()
+	m.syncCommentsViewport()
+	return m, disableMouseCmd()
+}
+
 // commentsReply opens the inline reply editor for the selected overview row.
 // The thread snapshot is re-read first so external writes are merged; the
 // editor remembers the row's path so saveEditor appends to the right thread.

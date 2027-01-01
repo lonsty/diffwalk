@@ -1172,6 +1172,27 @@ func (m *model) openCommentEditor() tea.Cmd {
 func (m *model) saveEditor() tea.Cmd {
 	body := strings.TrimSpace(m.editor.text())
 	mode, replyTo, path := m.editor.mode, m.editor.replyTo, m.editor.path
+	if m.cur == pageComments && mode == editorComment {
+		if path == "" {
+			path = m.diffPath
+		}
+		if body == "" {
+			if m.deleteCommentByID(path, replyTo) {
+				m.setNotice("deleted " + replyTo)
+			} else {
+				m.setNotice("comment not found")
+			}
+		} else if _, ok, persisted := m.editRootIn(path, replyTo, body); ok {
+			if persisted {
+				m.setNotice("edited " + replyTo)
+			}
+		} else {
+			m.setNotice("comment not found")
+		}
+		m.editor = commentEditor{}
+		m.setCommentsViewportAfterReply(path, replyTo)
+		return enableMouseCmd()
+	}
 	if mode == editorReply {
 		if body != "" {
 			if c, ok, persisted := m.addReplyIn(path, replyTo, body); ok && persisted {
