@@ -103,6 +103,7 @@ func TestPageHintsByteStable(t *testing.T) {
 				m.hintDescFor("tree-reviewed", space),
 				m.hintDescFor("tree-show-hidden", show),
 				m.hintDescFor("tree-review-filter-state", "filter: "+m.revFilter.label()),
+				m.hintFor("tree-ignore-whitespace"),
 			}
 			if m.treeSort != diff.SortName {
 				groups = append(groups, m.hintDescFor("tree-sort", "sort: "+m.treeSort.Label()))

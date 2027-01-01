@@ -80,7 +80,10 @@ type reloadMsg struct {
 	storedMarks  map[string]bool
 	status       git.RepoStatus
 	statusOK     bool
-	err          error
+	// hiddenWS holds the changed files the ignore-whitespace view hid (full
+	// change set minus the listed files); nil when the view is off.
+	hiddenWS map[string]bool
+	err      error
 }
 
 // fetchMsg reports the outcome of an explicit R-key fetch.
@@ -342,10 +345,11 @@ type diffState struct {
 	// diffDisplayRebuilds counts rebuildDiffDisplay calls; tests use it to
 	// assert the editor rebuilds the display list at most once per keypress.
 	diffDisplayRebuilds int
-	diffFull            bool       // whole file vs changed hunks only
-	diffFullFallback    bool       // whole-file view was entered by the search fallback (not f)
-	layout              diffLayout // diff layout: auto / unified / split
-	diffIgnoreWS        bool       // diff loaded with git -w (ignore whitespace-only changes)
+	diffFull            bool            // whole file vs changed hunks only
+	diffFullFallback    bool            // whole-file view was entered by the search fallback (not f)
+	layout              diffLayout      // diff layout: auto / unified / split
+	diffIgnoreWS        bool            // diff loaded with git -w (ignore whitespace-only changes)
+	hiddenWS            map[string]bool // files hidden by the ignore-whitespace view (nil when off)
 	diffLoading         bool
 	diffErr             string // last diff load failure, shown in the diff body and status bar
 	diffOpened          bool   // the pending diff load was triggered by opening a file
@@ -599,7 +603,10 @@ type reloadResult struct {
 	storedMarks  map[string]bool
 	status       git.RepoStatus
 	statusOK     bool
-	err          error
+	// hiddenWS holds the changed files the ignore-whitespace view hid (full
+	// change set minus the listed files); nil when the view is off.
+	hiddenWS map[string]bool
+	err      error
 }
 
 // performReload runs the change-list pipeline: list changed files, resolve
@@ -634,9 +641,22 @@ func performReload(in reloadInput) reloadResult {
 	// ignore-whitespace view hides whitespace-only files: toggling the view
 	// must not flip comments on those files to outdated (and back).
 	outdatedFiles := files
+	var hiddenWS map[string]bool
 	if in.ignoreWS {
 		if full, ferr := in.repo.ListChangedRangeOpts(rng, in.head.Rev(), in.match, false); ferr == nil {
 			outdatedFiles = full
+			// Non-nil records that the full change set was listed, so an empty
+			// tree can tell "nothing changed" from "could not count hidden files".
+			hiddenWS = map[string]bool{}
+			listed := make(map[string]bool, len(files))
+			for i := range files {
+				listed[files[i].Path] = true
+			}
+			for i := range full {
+				if !listed[full[i].Path] {
+					hiddenWS[full[i].Path] = true
+				}
+			}
 		}
 	}
 	base := in.base.Resolved(in.repo)
@@ -693,6 +713,7 @@ func performReload(in reloadInput) reloadResult {
 		comments: comments, outdated: outdated, fingerprints: fps, anchorBlobs: blobs,
 		storedMarks: storedMarks,
 		status:      st, statusOK: !st.Err,
+		hiddenWS: hiddenWS,
 	}
 }
 
@@ -729,6 +750,7 @@ func (m *model) reloadInput() reloadInput {
 // tail of the synchronous and asynchronous reload paths).
 func (m *model) applyReloadResult(res reloadResult) {
 	m.files = res.files
+	m.hiddenWS = res.hiddenWS
 	m.maxChange = maxChangeOf(res.files)
 	m.base, m.head = res.base, res.head
 	m.rangeScope = res.scope
@@ -1021,6 +1043,7 @@ func (m *model) reloadCmd() tea.Cmd {
 			fingerprints: res.fingerprints, anchorBlobs: res.anchorBlobs,
 			storedMarks: res.storedMarks,
 			status:      res.status, statusOK: res.statusOK,
+			hiddenWS: res.hiddenWS,
 		}
 	}
 }
@@ -1325,6 +1348,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			fingerprints: msg.fingerprints, anchorBlobs: msg.anchorBlobs,
 			storedMarks: msg.storedMarks,
 			status:      msg.status, statusOK: msg.statusOK,
+			hiddenWS: msg.hiddenWS,
 		})
 		m.applyReloadOutdated(msg.outdated, msg.baseBefore, msg.baseCommit, commentTotal(msg.comments))
 		if m.cur == pageComments {
@@ -1899,14 +1923,27 @@ func (m *model) persist(refresh ...string) {
 	if reviewIsMR(m.base, m.head, m.headBranchName()) {
 		kind = "mr"
 	}
+	// Paths hidden by the ignore-whitespace view have no row in m.files; their
+	// saved marks must stay in the store (and in savedMarks for the next save)
+	// until the view shows them again, otherwise marking another file would
+	// delete them.
+	kept := make(map[string]bool, len(reviewed))
+	for p := range reviewed {
+		kept[p] = true
+	}
+	for p := range m.savedMarks {
+		if !reviewed[p] && m.hiddenWS[p] {
+			kept[p] = true
+		}
+	}
 	var removed []string
 	for p := range m.savedMarks {
-		if !reviewed[p] {
+		if !kept[p] {
 			removed = append(removed, p)
 		}
 	}
 	m.store.SaveMarks(m.rangeKey(), m.baseCommit, m.compare, kind, reviewed, removed, paths, m.fingerprints)
-	m.savedMarks = reviewed
+	m.savedMarks = kept
 }
 
 // syncReviewed writes tree-side marks back to m.files (the tree holds a copy)

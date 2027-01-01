@@ -215,7 +215,11 @@ func init() {
 				b.WriteString(m.revFilter.label())
 				b.WriteString(" only")
 			}
-			return []pageTitleSeg{{text: "tree"}, {text: b.String()}, {text: m.modeBadge(m.compareLabel()), raw: true, badge: true}}
+			segs := []pageTitleSeg{{text: "tree"}, {text: b.String()}, {text: m.modeBadge(m.compareLabel()), raw: true, badge: true}}
+			if m.diffIgnoreWS {
+				segs = append(segs, pageTitleSeg{text: m.modeBadge("ignore-ws"), raw: true, badge: true})
+			}
+			return segs
 		},
 		Right: func(m model) string { return m.headerChips() },
 		Chips: true,
@@ -281,6 +285,7 @@ func init() {
 				hintWithDesc("tree-reviewed", space),
 				hintWithDesc("tree-show-hidden", show),
 				hintWithDesc("tree-review-filter-state", filterDesc),
+				hint("tree-ignore-whitespace"),
 				treeSortHint(m),
 				hint("tree-compare"),
 				hint("tree-refs"),

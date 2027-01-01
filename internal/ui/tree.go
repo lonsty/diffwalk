@@ -321,6 +321,18 @@ func (m model) treeIgnore(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// treeIgnoreWhitespace toggles the ignore-whitespace view from the tree page.
+// It shares the state with the diff page's w key and reloads the change list
+// so whitespace-only files drop out or come back.
+func (m model) treeIgnoreWhitespace(k string) (tea.Model, tea.Cmd) {
+	m.diffIgnoreWS = !m.diffIgnoreWS
+	m.diffHOff = 0
+	if m.repo == nil {
+		return m, nil
+	}
+	return m, m.reloadCmd()
+}
+
 func (m model) treePickRef(k string) (tea.Model, tea.Cmd) {
 	if k == "b" {
 		return m.openPicker(editBase)
@@ -538,7 +550,28 @@ func (m model) emptyTreeLines() []string {
 		}
 		visibleIgnoringRev++
 	}
+	wsHidden := 0
+	if m.diffIgnoreWS {
+		wsHidden = len(m.hiddenWS)
+	}
 	if len(m.files) == 0 {
+		if m.diffIgnoreWS && m.hiddenWS == nil {
+			// The ignore-whitespace view dropped every listed file but the full
+			// change set could not be listed to count them; do not claim the
+			// tree is clean.
+			return []string{
+				fg(m.theme.Body, "no visible changes"),
+				fg(m.theme.Dim, "the ignore-whitespace view is on and hidden files could not be counted"),
+				fg(m.theme.Faint, "W show them · b choose another base · h choose another head · r reload"),
+			}
+		}
+		if wsHidden > 0 {
+			return []string{
+				fg(m.theme.Body, fmt.Sprintf("only whitespace-only changes (%d hidden)", wsHidden)),
+				fg(m.theme.Dim, "git diff -w hides whitespace-only files"),
+				fg(m.theme.Faint, "W show them · b choose another base · h choose another head"),
+			}
+		}
 		return []string{
 			fg(m.theme.Body, "no changes"),
 			fg(m.theme.Dim, m.emptyRangeSummary()),
@@ -564,6 +597,13 @@ func (m model) emptyTreeLines() []string {
 			fg(m.theme.Body, head),
 			fg(m.theme.Dim, dim),
 			fg(m.theme.Faint, "u show all files"),
+		}
+	}
+	if wsHidden > 0 {
+		return []string{
+			fg(m.theme.Body, fmt.Sprintf("only low-attention or whitespace-only changes (%d hidden)", hidden+wsHidden)),
+			fg(m.theme.Dim, "low-attention files follow the ignore rules · git diff -w hides whitespace-only files"),
+			fg(m.theme.Faint, "a include low-attention · W show whitespace-only · b choose another base · h choose another head"),
 		}
 	}
 	head := fmt.Sprintf("only low-attention files changed (%d hidden)", hidden)

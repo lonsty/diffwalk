@@ -62,7 +62,7 @@ All configuration is by environment variable.
 | `DIFFWALK_BASE` | any ref | auto-detected | initial base ref |
 | `DIFFWALK_COMPARE` | `two-dot`, `three-dot` | `two-dot` | comparison mode |
 | `DIFFWALK_LAYOUT` | `auto`, `unified`, `split` | `auto` | diff layout; `auto` uses side-by-side at 150+ columns |
-| `DIFFWALK_WHITESPACE` | `ignore`, `1`, `true` | unset | start on the diff page ignoring whitespace-only changes (`git diff -w`); also the default for the read-only CLIs `stats`, `comment review` and the plain `mark list` (`--ignore-whitespace` / `--no-ignore-whitespace` override it; `mark list --stale`/`--scope` and the mark write commands always use the full change set) |
+| `DIFFWALK_WHITESPACE` | `ignore`, `1`, `true` | unset | start on the diff page ignoring whitespace-only changes (`git diff -w`; the tree page's `W` toggles the same view); also the default for the read-only CLIs `stats`, `comment review` and the plain `mark list` (`--ignore-whitespace` / `--no-ignore-whitespace` override it; `mark list --stale`/`--scope` and the mark write commands always use the full change set) |
 | `DIFFWALK_THEME` | `auto`, `dark`, `light` | `auto` | colour theme; `auto` follows the terminal background |
 | `DIFFWALK_ICONS` | `0`, `1` | `1` | `0` turns off Nerd Font icons |
 | `NO_COLOR` | any non-empty value | unset | disables colour output in the UI and diff; takes precedence over `DIFFWALK_THEME` |
@@ -238,6 +238,13 @@ The loop is: open a file, read it, go to the next one.
   tokens drop from the left while the diff stat stays visible.
 - **Hidden low-attention files** do not appear at all; `a` includes them,
   dimmed.
+- **Ignore-whitespace view**: `W` toggles the same state as the diff page's
+  `w` and reloads the change list, so whitespace-only files drop out or come
+  back. The title gains an `[ignore-ws]` badge and the footer shows
+  `W whitespace`; when the whitespace-only files were all that changed the
+  empty tree says `only whitespace-only changes (N hidden)` with `W show them`.
+  Hidden whitespace-only files keep their reviewed marks and comments (their
+  comment outdated state does not flip with the view).
 - **Sort order**: `o` cycles the tree sibling order between `name` (default,
   directories first then names), `changes` (largest `+`/`-` totals first,
   ties by name), `status` (added, modified, deleted, renamed, untracked,
@@ -365,7 +372,8 @@ badge in the page title. Switching re-renders the cached diff without running
 git again and keeps the cursor, search and comment folds. `DIFFWALK_LAYOUT`
 sets the starting layout. Press `w` to toggle ignoring whitespace-only changes:
 the diff page (and change list) reload with `git diff -w`, pure whitespace or
-indentation edits disappear, and an `[ignore-ws]` badge marks the state. Tabs are expanded to four spaces (`--tabs 4`)
+indentation edits disappear, and an `[ignore-ws]` badge marks the state.
+The tree page's `W` toggles the same view (see Reviewing). Tabs are expanded to four spaces (`--tabs 4`)
 instead of delta's eight-space default. User `[delta]` gitconfig is ignored
 (`--no-gitconfig`) so its line-number format and layout cannot break
 diffwalk's line anchors; the diff colour follows `DIFFWALK_THEME`
@@ -639,6 +647,7 @@ the file to read when a terminal refuses OSC 52.
 | `/` | filter files by path: space-separated terms all match (AND; type to filter, Enter keeps, Esc clears) |
 | `n` / `N` | jump to the next / previous unreviewed file (wraps) |
 | `I` | generate default ignore config (press twice to confirm; never overwrites an existing one) |
+| `W` | toggle ignoring whitespace-only changes (reloads the change list) |
 | `1`–`2` | tree header quick buttons: baseline to working tree, last n commits |
 | `b` / `h` | choose base / head ref |
 | `c` | switch compare mode (2-dot direct / 3-dot from merge-base) |
