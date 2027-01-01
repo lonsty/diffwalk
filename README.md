@@ -1934,7 +1934,7 @@ config files without starting the TUI:
 
 ```bash
 diffwalk ignore check [PATH...] [--stdin] [--null] [--json|--jsonl] [--quiet]  # is a path low-attention, and why
-diffwalk ignore rules [--json|--jsonl]          # list the active rules with line numbers
+diffwalk ignore rules [--json|--jsonl|--count [--json]] [--source default|global|repo]...  # list the active rules with line numbers
 diffwalk ignore path [--json|--jsonl]           # print the config path and whether it exists
 diffwalk ignore init [--repo]           # write the commented default rules (or repo .diffwalkignore)
 ```
@@ -1962,6 +1962,12 @@ diffwalk ignore init [--repo]           # write the commented default rules (or 
   `repoExists`/`repoRules`); outside a repository those fields are omitted.
   `--jsonl` prints one compact rule object per active rule (`rules` order;
   empty output when no rules) and cannot be combined with `--json` (exit 2).
+  `--source default|global|repo` (repeatable, comma-separated) keeps only
+  rules from those sources (text, `--json` `rules`, `--jsonl`; the `--json`
+  metadata fields stay complete); an unknown source exits 2. `--count` prints
+  `<N> rules` (`1 rule` for one) and with `--json`
+  `{total,negated,default,global,repo}` counted over the `--source`-filtered
+  set; `--count` cannot be combined with `--jsonl` (exit 2).
 - `path` prints `path`, `exists` and `source` (text or `--json`), plus the
   repository-local file lines when inside a repository; `--jsonl` prints the
   same object as one compact line and cannot be combined with `--json`

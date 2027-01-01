@@ -113,7 +113,7 @@ var completionGroups = []completionGroup{
 		subs: []string{"check", "rules", "path", "init", "help"},
 		subFlags: map[string][]string{
 			"check": {"--stdin", "--null", "--json", "--jsonl", "--quiet"},
-			"rules": {"--json", "--jsonl"},
+			"rules": {"--json", "--jsonl", "--count", "--source(default|global|repo)"},
 			"path":  {"--json", "--jsonl"},
 			"init":  {"--repo"},
 		},

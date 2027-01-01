@@ -837,6 +837,11 @@ func parseFlagsMulti(args []string, valueFlags, boolFlags, multiFlags []string) 
 			if i+1 >= len(args) {
 				return p, fmt.Errorf("flag --%s needs a value", name)
 			}
+			if name != "author" && name != "text" && strings.HasPrefix(args[i+1], "--") {
+				// A following option token means the value was omitted; report
+				// the missing value instead of consuming the next flag as data.
+				return p, fmt.Errorf("flag --%s needs a value", name)
+			}
 			addMulti(name, args[i+1])
 			i++
 		case isValue[name]:

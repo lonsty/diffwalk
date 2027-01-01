@@ -24,7 +24,7 @@ type ignoreCLI struct {
 
 const ignoreUsage = `usage:
   diffwalk ignore check [PATH...] [--stdin] [--null] [--json|--jsonl] [--quiet]
-  diffwalk ignore rules [--json|--jsonl]
+  diffwalk ignore rules [--json|--jsonl|--count [--json]] [--source default|global|repo]...
   diffwalk ignore path [--json|--jsonl]
   diffwalk ignore init [--repo]
 
@@ -38,8 +38,11 @@ object per path; --null switches both the --stdin input separator and the
 output record terminator to NUL instead of a newline (not with --json);
 --quiet prints nothing and only sets the exit code.
 rules lists the active rules (the user config file when present, otherwise
-the built-in defaults) with their source line numbers; --jsonl prints one
-compact rule object per line.
+the built-in defaults) with their source line numbers; --source default|global|repo
+(repeatable, comma-separated) keeps only rules from those sources (the --json
+metadata fields stay complete); --count prints "<N> rules" and with --json
+{total,negated,default,global,repo} over the filtered set (rejected with
+--jsonl); --jsonl prints one compact rule object per line.
 path prints the global ignore config path and whether it exists; --jsonl
 prints the same object as one compact line. Both reject --jsonl with --json
 (exit 2).
@@ -418,8 +421,43 @@ type ignoreRulesResult struct {
 	RepoRules  []diff.IgnoreRuleInfo `json:"repoRules,omitempty"`
 }
 
+// ignoreRuleSource maps a user-facing --source word to the RuleInfo.Source
+// value ("file" is the user config file, "default" the built-in defaults,
+// "repo" the repository .diffwalkignore). ok is false for unknown words.
+func ignoreRuleSource(word string) (string, bool) {
+	switch word {
+	case "default", "global", "repo":
+		return map[string]string{"default": "default", "global": "file", "repo": "repo"}[word], true
+	}
+	return "", false
+}
+
+// filterIgnoreRules keeps the rules whose Source is in want (all rules when
+// want is empty).
+func filterIgnoreRules(infos []diff.IgnoreRuleInfo, want map[string]bool) []diff.IgnoreRuleInfo {
+	if len(want) == 0 {
+		return infos
+	}
+	out := make([]diff.IgnoreRuleInfo, 0, len(infos))
+	for _, r := range infos {
+		if want[r.Source] {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// ignoreRulesCountResult is `ignore rules --count --json`.
+type ignoreRulesCountResult struct {
+	Total   int `json:"total"`
+	Negated int `json:"negated"`
+	Default int `json:"default"`
+	Global  int `json:"global"`
+	Repo    int `json:"repo"`
+}
+
 func (c *ignoreCLI) cmdRules(args []string) int {
-	pf, err := parseFlags(args, nil, []string{"json", "jsonl"})
+	pf, err := parseFlagsMulti(args, []string{"source"}, []string{"json", "jsonl", "count"}, []string{"source"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk ignore rules: %v\n", err)
 		return 2
@@ -427,6 +465,23 @@ func (c *ignoreCLI) cmdRules(args []string) int {
 	if pf.bools["json"] && pf.bools["jsonl"] {
 		fmt.Fprintln(c.stderr, "diffwalk ignore rules: --jsonl cannot be combined with --json")
 		return 2
+	}
+	if pf.bools["count"] && pf.bools["jsonl"] {
+		fmt.Fprintln(c.stderr, "diffwalk ignore rules: --count cannot be combined with --jsonl")
+		return 2
+	}
+	if pf.bools["__seen_source"] && len(pf.multi["source"]) == 0 {
+		fmt.Fprintln(c.stderr, "diffwalk ignore rules: --source needs a value (use default, global or repo)")
+		return 2
+	}
+	wantSources := map[string]bool{}
+	for _, raw := range pf.multi["source"] {
+		w, ok := ignoreRuleSource(strings.ToLower(strings.TrimSpace(raw)))
+		if !ok {
+			fmt.Fprintf(c.stderr, "diffwalk ignore rules: unknown --source %q (use default, global or repo)\n", raw)
+			return 2
+		}
+		wantSources[w] = true
 	}
 	if len(pf.pos) > 0 {
 		fmt.Fprintf(c.stderr, "diffwalk ignore rules: unexpected argument %q\n", pf.pos[0])
@@ -465,6 +520,41 @@ func (c *ignoreCLI) cmdRules(args []string) int {
 	if infos == nil {
 		infos = []diff.IgnoreRuleInfo{}
 	}
+	infos = filterIgnoreRules(infos, wantSources)
+	if pf.bools["count"] {
+		cnt := ignoreRulesCountResult{Total: len(infos)}
+		for _, r := range infos {
+			if r.Negate {
+				cnt.Negated++
+			}
+			switch r.Source {
+			case "default":
+				cnt.Default++
+			case "file":
+				cnt.Global++
+			case "repo":
+				cnt.Repo++
+			}
+		}
+		if pf.bools["json"] {
+			enc := json.NewEncoder(c.stdout)
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(cnt); err != nil {
+				fmt.Fprintf(c.stderr, "diffwalk ignore rules: %v\n", err)
+				return 1
+			}
+			return 0
+		}
+		noun := "rules"
+		if cnt.Total == 1 {
+			noun = "rule"
+		}
+		if _, werr := fmt.Fprintf(c.stdout, "%d %s\n", cnt.Total, noun); werr != nil {
+			fmt.Fprintf(c.stderr, "diffwalk ignore rules: %v\n", werr)
+			return 1
+		}
+		return 0
+	}
 	if pf.bools["json"] {
 		out := ignoreRulesResult{Source: src.Source, Path: src.Path, Exists: src.Exists, Rules: infos, RepoPath: repoPath, RepoExists: repoExists, RepoRules: repoRules}
 		enc := json.NewEncoder(c.stdout)
@@ -485,22 +575,30 @@ func (c *ignoreCLI) cmdRules(args []string) int {
 		}
 		return 0
 	}
-	fmt.Fprintf(c.stdout, "source: %s\n", src.Source)
-	fmt.Fprintf(c.stdout, "path: %s\n", src.Path)
+	exists := "no"
+	if repoExists != nil && *repoExists {
+		exists = "yes"
+	}
+	fail := func(err error) int {
+		fmt.Fprintf(c.stderr, "diffwalk ignore rules: %v\n", err)
+		return 1
+	}
+	if _, werr := fmt.Fprintf(c.stdout, "source: %s\npath: %s\n", src.Source, src.Path); werr != nil {
+		return fail(werr)
+	}
 	if repoPath != "" {
-		exists := "no"
-		if repoExists != nil && *repoExists {
-			exists = "yes"
+		if _, werr := fmt.Fprintf(c.stdout, "repo: %s\nrepo exists: %s\n", repoPath, exists); werr != nil {
+			return fail(werr)
 		}
-		fmt.Fprintf(c.stdout, "repo: %s\n", repoPath)
-		fmt.Fprintf(c.stdout, "repo exists: %s\n", exists)
 	}
 	for _, r := range infos {
 		srcTag := ""
 		if r.Source == "repo" {
 			srcTag = "  [repo]"
 		}
-		fmt.Fprintf(c.stdout, "%d: %s%s\n", r.Line, r.Pattern, srcTag)
+		if _, werr := fmt.Fprintf(c.stdout, "%d: %s%s\n", r.Line, r.Pattern, srcTag); werr != nil {
+			return fail(werr)
+		}
 	}
 	return 0
 }
