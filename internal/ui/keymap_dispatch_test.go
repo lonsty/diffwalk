@@ -167,7 +167,7 @@ func TestKeymapDispatchResolvesEveryContextKeyViaRealInput(t *testing.T) {
 		ctxPicker:   {"b", "h", "tab", "left", "right", "l", "up", "k", "down", "j", "g", "G", "/", "enter", "r", "ctrl+d", "pgdown", "ctrl+u", "pgup"},
 		ctxRepo:     {"up", "k", "down", "j", "enter", "l", "right", "h", "left", "tab", " ", "shift+down", "shift+up", "r", "g", "G", "ctrl+d", "pgdown", "ctrl+u", "pgup"},
 		ctxClaude:   {"up", "k", "down", "j", "g", "G", "enter", "l", "right", "r", "ctrl+d", "pgdown", "ctrl+u", "pgup"},
-		ctxComments: {"up", "k", "down", "j", "g", "G", "enter", "l", "right", "/", "x", "d", "y", "Y", "ctrl+d", "pgdown", "ctrl+u", "pgup"},
+		ctxComments: {"up", "k", "down", "j", "g", "G", "enter", "l", "right", "/", "x", "d", "y", "Y", "s", "S", "f", "ctrl+d", "pgdown", "ctrl+u", "pgup"},
 	} {
 		for _, k := range keys {
 			var m model

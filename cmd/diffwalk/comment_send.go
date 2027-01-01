@@ -256,7 +256,7 @@ func (c *commentCLI) cmdSend(args []string) int {
 	if len(statusFilter) == 0 && !known {
 		fmt.Fprintln(c.stderr, "diffwalk comment send: outdated state is unknown for this scope; sending unresolved comments without outdated filtering")
 	}
-	selected := exportSelection(filtered, outdated, known, filterSet, false)
+	selected := exportSelection(filtered, outdated, known, filterSet, false, false)
 	text, count := comment.FormatWithOptionsCount(repo.ProjectName(), spec.key, spec.baseRef, spec.head, spec.mode, selected, comment.FormatOptions{})
 	if count == 0 {
 		fmt.Fprintln(c.stderr, "diffwalk comment send: no open comments")

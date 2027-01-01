@@ -533,8 +533,18 @@ func (m model) commentsVisible() []commentRow {
 	return out
 }
 
-// commentsStateFilterKey cycles the status filter (s forward, S backward).
+// commentsStateFilterKey cycles the status filter (s forward, S backward);
+// f toggles between only unresolved comments (open + outdated) and all.
 func (m model) commentsStateFilterKey(k string) (tea.Model, tea.Cmd) {
+	if k == "f" {
+		if m.commentsPage.stateFilter == commentsFilterAll {
+			m.commentsPage.stateFilter = commentsFilterUnresolved
+		} else {
+			m.commentsPage.stateFilter = commentsFilterAll
+		}
+		m.syncCommentsViewport()
+		return m, nil
+	}
 	dir := 1
 	if k == "S" {
 		dir = -1

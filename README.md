@@ -739,6 +739,7 @@ the file to read when a terminal refuses OSC 52.
 | `/` | filter comments by path, text (root or replies) or author (any message): space-separated terms all match (AND, each term may hit any field; type to filter, Enter keeps, Esc clears) |
 | `o` / `O` | cycle comment sort: path / status / updated / unresolved / open / outdated / replies / author (O cycles backwards) |
 | `s` / `S` | cycle comment state filter: all / open / resolved / outdated / unresolved (S cycles backwards) |
+| `f` | show only unresolved comments (open + outdated) from all; clears any other state filter back to all |
 | `e` | edit the selected comment's root message (inline editor) |
 | `a` | reply to the selected comment thread (inline reply editor) |
 | `x` | mark the selected comment resolved / reopened (with a text or state filter active: every visible comment) |
@@ -919,8 +920,9 @@ and `g`/`G` move through the list; `/` filters by path, text or author
 text and author match the root message and every reply, so a keyword or
 author that appears only in a reply finds the thread; matched characters are
 highlighted; `Enter` keeps the query, `Esc` clears
-it), and `s`/`S` cycle a state filter (all / open / resolved / outdated /
-unresolved, where unresolved is open + outdated); the two filters combine,
+it), `s`/`S` cycle a state filter (all / open / resolved / outdated /
+unresolved, where unresolved is open + outdated) and `f` jumps to unresolved
+from all / clears any state filter back to all; the two filters combine,
 the title appends `<state> only`, the footer badge shows `state: <state>`, and
 `Esc` clears the query first, then the state filter, then returns to the tree.
 The title carries the total count (and `N of M` while filtered) followed by
@@ -977,7 +979,7 @@ through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
 diffwalk comment list [--json|--jsonl|--count [--json]] [--sort path|line|created|updated|status|replies|author|unresolved|open|outdated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment export [--json|--jsonl|--diff] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment export [--json|--jsonl|--diff] [--include-resolved] [--exclude-outdated] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment sessions [--json|--jsonl] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json|--jsonl] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as Claude]
@@ -1238,7 +1240,11 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
   class; `--status resolved` without `--include-resolved` prints the header
   with no bodies and notes on standard error that resolved threads are skipped
   (the `--json` notice names the `text` field and suggests
-  `--include-resolved`). `--out FILE` writes the text to a file atomically
+  `--include-resolved`). `--exclude-outdated` drops outdated comments from the
+  selection in every export form (text, `--json`, `--jsonl`, `--diff`); it
+  cannot be combined with `--status outdated` (exit 2; `--status unresolved`
+  narrows to open comments) and needs a derived scope like `--status` (an
+  explicit `--scope` exits 1). `--out FILE` writes the text to a file atomically
   (creating parent directories) and still prints the confirmation line on
   standard output; `--out -` streams the same text to standard output with no
   confirmation line (handy for `| pbcopy`). Exporting a `--scope` whose outdated state is unknown (a

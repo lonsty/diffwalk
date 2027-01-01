@@ -23,7 +23,7 @@ import (
 
 const commentUsage = `usage:
   diffwalk comment list [--json|--jsonl|--count [--json]] [--sort path|line|created|updated|status|replies|author|unresolved|open|outdated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment export [--json|--jsonl|--diff] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment export [--json|--jsonl|--diff] [--include-resolved] [--exclude-outdated] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment sessions [--json|--jsonl] [--match QUERY]
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json|--jsonl] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as NAME]
@@ -256,7 +256,11 @@ fixed path-grouped Markdown order. export prints the same
 compact Markdown the TUI copies with y; without --status it exports open
 comments (not outdated), --include-resolved also includes resolved threads in
 the default set and Markdown body (with --status it only affects rendering,
-the class filter stays); with --out FILE it writes the text to that file (--out - streams the same text to stdout without the confirmation line);
+the class filter stays); --exclude-outdated drops outdated comments from the
+selection when --status would include them (--include-resolved never includes
+outdated comments; cannot be combined with --status outdated, and needs a
+derived scope like --status);
+with --out FILE it writes the text to that file (--out - streams the same text to stdout without the confirmation line);
 --json prints a structured object whose text field matches the Markdown. A
 resolved-only export without --include-resolved has a header and no bodies
 and says so on standard error. --diff prints the raw unified diff of every
@@ -1220,11 +1224,14 @@ func filterCommentsByText(comments map[string]map[string]comment.Comment, filter
 // --status it keeps the selected three-type classes; FormatWithOptions still
 // skips resolved entries unless includeResolved is set, so resolved-only
 // exports without the flag have a header with no bodies.
-func exportSelection(comments map[string]map[string]comment.Comment, outdated map[string]map[string]bool, known bool, filter map[string]bool, includeResolved bool) map[string]map[string]comment.Comment {
+func exportSelection(comments map[string]map[string]comment.Comment, outdated map[string]map[string]bool, known bool, filter map[string]bool, includeResolved, excludeOutdated bool) map[string]map[string]comment.Comment {
 	out := map[string]map[string]comment.Comment{}
 	for path, byID := range comments {
 		for id, cm := range byID {
 			isOutdated := known && outdated[path][id]
+			if excludeOutdated && isOutdated {
+				continue
+			}
 			if len(filter) == 0 {
 				// Default export is the TUI y set: open comments only (or
 				// open + resolved with --include-resolved); outdated is
@@ -1245,7 +1252,7 @@ func exportSelection(comments map[string]map[string]comment.Comment, outdated ma
 }
 
 func (c *commentCLI) cmdExport(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "out", "since", "until"}, []string{"json", "jsonl", "diff", "include-resolved", "include-patch"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "out", "since", "until"}, []string{"json", "jsonl", "diff", "include-resolved", "include-patch", "exclude-outdated"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment export: %v\n", err)
 		return 2
@@ -1301,6 +1308,17 @@ func (c *commentCLI) cmdExport(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment export: %v\n", err)
 		return 2
 	}
+	excludeOutdated := pf.bools["exclude-outdated"]
+	if excludeOutdated {
+		// Check the raw flag values: --status unresolved expands to open +
+		// outdated and is allowed with --exclude-outdated (it narrows to open).
+		for _, raw := range pf.multi["status"] {
+			if strings.EqualFold(strings.TrimSpace(raw), "outdated") {
+				fmt.Fprintln(c.stderr, "diffwalk comment export: --exclude-outdated cannot be combined with --status outdated")
+				return 2
+			}
+		}
+	}
 	if len(pf.pos) > 0 {
 		fmt.Fprintf(c.stderr, "diffwalk comment export: unexpected argument %q\n", pf.pos[0])
 		return 2
@@ -1318,6 +1336,14 @@ func (c *commentCLI) cmdExport(args []string) int {
 		c.statusKnownError("export", pf)
 		return 1
 	}
+	if excludeOutdated && !known {
+		if pf.values["scope"] != "" {
+			fmt.Fprintln(c.stderr, "diffwalk comment export: --exclude-outdated cannot tell outdated state for an explicit --scope; drop --scope (or pass --base/--head instead so the scope is derived)")
+		} else {
+			fmt.Fprintln(c.stderr, "diffwalk comment export: --exclude-outdated needs the comment scope to be derived from the current work tree (pass --base/--head so outdated state is known)")
+		}
+		return 1
+	}
 	if len(statusFilter) == 0 && !known {
 		fmt.Fprintln(c.stderr, "diffwalk comment export: outdated state is unknown for this scope; exporting unresolved comments without outdated filtering")
 	}
@@ -1330,7 +1356,7 @@ func (c *commentCLI) cmdExport(args []string) int {
 	// the flag has a header and no bodies.
 	includeResolved := pf.bools["include-resolved"]
 	filtered := filterCommentsByTime(filterCommentsByText(filterCommentsByPath(filterCommentsByAuthor(comments, pf.multi["author"]), pf.multi["path"]), pf.multi["text"]), timeWin)
-	selected := exportSelection(filtered, outdated, known, filterSet, includeResolved)
+	selected := exportSelection(filtered, outdated, known, filterSet, includeResolved, excludeOutdated)
 	if pf.bools["diff"] {
 		out, err := renderDiffWithComments(repo, spec, selected, outdated, known, c.stderr)
 		if err != nil {
