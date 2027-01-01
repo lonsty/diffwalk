@@ -179,8 +179,12 @@ func (c *commentCLI) cmdReview(args []string) int {
 	marked := db.LoadMarks(spec.key, paths, fps)
 	comments := db.LoadComments(spec.key)
 	outdated, known := outdatedMap(spec, comments)
-	if len(statusFilter) > 0 && !known {
-		fmt.Fprintf(c.stderr, "diffwalk comment review: cannot determine outdated state for this scope as derived from the work tree\n")
+	if !known && (len(statusFilter) > 0 || sortKey == "open" || sortKey == "outdated" || sortKey == "unresolved") {
+		if len(statusFilter) > 0 {
+			fmt.Fprintf(c.stderr, "diffwalk comment review: cannot determine outdated state for this scope as derived from the work tree\n")
+		} else {
+			fmt.Fprintf(c.stderr, "diffwalk comment review: --sort %s cannot tell outdated state for this scope as derived from the work tree\n", sortKey)
+		}
 		return 1
 	}
 	changedSet := make(map[string]bool, len(files))
@@ -255,7 +259,8 @@ func (c *commentCLI) cmdReview(args []string) int {
 		for i, f := range res.Files {
 			rows[i] = fileSortRow{path: f.Path, status: f.Status, added: f.Added, deleted: f.Deleted,
 				low: b2i(f.LowAttention), reviewed: b2i(f.Reviewed),
-				comments: f.Comments.Open + f.Comments.Resolved + f.Comments.Outdated}
+				comments: f.Comments.Open + f.Comments.Resolved + f.Comments.Outdated,
+				open:     f.Comments.Open, outdated: f.Comments.Outdated}
 		}
 		sortFileRows(rows, sortKey, reverse)
 		byPath := make(map[string]reviewFileJSON, len(res.Files))

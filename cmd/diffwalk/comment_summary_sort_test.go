@@ -229,7 +229,7 @@ func TestCommentSummarySortKeysAndReverse(t *testing.T) {
 			t.Fatalf("completion bash missing %q", want)
 		}
 	}
-	if !strings.Contains(script, "resolved outdated updated") {
+	if !strings.Contains(script, "resolved outdated unresolved updated") {
 		t.Fatalf("completion bash missing summary sort value words")
 	}
 }

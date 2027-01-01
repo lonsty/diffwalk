@@ -44,8 +44,8 @@ row in the same order (--stale: {"path":...,"stale":true} per path, --scope:
 {"path":...,"stored":true} per path; no matches print nothing) and cannot be
 combined with --json; --sort path|size|added|deleted|status|low|reviewed|unreviewed
 orders the file rows (size/added/deleted descending, status ascending, low /
-reviewed / unreviewed putting matching files first, ties by path; comments is
-only supported by comment review) and --reverse flips the final order (not
+reviewed / unreviewed putting matching files first, ties by path; comments,
+open, outdated and unresolved are only supported by comment review) and --reverse flips the final order (not
 with --stale or --scope). --limit N (positive integer) and --offset N
 (non-negative integer) page the filtered, sorted file rows in text, --json
 and --jsonl; the counts stay the full filtered totals and --json adds
@@ -285,8 +285,9 @@ func (c *markCLI) cmdList(args []string) int {
 		return 2
 	}
 	_, hasSort := pf.values["sort"]
-	if strings.EqualFold(strings.TrimSpace(pf.values["sort"]), "comments") {
-		fmt.Fprintln(c.stderr, "diffwalk mark list: --sort comments is only supported by comment review")
+	switch strings.ToLower(strings.TrimSpace(pf.values["sort"])) {
+	case "comments", "open", "outdated", "unresolved":
+		fmt.Fprintf(c.stderr, "diffwalk mark list: --sort %s is only supported by comment review\n", strings.ToLower(strings.TrimSpace(pf.values["sort"])))
 		return 2
 	}
 	sortKey, err := parseFileSort("mark list", pf.values["sort"], markListSortKeys)

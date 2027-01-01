@@ -935,8 +935,8 @@ diffwalk comment export [--json|--jsonl|--diff] [--include-resolved] [--include-
 diffwalk comment sessions [--json] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json|--jsonl] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as Claude]
-diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--sort path|total|open|resolved|outdated|unresolved|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json|--jsonl] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--dry-run] [--json]
 diffwalk comment reply --stdin --as Claude [--resolve|--reopen] [--dry-run] [--json]  # batch JSONL {"id","message"}
@@ -1234,7 +1234,8 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
   to text, `--json`, `--jsonl` and `--count`; `--limit` must be a positive
   integer and `--offset` a non-negative integer, other values exit 2). `export` keeps the fixed path-grouped Markdown order.
 - `summary --sort KEY` orders the per-path lines by `path` (default),
-  `total`, `open`, `resolved` or `outdated` (that count descending) or
+  `total`, `open`, `resolved`, `outdated` or `unresolved` (that count
+  descending; `unresolved` counts open + outdated) or
   `updated` (latest update among the comments included by
   `--status`/filters, descending), ties broken by path; `--reverse` flips the
   final order (ties included); `--json`'s `paths` array, `--jsonl` and the
@@ -1362,8 +1363,9 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
   `"check": {ok, unreviewed, open, outdated}`, and `--markdown` keeps its
   report unchanged while following the same exit code (with `--out` the file
   is still written when the gate fails). Without `--check`
-  nothing changes. `--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments`
-  and `--reverse` order the file rows (text, `--json`/`--jsonl` `files` and the
+  nothing changes. `--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved`
+  and `--reverse` order the file rows (`open`/`outdated`/`unresolved` sort by
+  the file's open, outdated or open+outdated comment count descending) (text, `--json`/`--jsonl` `files` and the
   Markdown `## Files` checklist; the `## Comments` section keeps its path/line
   order). `--limit N` (positive integer) and `--offset N` (non-negative
   integer) page the sorted file rows (text, `--json`/`--jsonl` `files` and
@@ -1593,7 +1595,8 @@ diffwalk mark prune [--dry-run] [--json] [--base REF] [--head REF] [--compare MO
   with `--stale` and `--scope` (exit 2). `--sort path|size|added|deleted|status|low|reviewed|unreviewed`
   orders the file rows (default path; size/added/deleted descending, status
   letter ascending, low/reviewed/unreviewed put matching files first, ties by
-  path; `comments` is only supported by `comment review` and rejected here)
+  path; `comments`, `open`, `outdated` and `unresolved` are only supported by
+  `comment review` and rejected here)
   and `--reverse` flips the final order;
   the order applies to the text rows and the `--json` `files` array.
   `--limit N` (positive integer) and `--offset N` (non-negative integer) page

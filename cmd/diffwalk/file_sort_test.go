@@ -155,10 +155,10 @@ func TestCommentReviewSortAndReverse(t *testing.T) {
 
 func TestSortFileRowsUnit(t *testing.T) {
 	rows := []fileSortRow{
-		{"b.txt", "M", 5, 0, 0, 0, 0},
-		{"a.txt", "A", 1, 1, 0, 0, 0},
-		{"c.txt", "D", 0, 9, 0, 0, 0},
-		{"d.txt", "M", 5, 0, 0, 0, 0},
+		{"b.txt", "M", 5, 0, 0, 0, 0, 0, 0},
+		{"a.txt", "A", 1, 1, 0, 0, 0, 0, 0},
+		{"c.txt", "D", 0, 9, 0, 0, 0, 0, 0},
+		{"d.txt", "M", 5, 0, 0, 0, 0, 0, 0},
 	}
 	cp := func() []fileSortRow { return append([]fileSortRow{}, rows...) }
 	paths := func(rs []fileSortRow) string {
@@ -197,11 +197,11 @@ func TestSortFileRowsUnit(t *testing.T) {
 
 func TestSortFileRowsUntrackedLast(t *testing.T) {
 	rows := []fileSortRow{
-		{"znew.txt", "?", 0, 0, 0, 0, 0},
-		{"a.txt", "M", 1, 0, 0, 0, 0},
-		{"b.txt", "A", 1, 0, 0, 0, 0},
-		{"c.txt", "D", 0, 1, 0, 0, 0},
-		{"d.txt", "R", 0, 0, 0, 0, 0},
+		{"znew.txt", "?", 0, 0, 0, 0, 0, 0, 0},
+		{"a.txt", "M", 1, 0, 0, 0, 0, 0, 0},
+		{"b.txt", "A", 1, 0, 0, 0, 0, 0, 0},
+		{"c.txt", "D", 0, 1, 0, 0, 0, 0, 0},
+		{"d.txt", "R", 0, 0, 0, 0, 0, 0, 0},
 	}
 	sortFileRows(rows, "status", false)
 	got := make([]string, len(rows))

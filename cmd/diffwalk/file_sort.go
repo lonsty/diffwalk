@@ -9,7 +9,7 @@ import (
 // fileSortKeys are the accepted --sort values for the file lists of mark list
 // and comment review. markListSortKeys leaves out comments, which only
 // comment review can count.
-var fileSortKeys = []string{"path", "size", "added", "deleted", "status", "low", "reviewed", "unreviewed", "comments"}
+var fileSortKeys = []string{"path", "size", "added", "deleted", "status", "low", "reviewed", "unreviewed", "comments", "open", "outdated", "unresolved"}
 
 var markListSortKeys = []string{"path", "size", "added", "deleted", "status", "low", "reviewed", "unreviewed"}
 
@@ -22,6 +22,8 @@ type fileSortRow struct {
 	low      int // 1 for low-attention
 	reviewed int // 1 when reviewed
 	comments int // comment count (comment review only)
+	open     int // open comments (comment review only)
+	outdated int // outdated comments (comment review only)
 }
 
 // parseFileSort validates a --sort value against allowed; an empty value means
@@ -94,6 +96,19 @@ func sortFileRows(rows []fileSortRow, key string, reverse bool) {
 		case "comments":
 			if a.comments != b.comments {
 				return a.comments > b.comments
+			}
+		case "open":
+			if a.open != b.open {
+				return a.open > b.open
+			}
+		case "outdated":
+			if a.outdated != b.outdated {
+				return a.outdated > b.outdated
+			}
+		case "unresolved":
+			ua, ub := a.open+a.outdated, b.open+b.outdated
+			if ua != ub {
+				return ua > ub
 			}
 		}
 		return a.path < b.path

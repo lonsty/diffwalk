@@ -26,8 +26,8 @@ const commentUsage = `usage:
   diffwalk comment sessions [--json] [--match QUERY]
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json|--jsonl] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as NAME]
-  diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--sort path|total|open|resolved|outdated|unresolved|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json|--jsonl] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--dry-run] [--json]
   diffwalk comment reply --stdin --as NAME [--resolve|--reopen] [--dry-run] [--json]
@@ -191,9 +191,9 @@ list; resolved outdated threads still count until deleted or reattached),
 otherwise exit 1; text appends "check   : ok" or
 "check   : pending (N unreviewed, M open, K outdated)" after the file rows and
 --json adds a "check": {ok, unreviewed, open, outdated} object. --sort
-path|size|added|deleted|status|low|reviewed|unreviewed|comments orders the
-file rows (size/added/deleted/comments descending, status ascending,
-low/reviewed/unreviewed putting matching files first, ties by path; the
+path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved orders the
+file rows (size/added/deleted/comments/open/outdated/unresolved descending,
+status ascending, low/reviewed/unreviewed putting matching files first, ties by path; unresolved is open+outdated; the
 Comments section keeps its path/line order), --reverse flips the final
 order, and --limit N / --offset N page the file rows (text, --json/--jsonl
 files and the Markdown ## Files checklist; counts, --check and ## Comments
@@ -228,7 +228,7 @@ status; list --limit N and --offset N
 page the ordered result (offset skips the first N entries, limit keeps at most
 N; both apply to text, --json, --jsonl and --count; invalid values exit 2);
 summary --sort orders its path lines by path (default), total, open, resolved,
-outdated (counts descending) or updated (latest comment), and --reverse flips
+outdated, unresolved (open+outdated) (counts descending) or updated (latest comment), and --reverse flips
 the final order; --limit N and --offset N page the path lines (with --by-dir
 the dir lines, or with --by-author the author lines) while total and the other
 counts stay full; --json echoes
@@ -2032,7 +2032,7 @@ func nonEmpty(s, fallback string) string {
 }
 
 // cliSummarySortKeys are the accepted --sort values for summary.
-var cliSummarySortKeys = []string{"path", "total", "open", "resolved", "outdated", "updated"}
+var cliSummarySortKeys = []string{"path", "total", "open", "resolved", "outdated", "unresolved", "updated"}
 
 // sortSummaryPaths orders the summary's per-path counts: path ascending
 // (default), total/open/resolved/outdated descending or latest comment update
@@ -2055,6 +2055,10 @@ func sortSummaryPaths(paths []cliPathCounts, key string, reverse bool) {
 	case "outdated":
 		sort.SliceStable(paths, func(i, j int) bool {
 			return summaryCountLess(paths[i].Outdated, paths[j].Outdated, paths[i].Path, paths[j].Path)
+		})
+	case "unresolved":
+		sort.SliceStable(paths, func(i, j int) bool {
+			return summaryCountLess(paths[i].Open+paths[i].Outdated, paths[j].Open+paths[j].Outdated, paths[i].Path, paths[j].Path)
 		})
 	case "updated":
 		sort.SliceStable(paths, func(i, j int) bool {
