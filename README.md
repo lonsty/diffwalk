@@ -935,10 +935,10 @@ diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reve
 diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--json]
-diffwalk comment reply --stdin --as Claude [--resolve|--reopen] [--json]  # batch JSONL {"id","message"}
-diffwalk comment edit <id> [--seq N] --as Claude --message "clarified wording" [--json]
-diffwalk comment edit --stdin --as Claude [--json]  # batch JSONL {"id","seq","message"}
+diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--dry-run] [--json]
+diffwalk comment reply --stdin --as Claude [--resolve|--reopen] [--dry-run] [--json]  # batch JSONL {"id","message"}
+diffwalk comment edit <id> [--seq N] --as Claude --message "clarified wording" [--dry-run] [--json]
+diffwalk comment edit --stdin --as Claude [--dry-run] [--json]  # batch JSONL {"id","seq","message"}
 diffwalk comment add --path PATH (--new N | --old N) --as Claude --message "missing error check" [--dry-run] [--json]
 diffwalk comment add --stdin [--message TEXT] --as Claude [--dry-run] [--json]  # batch JSONL {"path","new"|"old","message"}
 diffwalk comment move <id> --path PATH (--new N | --old N) --as Claude [--dry-run] [--json]
@@ -1132,7 +1132,14 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
   or non-numeric `--seq` exits 2, and a seq past the thread's message count
   exits 2 naming the missing message and the thread's message count.
   `reply --json` and `edit --json` print the updated comment object in the
-  same shape as `show --json`.
+  same shape as `show --json`. `reply --dry-run` and `edit --dry-run` (single
+  or `--stdin`) run every check with the store opened read-only and write
+  nothing: text prints `<id> would reply (message N, open|resolved)` or `<id>
+  would be edited (message N, open|resolved)` per row (batch rows in input
+  order; same-id reply rows get ascending seqs) and `--json` prints the
+  simulated comment object or array (reply appends the new message and
+  applies `--resolve`/`--reopen`; edit replaces the target message body;
+  outdated matches `show --json`).
 - `list` accepts `--status open|resolved|outdated|unresolved` (repeatable or
   comma-separated) to filter by the same three mutually exclusive types the
   counts use; `unresolved` is a convenience expansion to `open` + `outdated`
@@ -1372,7 +1379,7 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
   overwritten by the TUI's in-memory snapshot.
 - Read-only subcommands (`list`, `export`, `summary`, `show`, `scopes`
   without `--prune`) and all `--dry-run` previews (`resolve`/`reopen`/`delete`
-  including `--all`, `add` including `--stdin`, `move` including `--stdin`,
+  including `--all`, `add`/`move`/`reply`/`edit` including `--stdin`,
   `scopes --prune`, `send`) open the store read-only: when
   `$DIFFWALK_HOME/diffwalk.db` does not exist yet they treat it as empty and
   never create the directory or database file, a checkpointed database leaves

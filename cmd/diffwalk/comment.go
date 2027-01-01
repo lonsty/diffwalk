@@ -29,10 +29,10 @@ const commentUsage = `usage:
   diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--sort path|total|open|resolved|outdated|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--json]
-  diffwalk comment reply --stdin --as NAME [--resolve|--reopen] [--json]
-  diffwalk comment edit <id> [--seq N] --as NAME --message TEXT|- [--json]
-  diffwalk comment edit --stdin --as NAME [--json]
+  diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--dry-run] [--json]
+  diffwalk comment reply --stdin --as NAME [--resolve|--reopen] [--dry-run] [--json]
+  diffwalk comment edit <id> [--seq N] --as NAME --message TEXT|- [--dry-run] [--json]
+  diffwalk comment edit --stdin --as NAME [--dry-run] [--json]
   diffwalk comment add --path PATH (--new N | --old N) --as NAME --message TEXT|- [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment add --stdin [--message TEXT] --as NAME [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment move <id> --path PATH (--new N | --old N) --as NAME [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
@@ -71,6 +71,11 @@ appended in one transaction: a bad row exits 2, an unknown or foreign id
 exits 1 naming the input line and rolls the whole batch back. Text prints one
 "replied to <id> (message N, open|resolved)" line per reply; --json prints an
 array of comment objects (outdated derived from the current work tree).
+--dry-run (single or --stdin) runs every check with the store opened read-only
+and writes nothing: text prints "<id> would reply (message N, open|resolved)"
+per row (batch in input order, same id rows get ascending seqs) and --json
+prints the simulated comment object or array (new message appended, --resolve/
+--reopen applied, outdated as show --json).
 edit replaces the root message of a comment in place (id, replies and resolved
 state stay); --seq N edits message N (1 = root, N >= 2 = reply), keeping the other
 messages and authors. reply and edit --json print the updated comment
@@ -85,6 +90,10 @@ writing and the edits are applied in one transaction: a bad row or duplicate
 edit exits 2, an unknown comment or message seq exits 1 naming the input line
 and rolls the whole batch back. Text prints one "edited <id> (message N,
 open|resolved)" line per edit; --json prints an array of comment objects.
+--dry-run (single or --stdin) runs every check with the store opened read-only
+and writes nothing: text prints "<id> would be edited (message N, open|resolved)"
+per row (batch in input order) and --json prints the simulated comment object
+or array (the target message body replaced, outdated as show --json).
 add creates a new inline thread on a line of the current range's diff: --path
 must be a changed file and --new N (new side) or --old N (old side) a line in
 its raw diff (context lines, additions and deletions included); the quote and
@@ -161,7 +170,7 @@ adding byDir/depth/dirs to --json; --depth needs --by-dir, --by-dir cannot
 combine with --sort updated);
 summary changes no comments, scopes or marks (only scopes --prune deletes).
 Read-only subcommands (list, export, summary, show, scopes without --prune) and
-all --dry-run previews (resolve/reopen/delete, add, move, scopes --prune, send) open the
+all --dry-run previews (resolve/reopen/delete, add, move, reply, edit, scopes --prune, send) open the
 store read-only: a missing database reads as empty and is never created, a
 checkpointed database leaves no -wal/-shm sidecar files, and a corrupt store
 exits 1 (write commands create the database on first use).
@@ -2682,11 +2691,64 @@ func (c *commentCLI) failLookup(err error, id string) int {
 	return 1
 }
 
+// commentStatusLabel is the open/resolved word used in reply/edit previews.
+func commentStatusLabel(resolved bool) string {
+	if resolved {
+		return "resolved"
+	}
+	return "open"
+}
+
+// messageMissingFor builds the same *store.MessageNotFoundError a real edit
+// returns when seq is not in the thread's messages.
+func messageMissingFor(cm comment.Comment, seq int) *store.MessageNotFoundError {
+	maxSeq := 0
+	for _, m := range cm.Messages {
+		if m.Seq > maxSeq {
+			maxSeq = m.Seq
+		}
+	}
+	return &store.MessageNotFoundError{ID: cm.ID, Seq: seq, Count: len(cm.Messages), MaxSeq: maxSeq}
+}
+
+// simulateReply returns cm with a reply appended (next seq after the highest
+// message) and the --resolve/--reopen state applied, plus the new seq. The
+// input comment is copied, so callers can reuse the original.
+func simulateReply(cm comment.Comment, body string, actor store.Actor, resolve, reopen bool) (comment.Comment, int) {
+	maxSeq := 0
+	for _, m := range cm.Messages {
+		if m.Seq > maxSeq {
+			maxSeq = m.Seq
+		}
+	}
+	seq := maxSeq + 1
+	msgs := make([]comment.Message, len(cm.Messages), len(cm.Messages)+1)
+	copy(msgs, cm.Messages)
+	msgs = append(msgs, comment.Message{Seq: seq, Author: actor.Name, Source: actor.Source, Body: body})
+	cm.Messages = msgs
+	if resolve {
+		// A real resolve stamps the resolution time; the preview carries no
+		// timestamps, so zero it rather than keeping a previous resolve's time.
+		cm.Resolved = true
+		cm.ResolvedBy = actor.Name
+		cm.ResolvedSource = actor.Source
+		cm.ResolvedAt = nil
+		cm.UpdatedAt = time.Time{}
+	} else if reopen {
+		cm.Resolved = false
+		cm.ResolvedBy = ""
+		cm.ResolvedSource = ""
+		cm.ResolvedAt = nil
+		cm.UpdatedAt = time.Time{}
+	}
+	return cm, seq
+}
+
 // cmdEdit replaces a comment message in place: the root message by default
 // (seq 1), or reply message --seq N (N >= 2). The id, anchor, other messages
 // and resolved state are kept.
 func (c *commentCLI) cmdEdit(args []string) int {
-	pf, err := parseFlags(args, []string{"as", "message", "seq"}, []string{"json", "stdin"})
+	pf, err := parseFlags(args, []string{"as", "message", "seq"}, []string{"json", "stdin", "dry-run"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment edit: %v\n", err)
 		return 2
@@ -2728,11 +2790,45 @@ func (c *commentCLI) cmdEdit(args []string) int {
 		fmt.Fprintln(c.stderr, "diffwalk comment edit: comment message is empty")
 		return 2
 	}
-	repo, db, ok := c.openRepoDB()
+	dryRun := pf.bools["dry-run"]
+	var repo *git.Repository
+	var db *store.DB
+	var ok bool
+	if dryRun {
+		repo, db, ok = c.openRepoDBReadOnly()
+	} else {
+		repo, db, ok = c.openRepoDB()
+	}
 	if !ok {
 		return 1
 	}
 	defer db.Close()
+	if dryRun {
+		// Preview only: the comment and message seq must exist (same errors as
+		// a real edit), nothing is written.
+		cm, err := db.GetComment(pf.pos[0])
+		if err != nil {
+			return c.failLookup(err, pf.pos[0])
+		}
+		replaced := false
+		for i := range cm.Messages {
+			if cm.Messages[i].Seq == seq {
+				cm.Messages[i].Body = body
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			msgMissing := messageMissingFor(cm, seq)
+			fmt.Fprintf(c.stderr, "diffwalk comment edit: %v\n", msgMissing)
+			return 2
+		}
+		if pf.bools["json"] {
+			return c.encodeCLIComment(repo, db, cm, "edit")
+		}
+		fmt.Fprintf(c.stdout, "%s would be edited (message %d, %s)\n", cm.ID, seq, commentStatusLabel(cm.Resolved))
+		return 0
+	}
 	var cm comment.Comment
 	if seq == 1 {
 		cm, err = db.UpdateRoot(pf.pos[0], body)
@@ -3783,7 +3879,7 @@ func (c *commentCLI) cmdAdd(args []string) int {
 }
 
 func (c *commentCLI) cmdReply(args []string) int {
-	pf, err := parseFlags(args, []string{"as", "message"}, []string{"resolve", "reopen", "json", "stdin"})
+	pf, err := parseFlags(args, []string{"as", "message"}, []string{"resolve", "reopen", "json", "stdin", "dry-run"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment reply: %v\n", err)
 		return 2
@@ -3821,11 +3917,32 @@ func (c *commentCLI) cmdReply(args []string) int {
 		fmt.Fprintln(c.stderr, "diffwalk comment reply: reply message is empty")
 		return 2
 	}
-	repo, db, ok := c.openRepoDB()
+	dryRun := pf.bools["dry-run"]
+	var repo *git.Repository
+	var db *store.DB
+	if dryRun {
+		repo, db, ok = c.openRepoDBReadOnly()
+	} else {
+		repo, db, ok = c.openRepoDB()
+	}
 	if !ok {
 		return 1
 	}
 	defer db.Close()
+	if dryRun {
+		// Preview only: the comment must exist; append the simulated reply and
+		// apply --resolve/--reopen to the preview without writing.
+		base, err := db.GetComment(pf.pos[0])
+		if err != nil {
+			return c.failLookup(err, pf.pos[0])
+		}
+		sim, seq := simulateReply(base, body, actor, pf.bools["resolve"], pf.bools["reopen"])
+		if pf.bools["json"] {
+			return c.encodeCLIComment(repo, db, sim, "reply")
+		}
+		fmt.Fprintf(c.stdout, "%s would reply (message %d, %s)\n", sim.ID, seq, commentStatusLabel(sim.Resolved))
+		return 0
+	}
 	cm, err := db.AddReply(pf.pos[0], body, actor, pf.bools["resolve"], pf.bools["reopen"])
 	if err != nil {
 		return c.failLookup(err, pf.pos[0])
@@ -3941,11 +4058,65 @@ func (c *commentCLI) cmdEditBatch(pf parsedFlags) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment edit: %v\n", err)
 		return 2
 	}
-	repo, db, ok := c.openRepoDB()
+	dryRun := pf.bools["dry-run"]
+	var repo *git.Repository
+	var db *store.DB
+	var ok bool
+	if dryRun {
+		repo, db, ok = c.openRepoDBReadOnly()
+	} else {
+		repo, db, ok = c.openRepoDB()
+	}
 	if !ok {
 		return 1
 	}
 	defer db.Close()
+	if dryRun {
+		// Preview only: every row's comment and message seq must exist
+		// (same errors as a real batch), nothing is written.
+		state := map[string]comment.Comment{}
+		preview := make([]comment.Comment, 0, len(rows))
+		for _, row := range rows {
+			cm, seen := state[row.ID]
+			if !seen {
+				var err error
+				cm, err = db.GetComment(row.ID)
+				if err != nil {
+					if errors.Is(err, store.ErrCommentNotFound) {
+						fmt.Fprintf(c.stderr, "diffwalk comment edit: line %d: comment %q not found in this repository; nothing edited\n", row.Line, row.ID)
+					} else {
+						fmt.Fprintf(c.stderr, "diffwalk comment edit: line %d: %v\n", row.Line, err)
+					}
+					return 1
+				}
+			}
+			// Copy the message slice: state rows and earlier preview entries
+			// must keep the bodies as they were after their own row.
+			cm.Messages = append([]comment.Message(nil), cm.Messages...)
+			replaced := false
+			for i := range cm.Messages {
+				if cm.Messages[i].Seq == *row.Seq {
+					cm.Messages[i].Body = row.Message
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				msgMissing := messageMissingFor(cm, *row.Seq)
+				fmt.Fprintf(c.stderr, "diffwalk comment edit: line %d: %v; nothing edited\n", row.Line, msgMissing)
+				return 1
+			}
+			state[row.ID] = cm
+			preview = append(preview, cm)
+		}
+		if pf.bools["json"] {
+			return c.encodeCLIComments(repo, db, preview, sub)
+		}
+		for i, cm := range preview {
+			fmt.Fprintf(c.stdout, "%s would be edited (message %d, %s)\n", cm.ID, *rows[i].Seq, commentStatusLabel(cm.Resolved))
+		}
+		return 0
+	}
 	edits := make([]store.MessageEdit, 0, len(rows))
 	for _, row := range rows {
 		edits = append(edits, store.MessageEdit{ID: row.ID, Seq: *row.Seq, Body: row.Message})
@@ -4072,11 +4243,51 @@ func (c *commentCLI) cmdReplyBatch(pf parsedFlags) int {
 		fmt.Fprintf(c.stderr, "diffwalk comment reply: %v\n", err)
 		return 2
 	}
-	repo, db, ok := c.openRepoDB()
+	dryRun := pf.bools["dry-run"]
+	var repo *git.Repository
+	var db *store.DB
+	if dryRun {
+		repo, db, ok = c.openRepoDBReadOnly()
+	} else {
+		repo, db, ok = c.openRepoDB()
+	}
 	if !ok {
 		return 1
 	}
 	defer db.Close()
+	if dryRun {
+		// Preview only: every row's comment must exist; simulate replies in
+		// input order (rows on the same id get ascending seqs) and write nothing.
+		state := map[string]comment.Comment{}
+		preview := make([]comment.Comment, 0, len(rows))
+		seqs := make([]int, 0, len(rows))
+		for _, row := range rows {
+			base, seen := state[row.ID]
+			if !seen {
+				var err error
+				base, err = db.GetComment(row.ID)
+				if err != nil {
+					if errors.Is(err, store.ErrCommentNotFound) {
+						fmt.Fprintf(c.stderr, "diffwalk comment reply: line %d: comment %q not found in this repository; nothing replied\n", row.Line, row.ID)
+					} else {
+						fmt.Fprintf(c.stderr, "diffwalk comment reply: line %d: %v\n", row.Line, err)
+					}
+					return 1
+				}
+			}
+			sim, seq := simulateReply(base, row.Message, actor, pf.bools["resolve"], pf.bools["reopen"])
+			state[row.ID] = sim
+			preview = append(preview, sim)
+			seqs = append(seqs, seq)
+		}
+		if pf.bools["json"] {
+			return c.encodeCLIComments(repo, db, preview, sub)
+		}
+		for i, cm := range preview {
+			fmt.Fprintf(c.stdout, "%s would reply (message %d, %s)\n", cm.ID, seqs[i], commentStatusLabel(cm.Resolved))
+		}
+		return 0
+	}
 	inputs := make([]store.ReplyInput, 0, len(rows))
 	for _, row := range rows {
 		inputs = append(inputs, store.ReplyInput{ID: row.ID, Body: row.Message, Resolve: pf.bools["resolve"], Reopen: pf.bools["reopen"]})
