@@ -31,7 +31,7 @@ usage:
   diffwalk mark <list|add|remove|clear|prune> [options]
   diffwalk completion <bash|zsh|fish>
   diffwalk doctor [--json|--jsonl]
-  diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status] [--sort path|files|added|deleted|low|avg|attention] [--reverse] [--limit N] [--offset N] [--base REF] [--head REF] [--compare MODE]
+  diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status] [--sort path|files|added|deleted|low|avg|attention] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
 
   With no argument the base ref is detected:
   origin/main, origin/master, origin/HEAD, the upstream branch,
@@ -65,7 +65,9 @@ environment:
   DIFFWALK_BASE     initial base ref
   DIFFWALK_COMPARE  two-dot (default) or three-dot
   DIFFWALK_LAYOUT   auto (default, side-by-side at 150+ cols), unified or split
-  DIFFWALK_WHITESPACE  ignore, 1 or true hides whitespace-only changes (default off)
+  DIFFWALK_WHITESPACE  ignore, 1 or true hides whitespace-only changes in the
+                      TUI and the read-only CLIs stats, mark list and
+                      comment review (default off)
   DIFFWALK_THEME    auto (default, detect terminal background), dark or light
   DIFFWALK_ICONS    0 turns off Nerd Font icons
   NO_COLOR          non-empty disables colour output (takes precedence over DIFFWALK_THEME)

@@ -23,7 +23,7 @@ type markCLI struct {
 }
 
 const markUsage = `usage:
-  diffwalk mark list [--json|--jsonl] [--reviewed|--unreviewed] [--low-attention] [--sort KEY] [--reverse] [--limit N] [--offset N] [--base REF] [--head REF] [--compare MODE]
+  diffwalk mark list [--json|--jsonl] [--reviewed|--unreviewed] [--low-attention] [--sort KEY] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark list --stale [--json|--jsonl] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark list --scope KEY [--json|--jsonl]
   diffwalk mark add [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
@@ -50,7 +50,12 @@ with --stale or --scope). --limit N (positive integer) and --offset N
 (non-negative integer) page the filtered, sorted file rows in text, --json
 and --jsonl; the counts stay the full filtered totals and --json adds
 limit/offset when given (out-of-range pages print no rows); they are
-rejected with --stale and --scope (exit 2). --stale lists
+rejected with --stale and --scope (exit 2). --ignore-whitespace /
+--no-ignore-whitespace (mutually exclusive) hide files whose changes are
+whitespace-only (git -w), or force the full change set, overriding the
+DIFFWALK_WHITESPACE default; they apply to the plain list only (exit 2 with
+--stale or --scope) and --json adds "ignoreWhitespace": true when active.
+--stale lists
 the stored marks that no longer
 verify (fingerprint changed or path left the change list) as "<path>  stale"
 (--json: stale:true and paths); --scope KEY lists every stored mark of an
@@ -140,6 +145,9 @@ type markListResult struct {
 	Files      []markFileJSON `json:"files"`
 	Limit      *int           `json:"limit,omitempty"`
 	Offset     *int           `json:"offset,omitempty"`
+	// IgnoreWhitespace is emitted only when the whitespace-ignoring view is
+	// active (flag or DIFFWALK_WHITESPACE).
+	IgnoreWhitespace bool `json:"ignoreWhitespace,omitempty"`
 }
 
 type markSetResult struct {
@@ -200,7 +208,7 @@ type markState struct {
 // rules the TUI uses and computes their two-sided review fingerprints. An
 // unreadable ignore config is reported to stderr (prefixed with sub) and
 // falls back to the defaults, matching the TUI.
-func changedFilesForSpec(sub string, stderr io.Writer, repo *git.Repository, spec scopeSpec) ([]diff.FileEntry, map[string]string, error) {
+func changedFilesForSpec(sub string, stderr io.Writer, repo *git.Repository, spec scopeSpec, ignoreWS bool) ([]diff.FileEntry, map[string]string, error) {
 	var repoDir string
 	if repo != nil {
 		repoDir = repo.Dir
@@ -209,7 +217,7 @@ func changedFilesForSpec(sub string, stderr io.Writer, repo *git.Repository, spe
 	if ierr != nil {
 		fmt.Fprintf(stderr, "%s: ignore config: %v\n", sub, ierr)
 	}
-	files, err := repo.ListChangedOpts(spec.mode, spec.baseRef.Rev(), spec.head.Rev(), rules.Match, false)
+	files, err := repo.ListChangedOpts(spec.mode, spec.baseRef.Rev(), spec.head.Rev(), rules.Match, ignoreWS)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -225,7 +233,7 @@ func changedFilesForSpec(sub string, stderr io.Writer, repo *git.Repository, spe
 // the same fingerprint check. It opens the database read-only and never
 // creates it, so list and --dry-run do not write anything. On error it
 // writes to stderr and returns nil.
-func (c *markCLI) resolveMarkState(sub string, pf parsedFlags) (*markState, int) {
+func (c *markCLI) resolveMarkState(sub string, pf parsedFlags, ignoreWS bool) (*markState, int) {
 	if _, ok := pf.values["scope"]; ok {
 		fmt.Fprintf(c.stderr, "diffwalk mark %s: --scope is not supported; mark commands derive the current comparison from the work tree (use --base/--head)\n", sub)
 		return nil, 2
@@ -240,19 +248,21 @@ func (c *markCLI) resolveMarkState(sub string, pf parsedFlags) (*markState, int)
 		fmt.Fprintf(c.stderr, "diffwalk mark %s: %v\n", sub, err)
 		return nil, 1
 	}
-	return c.resolveMarkStateFor(sub, pf, repo, spec)
+	return c.resolveMarkStateFor(sub, pf, repo, spec, ignoreWS)
 }
 
 // resolveMarkStateFor completes the state load for an already-discovered
-// repository and derived scope (used by cmdSet after reading stdin).
-func (c *markCLI) resolveMarkStateFor(sub string, pf parsedFlags, repo *git.Repository, spec scopeSpec) (*markState, int) {
+// repository and derived scope (used by cmdSet after reading stdin). ignoreWS
+// hides whitespace-only changed files from the listed files; only the plain
+// mark list passes true.
+func (c *markCLI) resolveMarkStateFor(sub string, pf parsedFlags, repo *git.Repository, spec scopeSpec, ignoreWS bool) (*markState, int) {
 	db, err := store.OpenReadOnly(repo)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk mark %s: %v\n", sub, err)
 		return nil, 1
 	}
 	defer db.Close()
-	files, fps, err := changedFilesForSpec("diffwalk mark "+sub, c.stderr, repo, spec)
+	files, fps, err := changedFilesForSpec("diffwalk mark "+sub, c.stderr, repo, spec, ignoreWS)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk mark %s: %v\n", sub, err)
 		return nil, 1
@@ -267,7 +277,7 @@ func (c *markCLI) resolveMarkStateFor(sub string, pf parsedFlags, repo *git.Repo
 }
 
 func (c *markCLI) cmdList(args []string) int {
-	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare", "sort", "limit", "offset"}, []string{"json", "jsonl", "reviewed", "unreviewed", "low-attention", "stale", "reverse"})
+	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare", "sort", "limit", "offset"}, []string{"json", "jsonl", "reviewed", "unreviewed", "low-attention", "stale", "reverse", "ignore-whitespace", "no-ignore-whitespace"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", err)
 		return 2
@@ -282,6 +292,11 @@ func (c *markCLI) cmdList(args []string) int {
 	}
 	if pf.bools["reviewed"] && pf.bools["unreviewed"] {
 		fmt.Fprintln(c.stderr, "diffwalk mark list: --reviewed and --unreviewed are mutually exclusive")
+		return 2
+	}
+	ignoreWS, wsErr := cliIgnoreWhitespace(pf)
+	if wsErr != nil {
+		fmt.Fprintf(c.stderr, "diffwalk mark list: %v\n", wsErr)
 		return 2
 	}
 	_, hasSort := pf.values["sort"]
@@ -303,6 +318,7 @@ func (c *markCLI) cmdList(args []string) int {
 	_, hasLimit := pf.values["limit"]
 	_, hasOffset := pf.values["offset"]
 	_, hasScope := pf.values["scope"]
+	hasWSFlag := pf.bools["ignore-whitespace"] || pf.bools["no-ignore-whitespace"]
 	if pf.bools["stale"] {
 		if hasScope {
 			fmt.Fprintln(c.stderr, "diffwalk mark list: --stale cannot be combined with --scope")
@@ -320,6 +336,10 @@ func (c *markCLI) cmdList(args []string) int {
 			fmt.Fprintln(c.stderr, "diffwalk mark list: --stale cannot be combined with --limit or --offset")
 			return 2
 		}
+		if hasWSFlag {
+			fmt.Fprintln(c.stderr, "diffwalk mark list: --ignore-whitespace and --no-ignore-whitespace cannot be combined with --stale")
+			return 2
+		}
 		return c.cmdListStale(pf)
 	}
 	if hasScope {
@@ -335,6 +355,10 @@ func (c *markCLI) cmdList(args []string) int {
 			fmt.Fprintln(c.stderr, "diffwalk mark list: --scope cannot be combined with --limit or --offset")
 			return 2
 		}
+		if hasWSFlag {
+			fmt.Fprintln(c.stderr, "diffwalk mark list: --ignore-whitespace and --no-ignore-whitespace cannot be combined with --scope")
+			return 2
+		}
 		for _, f := range []string{"base", "head", "compare"} {
 			if _, ok := pf.values[f]; ok {
 				fmt.Fprintf(c.stderr, "diffwalk mark list: --scope cannot be combined with --%s\n", f)
@@ -343,13 +367,14 @@ func (c *markCLI) cmdList(args []string) int {
 		}
 		return c.cmdListScope(pf)
 	}
-	st, code := c.resolveMarkState("list", pf)
+	st, code := c.resolveMarkState("list", pf, ignoreWS)
 	if st == nil {
 		return code
 	}
 	res := markListResult{
 		Scope: st.spec.key, Base: st.spec.baseRef.Label(), Head: st.spec.head.Label(),
 		Compare: st.spec.mode.String(), Files: []markFileJSON{},
+		IgnoreWhitespace: ignoreWS,
 	}
 	for _, f := range st.files {
 		rv := st.marked[f.Path]
@@ -442,7 +467,7 @@ func (c *markCLI) cmdList(args []string) int {
 // verify: fingerprint changed, or the path left the change list. Those are
 // the rows `mark clear` would drop without them showing up in a normal list.
 func (c *markCLI) cmdListStale(pf parsedFlags) int {
-	st, code := c.resolveMarkState("list", pf)
+	st, code := c.resolveMarkState("list", pf, false)
 	if st == nil {
 		return code
 	}
@@ -721,7 +746,7 @@ func (c *markCLI) cmdSet(args []string, add bool) int {
 		}
 		stdinPaths = fromStdin
 	}
-	st, code := c.resolveMarkStateFor(sub, pf, repo, spec)
+	st, code := c.resolveMarkStateFor(sub, pf, repo, spec, false)
 	if st == nil {
 		return code
 	}
@@ -766,7 +791,7 @@ func (c *markCLI) cmdClear(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk mark clear: --scope is not supported; mark commands derive the current comparison from the work tree (use --base/--head)\n")
 		return 2
 	}
-	st, code := c.resolveMarkState("clear", pf)
+	st, code := c.resolveMarkState("clear", pf, false)
 	if st == nil {
 		return code
 	}
@@ -794,7 +819,7 @@ func (c *markCLI) cmdPrune(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk mark prune: --scope is not supported; mark commands derive the current comparison from the work tree (use --base/--head)\n")
 		return 2
 	}
-	st, code := c.resolveMarkState("prune", pf)
+	st, code := c.resolveMarkState("prune", pf, false)
 	if st == nil {
 		return code
 	}

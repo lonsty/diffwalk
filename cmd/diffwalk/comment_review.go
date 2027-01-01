@@ -58,6 +58,9 @@ type reviewHeaderLineJSON struct {
 	Marks    reviewMarksJSON   `json:"marks"`
 	Limit    *int              `json:"limit,omitempty"`
 	Offset   *int              `json:"offset,omitempty"`
+	// IgnoreWhitespace is emitted only when the whitespace-ignoring view is
+	// active (flag or DIFFWALK_WHITESPACE).
+	IgnoreWhitespace bool `json:"ignoreWhitespace,omitempty"`
 }
 
 // reviewFileLineJSON is one file line of `comment review --jsonl`: the same
@@ -85,6 +88,9 @@ type reviewResult struct {
 	Check    *reviewCheckJSON  `json:"check,omitempty"`
 	Limit    *int              `json:"limit,omitempty"`
 	Offset   *int              `json:"offset,omitempty"`
+	// IgnoreWhitespace is emitted only when the whitespace-ignoring view is
+	// active (flag or DIFFWALK_WHITESPACE).
+	IgnoreWhitespace bool `json:"ignoreWhitespace,omitempty"`
 }
 
 // cmdReview implements `diffwalk comment review`: a read-only combined view
@@ -92,7 +98,7 @@ type reviewResult struct {
 // file). It derives the comparison from the work tree like list/summary/mark
 // and opens the store read-only, so it never creates the database.
 func (c *commentCLI) cmdReview(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "since", "until", "out", "sort", "limit", "offset"}, []string{"json", "jsonl", "markdown", "check", "reverse"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "since", "until", "out", "sort", "limit", "offset"}, []string{"json", "jsonl", "markdown", "check", "reverse", "ignore-whitespace", "no-ignore-whitespace"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
 		return 2
@@ -115,6 +121,11 @@ func (c *commentCLI) cmdReview(args []string) int {
 	}
 	if pf.bools["__seen_status"] && len(pf.multi["status"]) == 0 {
 		fmt.Fprintln(c.stderr, `diffwalk comment review: --status needs a value (use open, resolved, outdated or unresolved)`)
+		return 2
+	}
+	ignoreWS, wsErr := cliIgnoreWhitespace(pf)
+	if wsErr != nil {
+		fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", wsErr)
 		return 2
 	}
 	if pf.bools["__seen_path"] && len(pf.multi["path"]) == 0 {
@@ -166,7 +177,7 @@ func (c *commentCLI) cmdReview(args []string) int {
 		return 1
 	}
 	defer db.Close()
-	files, fps, err := changedFilesForSpec("diffwalk comment review", c.stderr, repo, spec)
+	files, fps, err := changedFilesForSpec("diffwalk comment review", c.stderr, repo, spec, ignoreWS)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
 		return 1
@@ -200,6 +211,7 @@ func (c *commentCLI) cmdReview(args []string) int {
 	res := reviewResult{
 		Scope: spec.key, Base: spec.baseRef.Label(), Head: spec.head.Label(),
 		Compare: spec.mode.String(), Files: make([]reviewFileJSON, 0, len(files)),
+		IgnoreWhitespace: ignoreWS,
 	}
 	byPath := map[string]reviewCommentsJSON{}
 	for path, byID := range filtered {
@@ -274,10 +286,12 @@ func (c *commentCLI) cmdReview(args []string) int {
 		res.Files = sorted
 	}
 	// The check gate counts every unresolved thread in the filtered scope,
-	// including threads whose file left the change list (resolved threads are
-	// not pending). The visible comment summary still covers changed files
-	// only, so the gate never lets an off-range open/outdated thread slip by.
+	// including threads whose file left the change list and threads on files
+	// hidden by --ignore-whitespace (resolved threads are not pending). The
+	// visible comment summary still covers visible changed files only, so the
+	// gate never lets an off-range or hidden open/outdated thread slip by.
 	checkOpen, checkOutdated := res.Comments.Open, res.Comments.Outdated
+	hiddenPending := map[string]bool{}
 	for path, byID := range filtered {
 		if changedSet[path] {
 			// In-range comments were already counted (and filtered) above.
@@ -291,8 +305,10 @@ func (c *commentCLI) cmdReview(args []string) int {
 			switch st {
 			case "outdated":
 				checkOutdated++
+				hiddenPending[path] = true
 			case "open":
 				checkOpen++
+				hiddenPending[path] = true
 			}
 		}
 	}
@@ -329,7 +345,7 @@ func (c *commentCLI) cmdReview(args []string) int {
 	}
 	if pf.bools["jsonl"] {
 		enc := json.NewEncoder(c.stdout)
-		header := reviewHeaderLineJSON{Type: "header", Scope: res.Scope, Base: res.Base, Head: res.Head, Compare: res.Compare, Comments: res.Comments, Marks: res.Marks, Limit: res.Limit, Offset: res.Offset}
+		header := reviewHeaderLineJSON{Type: "header", Scope: res.Scope, Base: res.Base, Head: res.Head, Compare: res.Compare, Comments: res.Comments, Marks: res.Marks, Limit: res.Limit, Offset: res.Offset, IgnoreWhitespace: res.IgnoreWhitespace}
 		if err := enc.Encode(header); err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
 			return 1
@@ -362,7 +378,7 @@ func (c *commentCLI) cmdReview(args []string) int {
 		return checkExit()
 	}
 	if pf.bools["markdown"] {
-		md := renderReviewMarkdown(repo.ProjectName(), res, spec.kind, changedSet, filtered, outdated, known, filterSet)
+		md := renderReviewMarkdown(repo.ProjectName(), res, spec.kind, changedSet, hiddenPending, filtered, outdated, known, filterSet)
 		if outPath := pf.values["out"]; outPath != "" {
 			if err := writeExportFile(outPath, md); err != nil {
 				fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)

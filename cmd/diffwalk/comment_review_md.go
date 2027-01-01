@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -14,7 +15,12 @@ import (
 // `## Comments` section with the filtered threads of the full changed set
 // (changedSet, not only res.Files, so paging never truncates Comments). It
 // is deterministic (path order, then line/creation/id) and colour-free.
-func renderReviewMarkdown(repoName string, res reviewResult, kind string, changedSet map[string]bool, filtered map[string]map[string]comment.Comment, outdated map[string]map[string]bool, known bool, filterSet map[string]bool) string {
+// hiddenPending names the files outside the visible change list (for example
+// whitespace-only files hidden by --ignore-whitespace) that still hold
+// unresolved comments counted by --check: with --check set their threads are
+// included in the Comments section and a header line names them so the report
+// never contradicts the exit code.
+func renderReviewMarkdown(repoName string, res reviewResult, kind string, changedSet map[string]bool, hiddenPending map[string]bool, filtered map[string]map[string]comment.Comment, outdated map[string]map[string]bool, known bool, filterSet map[string]bool) string {
 	var b strings.Builder
 	if kind == "" {
 		kind = "range"
@@ -28,7 +34,16 @@ func renderReviewMarkdown(repoName string, res reviewResult, kind string, change
 		pct = res.Marks.Reviewed * 100 / res.Marks.Files
 	}
 	fmt.Fprintf(&b, "- marks: %d/%d reviewed (%d%%)\n", res.Marks.Reviewed, res.Marks.Files, pct)
-	fmt.Fprintf(&b, "- comments: %d (open %d, resolved %d, outdated %d)\n\n", res.Comments.Total, res.Comments.Open, res.Comments.Resolved, res.Comments.Outdated)
+	fmt.Fprintf(&b, "- comments: %d (open %d, resolved %d, outdated %d)\n", res.Comments.Total, res.Comments.Open, res.Comments.Resolved, res.Comments.Outdated)
+	if res.Check != nil && len(hiddenPending) > 0 {
+		paths := make([]string, 0, len(hiddenPending))
+		for p := range hiddenPending {
+			paths = append(paths, p)
+		}
+		sort.Strings(paths)
+		fmt.Fprintf(&b, "- pending on hidden files: %s\n", strings.Join(paths, ", "))
+	}
+	b.WriteString("\n")
 
 	b.WriteString("## Files\n\n")
 	if len(res.Files) == 0 {
@@ -58,7 +73,7 @@ func renderReviewMarkdown(repoName string, res reviewResult, kind string, change
 	// line, created time and id.
 	var items []commentEntry
 	for path, byID := range filtered {
-		if !changedSet[path] {
+		if !changedSet[path] && !(res.Check != nil && hiddenPending[path]) {
 			continue
 		}
 		for id, cm := range byID {

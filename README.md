@@ -62,7 +62,7 @@ All configuration is by environment variable.
 | `DIFFWALK_BASE` | any ref | auto-detected | initial base ref |
 | `DIFFWALK_COMPARE` | `two-dot`, `three-dot` | `two-dot` | comparison mode |
 | `DIFFWALK_LAYOUT` | `auto`, `unified`, `split` | `auto` | diff layout; `auto` uses side-by-side at 150+ columns |
-| `DIFFWALK_WHITESPACE` | `ignore`, `1`, `true` | unset | start on the diff page ignoring whitespace-only changes (`git diff -w`) |
+| `DIFFWALK_WHITESPACE` | `ignore`, `1`, `true` | unset | start on the diff page ignoring whitespace-only changes (`git diff -w`); also the default for the read-only CLIs `stats`, `comment review` and the plain `mark list` (`--ignore-whitespace` / `--no-ignore-whitespace` override it; `mark list --stale`/`--scope` and the mark write commands always use the full change set) |
 | `DIFFWALK_THEME` | `auto`, `dark`, `light` | `auto` | colour theme; `auto` follows the terminal background |
 | `DIFFWALK_ICONS` | `0`, `1` | `1` | `0` turns off Nerd Font icons |
 | `NO_COLOR` | any non-empty value | unset | disables colour output in the UI and diff; takes precedence over `DIFFWALK_THEME` |
@@ -946,7 +946,7 @@ diffwalk comment sessions [--json|--jsonl] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json|--jsonl] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as Claude]
 diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--sort path|total|open|resolved|outdated|unresolved|author|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json|--jsonl] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--dry-run] [--json]
 diffwalk comment reply --stdin --as Claude [--resolve|--reopen] [--dry-run] [--json]  # batch JSONL {"id","message"}
@@ -1386,7 +1386,15 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
   the Markdown `## Files` checklist; `## Comments`, the `marks`/`comments`
   counts and the `--check` gate stay full); `--json` and the `--jsonl`
   header add `limit`/`offset` when given; an out-of-range page prints no
-  file rows, invalid values exit 2.
+  file rows, invalid values exit 2. `--ignore-whitespace` / `--no-ignore-whitespace`
+  (mutually exclusive, exit 2) hide files whose changes are whitespace-only
+  (`git -w`) or force the full change set, overriding the `DIFFWALK_WHITESPACE`
+  default: file rows, `marks`/`comments` counts, sorting, paging and the
+  Markdown `## Files` checklist and `## Comments` section follow the visible
+  files, while outdated state stays derived from the full change set (a hidden
+  whitespace-only file's comments never flip to outdated) and `--check` still
+  counts unresolved open/outdated comments on hidden files as pending; `--json`
+  and the `--jsonl` header add `ignoreWhitespace: true` when active.
 - `list`, `show` and `summary` without `--scope` derive the current MR or range
   from the work tree exactly like the TUI; `--scope` selects another stored scope key.
   `show` reports the comment's scope and its derived outdated state when the
@@ -1578,7 +1586,7 @@ $XDG_CONFIG_HOME/diffwalk/ignore   (fallback: ~/.config/diffwalk/ignore)
 the file tree) outside the TUI:
 
 ```bash
-diffwalk mark list [--json|--jsonl] [--reviewed|--unreviewed] [--low-attention] [--sort path|size|added|deleted|status|low|reviewed|unreviewed] [--reverse] [--limit N] [--offset N] [--base REF] [--head REF] [--compare MODE]
+diffwalk mark list [--json|--jsonl] [--reviewed|--unreviewed] [--low-attention] [--sort path|size|added|deleted|status|low|reviewed|unreviewed] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark list --stale [--json|--jsonl] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark list --scope KEY [--json|--jsonl]
 diffwalk mark add [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
@@ -1619,7 +1627,14 @@ diffwalk mark prune [--dry-run] [--json] [--base REF] [--head REF] [--compare MO
   adds `limit`/`offset` when given (an explicit `--offset 0` is echoed), an
   out-of-range page prints `files: []`,
   nothing in `--jsonl`, or `no files`), and are rejected with `--stale` and
-  `--scope` (exit 2); invalid values exit 2. `add`/`remove`/`clear`/`prune` still
+  `--scope` (exit 2); invalid values exit 2. `--ignore-whitespace` /
+  `--no-ignore-whitespace` (mutually exclusive, exit 2) hide files whose
+  changes are whitespace-only (`git -w`) or force the full change set on the
+  plain list, overriding the `DIFFWALK_WHITESPACE` default; both flags are
+  rejected with `--stale` and `--scope` (exit 2), `--json` adds
+  `ignoreWhitespace: true` only when the view is active, and `add`/`remove`/
+  `clear`/`prune` never take the flags or follow the environment (they always
+  use the full change set). `add`/`remove`/`clear`/`prune` still
   reject `--scope`.
 - `list` prints every changed file of the range: text rows are
   `<reviewed|unreviewed>  <status>  <path>  +A -D` (low-attention files append
@@ -1693,7 +1708,7 @@ git command.
 
 ## Stats
 
-`diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status] [--sort path|files|added|deleted|low|avg|attention] [--reverse] [--limit N] [--offset N] [--base REF] [--head REF] [--compare MODE]`
+`diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status] [--sort path|files|added|deleted|low|avg|attention] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]`
 prints a read-only size summary of the current change set, derived from the
 work tree with the same comparison and ignore rules as the TUI and the
 mark/comment CLIs:
@@ -1761,7 +1776,14 @@ main/master or remote branch the base falls back to `HEAD` (HEAD versus the
 working tree, like the TUI). `--by-dir` column widths are measured in terminal
 cells, so wide (CJK) directory names stay aligned. `stats` never opens or
 creates the database and does not compute content fingerprints; `--scope`,
-unknown flags and positional arguments exit 2.
+unknown flags and positional arguments exit 2. `--ignore-whitespace` hides
+files whose changes are whitespace-only (`git diff -w`, like the TUI's `w`
+view) and `--no-ignore-whitespace` forces the full change set; the two flags
+are mutually exclusive (exit 2) and either overrides the `DIFFWALK_WHITESPACE`
+default (`ignore`/`1`/`true`, case-insensitive). The summary, `--by-dir` /
+`--by-status` tables, sorting, paging and `--json`/`--jsonl` all follow the
+filtered files; `--json` adds `ignoreWhitespace: true` only when the view is
+active.
 
 ## Shell completion
 

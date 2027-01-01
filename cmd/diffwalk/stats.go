@@ -23,7 +23,7 @@ type statsCLI struct {
 }
 
 const statsUsage = `usage:
-  diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status] [--sort path|files|added|deleted|low|avg|attention] [--reverse] [--limit N] [--offset N] [--base REF] [--head REF] [--compare MODE]
+  diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status] [--sort path|files|added|deleted|low|avg|attention] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
 
 Prints a read-only size summary of the current change set: total files and
 low-attention files, added/deleted lines, and the split between normal
@@ -59,6 +59,12 @@ provide defaults); the same ignore rules as the TUI decide low-attention files.
   --base REF      base ref (default: derived like the TUI)
   --head REF      head ref (default: the working tree)
   --compare MODE  two-dot (default) or three-dot
+  --ignore-whitespace     hide files whose changes are whitespace-only
+                          (git diff -w), like the TUI's w toggle
+  --no-ignore-whitespace  force the full change set (overrides
+                          DIFFWALK_WHITESPACE); the two flags are mutually
+                          exclusive; without either, DIFFWALK_WHITESPACE
+                          (ignore/1/true) provides the default
 
 stats is read-only: it never opens or creates the database. Binary and
 untracked files count as files with zero added/deleted lines. With no changed
@@ -114,6 +120,10 @@ type statsResult struct {
 	Statuses  *[]statsStatusJSON `json:"statuses,omitempty"`
 	Limit     *int               `json:"limit,omitempty"`
 	Offset    *int               `json:"offset,omitempty"`
+	// IgnoreWhitespace is emitted only when the whitespace-ignoring view is
+	// active (flag or DIFFWALK_WHITESPACE), so existing JSON stays unchanged
+	// in the default full view.
+	IgnoreWhitespace bool `json:"ignoreWhitespace,omitempty"`
 }
 
 func runStatsCLI(args []string) int {
@@ -122,7 +132,7 @@ func runStatsCLI(args []string) int {
 }
 
 func (c *statsCLI) run(args []string) int {
-	pf, err := parseFlags(args, []string{"base", "head", "compare", "scope", "sort", "depth", "limit", "offset"}, []string{"json", "jsonl", "by-dir", "by-status", "reverse", "help"})
+	pf, err := parseFlags(args, []string{"base", "head", "compare", "scope", "sort", "depth", "limit", "offset"}, []string{"json", "jsonl", "by-dir", "by-status", "reverse", "ignore-whitespace", "no-ignore-whitespace", "help"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
 		return 2
@@ -144,6 +154,11 @@ func (c *statsCLI) run(args []string) int {
 	}
 	if len(pf.pos) > 0 {
 		fmt.Fprintf(c.stderr, "diffwalk stats: unexpected argument %q\n", pf.pos[0])
+		return 2
+	}
+	ignoreWS, wsErr := cliIgnoreWhitespace(pf)
+	if wsErr != nil {
+		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", wsErr)
 		return 2
 	}
 	sortKey, err := parseStatsSort(pf.values["sort"])
@@ -199,12 +214,13 @@ func (c *statsCLI) run(args []string) int {
 		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
 		return 1
 	}
-	files, err := statsChangedFiles(repo, spec, c.stderr)
+	files, err := statsChangedFiles(repo, spec, c.stderr, ignoreWS)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", err)
 		return 1
 	}
 	res := buildStatsResult(spec, files, byDir, depth)
+	res.IgnoreWhitespace = ignoreWS
 	if byStatus {
 		statuses := buildStatsStatuses(files)
 		sortStatsStatuses(statuses, sortKey, pf.bools["reverse"])
@@ -506,7 +522,7 @@ func deriveStatsScope(repo *git.Repository, baseFlag, headFlag, compareFlag stri
 // rules. Unlike changedFilesForSpec it does not compute content fingerprints
 // (stats only needs counts), which avoids one git ls-tree/hash-object call
 // per changed file.
-func statsChangedFiles(repo *git.Repository, spec scopeSpec, stderr io.Writer) ([]diff.FileEntry, error) {
+func statsChangedFiles(repo *git.Repository, spec scopeSpec, stderr io.Writer, ignoreWS bool) ([]diff.FileEntry, error) {
 	var repoDir string
 	if repo != nil {
 		repoDir = repo.Dir
@@ -515,7 +531,7 @@ func statsChangedFiles(repo *git.Repository, spec scopeSpec, stderr io.Writer) (
 	if ierr != nil {
 		fmt.Fprintf(stderr, "diffwalk stats: ignore config: %v\n", ierr)
 	}
-	return repo.ListChangedOpts(spec.mode, spec.baseRef.Rev(), spec.head.Rev(), rules.Match, false)
+	return repo.ListChangedOpts(spec.mode, spec.baseRef.Rev(), spec.head.Rev(), rules.Match, ignoreWS)
 }
 
 // statsDirKeyDepth groups a repo-relative path under its first depth path

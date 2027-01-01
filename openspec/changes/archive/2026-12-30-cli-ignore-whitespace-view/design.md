@@ -1,0 +1,24 @@
+# Design: CLI 只读命令的忽略空白视图
+
+- 新增 `cmd/diffwalk/whitespace.go`：
+  - `envIgnoreWhitespace() bool`：读取 `DIFFWALK_WHITESPACE`，取值 `ignore`/`1`/`true`（`strings.ToLower(strings.TrimSpace(...))`）为 true，与 `internal/ui/style.go` 的 `OptionsFromEnv` 规则一致。
+  - `cliIgnoreWhitespace(pf parsedFlags) (bool, error)`：`--ignore-whitespace` 与 `--no-ignore-whitespace` 同时给出返回错误 `--ignore-whitespace cannot be combined with --no-ignore-whitespace`；只给其一则覆盖环境变量；都未给回退 `envIgnoreWhitespace()`。调用方在用法错误时打印 `diffwalk <sub>: <err>` 并退出 2。
+- `stats`：
+  - `parseFlags` bool 列表增加两个标志；`cliIgnoreWhitespace` 校验在解析 `--by-dir` 等之前（互斥错误优先）。
+  - `statsChangedFiles(repo, spec, stderr, ignoreWS)` 把 `ignoreWS` 传给 `Repo.ListChangedOpts`；`statsResult` 增加 `IgnoreWhitespace bool json:"ignoreWhitespace,omitempty"`，仅生效为 true 时输出。
+  - 文本、表格、分组、排序、分页、`--json`/`--jsonl` 都自动基于过滤后的 `files`。
+- `mark list`：
+  - `parseFlags` bool 列表增加两个标志；`cliIgnoreWhitespace` 在 `--stale`/`--scope` 分支之前校验互斥。`--stale` 与 `--scope` 与任一标志组合时退出 2（`cannot be combined with --stale or --scope`）。
+  - `changedFilesForSpec` 增加 `ignoreWS bool` 参数；`mark list` 传解析结果，`comment review` 传自己的解析结果。
+  - `markListResult` 增加 `IgnoreWhitespace bool json:"ignoreWhitespace,omitempty"`（仅 list 主模式生效时输出）。`--stale`/`--scope` 走独立结果结构，不带该字段。
+  - `mark add/remove/clear/prune` 的 `parseFlags` 不注册这两个标志（未知标志退出 2），且这些命令继续使用完整变更集，避免隐藏文件上的标记被误删。
+- `comment review`：
+  - `parseFlagsMulti` bool 列表增加两个标志；`cliIgnoreWhitespace` 在参数校验阶段执行。
+  - `changedFilesForSpec(..., ignoreWS)` 决定 `files`（文件行、`marks` 计数、`comments` 汇总基于可见文件）；`outdatedMap(spec, comments)` 保持完整变更集推导，隐藏的仅空白文件上的评论不会变成 outdated。
+  - `--check` 的未解决计数遍历过滤后的评论集合：隐藏文件不在 `changedSet`，落在已有的“文件不在变更列表”分支，open/outdated 仍算 pending（与范围外文件评论一致），resolved 不算。
+  - `reviewResult` 与 `reviewHeaderLineJSON` 增加 `IgnoreWhitespace bool json:"ignoreWhitespace,omitempty"`。
+- usage/README/completion：
+  - 三个命令 usage 行加入 `[--ignore-whitespace|--no-ignore-whitespace]` 并在说明段解释互斥与环境默认。
+  - README 配置表 `DIFFWALK_WHITESPACE` 行说明同时作为只读 CLI 的默认；Stats / Mark CLI / Comment CLI 段落补充标志说明。
+  - `completion.go`：`completionGroups` 的 `comment review` 与 `mark list` 条目加两个标志；bash/zsh/fish 中 `stats` 与 `comment review` 的硬编码块同步（值选项不吞标志）。
+- 测试：新增 `cmd/diffwalk/ignore_whitespace_view_test.go`，覆盖环境默认、标志覆盖、互斥退出 2、隐藏文件、JSON 字段、`mark list --stale/--scope` 拒绝、`review --check` 隐藏文件评论仍 pending、`--jsonl` 头行字段与 completion。

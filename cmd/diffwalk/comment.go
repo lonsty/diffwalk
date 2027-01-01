@@ -27,7 +27,7 @@ const commentUsage = `usage:
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json|--jsonl] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as NAME]
   diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--sort path|total|open|resolved|outdated|unresolved|author|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json|--jsonl] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--dry-run] [--json]
   diffwalk comment reply --stdin --as NAME [--resolve|--reopen] [--dry-run] [--json]
@@ -199,6 +199,13 @@ Comments section keeps its path/line order), --reverse flips the final
 order, and --limit N / --offset N page the file rows (text, --json/--jsonl
 files and the Markdown ## Files checklist; counts, --check and ## Comments
 stay full).
+--ignore-whitespace / --no-ignore-whitespace (mutually exclusive) hide files
+whose changes are whitespace-only (git -w), or force the full change set,
+overriding the DIFFWALK_WHITESPACE default: file rows, marks/files counts,
+the Markdown Files checklist and Comments section follow the visible files,
+outdated state is still derived from the full change set, --check still counts
+unresolved open/outdated comments on hidden files as pending, and --json /
+--jsonl header add "ignoreWhitespace": true when active.
 Without --scope, list/export/summary/show derive the current scope from the
 work tree the same way the TUI does. show accepts one or more comment ids
 (space or comma separated); one id prints one comment, several print each in
@@ -1372,7 +1379,7 @@ func (c *commentCLI) cmdExport(args []string) int {
 // anchor to context lines by (old,new), additions by (0,new) and deletions by
 // (old,0), matching the TUI.
 func renderDiffWithComments(repo *git.Repository, spec scopeSpec, selected map[string]map[string]comment.Comment, outdated map[string]map[string]bool, known bool, stderr io.Writer) (string, error) {
-	files, _, err := changedFilesForSpec("diffwalk comment export", stderr, repo, spec)
+	files, _, err := changedFilesForSpec("diffwalk comment export", stderr, repo, spec, false)
 	if err != nil {
 		return "", err
 	}

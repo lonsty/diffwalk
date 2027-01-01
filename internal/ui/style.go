@@ -205,11 +205,20 @@ func OptionsFromEnv() Options {
 	if layout, ok := parseDiffLayout(os.Getenv("DIFFWALK_LAYOUT")); ok {
 		opts.Layout = layout
 	}
+	opts.IgnoreWhitespace = IgnoreWhitespaceFromEnv()
+	return opts
+}
+
+// IgnoreWhitespaceFromEnv reports whether DIFFWALK_WHITESPACE enables the
+// whitespace-ignoring view: "ignore", "1" or "true" (case-insensitive,
+// surrounding whitespace trimmed). Shared by the TUI's OptionsFromEnv and the
+// read-only CLI commands (stats, mark list, comment review).
+func IgnoreWhitespaceFromEnv() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("DIFFWALK_WHITESPACE"))) {
 	case "ignore", "1", "true":
-		opts.IgnoreWhitespace = true
+		return true
 	}
-	return opts
+	return false
 }
 
 // parseHexColor splits a "#rrggbb" colour into its channel values.
