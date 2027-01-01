@@ -87,6 +87,14 @@ diagnostics:
                                    errors go to stderr with exit code 1)
 `
 
+// usageTopText renders the top-level diffwalk --help text at the current
+// output width: the head and tail wrapped with formatUsage and the keymap
+// block wrapped with continuation rows aligned to its description column.
+func usageTopText() string {
+	w := usageWidth()
+	return formatUsage(usageHead, w) + ui.KeymapUsageTextAt(w) + "\n" + formatUsage(usageTail, w)
+}
+
 func main() {
 	// The comment subcommand group is a non-interactive CLI: dispatch it before
 	// the TUI flag parsing so `diffwalk comment ...` never starts the TUI.
@@ -115,7 +123,7 @@ func main() {
 	for _, a := range os.Args[1:] {
 		switch a {
 		case "-h", "--help":
-			fmt.Print(usageHead, ui.KeymapUsageText(), "\n", usageTail)
+			fmt.Print(usageTopText())
 			return
 		case "-v", "--version":
 			fmt.Println("diffwalk " + version)

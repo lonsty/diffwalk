@@ -55,7 +55,7 @@ any directory except init and set creating the config directory.
 func runConfigCLI(args []string) int {
 	c := &configCLI{stdout: os.Stdout, stderr: os.Stderr}
 	if len(args) == 0 {
-		fmt.Fprint(c.stderr, configUsage)
+		fmt.Fprint(c.stderr, usageText(configUsage))
 		return 2
 	}
 	return c.run(args)
@@ -66,7 +66,7 @@ func (c *configCLI) run(args []string) int {
 	rest := args[1:]
 	switch sub {
 	case "help", "-h", "--help":
-		fmt.Fprint(c.stdout, configUsage)
+		fmt.Fprint(c.stdout, usageText(configUsage))
 		return 0
 	case "path":
 		return c.cmdPath(rest)
@@ -79,7 +79,7 @@ func (c *configCLI) run(args []string) int {
 	case "unset":
 		return c.cmdUnset(rest)
 	default:
-		fmt.Fprintf(c.stderr, "diffwalk config: unknown subcommand %q\n\n%s", sub, configUsage)
+		fmt.Fprintf(c.stderr, "diffwalk config: unknown subcommand %q\n\n%s", sub, usageText(configUsage))
 		return 2
 	}
 }
@@ -89,7 +89,7 @@ func (c *configCLI) run(args []string) int {
 func (c *configCLI) subHelp(args []string) bool {
 	for _, a := range args {
 		if a == "-h" || a == "--help" || a == "help" {
-			fmt.Fprint(c.stdout, configUsage)
+			fmt.Fprint(c.stdout, usageText(configUsage))
 			return true
 		}
 	}

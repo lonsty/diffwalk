@@ -28,7 +28,7 @@ fixed values of --compare (two-dot|three-dot) and --status
 func runCompletionCLI(args []string) int {
 	c := &completionCLI{stdout: os.Stdout, stderr: os.Stderr}
 	if len(args) == 0 {
-		fmt.Fprint(c.stderr, completionUsage)
+		fmt.Fprint(c.stderr, usageText(completionUsage))
 		return 2
 	}
 	return c.run(args)
@@ -41,18 +41,18 @@ type completionCLI struct {
 
 func (c *completionCLI) run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprint(c.stderr, completionUsage)
+		fmt.Fprint(c.stderr, usageText(completionUsage))
 		return 2
 	}
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
 	case "help", "-h", "--help":
-		fmt.Fprint(c.stdout, completionUsage)
+		fmt.Fprint(c.stdout, usageText(completionUsage))
 		return 0
 	}
 	if len(rest) > 0 {
-		fmt.Fprintf(c.stderr, "diffwalk completion: unexpected argument %q\n\n%s", rest[0], completionUsage)
+		fmt.Fprintf(c.stderr, "diffwalk completion: unexpected argument %q\n\n%s", rest[0], usageText(completionUsage))
 		return 2
 	}
 	var script string
@@ -64,7 +64,7 @@ func (c *completionCLI) run(args []string) int {
 	case "fish":
 		script = buildFishCompletion()
 	default:
-		fmt.Fprintf(c.stderr, "diffwalk completion: unknown shell %q (use bash, zsh or fish)\n\n%s", sub, completionUsage)
+		fmt.Fprintf(c.stderr, "diffwalk completion: unknown shell %q (use bash, zsh or fish)\n\n%s", sub, usageText(completionUsage))
 		return 2
 	}
 	if _, err := io.WriteString(c.stdout, script); err != nil {

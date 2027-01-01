@@ -102,11 +102,18 @@ var helpPage pageSpec
 
 func init() {
 	helpPage = pageSpec{
-		Title:     segsTitle,
-		TitleSegs: func(m model) []pageTitleSeg { return []pageTitleSeg{{text: "help"}} },
-		View:      func(m model) string { return m.viewHelp() },
-		Quick:     func(m model) []quickAction { return nil },
-		QuickOff:  true,
+		Title: segsTitle,
+		TitleSegs: func(m model) []pageTitleSeg {
+			matched, total := m.helpMatchCounts()
+			stat := countNoun(matched, "key")
+			if strings.TrimSpace(m.helpQuery) != "" {
+				stat = itoa(matched) + "/" + countNoun(total, "key")
+			}
+			return []pageTitleSeg{{text: "help"}, {text: stat}}
+		},
+		View:     func(m model) string { return m.viewHelp() },
+		Quick:    func(m model) []quickAction { return nil },
+		QuickOff: true,
 		Badge: func(m model) string {
 			if m.helpSearching {
 				return "search"
@@ -127,6 +134,9 @@ func init() {
 			query := ""
 			if m.helpQuery != "" {
 				query = " /" + m.helpQuery
+				if m.helpSearching {
+					query += "_"
+				}
 			}
 			if lines <= bodyH {
 				return query + " "

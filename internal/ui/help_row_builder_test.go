@@ -6,7 +6,7 @@ import (
 )
 
 func refHelpRow(m model, k, d string) string {
-	return "   " + fg(m.theme.Accent, fill(k, helpKeyWidth())) + fg(m.theme.Body, d)
+	return "   " + sgrBold + fg(m.theme.Accent, fill(k, helpKeyWidth())) + sgrUnbold + fg(m.theme.Body, d)
 }
 
 func TestHelpRowMatchesReference(t *testing.T) {

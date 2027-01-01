@@ -816,11 +816,22 @@ on); the branch column stays visible and one click or `Tab` away.
 <!-- keymap:end -->
 
 The help screen (`?`) shows the same keymap (plus a `repo status` legend whose
-columns line up with the key columns), wraps long descriptions to the terminal
-width with continuation lines aligned under the description column (while
-`--help` keeps single-line copy), scrolls when the terminal is too short for
-it, filters to matching keys and descriptions with `/` (Enter keeps the
-filter, Esc clears it without closing help), and closes with `Esc`.
+columns line up with the key columns): section headings are bold accent
+`── name` lines with a rule that fills the row, sections (and the legend) are
+separated by a blank line, keys are bold and indented note rows are dim. Long
+descriptions wrap to the terminal width with continuation lines aligned under
+the description column. `/` filters to matching keys and descriptions (matched
+substrings are highlighted; Enter keeps the filter, Esc clears it without
+closing help), the title shows `N keys` or `M/N keys` while filtering, and the
+search input shows a `_` cursor after the query in the footer; help scrolls
+when the terminal is too short for it and closes with `Esc`.
+
+`diffwalk --help` wraps usage text and the keymap block to the output width:
+`COLUMNS` when set (clamped to 60–120), otherwise 100 columns. Long synopsis
+lines break between `[...]` option groups (continuation rows indented four
+spaces), long descriptions word-wrap with continuation rows aligned to the
+description column, and no text is truncated; the README key tables below stay
+single-line.
 
 The bottom line of every page is the status bar. Action results that are
 already visible on screen (saving, deleting, resolving or reopening, skipping

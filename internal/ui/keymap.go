@@ -417,18 +417,27 @@ func helpKeyWidth() int {
 var helpSections = []string{secNav, secTree, secRepo, secPicker, secDiff, secEditor, secComments, secClaude, secHelp, secMouse}
 
 // helpRow renders one help-page row with the key in a fixed-width column.
-// The row is written into one pre-sized builder with the same bytes as
-// "   " + fg(Accent, fill(k, helpKeyWidth())) + fg(Body, d).
-func (m model) helpRow(k, d string) string {
+// The key column is bold accent, the description body text; with a non-empty
+// query the matching substrings of the description are highlighted in bold
+// accent. The row is written into one pre-sized builder.
+func (m model) helpRow(k, d string) string { return m.helpRowStyled(k, d, m.theme.Body, "") }
+
+// helpRowStyled renders one help-page row with the key in a fixed-width bold
+// column and the description in descColor, highlighting query matches.
+func (m model) helpRowStyled(k, d, descColor, query string) string {
 	keyW := helpKeyWidth()
 	pad := keyW - vw(k)
 	var b lineBuilder
-	b.prealloc(3 + len(k) + max(0, pad) + len(d))
+	b.prealloc(3 + len(k) + max(0, pad) + len(d) + 16)
 	b.add("   ")
-	// The key and its padding share one Accent foreground span, matching
-	// fg(Accent, fill(k, keyW)).
+	b.sb.WriteString(sgrBold)
 	b.addColoredPadded(m.theme.Accent, k, pad)
-	b.addColored(m.theme.Body, d)
+	b.sb.WriteString(sgrUnbold)
+	if query != "" {
+		b.writeMatchText(descColor, false, m.theme.Accent, d, queryMatchSpans(d, query))
+	} else {
+		b.addColored(descColor, d)
+	}
 	return b.String()
 }
 
@@ -447,22 +456,35 @@ func (m model) helpDescWidth() int {
 // helpEntryRows renders one keymap entry for the help page, wrapping the
 // description and each note to the description column when the terminal is
 // too narrow for a single line. Continuation rows use the same description
-// column so wrapped text stays aligned with the key column.
+// column so wrapped text stays aligned with the key column. Notes (indented
+// remark lines) render in the dim colour.
 func (m model) helpEntryRows(k, d string, notes []string) []string {
+	return m.helpEntryRowsQuery(k, d, notes, "")
+}
+
+// helpEntryRowsQuery is helpEntryRows with the query's include terms
+// highlighted in the description and notes.
+func (m model) helpEntryRowsQuery(k, d string, notes []string, query string) []string {
 	w := m.helpDescWidth()
 	var rows []string
-	rows = append(rows, m.helpWrappedRows(k, d, w)...)
+	rows = append(rows, m.helpWrappedRowsStyled(k, d, w, m.theme.Body, query)...)
 	for _, note := range notes {
-		rows = append(rows, m.helpWrappedRows("", note, w)...)
+		rows = append(rows, m.helpWrappedRowsStyled("", note, w, m.theme.Dim, query)...)
 	}
 	return rows
 }
 
-// helpWrappedRows wraps one help text to w columns. Text with its own leading
-// indent (the indented note entries such as diff-counts-note and the tree
-// quick-bar note) keeps that indent on every continuation row; wrapping is
-// done against the remaining width so the prefixed row never exceeds w.
+// helpWrappedRows wraps one help text to w columns with body-coloured
+// descriptions. Text with its own leading indent keeps that indent on every
+// continuation row; wrapping is done against the remaining width so the
+// prefixed row never exceeds w.
 func (m model) helpWrappedRows(k, text string, w int) []string {
+	return m.helpWrappedRowsStyled(k, text, w, m.theme.Body, "")
+}
+
+// helpWrappedRowsStyled is helpWrappedRows with a description colour and an
+// optional query highlight.
+func (m model) helpWrappedRowsStyled(k, text string, w int, descColor, query string) []string {
 	lead := len(text) - len(strings.TrimLeft(text, " "))
 	prefix := spaceString(lead)
 	lines := wrapTextLines(strings.TrimLeft(text, " "), max(1, w-lead))
@@ -472,9 +494,26 @@ func (m model) helpWrappedRows(k, text string, w int) []string {
 		if i == 0 {
 			key = k
 		}
-		rows = append(rows, m.helpRow(key, prefix+ln))
+		// The query highlight works on the visible text; the leading indent
+		// prefix is plain spaces and never contains a match.
+		rows = append(rows, m.helpRowStyled(key, prefix+ln, descColor, query))
 	}
 	return rows
+}
+
+// helpSectionHeader renders one help section heading: a bold accent "── name"
+// followed by a rule line that fills the rest of the terminal width. On narrow
+// terminals the rule is omitted rather than overflowing.
+func (m model) helpSectionHeader(sec string) string {
+	label := "── " + sec + " "
+	lead := " " + sgrBold + fg(m.theme.Accent, strings.TrimRight(label, " ")) + sgrUnbold + " "
+	var out string
+	if rest := m.width - vw(label) - 1; rest > 0 {
+		out = lead + fg(m.theme.Rule, repeatRule(rest))
+	} else {
+		out = strings.TrimRight(lead, " ")
+	}
+	return trimWidth(out, m.width)
 }
 
 // helpMatchTerms reports whether every lowercased term occurs in at least one
@@ -565,7 +604,8 @@ var keymapSectionIdx = func() map[string][]int {
 // keeping only entries matching query (all entries when query is empty). A
 // section header is shown only when the section has a matching entry.
 func (m model) helpKeymapLinesFor(query string) []string {
-	terms := queryTerms(query)
+	q := strings.TrimSpace(query)
+	terms := queryTerms(q)
 	var out []string
 	for _, sec := range helpSections {
 		var rows []string
@@ -574,12 +614,15 @@ func (m model) helpKeymapLinesFor(query string) []string {
 			if len(terms) > 0 && !helpEntryMatchesLoweredTerms(i, terms) {
 				continue
 			}
-			rows = append(rows, m.helpEntryRows(e.Keys, e.Long, e.Notes)...)
+			rows = append(rows, m.helpEntryRowsQuery(e.Keys, e.Long, e.Notes, q)...)
 		}
 		if len(rows) == 0 {
 			continue
 		}
-		out = append(out, " "+badge(m.theme, sec))
+		if len(out) > 0 {
+			out = append(out, "")
+		}
+		out = append(out, m.helpSectionHeader(sec))
 		out = append(out, rows...)
 	}
 	return out
@@ -588,16 +631,32 @@ func (m model) helpKeymapLinesFor(query string) []string {
 // helpKeymapLines renders the unfiltered help-page keymap rows.
 func (m model) helpKeymapLines() []string { return m.helpKeymapLinesFor("") }
 
-// KeymapUsageText renders the keys block for diffwalk --help.
-func KeymapUsageText() string {
+// KeymapUsageText renders the keys block for diffwalk --help at the default
+// width (100 columns).
+func KeymapUsageText() string { return KeymapUsageTextAt(100) }
+
+// KeymapUsageTextAt renders the keys block for diffwalk --help wrapped to
+// width columns: each entry's description word-wraps with continuation rows
+// aligned to the description column, keeping the full text. The key column
+// uses the same width as the interactive help page.
+func KeymapUsageTextAt(width int) string {
+	if width < 40 {
+		width = 40
+	}
+	keyW := helpKeyWidth()
+	descCol := 4 + keyW
+	wrapW := width - descCol
+	if wrapW < 8 {
+		wrapW = 8
+	}
 	var b strings.Builder
 	b.WriteString("keys:\n")
-	sections := []string{secNav, secTree, secRepo, secPicker, secDiff, secEditor, secComments, secClaude, secHelp, secMouse}
 	first := true
-	for _, sec := range sections {
-		entries := []keyEntry{}
-		for _, e := range keymap {
-			if e.HelpSec == sec && e.Usage && e.Keys != "" {
+	for _, sec := range helpSections {
+		entries := make([]keyEntry, 0, len(keymapSectionIdx[sec]))
+		for _, i := range keymapSectionIdx[sec] {
+			e := keymap[i]
+			if e.Usage && e.Keys != "" {
 				entries = append(entries, e)
 			}
 		}
@@ -610,7 +669,31 @@ func KeymapUsageText() string {
 		first = false
 		b.WriteString("  " + sec + ":\n")
 		for _, e := range entries {
-			b.WriteString("    " + fill(e.Keys, helpKeyWidth()-1) + " " + e.Long + "\n")
+			lines := wrapTextLines(e.Long, wrapW)
+			if len(lines) == 0 {
+				lines = []string{""}
+			}
+			for i, ln := range lines {
+				if i == 0 {
+					b.WriteString("    " + fill(e.Keys, keyW-1) + " " + ln + "\n")
+				} else {
+					b.WriteString(strings.Repeat(" ", descCol))
+					b.WriteString(ln)
+					b.WriteString("\n")
+				}
+			}
+			for _, note := range e.Notes {
+				lead := len(note) - len(strings.TrimLeft(note, " "))
+				noteLines := wrapTextLines(strings.TrimLeft(note, " "), max(1, wrapW-lead))
+				if len(noteLines) == 0 {
+					noteLines = []string{""}
+				}
+				for _, ln := range noteLines {
+					b.WriteString(strings.Repeat(" ", descCol+lead))
+					b.WriteString(ln)
+					b.WriteString("\n")
+				}
+			}
 		}
 	}
 	return b.String()

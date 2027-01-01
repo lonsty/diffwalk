@@ -70,12 +70,15 @@ func TestHelpKeymapLinesForMatchesReferenceFilter(t *testing.T) {
 				if q != "" && !oldHelpMatches(e, q) {
 					continue
 				}
-				rows = append(rows, m.helpEntryRows(e.Keys, e.Long, e.Notes)...)
+				rows = append(rows, m.helpEntryRowsQuery(e.Keys, e.Long, e.Notes, q)...)
 			}
 			if len(rows) == 0 {
 				continue
 			}
-			out = append(out, " "+badge(m.theme, sec))
+			if len(out) > 0 {
+				out = append(out, "")
+			}
+			out = append(out, m.helpSectionHeader(sec))
 			out = append(out, rows...)
 		}
 		return out

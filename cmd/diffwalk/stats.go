@@ -158,7 +158,7 @@ func runStatsCLI(args []string) int {
 
 func (c *statsCLI) run(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, statsUsage)
+		fmt.Fprint(c.stdout, usageText(statsUsage))
 		return 0
 	}
 	// --path patterns are pulled out before flag parsing: a glob may contain
@@ -184,7 +184,7 @@ func (c *statsCLI) run(args []string) int {
 	// bare word "help" only counts in the command-word position so a branch
 	// named "help" passed to --base is not swallowed as help.
 	if len(pf.pos) > 0 && len(args) > 0 && args[0] == "help" {
-		fmt.Fprint(c.stdout, statsUsage)
+		fmt.Fprint(c.stdout, usageText(statsUsage))
 		return 0
 	}
 	if _, ok := pf.values["scope"]; ok {

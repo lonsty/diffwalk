@@ -65,7 +65,7 @@ Every subcommand accepts -h/--help and prints this usage on stdout (exit 0).
 func runIgnoreCLI(args []string) int {
 	c := &ignoreCLI{stdout: os.Stdout, stderr: os.Stderr, stdin: os.Stdin}
 	if len(args) == 0 {
-		fmt.Fprint(c.stderr, ignoreUsage)
+		fmt.Fprint(c.stderr, usageText(ignoreUsage))
 		return 2
 	}
 	return c.run(args)
@@ -73,14 +73,14 @@ func runIgnoreCLI(args []string) int {
 
 func (c *ignoreCLI) run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprint(c.stderr, ignoreUsage)
+		fmt.Fprint(c.stderr, usageText(ignoreUsage))
 		return 2
 	}
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
 	case "help", "-h", "--help":
-		fmt.Fprint(c.stdout, ignoreUsage)
+		fmt.Fprint(c.stdout, usageText(ignoreUsage))
 		return 0
 	case "check":
 		return c.cmdCheck(rest)
@@ -91,7 +91,7 @@ func (c *ignoreCLI) run(args []string) int {
 	case "init":
 		return c.cmdInit(rest)
 	default:
-		fmt.Fprintf(c.stderr, "diffwalk ignore: unknown subcommand %q\n\n%s", sub, ignoreUsage)
+		fmt.Fprintf(c.stderr, "diffwalk ignore: unknown subcommand %q\n\n%s", sub, usageText(ignoreUsage))
 		return 2
 	}
 }
@@ -258,7 +258,7 @@ func (c *ignoreCLI) cmdCheck(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, ignoreUsage)
+		fmt.Fprint(c.stdout, usageText(ignoreUsage))
 		return 0
 	}
 	jsonOut, jsonl := pf.bools["json"], pf.bools["jsonl"]
@@ -468,7 +468,7 @@ func (c *ignoreCLI) cmdRules(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, ignoreUsage)
+		fmt.Fprint(c.stdout, usageText(ignoreUsage))
 		return 0
 	}
 	if pf.bools["json"] && pf.bools["jsonl"] {
@@ -627,7 +627,7 @@ func (c *ignoreCLI) cmdPath(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, ignoreUsage)
+		fmt.Fprint(c.stdout, usageText(ignoreUsage))
 		return 0
 	}
 	if pf.bools["json"] && pf.bools["jsonl"] {
@@ -692,7 +692,7 @@ func (c *ignoreCLI) cmdInit(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, ignoreUsage)
+		fmt.Fprint(c.stdout, usageText(ignoreUsage))
 		return 0
 	}
 	if len(pf.pos) > 0 {

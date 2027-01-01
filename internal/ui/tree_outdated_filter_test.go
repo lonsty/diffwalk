@@ -158,7 +158,7 @@ func TestTreeOutdatedFilterKeymapDocs(t *testing.T) {
 			t.Fatalf("help missing %q for outdated filter:\n%s", want, help)
 		}
 	}
-	if !strings.Contains(usage, "commented / outdated") {
+	if !strings.Contains(strings.Join(strings.Fields(usage), " "), "commented / outdated") {
 		t.Fatalf("--help missing outdated filter wording: %s", usage)
 	}
 	if e := keymapByID["tree-review-filter"]; e == nil || !strings.Contains(e.Long, "outdated") {

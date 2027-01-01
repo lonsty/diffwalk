@@ -502,10 +502,14 @@ func TestHelpWrapsLongDescriptionsAtNarrowWidth(t *testing.T) {
 			t.Fatalf("tiny help line %d overflows width %d: %q", i, m.width, plain)
 		}
 	}
-	// --help keeps the full single-line description.
-	usage := KeymapUsageText()
-	if !strings.Contains(usage, "generate default ignore config (press twice to confirm; never overwrites an existing one)") {
-		t.Fatalf("--help should keep single-line copy")
+	// --help keeps the full description: single-line at a wide width, wrapped
+	// at a narrow one, never truncated.
+	if wide := KeymapUsageTextAt(200); !strings.Contains(wide, "generate default ignore config (press twice to confirm; never overwrites an existing one)") {
+		t.Fatalf("--help wide should keep single-line copy")
+	}
+	narrow := KeymapUsageTextAt(80)
+	if got := strings.Join(strings.Fields(narrow), " "); !strings.Contains(got, "generate default ignore config (press twice to confirm; never overwrites an existing one)") {
+		t.Fatalf("--help narrow lost copy: %q", got)
 	}
 }
 

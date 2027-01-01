@@ -44,14 +44,30 @@ func (m model) computeHelpLines(q string) (lines []string, noMatch bool) {
 // echoed in the no-match explanation: matching uses q, display uses raw.
 func (m model) computeHelpLinesDisplay(q, raw string) (lines []string, noMatch bool) {
 	if q == "" {
-		return append(m.helpKeymapLinesFor(""), m.repoStatusLegend()...), false
+		return joinHelpBlocks(m.helpKeymapLinesFor(""), m.repoStatusLegend()), false
 	}
 	lines = m.helpKeymapLinesFor(q)
 	legend := m.repoStatusLegendFor(q)
 	if len(lines) == 0 && len(legend) == 0 {
 		return m.helpNoMatchLines(raw), true
 	}
-	return append(lines, legend...), false
+	return joinHelpBlocks(lines, legend), false
+}
+
+// joinHelpBlocks joins the keymap block and the repo status legend with an
+// empty line when both are non-empty.
+func joinHelpBlocks(keymapLines, legend []string) []string {
+	if len(keymapLines) == 0 {
+		return legend
+	}
+	if len(legend) == 0 {
+		return keymapLines
+	}
+	out := make([]string, 0, len(keymapLines)+1+len(legend))
+	out = append(out, keymapLines...)
+	out = append(out, "")
+	out = append(out, legend...)
+	return out
 }
 
 // helpNoMatchLines is the explanation shown when a help search matches no
@@ -78,31 +94,58 @@ func (m model) helpNoMatchLines(q string) []string {
 // repoStatusLegend explains the status markers on repository rows.
 func (m model) repoStatusLegend() []string { return m.repoStatusLegendFor("") }
 
+// repoStatusRows explains the status markers on repository rows.
+var repoStatusRows = [][2]string{
+	{"+ n", "staged changes"},
+	{"! n", "unstaged changes"},
+	{"? n", "untracked files"},
+	{"⇡ n", "commits ahead of upstream"},
+	{"⇣ n", "commits behind upstream"},
+	{"@h", "detached HEAD"},
+	{"(no commits)", "repository has no commits yet"},
+	{"A ? M D R", "change status: added, untracked (?), modified, deleted, renamed"},
+}
+
 // repoStatusLegendFor renders the repo status legend, keeping only rows that
 // match query when it is non-empty.
 func (m model) repoStatusLegendFor(query string) []string {
-	rows := [][2]string{
-		{"+ n", "staged changes"},
-		{"! n", "unstaged changes"},
-		{"? n", "untracked files"},
-		{"⇡ n", "commits ahead of upstream"},
-		{"⇣ n", "commits behind upstream"},
-		{"@h", "detached HEAD"},
-		{"(no commits)", "repository has no commits yet"},
-		{"A ? M D R", "change status: added, untracked (?), modified, deleted, renamed"},
-	}
-	terms := queryTerms(query)
-	out := make([]string, 0, len(rows)+1)
-	for _, r := range rows {
+	q := strings.TrimSpace(query)
+	terms := queryTerms(q)
+	out := make([]string, 0, len(repoStatusRows)+1)
+	for _, r := range repoStatusRows {
 		if len(terms) > 0 && !helpMatchTerms(terms, r[0], r[1]) {
 			continue
 		}
-		out = append(out, m.helpEntryRows(r[0], r[1], nil)...)
+		out = append(out, m.helpEntryRowsQuery(r[0], r[1], nil, q)...)
 	}
 	if len(out) == 0 {
 		return nil
 	}
-	return append([]string{" " + badge(m.theme, secRepoStat)}, out...)
+	return append([]string{m.helpSectionHeader(secRepoStat)}, out...)
+}
+
+// helpMatchCounts returns how many keymap entries and repo status legend rows
+// match the current help search query, and the total count (all entries when
+// the query is blank). The help page title shows these numbers.
+func (m model) helpMatchCounts() (matched, total int) {
+	q := strings.TrimSpace(m.helpQuery)
+	terms := queryTerms(q)
+	for _, sec := range helpSections {
+		idxs := keymapSectionIdx[sec]
+		total += len(idxs)
+		for _, i := range idxs {
+			if len(terms) == 0 || helpEntryMatchesLoweredTerms(i, terms) {
+				matched++
+			}
+		}
+	}
+	total += len(repoStatusRows)
+	for _, r := range repoStatusRows {
+		if len(terms) == 0 || helpMatchTerms(terms, r[0], r[1]) {
+			matched++
+		}
+	}
+	return matched, total
 }
 
 // scrollHelp moves the help viewport by delta rows without touching any page
@@ -195,5 +238,3 @@ func (m model) helpNoMatch() bool {
 	m.helpLines() // populate or reuse the cache
 	return m.helpCache.noMatch
 }
-
-func badge(th Theme, s string) string { return fg(th.Dim, "── "+s+" ") }

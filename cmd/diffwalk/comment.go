@@ -312,7 +312,7 @@ type commentCLI struct {
 func runCommentCLI(args []string) int {
 	c := &commentCLI{stdout: os.Stdout, stderr: os.Stderr, stdin: os.Stdin}
 	if len(args) == 0 {
-		fmt.Fprint(c.stderr, commentUsage)
+		fmt.Fprint(c.stderr, usageText(commentUsage))
 		return 2
 	}
 	return c.run(args)
@@ -702,14 +702,14 @@ func outdatedMap(spec scopeSpec, comments map[string]map[string]comment.Comment)
 
 func (c *commentCLI) run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprint(c.stderr, commentUsage)
+		fmt.Fprint(c.stderr, usageText(commentUsage))
 		return 2
 	}
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
 	case "help", "-h", "--help":
-		fmt.Fprint(c.stdout, commentUsage)
+		fmt.Fprint(c.stdout, usageText(commentUsage))
 		return 0
 	case "list":
 		return c.cmdList(rest)
@@ -742,7 +742,7 @@ func (c *commentCLI) run(args []string) int {
 	case "delete":
 		return c.cmdDelete(rest)
 	default:
-		fmt.Fprintf(c.stderr, "diffwalk comment: unknown subcommand %q\n\n%s", sub, commentUsage)
+		fmt.Fprintf(c.stderr, "diffwalk comment: unknown subcommand %q\n\n%s", sub, usageText(commentUsage))
 		return 2
 	}
 }
@@ -1364,7 +1364,7 @@ func (c *commentCLI) cmdExport(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, commentUsage)
+		fmt.Fprint(c.stdout, usageText(commentUsage))
 		return 0
 	}
 	if pf.bools["jsonl"] {
@@ -2017,7 +2017,7 @@ func (c *commentCLI) cmdList(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, commentUsage)
+		fmt.Fprint(c.stdout, usageText(commentUsage))
 		return 0
 	}
 	if pf.bools["jsonl"] && (pf.bools["json"] || pf.bools["count"]) {
@@ -2320,7 +2320,7 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, commentUsage)
+		fmt.Fprint(c.stdout, usageText(commentUsage))
 		return 0
 	}
 	byDir := pf.bools["by-dir"]
@@ -2714,7 +2714,7 @@ func (c *commentCLI) cmdScopes(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, commentUsage)
+		fmt.Fprint(c.stdout, usageText(commentUsage))
 		return 0
 	}
 	if pf.bools["jsonl"] && pf.bools["json"] {
@@ -2976,7 +2976,7 @@ func (c *commentCLI) cmdShow(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, commentUsage)
+		fmt.Fprint(c.stdout, usageText(commentUsage))
 		return 0
 	}
 	if pf.bools["jsonl"] && pf.bools["json"] {
@@ -3181,7 +3181,7 @@ func (c *commentCLI) cmdEdit(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, commentUsage)
+		fmt.Fprint(c.stdout, usageText(commentUsage))
 		return 0
 	}
 	if pf.bools["stdin"] {
@@ -3894,7 +3894,7 @@ func (c *commentCLI) cmdMove(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, commentUsage)
+		fmt.Fprint(c.stdout, usageText(commentUsage))
 		return 0
 	}
 	if pf.bools["stdin"] {
@@ -4210,7 +4210,7 @@ func (c *commentCLI) cmdAdd(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, commentUsage)
+		fmt.Fprint(c.stdout, usageText(commentUsage))
 		return 0
 	}
 	if len(pf.pos) > 0 {
@@ -4324,7 +4324,7 @@ func (c *commentCLI) cmdReply(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, commentUsage)
+		fmt.Fprint(c.stdout, usageText(commentUsage))
 		return 0
 	}
 	if pf.bools["stdin"] {
@@ -4900,7 +4900,7 @@ func (c *commentCLI) cmdResolve(args []string, resolved bool) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, commentUsage)
+		fmt.Fprint(c.stdout, usageText(commentUsage))
 		return 0
 	}
 	if pf.bools["stdin"] {
@@ -5426,7 +5426,7 @@ func (c *commentCLI) cmdDelete(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, commentUsage)
+		fmt.Fprint(c.stdout, usageText(commentUsage))
 		return 0
 	}
 	if pf.bools["stdin"] {

@@ -105,7 +105,7 @@ Every subcommand accepts -h/--help and prints this usage on stdout (exit 0).
 func runMarkCLI(args []string) int {
 	c := &markCLI{stdout: os.Stdout, stderr: os.Stderr, stdin: os.Stdin}
 	if len(args) == 0 {
-		fmt.Fprint(c.stderr, markUsage)
+		fmt.Fprint(c.stderr, usageText(markUsage))
 		return 2
 	}
 	return c.run(args)
@@ -113,14 +113,14 @@ func runMarkCLI(args []string) int {
 
 func (c *markCLI) run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprint(c.stderr, markUsage)
+		fmt.Fprint(c.stderr, usageText(markUsage))
 		return 2
 	}
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
 	case "help", "-h", "--help":
-		fmt.Fprint(c.stdout, markUsage)
+		fmt.Fprint(c.stdout, usageText(markUsage))
 		return 0
 	case "list":
 		return c.cmdList(rest)
@@ -133,7 +133,7 @@ func (c *markCLI) run(args []string) int {
 	case "prune":
 		return c.cmdPrune(rest)
 	default:
-		fmt.Fprintf(c.stderr, "diffwalk mark: unknown subcommand %q\n\n%s", sub, markUsage)
+		fmt.Fprintf(c.stderr, "diffwalk mark: unknown subcommand %q\n\n%s", sub, usageText(markUsage))
 		return 2
 	}
 }
@@ -304,7 +304,7 @@ func (c *markCLI) resolveMarkStateFor(sub string, pf parsedFlags, repo *git.Repo
 
 func (c *markCLI) cmdList(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, markUsage)
+		fmt.Fprint(c.stdout, usageText(markUsage))
 		return 0
 	}
 	// --path patterns are pulled out before flag parsing, matching
@@ -782,7 +782,7 @@ func (c *markCLI) cmdSet(args []string, add bool) int {
 	if hasHelpFlag(args) {
 		// Help wins even with a malformed --path next to it: the user is
 		// asking for usage, not running add/remove.
-		fmt.Fprint(c.stdout, markUsage)
+		fmt.Fprint(c.stdout, usageText(markUsage))
 		return 0
 	}
 	pathPatterns, rest, perr := extractMarkPaths(args)
@@ -796,7 +796,7 @@ func (c *markCLI) cmdSet(args []string, add bool) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, markUsage)
+		fmt.Fprint(c.stdout, usageText(markUsage))
 		return 0
 	}
 	useStdin := pf.bools["stdin"]
@@ -960,7 +960,7 @@ func (c *markCLI) cmdClear(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, markUsage)
+		fmt.Fprint(c.stdout, usageText(markUsage))
 		return 0
 	}
 	if len(pf.pos) > 0 {
@@ -992,7 +992,7 @@ func (c *markCLI) cmdPrune(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, markUsage)
+		fmt.Fprint(c.stdout, usageText(markUsage))
 		return 0
 	}
 	if len(pf.pos) > 0 {

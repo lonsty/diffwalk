@@ -79,15 +79,15 @@ func (c *doctorCLI) run(args []string) int {
 		}
 	}
 	if c.json && c.jsonl {
-		fmt.Fprintf(c.stderr, "diffwalk doctor: --jsonl cannot be combined with --json\n\n%s", doctorUsage)
+		fmt.Fprintf(c.stderr, "diffwalk doctor: --jsonl cannot be combined with --json\n\n%s", usageText(doctorUsage))
 		return 2
 	}
 	if help {
-		fmt.Fprint(c.stdout, doctorUsage)
+		fmt.Fprint(c.stdout, usageText(doctorUsage))
 		return 0
 	}
 	if len(rest) > 0 {
-		fmt.Fprintf(c.stderr, "diffwalk doctor: unexpected argument %q\n\n%s", rest[0], doctorUsage)
+		fmt.Fprintf(c.stderr, "diffwalk doctor: unexpected argument %q\n\n%s", rest[0], usageText(doctorUsage))
 		return 2
 	}
 	rep := c.collect()

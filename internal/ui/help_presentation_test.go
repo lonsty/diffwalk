@@ -1,0 +1,256 @@
+package ui
+
+import (
+	"strings"
+	"testing"
+)
+
+// TestHelpSectionHeaderStyle guards the section heading renders as a bold
+// accent "── name" label followed by a rule line filling the remaining width,
+// and that narrow terminals drop the rule rather than overflow.
+func TestHelpSectionHeaderStyle(t *testing.T) {
+	m := testModel(0)
+	m.width = 80
+	raw := m.helpSectionHeader(secDiff)
+	if !strings.Contains(raw, sgrBold) || !strings.Contains(raw, fg(m.theme.Accent, "── "+secDiff)) {
+		t.Fatalf("section header missing bold accent label: %q", raw)
+	}
+	if !strings.Contains(raw, fg(m.theme.Rule, repeatRule(80-vw("── "+secDiff+" ")-1))) {
+		t.Fatalf("section header rule does not fill the row: %q", raw)
+	}
+	if vw(stripANSI(raw)) != 80 {
+		t.Fatalf("section header width = %d, want 80: %q", vw(stripANSI(raw)), stripANSI(raw))
+	}
+	m.width = 12
+	narrow := m.helpSectionHeader(secDiff)
+	if vw(stripANSI(narrow)) > m.width {
+		t.Fatalf("narrow header overflows: %q", stripANSI(narrow))
+	}
+	// 12 columns fits the label plus at most a short rule; the label itself
+	// must never be clipped.
+	if !strings.Contains(stripANSI(narrow), "── diff") {
+		t.Fatalf("narrow header clipped the label: %q", stripANSI(narrow))
+	}
+	m.width = 2
+	if vw(stripANSI(m.helpSectionHeader(secDiff))) > m.width {
+		t.Fatalf("tiny header overflows: %q", stripANSI(m.helpSectionHeader(secDiff)))
+	}
+	// The keymap lines use the styled header and separate sections with a
+	// blank line.
+	m.width = 100
+	lines := m.helpKeymapLines()
+	if len(lines) < 3 || stripANSI(lines[0]) != stripANSI(m.helpSectionHeader(helpSections[0])) {
+		t.Fatalf("first keymap line is not the first section header: %q", stripANSI(lines[0]))
+	}
+	blankBeforeHeader := 0
+	for i := 1; i < len(lines); i++ {
+		if stripANSI(lines[i]) == "" && i+1 < len(lines) && strings.HasPrefix(stripANSI(lines[i+1]), " ── ") {
+			blankBeforeHeader++
+		}
+	}
+	if blankBeforeHeader < 2 {
+		t.Fatalf("sections should be separated by blank lines, found %d", blankBeforeHeader)
+	}
+}
+
+// TestHelpRowBoldKeyAndDimNotes guards the key column is bold accent, body
+// descriptions stay body-coloured, and indented notes render dim.
+func TestHelpRowBoldKeyAndDimNotes(t *testing.T) {
+	m := testModel(0)
+	m.width = 100
+	row := m.helpRow("a", "back")
+	want := "   " + sgrBold + fg(m.theme.Accent, fill("a", helpKeyWidth())) + sgrUnbold + fg(m.theme.Body, "back")
+	if row != want {
+		t.Fatalf("helpRow bytes = %q, want %q", row, want)
+	}
+	rows := m.helpEntryRows("esc q", "back one level", []string{"  (a note)"})
+	if len(rows) < 2 {
+		t.Fatalf("entry rows = %d", len(rows))
+	}
+	if !strings.Contains(rows[1], fg(m.theme.Dim, "  (a note)")) {
+		t.Fatalf("note row should use the dim colour: %q", rows[1])
+	}
+}
+
+// TestHelpSearchHighlightAndTitleCount guards query matches are highlighted in
+// the description, exclusion terms are not highlighted, and the help title
+// shows the matched/total key count.
+func TestHelpSearchHighlightAndTitleCount(t *testing.T) {
+	m := testModel(0)
+	m.width, m.height = 120, 30
+	m.showHelp = true
+	matched, total := m.helpMatchCounts()
+	if matched != total || total == 0 {
+		t.Fatalf("blank query counts = %d/%d, want equal and nonzero", matched, total)
+	}
+	title := stripANSI(m.pageSpec().Title(m))
+	if !strings.Contains(title, itoa(total)+" keys") {
+		t.Fatalf("help title = %q, want %d keys", title, total)
+	}
+	m.helpQuery = "outdated"
+	filtered, total2 := m.helpMatchCounts()
+	if total2 != total || filtered <= 0 || filtered >= total {
+		t.Fatalf("filtered counts = %d/%d, want 0 < matched < %d", filtered, total2, total)
+	}
+	if got := stripANSI(m.pageSpec().Title(m)); !strings.Contains(got, itoa(filtered)+"/"+itoa(total)+" keys") {
+		t.Fatalf("filtered help title = %q, want %d/%d keys", got, filtered, total)
+	}
+	hl := sgrBold + fg(m.theme.Accent, "outdated")
+	foundHighlight := false
+	for _, ln := range m.helpLines() {
+		idx := strings.Index(ln, hl)
+		if idx > 3+helpKeyWidth()+4 {
+			foundHighlight = true
+			break
+		}
+	}
+	if !foundHighlight {
+		t.Fatal("help search did not highlight the matched substring in a description")
+	}
+	// Exclusion terms are filtered out but never highlighted.
+	m.helpQuery = "!outdated"
+	excl := sgrBold + fg(m.theme.Accent, "outdated")
+	for _, ln := range m.helpLines() {
+		if strings.Contains(ln, excl) {
+			t.Fatalf("exclusion term must not be highlighted: %q", ln)
+		}
+	}
+}
+
+// TestHelpSearchCursorAndNoMatchCount guards the footer tail shows "_" while
+// the search input is active, and a no-match query reports 0/N keys.
+func TestHelpSearchCursorAndNoMatchCount(t *testing.T) {
+	m := testModel(0)
+	m.width, m.height = 100, 20
+	m = pressKey(m, "?")
+	m = pressKey(m, "/")
+	for _, r := range "diff" {
+		m = pressKey(m, string(r))
+	}
+	tail := stripANSI(m.pageSpec().Tail(m))
+	if !strings.Contains(tail, "/diff_") {
+		t.Fatalf("searching tail missing cursor: %q", tail)
+	}
+	m = pressKey(m, "enter")
+	tail = stripANSI(m.pageSpec().Tail(m))
+	if strings.Contains(tail, "/diff_") || !strings.Contains(tail, "/diff") {
+		t.Fatalf("kept search tail should drop the cursor: %q", tail)
+	}
+	m.helpQuery = "zzzznomatch"
+	if got := stripANSI(m.pageSpec().Title(m)); !strings.Contains(got, "0/") || !strings.Contains(got, " keys") {
+		t.Fatalf("no-match title = %q, want 0/N keys", got)
+	}
+}
+
+// TestHelpLegendBlankLineSeparator guards the repo status legend is separated
+// from the keymap block by a blank line and uses the styled section header.
+func TestHelpLegendBlankLineSeparator(t *testing.T) {
+	m := testModel(0)
+	m.width = 100
+	lines := m.helpLines()
+	legendIdx := -1
+	for i, ln := range lines {
+		if strings.HasPrefix(stripANSI(ln), " ── "+secRepoStat) {
+			legendIdx = i
+			break
+		}
+	}
+	if legendIdx < 2 {
+		t.Fatalf("repo status legend header not found (idx %d)", legendIdx)
+	}
+	if stripANSI(lines[legendIdx-1]) != "" {
+		t.Fatalf("legend should be preceded by a blank line: %q", stripANSI(lines[legendIdx-1]))
+	}
+	if !strings.Contains(lines[legendIdx], sgrBold) || !strings.Contains(lines[legendIdx], sgrFgOpen(m.theme.Rule)+"─") {
+		t.Fatalf("legend header not styled: %q", lines[legendIdx])
+	}
+}
+
+// TestKeymapUsageTextWrapsAndAligns guards --help keymap entries wrap to the
+// requested width with continuation rows aligned to the description column
+// and the full description text preserved.
+func TestKeymapUsageTextWrapsAndAligns(t *testing.T) {
+	descCol := 4 + helpKeyWidth()
+	usage := KeymapUsageTextAt(80)
+	for _, ln := range strings.Split(strings.TrimRight(usage, "\n"), "\n") {
+		if vw(ln) > 80 {
+			t.Fatalf("--help line overflows 80 cols: %q", ln)
+		}
+	}
+	// Rejoin and check every Usage entry's description text survives intact.
+	joined := strings.Join(strings.Fields(strings.ReplaceAll(usage, "\n", " ")), " ")
+	for _, e := range keymap {
+		if !e.Usage || e.Keys == "" {
+			continue
+		}
+		want := strings.Join(strings.Fields(e.Long), " ")
+		if !strings.Contains(joined, want) {
+			t.Fatalf("entry %q description lost in wrapped --help:\nwant %q", e.ID, want)
+		}
+	}
+	// Wide width keeps single-line descriptions.
+	wide := KeymapUsageTextAt(200)
+	if !strings.Contains(wide, "    "+fill("space", helpKeyWidth()-1)+" toggle reviewed (on a directory: fold it)\n") {
+		t.Fatalf("wide --help should keep single-line rows")
+	}
+	// Continuation rows of a wrapped entry begin at the description column.
+	narrow := KeymapUsageTextAt(80)
+	aligned := false
+	for _, ln := range strings.Split(narrow, "\n") {
+		if strings.HasPrefix(ln, strings.Repeat(" ", descCol)) && strings.TrimSpace(ln) != "" {
+			aligned = true
+			break
+		}
+	}
+	if !aligned {
+		t.Fatal("no continuation row aligned at the description column")
+	}
+}
+
+// TestHelpKeymapUsageIncludesNotes guards --help keeps authored notes on the
+// description column, matching the interactive help page.
+func TestHelpKeymapUsageIncludesNotes(t *testing.T) {
+	usage := KeymapUsageTextAt(80)
+	flat := strings.Join(strings.Fields(usage), " ")
+	for _, want := range []string{
+		"(in the ref picker, Backspace removes the character before the cursor)",
+		"(commented: files with any comment, including resolved and outdated)",
+		"(outdated: files with at least one outdated comment)",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Fatalf("--help missing note %q:\n%s", want, usage)
+		}
+	}
+	if !strings.Contains(usage, strings.Repeat(" ", 4+helpKeyWidth()+2)+"(in the ref picker") &&
+		!strings.Contains(strings.ReplaceAll(usage, "\n                  ", " "), "(in the ref picker") {
+		t.Fatalf("note row not aligned at the description column:\n%s", usage)
+	}
+}
+
+// TestHelpTitleSingularCount guards the filtered help title uses the singular
+// noun when only one key matches.
+func TestHelpTitleSingularCount(t *testing.T) {
+	m := testModel(0)
+	m.width, m.height = 120, 30
+	m.showHelp = true
+	m.helpQuery = "detached HEAD"
+	matched, total := m.helpMatchCounts()
+	if matched != 1 {
+		t.Fatalf("setup: detached HEAD matches %d entries, want 1", matched)
+	}
+	title := stripANSI(m.pageSpec().Title(m))
+	if !strings.Contains(title, "1/"+countNoun(total, "key")) {
+		t.Fatalf("singular filtered title = %q, want 1/%s", title, countNoun(total, "key"))
+	}
+	// The unfiltered total also counts exactly the rendered keymap entries
+	// plus the repo status legend rows.
+	m.helpQuery = ""
+	matched, total = m.helpMatchCounts()
+	noted := 0
+	for _, sec := range helpSections {
+		noted += len(keymapSectionIdx[sec])
+	}
+	if matched != noted+len(repoStatusRows) || total != noted+len(repoStatusRows) {
+		t.Fatalf("helpMatchCounts = %d/%d, want %d", matched, total, noted+len(repoStatusRows))
+	}
+}

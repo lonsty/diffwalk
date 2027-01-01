@@ -143,7 +143,7 @@ func TestHelpSearchMultiTerm(t *testing.T) {
 	m := testModel(0)
 	m.width = 120
 	lines := m.helpKeymapLinesFor("sort cycle")
-	joined := strings.Join(lines, "\n")
+	joined := stripANSI(strings.Join(lines, "\n"))
 	if !strings.Contains(joined, "cycle file sort") {
 		t.Fatalf("sort cycle help missing tree sort entry:\n%s", joined)
 	}
