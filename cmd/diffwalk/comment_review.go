@@ -387,6 +387,12 @@ func (c *commentCLI) cmdReview(args []string) int {
 	if pf.bools["markdown"] {
 		md := renderReviewMarkdown(repo.ProjectName(), res, spec.kind, changedSet, hiddenPending, filtered, outdated, known, filterSet)
 		if outPath := pf.values["out"]; outPath != "" {
+			if outPath == "-" {
+				// --out - streams the markdown report to stdout without the
+				// "exported ..." confirmation line.
+				fmt.Fprint(c.stdout, md)
+				return checkExit()
+			}
 			if err := writeExportFile(outPath, md); err != nil {
 				fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
 				return 1

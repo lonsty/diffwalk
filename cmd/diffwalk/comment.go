@@ -191,7 +191,8 @@ read-only and never created, and --scope is rejected. --markdown prints a
 Markdown report instead (title + header list, a ## Files checklist and a
 ## Comments section with the filtered threads; --json cannot be combined with
 it), and --markdown --out FILE writes that report atomically to FILE and
-prints "exported review to <path>". --check adds an exit-code gate: exit 0
+prints "exported review to <path>" (--out - streams the report to stdout
+without the confirmation line). --check adds an exit-code gate: exit 0
 only when every changed file is reviewed and no open or outdated comment
 remains (after filters, including threads on files no longer in the change
 list; resolved outdated threads still count until deleted or reattached),
@@ -255,7 +256,7 @@ fixed path-grouped Markdown order. export prints the same
 compact Markdown the TUI copies with y; without --status it exports open
 comments (not outdated), --include-resolved also includes resolved threads in
 the default set and Markdown body (with --status it only affects rendering,
-the class filter stays); with --out FILE it writes the text to that file;
+the class filter stays); with --out FILE it writes the text to that file (--out - streams the same text to stdout without the confirmation line);
 --json prints a structured object whose text field matches the Markdown. A
 resolved-only export without --include-resolved has a header and no bodies
 and says so on standard error. --diff prints the raw unified diff of every
@@ -1383,6 +1384,12 @@ func (c *commentCLI) cmdExport(args []string) int {
 		outText = jsonText
 	}
 	if outPath := pf.values["out"]; outPath != "" {
+		if outPath == "-" {
+			// --out - streams the export to stdout (same bytes a file would
+			// get), without the "exported ..." confirmation line.
+			fmt.Fprint(c.stdout, outText)
+			return 0
+		}
 		if err := writeExportFile(outPath, outText); err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk comment export: %v\n", err)
 			return 1

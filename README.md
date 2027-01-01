@@ -704,6 +704,7 @@ the file to read when a terminal refuses OSC 52.
 | `y` | export open comments to clipboard and .git/diffwalk/comments.md |
 | `Y` | send open comments to a running Claude Code session |
 | `C` | copy the current code line to the clipboard |
+| `1` / `2` / `3` | copy to the clipboard: 1 the code line (same as C), 2 the anchor path:line, 3 the file path |
 | `c` | switch compare mode and return to the tree (or the comments overview when the diff was opened from it) |
 | `b` / `h` | choose base / head ref and return to the tree |
 | `Esc` / `q` | back one level: clear the search query, then return to the tree (or to the comments overview when the diff was opened from it) |
@@ -1239,7 +1240,8 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
   (the `--json` notice names the `text` field and suggests
   `--include-resolved`). `--out FILE` writes the text to a file atomically
   (creating parent directories) and still prints the confirmation line on
-  standard output. Exporting a `--scope` whose outdated state is unknown (a
+  standard output; `--out -` streams the same text to standard output with no
+  confirmation line (handy for `| pbcopy`). Exporting a `--scope` whose outdated state is unknown (a
   scope passed by key rather than derived from the current work tree) warns on
   standard error and skips outdated filtering unless `--status` is given.
   `--include-patch` appends the unified diff hunk around each comment's
@@ -1414,7 +1416,8 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
   author, quoted root body and `- reply by <author>: <body>` lines; omitted
   when no filtered comment matches). `--markdown --out FILE` writes the report
   atomically (creating parent directories) and prints `exported review to
-  <path>`; `--out` without `--markdown` exits 2. `--check` turns the command
+  <path>`; `--out -` streams the report to standard output instead, keeping
+  the `--check` exit code; `--out` without `--markdown` exits 2. `--check` turns the command
   into a CI-style completion gate: it exits 0 only when every changed file is
   reviewed and no open or outdated comment remains after the filters
   (including threads on files that left the change list; a resolved outdated
