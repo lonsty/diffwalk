@@ -928,7 +928,7 @@ through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
 diffwalk comment list [--json|--jsonl|--count [--json]] [--sort path|line|created|updated|status|replies] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment export [--json|--diff] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment export [--json|--jsonl|--diff] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment sessions [--json] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as Claude]
@@ -1209,6 +1209,11 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
   `--status`/`--include-resolved`, `--path`/`--author`/`--text`/`--since`/
   `--until`); it cannot be combined with `--json`, `--include-patch` or
   `--out` (exit 2) and an explicit `--scope` cannot produce the diff (exit 1).
+  `--jsonl` prints the selected comments one compact JSON object per line, in
+  the same order and with the same fields as the `comments` array of `--json`
+  (including `outdated`/`outdatedUnknown` and `patch` with `--include-patch`);
+  an empty selection prints nothing and exits 0. It cannot be combined with
+  `--json`, `--diff` or `--out` (exit 2).
 - `list --sort KEY` orders the filtered comments by `path` (default:
   path → line → created time → id), `line`, `created`, `updated`,
   `status` (open < outdated < resolved, then path → line → created → id) or
@@ -1254,8 +1259,9 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
   line (scope/base/head/compare, `comments{...}`, `marks{...}`), one
   `{"type":"file",...}` line per changed file in the same order as the
   `--json` `files` array, and with `--check` a trailing `{"type":"check",...}`
-  line (exit code follows `--check`). `--jsonl` is rejected with exit code 2
-  when combined with `--json`, `--markdown` or (for `list`) `--count`.
+  line (exit code follows `--check`); `export --jsonl` is described under
+  `export` below. `--jsonl` is rejected with exit code 2 when combined with
+  `--json`, `--markdown`, (for `list`) `--count` or (for `export`) `--diff`/`--out`.
 - `list --count --json` prints one JSON object `{total, open, resolved,
   outdated, outdatedKnown}` counting the filtered (and paged) entries by
   their exclusive three-type state; `outdated` is 0 and `outdatedKnown` false

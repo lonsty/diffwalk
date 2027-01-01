@@ -1,0 +1,8 @@
+# diffwalk review comments
+repo: comment-export-jsonl | scope: origin/master...worktree-comment-export-jsonl | base: origin/master | head: working tree | compare: two-dot | comments: 0
+list with: diffwalk comment list --scope origin/master...worktree-comment-export-jsonl
+reply with: diffwalk comment reply <id> --as Claude --message <text> [--resolve]
+edit with: diffwalk comment edit <id> [--seq N] --as Claude --message <text>
+delete with: diffwalk comment delete <id> --seq N --as Claude
+resolve with: diffwalk comment resolve <id> --as Claude
+leave open: no command needed; reply without --resolve keeps the thread open

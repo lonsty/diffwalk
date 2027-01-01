@@ -22,7 +22,7 @@ import (
 
 const commentUsage = `usage:
   diffwalk comment list [--json|--jsonl|--count [--json]] [--sort path|line|created|updated|status|replies] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment export [--json|--diff] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment export [--json|--jsonl|--diff] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment sessions [--json] [--match QUERY]
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as NAME]
@@ -252,12 +252,14 @@ in no hunk, the file's first up to 3 hunks are shown, followed by
 exported without a block, and an explicit --scope warns that the diff context
 is unavailable.
 --jsonl prints one compact JSON object per line: list emits one comment per
-line in the same filtered/sorted order as --json, summary emits one path
+line in the same filtered/sorted order as --json, export emits one selected
+comment object per line in the same order and shape as --json's comments array
+(empty selection prints nothing), summary emits one path
 counts line (path/total/open/resolved/outdated) per path, and review emits a
 type "header" line, one type "file" line per changed file and (with --check)
 a trailing type "check" line; no matches print nothing beyond the review
 header. --jsonl cannot be combined with --json, --markdown nor --count for
-list and exits 2.
+list, with --json, --diff or --out for export, and exits 2.
 `
 
 // commentCLI holds the injectable environment for testing.
@@ -1189,10 +1191,24 @@ func exportSelection(comments map[string]map[string]comment.Comment, outdated ma
 }
 
 func (c *commentCLI) cmdExport(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "out", "since", "until"}, []string{"json", "diff", "include-resolved", "include-patch"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "out", "since", "until"}, []string{"json", "jsonl", "diff", "include-resolved", "include-patch"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment export: %v\n", err)
 		return 2
+	}
+	if pf.bools["jsonl"] {
+		if pf.bools["json"] {
+			fmt.Fprintln(c.stderr, "diffwalk comment export: --jsonl cannot be combined with --json")
+			return 2
+		}
+		if pf.bools["diff"] {
+			fmt.Fprintln(c.stderr, "diffwalk comment export: --jsonl cannot be combined with --diff")
+			return 2
+		}
+		if _, ok := pf.values["out"]; ok {
+			fmt.Fprintln(c.stderr, "diffwalk comment export: --jsonl cannot be combined with --out")
+			return 2
+		}
 	}
 	if pf.bools["diff"] {
 		if pf.bools["json"] {
@@ -1280,6 +1296,22 @@ func (c *commentCLI) cmdExport(args []string) int {
 			formatOpts.PatchForHunk = patchProv.patchFor
 		}
 	}
+	var patchFor func(path string, c comment.Comment) string
+	if patchProv != nil && patchProv.derived() {
+		patchFor = patchProv.patchFor
+	}
+	if pf.bools["jsonl"] {
+		// JSONL only emits comment objects: skip rendering the Markdown text.
+		ccs, _ := exportCommentObjects(spec, selected, outdated, known, patchFor)
+		enc := json.NewEncoder(c.stdout)
+		for _, cc := range ccs {
+			if err := enc.Encode(cc); err != nil {
+				fmt.Fprintf(c.stderr, "diffwalk comment export: %v\n", err)
+				return 1
+			}
+		}
+		return 0
+	}
 	text, rendered := comment.FormatWithOptionsCount(repo.ProjectName(), spec.key, spec.baseRef, spec.head, spec.mode, selected, formatOpts)
 	if !includeResolved && rendered == 0 && len(filterSet) == 1 && filterSet["resolved"] && countCommentsIn(selected) > 0 {
 		if pf.bools["json"] {
@@ -1290,10 +1322,6 @@ func (c *commentCLI) cmdExport(args []string) int {
 	}
 	outText := text
 	if pf.bools["json"] {
-		var patchFor func(path string, c comment.Comment) string
-		if patchProv != nil && patchProv.derived() {
-			patchFor = patchProv.patchFor
-		}
 		jsonText, err := exportJSON(repo.ProjectName(), spec, selected, outdated, known, text, patchFor)
 		if err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk comment export: %v\n", err)
@@ -1584,10 +1612,10 @@ func reverseCommentEntries(items []commentEntry) {
 	}
 }
 
-// exportJSON builds the structured export payload (indented JSON with a
-// trailing newline). Comments are ordered path, line, created time, id,
-// matching comment.Format, and the text field is the Markdown export itself.
-func exportJSON(repoName string, spec scopeSpec, selected map[string]map[string]comment.Comment, outdated map[string]map[string]bool, known bool, text string, patchFor func(path string, c comment.Comment) string) (string, error) {
+// exportCommentObjects builds the sorted per-comment objects shared by
+// export --json (inside its wrapper) and export --jsonl (one per line), plus
+// the matching comment ids in the same order.
+func exportCommentObjects(spec scopeSpec, selected map[string]map[string]comment.Comment, outdated map[string]map[string]bool, known bool, patchFor func(path string, c comment.Comment) string) ([]cliComment, []string) {
 	var items []commentEntry
 	for path, byID := range selected {
 		for _, cm := range byID {
@@ -1595,11 +1623,8 @@ func exportJSON(repoName string, spec scopeSpec, selected map[string]map[string]
 		}
 	}
 	sortCommentEntries(items)
-	res := cliExportResult{
-		Repo: repoName, Scope: spec.key, Base: spec.baseRef.Label(), Head: spec.head.Label(),
-		Compare: spec.mode.String(), Comments: make([]cliComment, 0, len(items)), IDs: make([]string, 0, len(items)),
-		Count: len(items), Text: text,
-	}
+	comments := make([]cliComment, 0, len(items))
+	ids := make([]string, 0, len(items))
 	for _, it := range items {
 		cm := it.c
 		cm.Path = it.path
@@ -1607,8 +1632,21 @@ func exportJSON(repoName string, spec scopeSpec, selected map[string]map[string]
 		if patchFor != nil {
 			cc.Patch = patchFor(it.path, cm)
 		}
-		res.Comments = append(res.Comments, cc)
-		res.IDs = append(res.IDs, cm.ID)
+		comments = append(comments, cc)
+		ids = append(ids, cm.ID)
+	}
+	return comments, ids
+}
+
+// exportJSON builds the structured export payload (indented JSON with a
+// trailing newline). Comments are ordered path, line, created time, id,
+// matching comment.Format, and the text field is the Markdown export itself.
+func exportJSON(repoName string, spec scopeSpec, selected map[string]map[string]comment.Comment, outdated map[string]map[string]bool, known bool, text string, patchFor func(path string, c comment.Comment) string) (string, error) {
+	ccs, ids := exportCommentObjects(spec, selected, outdated, known, patchFor)
+	res := cliExportResult{
+		Repo: repoName, Scope: spec.key, Base: spec.baseRef.Label(), Head: spec.head.Label(),
+		Compare: spec.mode.String(), Comments: ccs, IDs: ids,
+		Count: len(ccs), Text: text,
 	}
 	var b strings.Builder
 	enc := json.NewEncoder(&b)

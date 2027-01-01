@@ -90,6 +90,20 @@ README 键位块 MUST 包含评论总览页小节（`C` 打开、移动/半页/�
 - **WHEN** 用户运行 `diffwalk comment scopes --as Claude` 或 `diffwalk comment scopes --dry-run`
 - **THEN** 以退出码 2 失败并说明这些标志仅用于 `--prune`
 
+### Requirement: comment export 支持 --jsonl 逐条输出
+
+`diffwalk comment export` SHALL 接受 `--jsonl`：按与 `--json` 相同的过滤与选择规则，把选中的评论按导出顺序逐条输出为每行一个紧凑 JSON 对象（字段与 `--json` 的 `comments` 数组元素一致，含 `outdated`/`outdatedUnknown`，`--include-patch` 时含 patch）；无选中评论时输出 0 行并以退出码 0 结束。`--jsonl` MUST 与 `--json`、`--diff`、`--out` 互斥（退出码 2）。
+
+#### Scenario: 逐条输出与 --json 一致
+
+- **WHEN** 用户分别运行 `diffwalk comment export --json` 和 `diffwalk comment export --jsonl`
+- **THEN** `--jsonl` 每行解析出的对象与 `--json` 的 `comments` 数组元素按顺序逐字段一致
+
+#### Scenario: 互斥与空选择
+
+- **WHEN** 用户运行 `diffwalk comment export --jsonl --json`、`--jsonl --diff` 或 `--jsonl --out f`
+- **THEN** 以退出码 2 失败并说明互斥；无匹配评论时 `--jsonl` 无输出且退出码 0
+
 ### Requirement: comment list 空结果提示已存范围
 
 `diffwalk comment list` 文本模式在当前范围本身没有评论（未使用 `--status` 过滤）且当前仓库数据库中存在其他有评论的已存范围键时，SHALL 在 `no comments` 行后追加一行 `stored scopes: ...` 列出最多三个范围键（含逗号或空格的范围键加引号；超出以 `, …` 省略，当前范围键不重复）并提示运行 `diffwalk comment scopes`；无其他范围或结果因 `--status` 过滤而为空时 MUST NOT 输出该提示；`--json` 输出 MUST 保持 `[]` 不变；提示不改变退出码（0）也不修改数据库。
