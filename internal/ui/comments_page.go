@@ -441,23 +441,50 @@ func (m model) commentFilterActive() bool {
 
 // commentRowMatches reports whether row matches the filter query: the query
 // is split into whitespace-separated terms (AND) and each term must be a
-// case-insensitive substring of the path, root body or author (a term may hit
-// any of the three fields). An empty or blank query matches every row.
+// case-insensitive substring of the path, the root message summary, the root
+// author, or any message's body or author (root and replies; a term may hit
+// any field). An empty or blank query matches every row.
 func commentRowMatches(row commentRow, q string) bool {
 	return commentRowMatchesTerms(row, queryTerms(q))
 }
 
 // commentRowMatchesTerms is commentRowMatches with the query already split
 // into terms, so a filtered list parses its query once instead of per row.
+// Reply bodies and authors are folded lazily: the root message is already
+// covered by the summary and root-author checks, so a term that hits those
+// fields never lowercases the thread's replies.
 func commentRowMatchesTerms(row commentRow, terms []string) bool {
 	if len(terms) == 0 {
 		return true
 	}
 	path := strings.ToLower(row.path)
 	summary := strings.ToLower(commentRowSummary(row.c))
-	author := strings.ToLower(row.c.RootAuthor())
+	rootAuthor := strings.ToLower(row.c.RootAuthor())
+	replyLowered := false
+	type msgLower struct{ body, author string }
+	var replies []msgLower
 	for _, t := range terms {
-		if !strings.Contains(path, t) && !strings.Contains(summary, t) && !strings.Contains(author, t) {
+		hit := strings.Contains(path, t) || strings.Contains(summary, t) || strings.Contains(rootAuthor, t)
+		if !hit {
+			if !replyLowered {
+				// Messages[0] is the root, already covered by summary and
+				// rootAuthor; only replies need folding here.
+				if len(row.c.Messages) > 1 {
+					replies = make([]msgLower, 0, len(row.c.Messages)-1)
+					for _, msg := range row.c.Messages[1:] {
+						replies = append(replies, msgLower{body: strings.ToLower(msg.Body), author: strings.ToLower(msg.Author)})
+					}
+				}
+				replyLowered = true
+			}
+			for _, msg := range replies {
+				if strings.Contains(msg.body, t) || strings.Contains(msg.author, t) {
+					hit = true
+					break
+				}
+			}
+		}
+		if !hit {
 			return false
 		}
 	}
@@ -673,6 +700,29 @@ func (m model) findTreeNodeForPath(path string) *diff.TreeNode {
 	return nil
 }
 
+// syncCommentsViewportKeepSelection clamps the overview cursor and scroll after
+// a reload while keeping the cursor on the comment selected before the reload
+// (matched by path and id). When the previously selected comment is gone the
+// cursor resets to the first row instead of silently landing on whichever
+// unrelated row now occupies the old index, then clamps into the visible set.
+func (m *model) syncCommentsViewportKeepSelection(path, id string) {
+	vis := m.commentsVisibleCached()
+	found := false
+	if path != "" && id != "" {
+		for i, r := range vis {
+			if r.path == path && r.c.ID == id {
+				m.commentsPage.cursor = i
+				found = true
+				break
+			}
+		}
+	}
+	if !found {
+		m.commentsPage.cursor = 0
+	}
+	m.syncCommentsViewport()
+}
+
 // commentsOpenSelected jumps to the selected comment's diff line.
 func (m model) commentsOpenSelected(k string) (tea.Model, tea.Cmd) {
 	row, ok := m.commentsSelectedRow()
@@ -832,6 +882,15 @@ func (m model) commentsExport(k string) (tea.Model, tea.Cmd) {
 // commentsSend opens the Claude session picker from the overview page.
 func (m model) commentsSend(k string) (tea.Model, tea.Cmd) {
 	return m.openClaudePicker()
+}
+
+// commentsReload reloads the change list through the same asynchronous path as
+// the tree's r key, so external comment/outdated updates show up in the
+// overview; the reload result keeps the overview's filter, sort and selected
+// comment (see syncCommentsViewportKeepSelection).
+func (m model) commentsReload(k string) (tea.Model, tea.Cmd) {
+	m.resetTransient()
+	return m, m.reloadCmd()
 }
 
 // updateComments dispatches overview keys through the keymap table.

@@ -693,11 +693,19 @@ func init() {
 			}
 			return segs
 		},
-		Right:  func(m model) string { return m.headerChips() },
-		Chips:  true,
-		View:   func(m model) string { return m.viewComments() },
-		Status: func(m model) (string, string) { return "", "" },
-		Quick:  func(m model) []quickAction { return nil },
+		Right: func(m model) string { return m.headerChips() },
+		Chips: true,
+		View:  func(m model) string { return m.viewComments() },
+		Status: func(m model) (string, string) {
+			if m.listErr != "" {
+				return "git failed: " + m.listErr, m.theme.Deleted
+			}
+			if m.reloading {
+				return "reloading…", m.theme.Dim
+			}
+			return "", ""
+		},
+		Quick: func(m model) []quickAction { return nil },
 		Badge: func(m model) string {
 			if m.editor.open {
 				return "edit"
@@ -723,7 +731,7 @@ func init() {
 			if m.pendingConfirm == confirmDeleteComment || m.pendingConfirm == confirmDeleteComments {
 				return m.hintGroupItems(hint("confirm-delete"), hint("confirm-cancel"))
 			}
-			return m.hintGroupItems(hint("comments-move"), hint("comments-open"), hint("comments-filter"), commentsSortHint(m), hint("comments-resolve"), hint("comments-delete"), hint("comments-cancel"))
+			return m.hintGroupItems(hint("comments-move"), hint("comments-open"), hint("comments-filter"), commentsSortHint(m), hint("comments-reload"), hint("comments-resolve"), hint("comments-delete"), hint("comments-cancel"))
 		},
 		Tail: func(m model) string {
 			vis := m.commentsVisibleCached()

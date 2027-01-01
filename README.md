@@ -709,7 +709,7 @@ the file to read when a terminal refuses OSC 52.
 | `Ctrl+D` / `PgDn` | half page down |
 | `Ctrl+U` / `PgUp` | half page up |
 | `Enter` / `l` / `→` | jump to the comment's diff line |
-| `/` | filter comments by path, text or author: space-separated terms all match (AND, each term may hit any field; type to filter, Enter keeps, Esc clears) |
+| `/` | filter comments by path, text (root or replies) or author (any message): space-separated terms all match (AND, each term may hit any field; type to filter, Enter keeps, Esc clears) |
 | `o` / `O` | cycle comment sort: path / status / updated / unresolved / open / outdated / replies / author (O cycles backwards) |
 | `s` / `S` | cycle comment state filter: all / open / resolved / outdated / unresolved (S cycles backwards) |
 | `e` | edit the selected comment's root message (inline editor) |
@@ -719,6 +719,7 @@ the file to read when a terminal refuses OSC 52.
 | `X` | delete every visible comment in one confirmation (press d to confirm) |
 | `y` | export open comments to clipboard and .git/diffwalk/comments.md (with a text or state filter: the visible rows) |
 | `Y` | send open comments to a running Claude Code session (with a text or state filter: the visible rows) |
+| `r` | reload the change list and re-read comments and outdated state, keeping the filter, sort and selected comment |
 | `Esc` / `q` | clear a kept filter first, otherwise back to the tree |
 
 **Claude session picker** (open from the diff or tree page with `Y`)
@@ -886,9 +887,11 @@ Press `C` on the tree page to open a flat list of every comment thread in the
 current range, ordered by path and line: each row shows `path:line`, its
 status (`open`, `resolved` or `outdated`), the root author, a one-line summary
 and the message count. `↑`/`↓` (or `k`/`j`), `Ctrl+D`/`PgDn`, `Ctrl+U`/`PgUp`
-and `g`/`G` move through the list; `/` filters by path, summary text or author
+and `g`/`G` move through the list; `/` filters by path, text or author
 (space-separated terms all match — AND — with each term hitting any field;
-matched characters are highlighted; `Enter` keeps the query, `Esc` clears
+text and author match the root message and every reply, so a keyword or
+author that appears only in a reply finds the thread; matched characters are
+highlighted; `Enter` keeps the query, `Esc` clears
 it), and `s`/`S` cycle a state filter (all / open / resolved / outdated /
 unresolved, where unresolved is open + outdated); the two filters combine,
 the title appends `<state> only`, the footer badge shows `state: <state>`, and
@@ -903,6 +906,12 @@ the overview and the cursor stays on the thread after saving). `e` opens the
 same inline editor prefilled with the thread's root message (`Enter` replaces
 the root text while keeping id, replies and resolved state; an empty save
 deletes the comment; `Esc` cancels, asking again when the text was changed).
+`r` reloads the change list and re-reads comments and outdated state like the
+tree's `r` (the footer shows `reloading…` while it runs); afterwards the
+overview keeps its text filter, state filter, sort and selected comment
+(matched by path and id; when that row is gone the cursor resets to the first
+row). `r` does nothing
+while a filter input, confirmation prompt, help overlay or editor is open.
 `o`/`O` cycle the row order between `path` (default: path, line, created, id),
 `status` (open, outdated, resolved, then path order), `updated` (most
 recently updated first — newest-first, unlike the CLI's ascending `--sort

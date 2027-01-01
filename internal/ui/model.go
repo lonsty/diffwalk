@@ -1306,6 +1306,14 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		// Remember the overview's selected comment before the reload replaces
+		// the comment set, so the cursor can stay on it afterwards.
+		keepPath, keepID := "", ""
+		if m.cur == pageComments {
+			if row, ok := m.commentsSelectedRow(); ok {
+				keepPath, keepID = row.path, row.c.ID
+			}
+		}
 		// A reload changes the range/files; any in-flight diff load was
 		// started against the previous state and must be dropped.
 		m.diffGen++
@@ -1319,6 +1327,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			status:      msg.status, statusOK: msg.statusOK,
 		})
 		m.applyReloadOutdated(msg.outdated, msg.baseBefore, msg.baseCommit, commentTotal(msg.comments))
+		if m.cur == pageComments {
+			// Keep the overview's selected comment and scroll after the reload
+			// replaced the comment set and outdated snapshot.
+			m.syncCommentsViewportKeepSelection(keepPath, keepID)
+		}
 		// If the diff page is showing a file, reload it for the new state so
 		// a dropped in-flight load cannot leave the page stuck loading. When
 		// the file left the change set, close the diff instead of showing an
