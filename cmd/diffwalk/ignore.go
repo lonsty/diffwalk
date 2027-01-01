@@ -24,8 +24,8 @@ type ignoreCLI struct {
 
 const ignoreUsage = `usage:
   diffwalk ignore check [PATH...] [--stdin] [--null] [--json|--jsonl] [--quiet]
-  diffwalk ignore rules [--json]
-  diffwalk ignore path [--json]
+  diffwalk ignore rules [--json|--jsonl]
+  diffwalk ignore path [--json|--jsonl]
   diffwalk ignore init [--repo]
 
 check reports whether each path is a low-attention file under the active
@@ -38,8 +38,11 @@ object per path; --null switches both the --stdin input separator and the
 output record terminator to NUL instead of a newline (not with --json);
 --quiet prints nothing and only sets the exit code.
 rules lists the active rules (the user config file when present, otherwise
-the built-in defaults) with their source line numbers.
-path prints the global ignore config path and whether it exists.
+the built-in defaults) with their source line numbers; --jsonl prints one
+compact rule object per line.
+path prints the global ignore config path and whether it exists; --jsonl
+prints the same object as one compact line. Both reject --jsonl with --json
+(exit 2).
 init writes the commented default rules to the global ignore config; it never
 overwrites an existing file and exits 1 when one is already there. With --repo
 it writes the commented repository template to .diffwalkignore in the current
@@ -416,9 +419,13 @@ type ignoreRulesResult struct {
 }
 
 func (c *ignoreCLI) cmdRules(args []string) int {
-	pf, err := parseFlags(args, nil, []string{"json"})
+	pf, err := parseFlags(args, nil, []string{"json", "jsonl"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk ignore rules: %v\n", err)
+		return 2
+	}
+	if pf.bools["json"] && pf.bools["jsonl"] {
+		fmt.Fprintln(c.stderr, "diffwalk ignore rules: --jsonl cannot be combined with --json")
 		return 2
 	}
 	if len(pf.pos) > 0 {
@@ -468,6 +475,16 @@ func (c *ignoreCLI) cmdRules(args []string) int {
 		}
 		return 0
 	}
+	if pf.bools["jsonl"] {
+		enc := json.NewEncoder(c.stdout)
+		for _, r := range infos {
+			if err := enc.Encode(r); err != nil {
+				fmt.Fprintf(c.stderr, "diffwalk ignore rules: %v\n", err)
+				return 1
+			}
+		}
+		return 0
+	}
 	fmt.Fprintf(c.stdout, "source: %s\n", src.Source)
 	fmt.Fprintf(c.stdout, "path: %s\n", src.Path)
 	if repoPath != "" {
@@ -497,9 +514,13 @@ type ignorePathResult struct {
 }
 
 func (c *ignoreCLI) cmdPath(args []string) int {
-	pf, err := parseFlags(args, nil, []string{"json"})
+	pf, err := parseFlags(args, nil, []string{"json", "jsonl"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk ignore path: %v\n", err)
+		return 2
+	}
+	if pf.bools["json"] && pf.bools["jsonl"] {
+		fmt.Fprintln(c.stderr, "diffwalk ignore path: --jsonl cannot be combined with --json")
 		return 2
 	}
 	if len(pf.pos) > 0 {
@@ -523,10 +544,13 @@ func (c *ignoreCLI) cmdPath(args []string) int {
 		exists := rsrc.Exists
 		repoExists = &exists
 	}
-	if pf.bools["json"] {
+	if pf.bools["json"] || pf.bools["jsonl"] {
+		res := ignorePathResult{Path: src.Path, Exists: src.Exists, Source: src.Source, RepoPath: repoPath, RepoExists: repoExists}
 		enc := json.NewEncoder(c.stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(ignorePathResult{Path: src.Path, Exists: src.Exists, Source: src.Source, RepoPath: repoPath, RepoExists: repoExists}); err != nil {
+		if pf.bools["json"] {
+			enc.SetIndent("", "  ")
+		}
+		if err := enc.Encode(res); err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk ignore path: %v\n", err)
 			return 1
 		}

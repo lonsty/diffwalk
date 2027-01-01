@@ -57,9 +57,13 @@ func (c *commentCLI) currentCWD() string {
 // cmdSessions lists the running Claude Code sessions that could receive the
 // current comments, using the same discovery as the TUI session picker.
 func (c *commentCLI) cmdSessions(args []string) int {
-	pf, err := parseFlags(args, []string{"match"}, []string{"json"})
+	pf, err := parseFlags(args, []string{"match"}, []string{"json", "jsonl"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment sessions: %v\n", err)
+		return 2
+	}
+	if pf.bools["jsonl"] && pf.bools["json"] {
+		fmt.Fprintln(c.stderr, "diffwalk comment sessions: --jsonl cannot be combined with --json")
 		return 2
 	}
 	if len(pf.pos) > 0 {
@@ -89,6 +93,19 @@ func (c *commentCLI) cmdSessions(args []string) int {
 		if err := enc.Encode(out); err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk comment sessions: %v\n", err)
 			return 1
+		}
+		return 0
+	}
+	if pf.bools["jsonl"] {
+		enc := json.NewEncoder(c.stdout)
+		for _, s := range sessions {
+			if err := enc.Encode(cliSession{
+				PID: s.PID, SessionID: s.SessionID, Name: s.DisplayName(),
+				CWD: s.CWD, Status: s.Status, Sendable: s.Sendable(),
+			}); err != nil {
+				fmt.Fprintf(c.stderr, "diffwalk comment sessions: %v\n", err)
+				return 1
+			}
 		}
 		return 0
 	}

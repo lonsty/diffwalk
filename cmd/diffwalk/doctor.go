@@ -17,14 +17,15 @@ import (
 )
 
 const doctorUsage = `usage:
-  diffwalk doctor [--json]
+  diffwalk doctor [--json|--jsonl]
 
 Checks the runtime environment read-only, in this fixed order: version, git,
 delta, repo, ignore, store, claude, env. Each line is "<name>  <status>  <detail>"
 with status ok, warn or fail. Exit code 0 when nothing failed, 1 when any check
 is fail, 2 on usage errors. --json prints {"checks":[{name,status,detail}],"ok":bool}
-instead. doctor never creates the database or any directory and never runs a
-writing git command.
+instead; --jsonl prints one compact {name,status,detail} object per check (no
+outer ok) and cannot be combined with --json. doctor never creates the
+database or any directory and never runs a writing git command.
 `
 
 func runDoctorCLI(args []string) int {
@@ -41,6 +42,7 @@ type doctorCLI struct {
 	stderr io.Writer
 	dir    string // working directory (empty = process cwd)
 	json   bool
+	jsonl  bool
 }
 
 type doctorCheck struct {
@@ -56,17 +58,28 @@ type doctorReport struct {
 
 func (c *doctorCLI) run(args []string) int {
 	c.json = false
+	c.jsonl = false
 	rest := make([]string, 0, len(args))
+	help := false
 	for _, a := range args {
 		switch a {
 		case "help", "-h", "--help":
-			fmt.Fprint(c.stdout, doctorUsage)
-			return 0
+			help = true
 		case "--json":
 			c.json = true
+		case "--jsonl":
+			c.jsonl = true
 		default:
 			rest = append(rest, a)
 		}
+	}
+	if c.json && c.jsonl {
+		fmt.Fprintf(c.stderr, "diffwalk doctor: --jsonl cannot be combined with --json\n\n%s", doctorUsage)
+		return 2
+	}
+	if help {
+		fmt.Fprint(c.stdout, doctorUsage)
+		return 0
 	}
 	if len(rest) > 0 {
 		fmt.Fprintf(c.stderr, "diffwalk doctor: unexpected argument %q\n\n%s", rest[0], doctorUsage)
@@ -79,6 +92,14 @@ func (c *doctorCLI) run(args []string) int {
 		if err := enc.Encode(rep); err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk doctor: %v\n", err)
 			return 1
+		}
+	} else if c.jsonl {
+		enc := json.NewEncoder(c.stdout)
+		for _, ch := range rep.Checks {
+			if err := enc.Encode(ch); err != nil {
+				fmt.Fprintf(c.stderr, "diffwalk doctor: %v\n", err)
+				return 1
+			}
 		}
 	} else {
 		for _, ch := range rep.Checks {

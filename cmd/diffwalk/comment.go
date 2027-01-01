@@ -23,7 +23,7 @@ import (
 const commentUsage = `usage:
   diffwalk comment list [--json|--jsonl|--count [--json]] [--sort path|line|created|updated|status|replies|unresolved|open|outdated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment export [--json|--jsonl|--diff] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment sessions [--json] [--match QUERY]
+  diffwalk comment sessions [--json|--jsonl] [--match QUERY]
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json|--jsonl] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as NAME]
   diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--sort path|total|open|resolved|outdated|unresolved|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
@@ -149,7 +149,8 @@ message).
 sessions lists running Claude Code sessions (same discovery as the TUI Y
 picker; --match filters by name, directory or session id, space-separated terms
 all matching; text rows quote a display name or working directory containing
-whitespace, --json keeps the raw values); send delivers the
+whitespace, --json keeps the raw values; --jsonl prints one compact session
+object per line in the same order, empty when none); send delivers the
 open-comment export to one of them (--to matches a full session id, a
 display name, a session id prefix or a PID), writes .git/diffwalk/comments.md
 first and uses the same socket protocol as the TUI; --dry-run resolves the
@@ -265,10 +266,11 @@ counts line (path/total/open/resolved/outdated) per path, scopes emits one
 scope object per line in the same order and shape as --json, show emits one
 comment object per id in input order (a single id is still one line), and
 review emits a type "header" line, one type "file" line per changed file and
-(with --check) a trailing type "check" line; no matches print nothing beyond
-the review header. --jsonl cannot be combined with --json, --markdown nor
---count for list, with --json, --diff or --out for export, with --json or
---prune for scopes, and exits 2.
+(with --check) a trailing type "check" line; sessions emits one session
+object per line; no matches print nothing beyond the review header. --jsonl
+cannot be combined with --json (also for sessions), --markdown nor --count
+for list, with --diff or --out for export, with --prune for scopes, and
+exits 2.
 `
 
 // commentCLI holds the injectable environment for testing.

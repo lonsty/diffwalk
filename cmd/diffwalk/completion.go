@@ -93,7 +93,7 @@ var completionGroups = []completionGroup{
 		subFlags: map[string][]string{
 			"list":     {"--json", "--jsonl", "--count", "--sort(path|line|created|updated|status|replies|unresolved|open|outdated)", "--reverse", "--limit", "--offset", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"export":   {"--json", "--jsonl", "--diff", "--include-resolved", "--include-patch", "--out", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"sessions": {"--json", "--match"},
+			"sessions": {"--json", "--jsonl", "--match"},
 			"send":     {"--to", "--dry-run", "--json", "--status(open)", "--path", "--author", "--text", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
 			"scopes":   {"--json", "--jsonl", "--empty", "--sort(updated|comments|key)", "--reverse", "--limit", "--offset", "--prune", "--dry-run", "--as"},
 			"summary":  {"--json", "--jsonl", "--by-dir", "--by-author", "--depth", "--sort(path|total|open|resolved|outdated|unresolved|updated)", "--reverse", "--limit", "--offset", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
@@ -113,8 +113,8 @@ var completionGroups = []completionGroup{
 		subs: []string{"check", "rules", "path", "init", "help"},
 		subFlags: map[string][]string{
 			"check": {"--stdin", "--null", "--json", "--jsonl", "--quiet"},
-			"rules": {"--json"},
-			"path":  {"--json"},
+			"rules": {"--json", "--jsonl"},
+			"path":  {"--json", "--jsonl"},
 			"init":  {"--repo"},
 		},
 	},
@@ -219,7 +219,7 @@ func buildBashCompletion() string {
 	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"completion\" ]]; then if [[ ${COMP_CWORD} -eq 2 ]]; then COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); fi; return 0; fi\n", "bash zsh fish help")
 	// doctor and stats are flat top-level commands: their flags all come
 	// after the command word, at any position and in any combination.
-	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"doctor\" ]]; then COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); return 0; fi\n", "--json help -h --help")
+	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"doctor\" ]]; then COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); return 0; fi\n", "--json --jsonl help -h --help")
 	// stats: when the previous word is a value option, offer only that
 	// option's values (--compare) or nothing (--base/--head take a ref).
 	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"stats\" ]]; then\n")
@@ -264,7 +264,7 @@ func buildZshCompletion() string {
 	fmt.Fprintf(&b, "  if [[ \"${words[2]}\" == \"--compare\" ]] && (( CURRENT == 3 )); then compadd -- %s; return; fi\n", strings.Join(topValueHints(), " "))
 	b.WriteString("  local cmd=\"${words[2]}\" sub=\"${words[3]}\"\n")
 	b.WriteString("  if [[ \"${cmd}\" == \"completion\" ]]; then if (( CURRENT == 3 )); then compadd -- bash zsh fish help; fi; return; fi\n")
-	b.WriteString("  if [[ \"${cmd}\" == \"doctor\" ]]; then compadd -- --json help -h --help; return; fi\n")
+	b.WriteString("  if [[ \"${cmd}\" == \"doctor\" ]]; then compadd -- --json --jsonl help -h --help; return; fi\n")
 	b.WriteString("  if [[ \"${cmd}\" == \"stats\" ]]; then\n    case \"${words[CURRENT-1]}\" in\n      --compare) compadd -- two-dot three-dot ;;\n      --base|--head|--depth|--limit|--offset) ;;\n      --sort) compadd -- path files added deleted low avg attention ;;\n      --*) compadd -- --json --jsonl --by-dir --by-status --depth --sort --reverse --limit --offset --base --head --compare --help ;;\n      *) compadd -- --json --jsonl --by-dir --by-status --depth --sort path files added deleted low avg attention --reverse --limit --offset --base --head --compare help -h --help ;;\n    esac; return; fi\n")
 	b.WriteString("  if [[ \"${cmd}\" == \"comment\" && \"${sub}\" == \"summary\" ]]; then\n    case \"${words[CURRENT-1]}\" in\n      --depth|--scope|--base|--head|--compare|--path|--author|--text|--since|--until|--limit|--offset) ;;\n      --status) compadd -- open resolved outdated unresolved ;;\n      --sort) compadd -- path total open resolved outdated unresolved updated ;;\n      --*) compadd -- --json --jsonl --by-dir --by-author --depth --sort --reverse --limit --offset --status --path --author --text --since --until --scope --base --head --compare --help ;;\n      *) compadd -- --json --jsonl --by-dir --by-author --depth --sort path total open resolved outdated unresolved updated --reverse --limit --offset --status open resolved outdated --path --author --text --since --until --scope --base --head --compare help -h --help ;;\n    esac; return; fi\n")
 	b.WriteString("  if [[ \"${cmd}\" == \"comment\" && \"${sub}\" == \"review\" ]]; then\n    case \"${words[CURRENT-1]}\" in\n      --scope|--base|--head|--compare|--path|--author|--text|--since|--until|--limit|--offset|--out) ;;\n      --status) compadd -- open resolved outdated unresolved ;;\n      --sort) compadd -- path size added deleted status low reviewed unreviewed comments open outdated unresolved ;;\n      --*) compadd -- --json --jsonl --markdown --out --check --sort --reverse --limit --offset --status --path --author --text --since --until --base --head --compare --help ;;\n      *) compadd -- --json --jsonl --markdown --out --check --sort path size added deleted status low reviewed unreviewed comments open outdated unresolved --reverse --limit --offset --status open resolved outdated --path --author --text --since --until --base --head --compare help -h --help ;;\n    esac; return; fi\n")
@@ -305,7 +305,7 @@ func buildFishCompletion() string {
 	b.WriteString("# fish completion for diffwalk\n")
 	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_use_subcommand' -a '%s'\n", strings.Join(append([]string{"completion", "doctor", "stats"}, completionSubWordsOfAll()...), " "))
 	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from completion' -a 'bash zsh fish help'\n")
-	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from doctor' -a '--json help -h --help'\n")
+	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from doctor' -a '--json --jsonl help -h --help'\n")
 	// stats: flags are offered only when the previous token is not a
 	// value-taking option; --compare offers its fixed values.
 	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from stats; and not __fish_seen_subcommand_from --base --head --compare --sort --depth --limit --offset' -a '--json --jsonl --by-dir --by-status --depth --sort path files added deleted low avg attention --reverse --limit --offset --base --head --compare help -h --help'\n")

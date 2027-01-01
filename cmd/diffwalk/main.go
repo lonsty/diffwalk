@@ -30,7 +30,7 @@ usage:
   diffwalk ignore <check|rules|path|init> [options]
   diffwalk mark <list|add|remove|clear|prune> [options]
   diffwalk completion <bash|zsh|fish>
-  diffwalk doctor [--json]
+  diffwalk doctor [--json|--jsonl]
   diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status] [--sort path|files|added|deleted|low|avg|attention] [--reverse] [--limit N] [--offset N] [--base REF] [--head REF] [--compare MODE]
 
   With no argument the base ref is detected:

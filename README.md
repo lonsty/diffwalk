@@ -932,7 +932,7 @@ through the same SQLite database the TUI uses, while the TUI is running:
 ```bash
 diffwalk comment list [--json|--jsonl|--count [--json]] [--sort path|line|created|updated|status|replies|unresolved|open|outdated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment export [--json|--jsonl|--diff] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment sessions [--json] [--match QUERY]
+diffwalk comment sessions [--json|--jsonl] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json|--jsonl] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as Claude]
 diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--sort path|total|open|resolved|outdated|unresolved|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
@@ -979,7 +979,9 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
   session id, status and `~`-shortened working directory, with
   `(not sendable)` when no auth key is published (`no running Claude
   sessions` when none). `--json` outputs `pid`/`sessionId`/`name`/`cwd`/
-  `status`/`sendable`; `--match QUERY` filters case-insensitively by name,
+  `status`/`sendable`; `--jsonl` prints one compact session object per line
+  in the same order (empty output when none; mutually exclusive with `--json`,
+  exit 2); `--match QUERY` filters case-insensitively by name,
   directory or session id (space-separated terms must all match). A display
   name or working directory containing whitespace is quoted in the text
   rows (JSON keeps the raw values).
@@ -1650,7 +1652,7 @@ diffwalk mark prune [--dry-run] [--json] [--base REF] [--head REF] [--compare MO
 
 ## Doctor
 
-`diffwalk doctor [--json]` checks the runtime environment read-only, in a fixed
+`diffwalk doctor [--json|--jsonl]` checks the runtime environment read-only, in a fixed
 order, one line per check (`<name>  <status>  <detail>`, status `ok`/`warn`/
 `fail`):
 
@@ -1671,7 +1673,9 @@ order, one line per check (`<name>  <status>  <detail>`, status `ok`/`warn`/
   `DIFFWALK_PANE_SIZE`/`DIFFWALK_PLUGIN_NEW`, plus `NO_COLOR`) in effect.
 
 Exit code 0 when nothing failed, 1 when any check is `fail`, 2 on usage errors.
-`--json` prints `{"checks":[{name,status,detail}],"ok":bool}` in the same order.
+`--json` prints `{"checks":[{name,status,detail}],"ok":bool}` in the same order;
+`--jsonl` prints one compact `{name,status,detail}` object per check (no outer
+`ok`, same exit code) and cannot be combined with `--json` (exit 2).
 `doctor` never creates the database or any directory and never runs a writing
 git command.
 
@@ -1775,8 +1779,8 @@ config files without starting the TUI:
 
 ```bash
 diffwalk ignore check [PATH...] [--stdin] [--null] [--json|--jsonl] [--quiet]  # is a path low-attention, and why
-diffwalk ignore rules [--json]          # list the active rules with line numbers
-diffwalk ignore path [--json]           # print the config path and whether it exists
+diffwalk ignore rules [--json|--jsonl]          # list the active rules with line numbers
+diffwalk ignore path [--json|--jsonl]           # print the config path and whether it exists
 diffwalk ignore init [--repo]           # write the commented default rules (or repo .diffwalkignore)
 ```
 
@@ -1801,8 +1805,12 @@ diffwalk ignore init [--repo]           # write the commented default rules (or 
   `anchored`/`source` per rule. Inside a repository it also reports the
   repository-local file (`repo:` / `repo exists:` lines, JSON `repoPath`/
   `repoExists`/`repoRules`); outside a repository those fields are omitted.
+  `--jsonl` prints one compact rule object per active rule (`rules` order;
+  empty output when no rules) and cannot be combined with `--json` (exit 2).
 - `path` prints `path`, `exists` and `source` (text or `--json`), plus the
-  repository-local file lines when inside a repository.
+  repository-local file lines when inside a repository; `--jsonl` prints the
+  same object as one compact line and cannot be combined with `--json`
+  (exit 2).
 - `check` reports the deciding rule's source (`default`, `file` or `repo`)
   in `--json`/`--jsonl`; a repository-local rule that overrides a global or
   built-in one reports `repo`.
