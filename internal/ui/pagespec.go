@@ -699,6 +699,9 @@ func init() {
 		Status: func(m model) (string, string) { return "", "" },
 		Quick:  func(m model) []quickAction { return nil },
 		Badge: func(m model) string {
+			if m.editor.open {
+				return "edit"
+			}
 			var parts []string
 			if m.commentFilterActive() {
 				parts = append(parts, "filter "+m.commentsPage.filter)
@@ -711,6 +714,9 @@ func init() {
 			return strings.Join(parts, " · ")
 		},
 		Hint: func(m model) string {
+			if m.editor.open {
+				return m.hintGroupItems(hint("editor-save"), hint("editor-newline"), hint("editor-cancel"))
+			}
 			if m.commentsPage.filterMode {
 				return m.hintGroupItems(hint("filter-type"), hint("filter-backspace"), hint("filter-keep"), hint("filter-clear"))
 			}

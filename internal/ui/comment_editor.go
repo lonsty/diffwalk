@@ -1019,6 +1019,9 @@ func (m model) editorCursorAbsRow(edH int) (int, bool) {
 // keypress.
 func (m *model) rebuildEditorDisplay() {
 	m.syncEditorScroll()
+	if m.cur == pageComments {
+		return
+	}
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
 }
@@ -1076,8 +1079,10 @@ func (m model) updateCommentEditor(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.editor = commentEditor{}
-		m.rebuildDiffDisplay()
-		m.ensureDiffCursorVisible(m.diffVisibleRows())
+		if m.cur != pageComments {
+			m.rebuildDiffDisplay()
+			m.ensureDiffCursorVisible(m.diffVisibleRows())
+		}
 		return m, enableMouseCmd()
 	}
 	if m.editor.confirmQuit {
@@ -1096,8 +1101,10 @@ func (m model) updateCommentEditor(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if cancelled {
 		m.editor = commentEditor{}
-		m.rebuildDiffDisplay()
-		m.ensureDiffCursorVisible(m.diffVisibleRows())
+		if m.cur != pageComments {
+			m.rebuildDiffDisplay()
+			m.ensureDiffCursorVisible(m.diffVisibleRows())
+		}
 		return m, enableMouseCmd()
 	}
 	m.rebuildEditorDisplay()
@@ -1164,10 +1171,20 @@ func (m *model) openCommentEditor() tea.Cmd {
 // closed editor.
 func (m *model) saveEditor() tea.Cmd {
 	body := strings.TrimSpace(m.editor.text())
-	mode, replyTo := m.editor.mode, m.editor.replyTo
+	mode, replyTo, path := m.editor.mode, m.editor.replyTo, m.editor.path
 	if mode == editorReply {
 		if body != "" {
-			m.addReply(replyTo, body)
+			if c, ok, persisted := m.addReplyIn(path, replyTo, body); ok && persisted {
+				state := "open"
+				if c.Resolved {
+					state = "resolved"
+				}
+				seq := len(c.Messages)
+				if n := len(c.Messages); n > 0 {
+					seq = c.Messages[n-1].Seq
+				}
+				m.setNotice("replied to " + replyTo + " (message " + itoa(seq) + ", " + state + ")")
+			}
 		}
 	} else {
 		m.setComment(m.editor.old, m.editor.new, m.editor.quote, body)
@@ -1179,7 +1196,16 @@ func (m *model) saveEditor() tea.Cmd {
 		if m.foldedComments == nil {
 			m.foldedComments = map[string]bool{}
 		}
-		m.foldedComments[foldKey(m.diffPath, replyTo)] = false
+		if path == "" {
+			path = m.diffPath
+		}
+		m.foldedComments[foldKey(path, replyTo)] = false
+	}
+	if m.cur == pageComments {
+		// The overview keeps its cursor on the replied thread after the list
+		// re-sorts and re-counts.
+		m.setCommentsViewportAfterReply(path, replyTo)
+		return enableMouseCmd()
 	}
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
@@ -1283,6 +1309,24 @@ func (m model) renderEditorRowLayout(d diffDisplay, width int, lay editorBoxLayo
 		}
 		return m.editorBoxRow(string(rs[s:en]), lay.contentW, width)
 	}
+}
+
+// renderEditorRows renders every row of the inline editor box for a page
+// without a diffDisplay (the comments overview reply editor): the box uses
+// the full card width and the shared editorBoxLayout allocation.
+func (m model) renderEditorRows(width int, lay editorBoxLayout) []string {
+	rows := make([]string, 0, lay.height)
+	if lay.height < 3 {
+		text := ""
+		if len(m.editor.lines) > 0 {
+			text = m.editor.lines[clamp(m.editor.curLine, 0, len(m.editor.lines)-1)]
+		}
+		return []string{trimWidth(fg(m.theme.CommentFg, text), width)}
+	}
+	for r := 0; r < lay.height; r++ {
+		rows = append(rows, m.renderEditorRowLayout(diffDisplay{cardRow: r, cardRows: lay.height}, width, lay))
+	}
+	return rows
 }
 
 // renderEditorHistoryRow renders one interior row of the read-only thread

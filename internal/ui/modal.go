@@ -9,6 +9,10 @@ package ui
 // input on the diff page.
 func (m model) diffEditorOpen() bool { return m.cur == pageDiff && m.editor.open }
 
+// commentsEditorOpen reports whether the inline reply editor is consuming
+// input on the comments overview page.
+func (m model) commentsEditorOpen() bool { return m.cur == pageComments && m.editor.open }
+
 // diffOutdatedActive reports whether the outdated processing mode is modal on
 // the diff page (help overlay stays above it).
 func (m model) diffOutdatedActive() bool {
@@ -41,7 +45,7 @@ const (
 // this instead of re-testing the same flags in each place.
 func (m model) activeModal() modalKind {
 	switch {
-	case m.diffEditorOpen():
+	case m.diffEditorOpen(), m.commentsEditorOpen():
 		return modalEditor
 	case m.pendingConfirm != confirmNone:
 		return modalConfirm
@@ -63,7 +67,7 @@ func (m model) activeModal() modalKind {
 // mouse path (wheel scrolling, header clicks).
 func (m model) pointerModal() modalKind {
 	switch {
-	case m.diffEditorOpen():
+	case m.diffEditorOpen(), m.commentsEditorOpen():
 		return modalEditor
 	case m.diffOutdatedActive():
 		return modalOutdated

@@ -513,7 +513,14 @@ func (m *model) clearCommentsStateFilter() {
 
 // commentsViewport describes the overview page's visible window.
 func (m model) commentsViewport() viewport {
-	return viewport{height: m.bodyHeight(), prefix: 0}
+	h := m.bodyHeight()
+	if m.editor.open {
+		h -= min(m.editorBoxLayout().height, h)
+	}
+	if h < 0 {
+		h = 0
+	}
+	return viewport{height: h, prefix: 0}
 }
 
 func (m *model) syncCommentsViewport() {
@@ -676,6 +683,49 @@ func (m model) commentsOpenSelected(k string) (tea.Model, tea.Cmd) {
 	cmd := m.openDiff(node)
 	m.diffFromOverview = true
 	return m, cmd
+}
+
+// commentsReply opens the inline reply editor for the selected overview row.
+// The thread snapshot is re-read first so external writes are merged; the
+// editor remembers the row's path so saveEditor appends to the right thread.
+func (m model) commentsReply(k string) (tea.Model, tea.Cmd) {
+	row, ok := m.commentsSelectedRow()
+	if !ok {
+		return m, nil
+	}
+	m.rereadComments()
+	c, found := m.commentByID(row.path, row.c.ID)
+	if !found {
+		m.setNotice("comment not found")
+		m.syncCommentsViewport()
+		return m, nil
+	}
+	m.resetTransient()
+	history := append([]Message(nil), c.Messages...)
+	if len(history) == 0 {
+		history = []Message{{Seq: 1, Author: c.RootAuthor(), Body: c.RootText()}}
+	}
+	m.editor = commentEditor{
+		open: true, mode: editorReply, replyTo: c.ID, path: row.path,
+		old: c.Old, new: c.New, quote: c.Quote,
+		rootAuthor: c.RootAuthor(), resolved: c.Resolved, resolvedBy: c.ResolvedBy, history: history,
+		histWrap: &editorHistoryWrap{},
+	}
+	m.editor.setText("")
+	m.syncCommentsViewport()
+	return m, disableMouseCmd()
+}
+
+// setCommentsViewportAfterReply keeps the overview cursor on the replied
+// thread after the list re-sorts.
+func (m *model) setCommentsViewportAfterReply(path, id string) {
+	for i, r := range m.commentsVisibleCached() {
+		if r.path == path && r.c.ID == id {
+			m.commentsPage.cursor = i
+			break
+		}
+	}
+	m.syncCommentsViewport()
 }
 
 // commentsResolve toggles the selected comment's resolved state; with a text
@@ -878,6 +928,17 @@ func (m model) viewComments() string {
 	vp := m.commentsViewport()
 	start := vp.clamp(s.offset, len(vis))
 	lines := make([]string, 0, bodyH)
+	// When the inline reply editor is open on the overview, reserve its box
+	// rows at the bottom of the body so the editor is always visible.
+	editorRows := 0
+	if m.editor.open {
+		lay := m.editorBoxLayout()
+		editorRows = min(lay.height, bodyH)
+		bodyH -= editorRows
+		if bodyH < 0 {
+			bodyH = 0
+		}
+	}
 	if len(vis) == 0 {
 		if (m.commentFilterActive() || m.commentsStateFiltered()) && len(m.commentRowsCached()) > 0 {
 			hint := "Esc clear filter"
@@ -903,6 +964,14 @@ func (m model) viewComments() string {
 	}
 	for len(lines) < bodyH {
 		lines = append(lines, "")
+	}
+	if editorRows > 0 {
+		lay := m.editorBoxLayout()
+		ers := m.renderEditorRows(m.commentCardWidth(), lay)
+		if len(ers) > editorRows {
+			ers = ers[len(ers)-editorRows:]
+		}
+		lines = append(lines, ers...)
 	}
 	return m.scaffoldLinesBounded(lines)
 }

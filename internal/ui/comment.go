@@ -414,19 +414,40 @@ func (m *model) applyCreate(old, new int, quote, body string) {
 // scope first), falling back to memory when no store is available. It
 // returns the updated thread.
 func (m *model) addReply(id, body string) (Comment, bool) {
+	c, ok, _ := m.addReplyIn(m.diffPath, id, body)
+	return c, ok
+}
+
+// addReplyIn appends body to the thread id in path and persists the change;
+// the overview reply editor uses it for rows whose path is not the open diff
+// file. It reports the updated comment, whether the thread existed and
+// whether the reply was persisted to the store (false when it stayed in
+// memory: store unavailable or the write failed).
+func (m *model) addReplyIn(path, id, body string) (Comment, bool, bool) {
 	body = strings.TrimSpace(body)
 	if body == "" {
-		return Comment{}, false
+		return Comment{}, false, false
 	}
-	c, ok := m.commentByID(m.diffPath, id)
+	if path == "" {
+		path = m.diffPath
+	}
+	c, ok := m.commentByID(path, id)
 	if !ok {
-		return Comment{}, false
+		return Comment{}, false, false
 	}
 	m.noteSessionOnlyWrites()
 	m.rereadComments()
-	if fresh, ok := m.commentByID(m.diffPath, id); ok {
-		c = fresh
+	fresh, ok := m.commentByID(path, id)
+	if !ok {
+		// The thread was deleted (externally) while the editor was open: do
+		// not resurrect it with a stale copy that lacks the new reply.
+		return Comment{}, false, false
 	}
+	c = fresh
+	// persisted is true when the reply reached the store or no store is
+	// configured at all (memory-only models); an unavailable store already
+	// showed its own notice in noteSessionOnlyWrites and must not be replaced.
+	persisted := m.store == nil || m.store.Available()
 	if m.store != nil && m.store.Available() && m.repo != nil {
 		updated, err := m.store.AddReply(id, body, m.actor, false, false)
 		if err == nil {
@@ -434,13 +455,13 @@ func (m *model) addReply(id, body string) (Comment, bool) {
 			m.markCommentLoaded(id)
 		} else if !ignorableStoreErr(err) {
 			m.setNotice("reply failed: " + err.Error())
-			return c, true
+			return c, true, false
 		}
 	}
-	if updated, ok := m.commentByID(m.diffPath, id); ok && len(updated.Messages) > len(c.Messages) {
+	if updated, ok := m.commentByID(path, id); ok && len(updated.Messages) > len(c.Messages) {
 		c = updated
 	}
-	if len(c.Messages) == len(m.comments[m.diffPath][id].Messages) {
+	if cur, ok := m.comments[path][id]; ok && len(c.Messages) == len(cur.Messages) {
 		now := time.Now().UTC()
 		nextSeq := len(c.Messages) + 1
 		if len(c.Messages) > 0 {
@@ -454,15 +475,15 @@ func (m *model) addReply(id, body string) (Comment, bool) {
 		c.UpdatedAt = now
 	}
 	if c.Path == "" {
-		c.Path = m.diffPath
+		c.Path = path
 	}
-	if m.comments[m.diffPath] == nil {
-		m.comments[m.diffPath] = map[string]Comment{}
+	if m.comments[path] == nil {
+		m.comments[path] = map[string]Comment{}
 	}
-	m.comments[m.diffPath][id] = c
+	m.comments[path][id] = c
 	m.invalidateAnchorIndex()
 	m.invalidateCommentsCache()
-	return c, true
+	return c, true, persisted
 }
 
 // anchorBlobFor returns the current blob hash of the file on a comment's

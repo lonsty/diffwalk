@@ -1460,7 +1460,7 @@ func (m model) dispatchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// The comment editor consumes the raw key message first: pasted multi-rune
 	// text and Shift+Enter must reach it intact, and page shortcuts must not
 	// fire while it is open.
-	if m.diffEditorOpen() {
+	if m.diffEditorOpen() || m.commentsEditorOpen() {
 		if msg.Type == tea.KeyCtrlC {
 			return m.editorCtrlC()
 		}
