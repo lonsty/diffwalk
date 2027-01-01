@@ -159,30 +159,52 @@ func TestDiffSearchWholeFileFallbackMultiTerm(t *testing.T) {
 }
 
 func TestLineSearchSpansUnit(t *testing.T) {
-	terms := diffSearchTerms("one two")
-	if len(terms) != 2 {
-		t.Fatalf("terms = %q", terms)
+	include, exclude := diffSearchTerms("one two")
+	if len(include) != 2 || len(exclude) != 0 {
+		t.Fatalf("include=%q exclude=%q", include, exclude)
 	}
 	low := []rune("one two one")
-	spans := lineSearchSpans(low, terms)
+	spans := lineSearchSpans(low, include, exclude)
 	// "one" at 0-3 and 8-11, "two" at 4-7 -> three sorted spans (the space
 	// between the words is not highlighted).
 	if len(spans) != 3 || spans[0] != [2]int{0, 3} || spans[1] != [2]int{4, 7} || spans[2] != [2]int{8, 11} {
 		t.Fatalf("spans = %v", spans)
 	}
 	// Contiguous terms merge into one span.
-	if got := lineSearchSpans([]rune("abcdef"), diffSearchTerms("abc def")); len(got) != 1 || got[0] != [2]int{0, 6} {
+	inc, exc := diffSearchTerms("abc def")
+	if got := lineSearchSpans([]rune("abcdef"), inc, exc); len(got) != 1 || got[0] != [2]int{0, 6} {
 		t.Fatalf("touching merge = %v", got)
 	}
-	if got := lineSearchSpans([]rune("one only"), terms); got != nil {
+	if got := lineSearchSpans([]rune("one only"), include, exclude); got != nil {
 		t.Fatalf("missing term should return nil, got %v", got)
 	}
-	if got := lineSearchSpans(low, nil); got != nil {
+	if got := lineSearchSpans(low, nil, nil); got != nil {
 		t.Fatalf("empty terms should return nil, got %v", got)
 	}
 	// Overlapping terms merge into the longer range.
-	if got := lineSearchSpans([]rune("abcdef"), diffSearchTerms("abc cde")); len(got) != 1 || got[0] != [2]int{0, 5} {
+	inc, exc = diffSearchTerms("abc cde")
+	if got := lineSearchSpans([]rune("abcdef"), inc, exc); len(got) != 1 || got[0] != [2]int{0, 5} {
 		t.Fatalf("overlap merge = %v", got)
+	}
+	// Exclusion-only query: matching lines get an empty (non-nil) span list,
+	// lines carrying the excluded text get nil.
+	inc, exc = diffSearchTerms("!secret")
+	if len(inc) != 0 || len(exc) != 1 {
+		t.Fatalf("exclude terms = %q / %q", inc, exc)
+	}
+	if got := lineSearchSpans([]rune("public line"), inc, exc); got == nil || len(got) != 0 {
+		t.Fatalf("exclusion-only match = %v", got)
+	}
+	if got := lineSearchSpans([]rune("a secret line"), inc, exc); got != nil {
+		t.Fatalf("exclusion should not match, got %v", got)
+	}
+	// Include + exclude: excluded lines never match even when include hits.
+	inc, exc = diffSearchTerms("two !three")
+	if got := lineSearchSpans([]rune("two three"), inc, exc); got != nil {
+		t.Fatalf("excluded line matched: %v", got)
+	}
+	if got := lineSearchSpans([]rune("two only"), inc, exc); len(got) != 1 || got[0] != [2]int{0, 3} {
+		t.Fatalf("include+exclude match = %v", got)
 	}
 }
 

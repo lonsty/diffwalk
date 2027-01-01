@@ -443,7 +443,8 @@ func (m model) commentFilterActive() bool {
 // is split into whitespace-separated terms (AND) and each term must be a
 // case-insensitive substring of the path, the root message summary, the root
 // author, or any message's body or author (root and replies; a term may hit
-// any field). An empty or blank query matches every row.
+// any field). A term written "!word" is an exclusion: no field may contain
+// it. An empty or blank query matches every row.
 func commentRowMatches(row commentRow, q string) bool {
 	return commentRowMatchesTerms(row, queryTerms(q))
 }
@@ -464,7 +465,12 @@ func commentRowMatchesTerms(row commentRow, terms []string) bool {
 	type msgLower struct{ body, author string }
 	var replies []msgLower
 	for _, t := range terms {
-		hit := strings.Contains(path, t) || strings.Contains(summary, t) || strings.Contains(rootAuthor, t)
+		exclude := isExcludeTerm(t)
+		needle := t
+		if exclude {
+			needle = t[1:]
+		}
+		hit := strings.Contains(path, needle) || strings.Contains(summary, needle) || strings.Contains(rootAuthor, needle)
 		if !hit {
 			if !replyLowered {
 				// Messages[0] is the root, already covered by summary and
@@ -478,11 +484,17 @@ func commentRowMatchesTerms(row commentRow, terms []string) bool {
 				replyLowered = true
 			}
 			for _, msg := range replies {
-				if strings.Contains(msg.body, t) || strings.Contains(msg.author, t) {
+				if strings.Contains(msg.body, needle) || strings.Contains(msg.author, needle) {
 					hit = true
 					break
 				}
 			}
+		}
+		if exclude {
+			if hit {
+				return false
+			}
+			continue
 		}
 		if !hit {
 			return false

@@ -1492,8 +1492,8 @@ func (m *model) jumpHunk(dir int) {
 // cached lines are rescanned synchronously, otherwise a command that reads
 // the file is returned.
 func (m *model) refreshSearch(moveToHit bool) tea.Cmd {
-	terms := diffSearchTerms(m.searchQuery)
-	if len(terms) == 0 {
+	include, exclude := diffSearchTerms(m.searchQuery)
+	if len(include) == 0 && len(exclude) == 0 {
 		m.searchHits = nil
 		m.searchIdx = 0
 		m.searchSpans = nil
@@ -1514,8 +1514,8 @@ func (m *model) refreshSearch(moveToHit bool) tea.Cmd {
 		lower = lowerRuneLines(m.diffPlain)
 	}
 	for i, low := range lower {
-		spans := lineSearchSpans(low, terms)
-		if len(spans) == 0 {
+		spans := lineSearchSpans(low, include, exclude)
+		if spans == nil {
 			continue
 		}
 		if i < len(m.diffPlain) {
@@ -1777,30 +1777,45 @@ func guardGraphemeSpans(plain string, spans [][2]int) [][2]int {
 }
 
 // diffSearchTerms splits a diff search query into lowercased whitespace
-// terms as rune slices (AND: every term must occur on a matching line). A
-// blank query returns nil, which means no search.
-func diffSearchTerms(q string) [][]rune {
+// terms as rune slices: include terms (every one must occur on a matching
+// line) and exclusion terms ("!word", none may occur). A blank query returns
+// nil, nil, which means no search.
+func diffSearchTerms(q string) (include, exclude [][]rune) {
 	terms := queryTerms(q)
 	if len(terms) == 0 {
-		return nil
+		return nil, nil
 	}
-	out := make([][]rune, len(terms))
-	for i, t := range terms {
-		out[i] = []rune(t)
+	for _, t := range terms {
+		if isExcludeTerm(t) {
+			exclude = append(exclude, []rune(t[1:]))
+			continue
+		}
+		include = append(include, []rune(t))
 	}
-	return out
+	return include, exclude
 }
 
-// lineSearchSpans returns the merged rune ranges of every term's matches in
-// low (already lowercased): nil when any term is missing from the line (AND),
-// otherwise the per-term matchSpans ranges sorted and merged so overlapping
-// or adjacent matches share one span.
-func lineSearchSpans(low []rune, terms [][]rune) [][2]int {
-	if len(terms) == 0 {
+// lineSearchSpans returns the merged rune ranges of every include term's
+// matches in low (already lowercased): nil when any include term is missing
+// or any exclude term is present, otherwise the per-term matchSpans ranges
+// sorted and merged so overlapping or adjacent matches share one span.
+func lineSearchSpans(low []rune, include, exclude [][]rune) [][2]int {
+	if len(include) == 0 && len(exclude) == 0 {
 		return nil
 	}
+	for _, t := range exclude {
+		if len(matchSpans(low, t)) > 0 {
+			return nil
+		}
+	}
+	if len(include) == 0 {
+		// Only exclusion terms: every line that passed the exclusion check
+		// matches, with nothing to highlight; return a non-nil empty span so
+		// callers distinguish "matched without highlight" from "no match".
+		return [][2]int{}
+	}
 	var spans [][2]int
-	for _, t := range terms {
+	for _, t := range include {
 		sp := matchSpans(low, t)
 		if len(sp) == 0 {
 			return nil
@@ -2126,7 +2141,8 @@ func (m model) highlightLine(line string, lineIdx int) string {
 		// Direct callers (tests, models built without refreshSearch) may set
 		// the query without populated spans: derive them for this line.
 		if lineIdx >= 0 && lineIdx < len(m.diffPlain) {
-			spans = guardGraphemeSpans(m.diffPlain[lineIdx], lineSearchSpans([]rune(strings.ToLower(m.diffPlain[lineIdx])), diffSearchTerms(m.searchQuery)))
+			include, exclude := diffSearchTerms(m.searchQuery)
+			spans = guardGraphemeSpans(m.diffPlain[lineIdx], lineSearchSpans([]rune(strings.ToLower(m.diffPlain[lineIdx])), include, exclude))
 		}
 	}
 	if len(spans) == 0 {

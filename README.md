@@ -367,7 +367,11 @@ unknown line reports `line N is not in this diff`.
 Diff search (`/`) normally scans the lines being shown. The query is split
 on spaces into case-insensitive terms and a line matches only when every term
 occurs on it (AND; the matched characters of each term are highlighted, with
-adjacent or overlapping matches merged); a blank query is no search at all.
+adjacent or overlapping matches merged); a term written `!word` is an
+exclusion and the line must not contain it (exclusions are not highlighted; a
+bare `!` stays a plain term), and a blank query is no search at all. The same
+`!word` exclusion works in every filter box (tree path filter, repo picker,
+comments overview, Claude sessions and help search).
 When the query has no match in the changed hunks (and the file has a hunk-rendered diff — not a
 binary file, a pure rename, a `w` whitespace-only view or a failed load),
 diffwalk also looks at the head-side whole file: the footer then reads
@@ -645,7 +649,7 @@ the file to read when a terminal refuses OSC 52.
 | `Tab` / `Space` | fold or unfold a group directory |
 | `Shift+↓` / `Shift+↑` | expand all / collapse all |
 | `g` / `G` | first / last row |
-| `/` | filter repositories by name or path: space-separated terms all match (AND; type to filter, Enter keeps, Esc clears) |
+| `/` | filter repositories by name or path: space-separated terms all match (AND), !term excludes; type to filter, Enter keeps, Esc clears |
 | `r` | rescan repositories |
 | `?` | show the keymap |
 | `Esc` / `q` | quit the program (clears a kept filter first) |
@@ -667,7 +671,7 @@ the file to read when a terminal refuses OSC 52.
 | `a` | include low-attention files |
 | `u` / `U` | filter files by review state: all / unreviewed / reviewed / commented / outdated (U cycles backwards) |
 | `o` / `O` | cycle file sort: name / changes / status / low / reviewed / unreviewed (O cycles backwards) |
-| `/` | filter files by path: space-separated terms all match (AND; type to filter, Enter keeps, Esc clears) |
+| `/` | filter files by path: space-separated terms all match (AND), !term excludes; type to filter, Enter keeps, Esc clears |
 | `n` / `N` | jump to the next / previous unreviewed file (wraps) |
 | `I` | generate default ignore config (press twice to confirm; never overwrites an existing one) |
 | `W` | toggle ignoring whitespace-only changes (reloads the change list) |
@@ -693,7 +697,7 @@ the file to read when a terminal refuses OSC 52.
 | `Shift+←` | scroll long diff lines left |
 | `Shift+→` | scroll long diff lines right |
 | `[` / `]` | previous / next hunk |
-| `/` | search in diff: space-separated terms all match a line (AND; type to search, Enter keeps, Esc clears; when the diff has no match, Enter searches the whole file) |
+| `/` | search in diff: space-separated terms all match a line (AND), !term excludes; type to search, Enter keeps, Esc clears; when the diff has no match, Enter searches the whole file |
 | `n` / `N` | next / previous search match (no-op without an active search match) |
 | `J` / `K` | next / previous file |
 | `f` | whole file vs changed hunks |
@@ -748,7 +752,7 @@ the file to read when a terminal refuses OSC 52.
 | `Ctrl+D` / `PgDn` | half page down |
 | `Ctrl+U` / `PgUp` | half page up |
 | `Enter` / `l` / `→` | jump to the comment's diff line |
-| `/` | filter comments by path, text (root or replies) or author (any message): space-separated terms all match (AND, each term may hit any field; type to filter, Enter keeps, Esc clears) |
+| `/` | filter comments by path, text (root or replies) or author (any message): space-separated terms all match (AND, each term may hit any field), !term excludes; type to filter, Enter keeps, Esc clears |
 | `o` / `O` | cycle comment sort: path / status / updated / unresolved / open / outdated / replies / author (O cycles backwards) |
 | `s` / `S` | cycle comment state filter: all / open / resolved / outdated / unresolved (S cycles backwards) |
 | `f` | show only unresolved comments (open + outdated) from all; clears any other state filter back to all |
@@ -770,7 +774,7 @@ the file to read when a terminal refuses OSC 52.
 | `Ctrl+D` / `PgDn` | half page down |
 | `Ctrl+U` / `PgUp` | half page up |
 | `Enter` / `l` / `→` | send comments to the selected running session |
-| `/` | filter sessions by name, path or session id: space-separated terms all match (AND; type to filter, Enter keeps, Esc clears) |
+| `/` | filter sessions by name, path or session id: space-separated terms all match (AND), !term excludes; type to filter, Enter keeps, Esc clears |
 | `r` | rescan running sessions |
 | `Esc` / `q` | back to the previous page without sending (clears a kept filter first) |
 
@@ -778,7 +782,7 @@ the file to read when a terminal refuses OSC 52.
 
 | Key | Action |
 |---|---|
-| `/` | search the keymap: space-separated terms all match (AND; type to filter, Enter keeps, Esc clears) |
+| `/` | search the keymap: space-separated terms all match (AND), !term excludes; type to filter, Enter keeps, Esc clears |
 | `↑` `↓` / `k` `j` / `PgUp` `PgDn` / `g` `G` | scroll the help (PgUp/PgDn half page, g/G first/last) |
 | `Esc` / `q` / `?` | clear a kept search query first, then close help |
 
@@ -909,7 +913,8 @@ A clean repository in sync with its upstream shows no status marks after the
 branch name — the absence of markers is the clean signal.
 
 Press `/` to filter the list by repository name or path (case-insensitive;
-space-separated terms must all match, each hitting the name or path; matching
+space-separated terms must all match, each hitting the name or path, and a
+`!term` term excludes repositories carrying it; matching
 repositories keep their group directories, matched characters in the
 repository name are shown in bold accent colour, Enter keeps the filter, Esc
 clears it). While a filter is kept the footer shows the filtered
@@ -928,7 +933,8 @@ current range, ordered by path and line: each row shows `path:line`, its
 status (`open`, `resolved` or `outdated`), the root author, a one-line summary
 and the message count. `↑`/`↓` (or `k`/`j`), `Ctrl+D`/`PgDn`, `Ctrl+U`/`PgUp`
 and `g`/`G` move through the list; `/` filters by path, text or author
-(space-separated terms all match — AND — with each term hitting any field;
+(space-separated terms all match — AND — with each term hitting any field, and
+`!term` excluding threads whose fields carry it;
 text and author match the root message and every reply, so a keyword or
 author that appears only in a reply finds the thread; matched characters are
 highlighted; `Enter` keeps the query, `Esc` clears
@@ -1046,7 +1052,8 @@ database or the config file).
   `status`/`sendable`; `--jsonl` prints one compact session object per line
   in the same order (empty output when none; mutually exclusive with `--json`,
   exit 2); `--match QUERY` filters case-insensitively by name,
-  directory or session id (space-separated terms must all match). A display
+  directory or session id (space-separated terms must all match; `!term`
+  excludes sessions carrying it). A display
   name or working directory containing whitespace is quoted in the text
   rows (JSON keeps the raw values).
 - `send --to TARGET` exports the same open-comment Markdown as `export`

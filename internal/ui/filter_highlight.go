@@ -34,12 +34,65 @@ func queryTerms(q string) []string {
 	return out
 }
 
-// matchesQueryTerms reports whether every term is a substring of text.
-// text must already be lowercased by the caller. An empty term list matches
-// everything (no filter).
+// isExcludeTerm reports whether a lowercased query term is an exclusion term
+// written as "!word" (a bare "!" and any "!" not at the start stay plain
+// include terms so the syntax is unambiguous).
+func isExcludeTerm(t string) bool {
+	if len(t) < 2 || t[0] != '!' {
+		return false
+	}
+	// A term of only "!" characters ("!!", "!!!") is literal text, not an
+	// exclusion of "!".
+	return strings.Trim(t[1:], "!") != ""
+}
+
+// matchesQueryTerms reports whether text satisfies every term: include terms
+// (no leading "!") must be substrings of text, exclusion terms ("!word") must
+// NOT be; an empty term list matches everything (no filter). text must
+// already be lowercased by the caller.
 func matchesQueryTerms(text string, terms []string) bool {
 	for _, t := range terms {
+		if isExcludeTerm(t) {
+			if strings.Contains(text, t[1:]) {
+				return false
+			}
+			continue
+		}
 		if !strings.Contains(text, t) {
+			return false
+		}
+	}
+	return true
+}
+
+// matchQueryTermsFields reports whether every term matches at least one of
+// the lowercased fields (AND across terms, any field per term), with the same
+// exclusion semantics as matchesQueryTerms: an exclusion term must match no
+// field. The help keymap search and repo picker use this helper; the comments
+// overview implements the same rule over its lazily folded thread fields.
+func matchQueryTermsFields(terms []string, fields ...string) bool {
+	for _, t := range terms {
+		hit := false
+		if isExcludeTerm(t) {
+			needle := t[1:]
+			for _, f := range fields {
+				if strings.Contains(f, needle) {
+					hit = true
+					break
+				}
+			}
+			if hit {
+				return false
+			}
+			continue
+		}
+		for _, f := range fields {
+			if strings.Contains(f, t) {
+				hit = true
+				break
+			}
+		}
+		if !hit {
 			return false
 		}
 	}
@@ -57,6 +110,10 @@ func queryMatchSpans(s, q string) [][2]int {
 	}
 	var spans [][2]int
 	for _, t := range terms {
+		if isExcludeTerm(t) {
+			// Exclusion terms filter rows out; they are never highlighted.
+			continue
+		}
 		spans = append(spans, substringMatchSpans(s, t)...)
 	}
 	if len(spans) < 2 {

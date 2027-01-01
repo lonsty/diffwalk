@@ -149,7 +149,7 @@ prints the array of current comment objects (a message row omits that
 message).
 sessions lists running Claude Code sessions (same discovery as the TUI Y
 picker; --match filters by name, directory or session id, space-separated terms
-all matching; text rows quote a display name or working directory containing
+all matching and a !term excluding sessions carrying it; text rows quote a display name or working directory containing
 whitespace, --json keeps the raw values; --jsonl prints one compact session
 object per line in the same order, empty when none); send delivers the
 open-comment export to one of them (--to matches a full session id, a

@@ -125,7 +125,7 @@ var keymap = []keyEntry{
 	{ID: "tree-low-attention", HelpSec: secTree, ReadmeSec: rmTree, Keys: "a", ReadmeKeys: "`a`", Long: "include low-attention files", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeLowAttention, "a")}},
 	{ID: "tree-review-filter", HelpSec: secTree, ReadmeSec: rmTree, Keys: "u U", ReadmeKeys: "`u` / `U`", Long: "filter files by review state: all / unreviewed / reviewed / commented / outdated (U cycles backwards)", Notes: []string{"  (commented: files with any comment, including resolved and outdated)", "  (outdated: files with at least one outdated comment)"}, Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeReviewedFilter, "u", "U")}},
 	{ID: "tree-sort", HelpSec: secTree, ReadmeSec: rmTree, Keys: "o O", ReadmeKeys: "`o` / `O`", HintKey: "o", Short: "sort", Long: "cycle file sort: name / changes / status / low / reviewed / unreviewed (O cycles backwards)", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeSortKey, "o", "O")}},
-	{ID: "tree-filter", HelpSec: secTree, ReadmeSec: rmTree, Keys: "/", ReadmeKeys: "`/`", Long: "filter files by path: space-separated terms all match (AND; type to filter, Enter keeps, Esc clears)", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeStartFilter, "/")}},
+	{ID: "tree-filter", HelpSec: secTree, ReadmeSec: rmTree, Keys: "/", ReadmeKeys: "`/`", Long: "filter files by path: space-separated terms all match (AND), !term excludes; type to filter, Enter keeps, Esc clears", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeStartFilter, "/")}},
 	{ID: "tree-next-unreviewed", HelpSec: secTree, ReadmeSec: rmTree, Keys: "n N", ReadmeKeys: "`n` / `N`", Long: "jump to the next / previous unreviewed file (wraps)", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeNextUnreviewed, "n", "N")}},
 	{ID: "tree-ignore", HelpSec: secTree, ReadmeSec: rmTree, Keys: "I", ReadmeKeys: "`I`", Long: "generate default ignore config (press twice to confirm; never overwrites an existing one)", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeIgnore, "I")}},
 	{ID: "tree-ignore-whitespace", HelpSec: secTree, ReadmeSec: rmTree, Keys: "W", ReadmeKeys: "`W`", HintKey: "W", Short: "whitespace", Long: "toggle ignoring whitespace-only changes (reloads the change list)", Usage: true, Ctx: ctxTree, Bindings: []keyBinding{bindKey(model.treeIgnoreWhitespace, "W")}},
@@ -165,7 +165,7 @@ var keymap = []keyEntry{
 	{ID: "repo-fold", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "tab space", ReadmeKeys: "`Tab` / `Space`", HintKey: "Tab", Short: "fold", Long: "fold or unfold a group directory", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoFold, "tab", " ")}},
 	{ID: "repo-expand-all", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "shift+↓ shift+↑", ReadmeKeys: "`Shift+↓` / `Shift+↑`", Long: "expand all / collapse all", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoExpandAll, "shift+down", "shift+up")}},
 	{ID: "repo-goto", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "g G", ReadmeKeys: "`g` / `G`", Long: "first / last row", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoGoto, "home", "g", "end", "G")}},
-	{ID: "repo-filter", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "filter", Long: "filter repositories by name or path: space-separated terms all match (AND; type to filter, Enter keeps, Esc clears)", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoStartFilter, "/")}},
+	{ID: "repo-filter", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "filter", Long: "filter repositories by name or path: space-separated terms all match (AND), !term excludes; type to filter, Enter keeps, Esc clears", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoStartFilter, "/")}},
 	{ID: "repo-rescan", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "r", ReadmeKeys: "`r`", HintKey: "r", Short: "rescan", Long: "rescan repositories", Usage: true, Ctx: ctxRepo, Bindings: []keyBinding{bindKey(model.repoRescan, "r")}},
 	{ID: "repo-help", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "?", ReadmeKeys: "`?`", HintKey: "?", Short: "help", Long: "show the keymap", Usage: false},
 	{ID: "repo-quit", HelpSec: secRepo, ReadmeSec: rmRepo, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "q", Short: "quit", Long: "quit the program (clears a kept filter first)", Usage: true},
@@ -192,7 +192,7 @@ var keymap = []keyEntry{
 	{ID: "diff-scroll-left", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "shift+←", ReadmeKeys: "`Shift+←`", Long: "scroll long diff lines left", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffScrollLeft, "shift+left")}},
 	{ID: "diff-scroll-right", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "shift+→", ReadmeKeys: "`Shift+→`", Long: "scroll long diff lines right", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffScrollRight, "shift+right")}},
 	{ID: "diff-hunk", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "[ ]", ReadmeKeys: "`[` / `]`", Long: "previous / next hunk", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffHunk, "]", "[")}},
-	{ID: "diff-search", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "/", ReadmeKeys: "`/`", Long: "search in diff: space-separated terms all match a line (AND; type to search, Enter keeps, Esc clears; when the diff has no match, Enter searches the whole file)", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffStartSearch, "/")}},
+	{ID: "diff-search", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "/", ReadmeKeys: "`/`", Long: "search in diff: space-separated terms all match a line (AND), !term excludes; type to search, Enter keeps, Esc clears; when the diff has no match, Enter searches the whole file", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffStartSearch, "/")}},
 	{ID: "diff-search-nav", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "n N", ReadmeKeys: "`n` / `N`", Long: "next / previous search match (no-op without an active search match)", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffSearchNav, "n", "N")}},
 	{ID: "diff-file-nav", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "J K", ReadmeKeys: "`J` / `K`", Long: "next / previous file", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffFileNav, "J", "K")}},
 	{ID: "diff-full", HelpSec: secDiff, ReadmeSec: rmDiff, Keys: "f", ReadmeKeys: "`f`", Long: "whole file vs changed hunks", Usage: true, Ctx: ctxDiff, Bindings: []keyBinding{bindKey(model.diffFullKey, "f")}},
@@ -244,7 +244,7 @@ var keymap = []keyEntry{
 	{ID: "confirm-cancel", HintKey: "other", Short: "cancel"},
 
 	// ---- help overlay ----
-	{ID: "help-search", HelpSec: secHelp, ReadmeSec: rmHelp, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "search", Long: "search the keymap: space-separated terms all match (AND; type to filter, Enter keeps, Esc clears)", Usage: true},
+	{ID: "help-search", HelpSec: secHelp, ReadmeSec: rmHelp, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "search", Long: "search the keymap: space-separated terms all match (AND), !term excludes; type to filter, Enter keeps, Esc clears", Usage: true},
 	{ID: "help-scroll", HelpSec: secHelp, ReadmeSec: rmHelp, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j` / `PgUp` `PgDn` / `g` `G`", HintKey: "↑↓", Short: "scroll", Long: "scroll the help (PgUp/PgDn half page, g/G first/last)", Usage: true},
 	{ID: "help-close", HelpSec: secHelp, ReadmeSec: rmHelp, Keys: "esc q ?", ReadmeKeys: "`Esc` / `q` / `?`", HintKey: "esc", Short: "close", Long: "clear a kept search query first, then close help", Usage: true},
 
@@ -270,7 +270,7 @@ var keymap = []keyEntry{
 	{ID: "comments-half-down", HelpSec: secComments, ReadmeSec: rmComments, Keys: "ctrl+d pgdown", ReadmeKeys: "`Ctrl+D` / `PgDn`", Long: "half page down", Usage: true, Ctx: ctxComments, Bindings: []keyBinding{bindKey(model.commentsHalfPage, "ctrl+d", "pgdown")}},
 	{ID: "comments-half-up", HelpSec: secComments, ReadmeSec: rmComments, Keys: "ctrl+u pgup", ReadmeKeys: "`Ctrl+U` / `PgUp`", Long: "half page up", Usage: true, Ctx: ctxComments, Bindings: []keyBinding{bindKey(model.commentsHalfPage, "ctrl+u", "pgup")}},
 	{ID: "comments-open", HelpSec: secComments, ReadmeSec: rmComments, Keys: "⏎ l →", ReadmeKeys: "`Enter` / `l` / `→`", HintKey: "⏎", Short: "open", Long: "jump to the comment's diff line", Usage: true, Ctx: ctxComments, Bindings: []keyBinding{bindKey(model.commentsOpenSelected, "enter", "l", "right")}},
-	{ID: "comments-filter", HelpSec: secComments, ReadmeSec: rmComments, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "filter", Long: "filter comments by path, text (root or replies) or author (any message): space-separated terms all match (AND, each term may hit any field; type to filter, Enter keeps, Esc clears)", Usage: true, Ctx: ctxComments, Bindings: []keyBinding{bindKey(model.commentsStartFilter, "/")}},
+	{ID: "comments-filter", HelpSec: secComments, ReadmeSec: rmComments, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "filter", Long: "filter comments by path, text (root or replies) or author (any message): space-separated terms all match (AND, each term may hit any field), !term excludes; type to filter, Enter keeps, Esc clears", Usage: true, Ctx: ctxComments, Bindings: []keyBinding{bindKey(model.commentsStartFilter, "/")}},
 	{ID: "comments-sort", HelpSec: secComments, ReadmeSec: rmComments, Keys: "o O", ReadmeKeys: "`o` / `O`", HintKey: "o", Short: "sort", Long: "cycle comment sort: path / status / updated / unresolved / open / outdated / replies / author (O cycles backwards)", Usage: true, Ctx: ctxComments, Bindings: []keyBinding{bindKey(model.commentsSortKey, "o", "O")}},
 	{ID: "comments-state-filter", HelpSec: secComments, ReadmeSec: rmComments, Keys: "s S", ReadmeKeys: "`s` / `S`", HintKey: "s", Short: "state", Long: "cycle comment state filter: all / open / resolved / outdated / unresolved (S cycles backwards)", Usage: true, Ctx: ctxComments, Bindings: []keyBinding{bindKey(model.commentsStateFilterKey, "s", "S")}},
 	{ID: "comments-unresolved-filter", HelpSec: secComments, ReadmeSec: rmComments, Keys: "f", ReadmeKeys: "`f`", Long: "show only unresolved comments (open + outdated) from all; clears any other state filter back to all", Usage: true, Ctx: ctxComments, Bindings: []keyBinding{bindKey(model.commentsStateFilterKey, "f")}},
@@ -287,7 +287,7 @@ var keymap = []keyEntry{
 	{ID: "claude-half-down", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "ctrl+d pgdown", ReadmeKeys: "`Ctrl+D` / `PgDn`", Long: "half page down", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeHalfPage, "ctrl+d", "pgdown")}},
 	{ID: "claude-half-up", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "ctrl+u pgup", ReadmeKeys: "`Ctrl+U` / `PgUp`", Long: "half page up", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeHalfPage, "ctrl+u", "pgup")}},
 	{ID: "claude-send", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "⏎ l →", ReadmeKeys: "`Enter` / `l` / `→`", HintKey: "⏎", Short: "send", Long: "send comments to the selected running session", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeSend, "enter", "l", "right")}},
-	{ID: "claude-filter", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "filter", Long: "filter sessions by name, path or session id: space-separated terms all match (AND; type to filter, Enter keeps, Esc clears)", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeStartFilter, "/")}},
+	{ID: "claude-filter", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "filter", Long: "filter sessions by name, path or session id: space-separated terms all match (AND), !term excludes; type to filter, Enter keeps, Esc clears", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeStartFilter, "/")}},
 	{ID: "claude-rescan", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "r", ReadmeKeys: "`r`", HintKey: "r", Short: "rescan", Long: "rescan running sessions", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeRescan, "r")}},
 	{ID: "claude-cancel", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "esc", Short: "cancel", Long: "back to the previous page without sending (clears a kept filter first)", Usage: true},
 
@@ -478,7 +478,8 @@ func (m model) helpWrappedRows(k, text string, w int) []string {
 }
 
 // helpMatchTerms reports whether every lowercased term occurs in at least one
-// of fields (AND across terms, any field per term).
+// of fields (AND across terms, any field per term); "!word" exclusion terms
+// must occur in no field (matchQueryTermsFields).
 func helpMatchTerms(terms []string, fields ...string) bool {
 	if len(terms) == 0 {
 		return true
@@ -487,19 +488,7 @@ func helpMatchTerms(terms []string, fields ...string) bool {
 	for i, f := range fields {
 		lower[i] = strings.ToLower(f)
 	}
-	for _, t := range terms {
-		hit := false
-		for _, f := range lower {
-			if strings.Contains(f, t) {
-				hit = true
-				break
-			}
-		}
-		if !hit {
-			return false
-		}
-	}
-	return true
+	return matchQueryTermsFields(terms, lower...)
 }
 
 // helpMatch reports whether every query term occurs in any field,
@@ -549,19 +538,7 @@ func helpEntryMatchesLoweredTerms(i int, terms []string) bool {
 	if len(terms) == 0 {
 		return true
 	}
-	for _, t := range terms {
-		hit := false
-		for _, f := range keymapSearchLower[i].fields {
-			if strings.Contains(f, t) {
-				hit = true
-				break
-			}
-		}
-		if !hit {
-			return false
-		}
-	}
-	return true
+	return matchQueryTermsFields(terms, keymapSearchLower[i].fields...)
 }
 
 // helpEntryMatches reports whether a keymap entry matches the help search:

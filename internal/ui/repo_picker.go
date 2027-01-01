@@ -191,12 +191,7 @@ func (p *repoPickerState) repoMatches(n *repoNode, q string) bool {
 			p.lowerCache[n] = lf
 		}
 	}
-	for _, t := range terms {
-		if !strings.Contains(lf.rel, t) && !strings.Contains(lf.name, t) {
-			return false
-		}
-	}
-	return true
+	return matchQueryTermsFields(terms, lf.rel, lf.name)
 }
 
 // filteredRepoNodes keeps only repositories matching q plus the group
@@ -688,7 +683,7 @@ func (m model) viewRepoPicker() string {
 		if q := strings.TrimSpace(p.filter); q != "" && len(p.tree) > 0 {
 			block = []string{
 				fg(m.theme.Body, "no repositories match \""+p.filter+"\""),
-				fg(m.theme.Dim, "repo filter is case-insensitive; space-separated terms must all match name or path"),
+				fg(m.theme.Dim, "repo filter is case-insensitive; space-separated terms must all match, !term excludes"),
 				fg(m.theme.Faint, "esc clear filter · / edit filter"),
 			}
 		} else {

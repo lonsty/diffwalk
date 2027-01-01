@@ -63,7 +63,7 @@ func (m model) helpNoMatchLines(q string) []string {
 		text  string
 	}{
 		{m.theme.Body, "no keys match \"" + q + "\""},
-		{m.theme.Dim, "help search is case-insensitive; space-separated terms must all match"},
+		{m.theme.Dim, "help search is case-insensitive; space-separated terms must all match, !term excludes"},
 		{m.theme.Faint, "esc clear search · / edit search"},
 	}
 	out := make([]string, 0, 4)

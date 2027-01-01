@@ -598,7 +598,7 @@ func (m model) emptyTreeLines() []string {
 	if treeFilterActive(m) && len(m.rows) == 0 {
 		return []string{
 			fg(m.theme.Body, "no files match \""+m.filter+"\""),
-			fg(m.theme.Dim, "path filter is case-insensitive; space-separated terms must all match"),
+			fg(m.theme.Dim, "path filter is case-insensitive; space-separated terms must all match, !term excludes"),
 			fg(m.theme.Faint, "esc clear filter · / edit filter"),
 		}
 	}

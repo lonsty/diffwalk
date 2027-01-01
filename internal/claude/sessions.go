@@ -64,6 +64,10 @@ func (s Session) Sendable() bool {
 }
 
 // MatchQuery reports whether the session matches a picker filter query: the
+// query is split into whitespace terms; each term must be a case-insensitive
+// substring of the CWD (raw or shortened ~ form), display name or session id,
+// and a term written "!word" excludes the session when any field carries it.
+// (the original AND substring rule follows:)
 // query is split on whitespace into terms (AND) and every term must be a
 // case-insensitive substring of the display name (its own name, or the
 // session id prefix when unnamed), the working directory or the full session
@@ -80,12 +84,26 @@ func (s Session) MatchQuery(query string) bool {
 	name := strings.ToLower(s.DisplayName())
 	id := strings.ToLower(s.SessionID)
 	for _, t := range terms {
+		// A "!word" term is an exclusion: none of the fields may contain it
+		// (the same syntax the TUI pickers use; a bare "!" stays a plain
+		// substring term).
+		exclude := len(t) > 1 && t[0] == '!'
+		needle := t
+		if exclude {
+			needle = t[1:]
+		}
 		hit := false
 		for _, f := range []string{cwd, short, name, id} {
-			if f != "" && strings.Contains(f, t) {
+			if f != "" && strings.Contains(f, needle) {
 				hit = true
 				break
 			}
+		}
+		if exclude {
+			if hit {
+				return false
+			}
+			continue
 		}
 		if !hit {
 			return false
