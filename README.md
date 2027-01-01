@@ -1260,12 +1260,15 @@ database or the config file).
   `--path` (all must match). `list`, `export`, `summary` and `resolve`/
   `reopen --all` also accept repeatable `--text SUBSTR` flags (one whole value
   per flag kept verbatim — commas and leading/trailing spaces are
-  significant; multiple values match with OR) that keep threads
+  significant; multiple include values match with OR) that keep threads
   whose root message or any reply contains SUBSTR (case-insensitive
-  substring); it combines with the other filters (AND), `--text=` or an
-  all-blank value exits with code 2, explicit-id `resolve`/`reopen` reject it
-  with code 2, and filtered-out empty `list` output omits the stored-scopes
-  hint.
+  substring); a value written `!term` is an exclusion and drops threads whose
+  root or any reply contains it (include and exclusion terms combine with
+  AND; a value of only `!` characters stays a literal include term, and the same rule
+  applies to `delete --all`/`review`/`send`); it combines with the other
+  filters (AND), `--text=` or an all-blank value exits with code 2,
+  explicit-id `resolve`/`reopen` reject it with code 2, and filtered-out
+  empty `list` output omits the stored-scopes hint.
 - `--since TIME` and `--until TIME` filter `list`, `export`, `summary`,
   `resolve`/`reopen --all` and `delete --all` to comment threads whose
   creation time falls inside the closed window (either flag optional, AND
@@ -1406,7 +1409,10 @@ database or the config file).
   the list (text, `--json` or `--jsonl`) to scopes with no comments (text says
   `no empty scopes` when there are none). `--match QUERY` keeps only scopes
   whose key, kind or mode contains every space-separated term
-  (case-insensitive); it combines with `--empty`, `--sort`, `--reverse`,
+  (case-insensitive; a term written `!term` excludes scopes whose key, kind
+  or mode contains it, and a term of only `!` characters stays a literal
+  term); it combines
+  with `--empty`, `--sort`, `--reverse`,
   paging and `--json`/`--jsonl`, and with `--prune` limits the candidates to
   the matching scopes (named keys outside the match count as not found).
   `--prune --as NAME` deletes empty

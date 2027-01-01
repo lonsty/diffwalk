@@ -85,9 +85,9 @@ func (s Session) MatchQuery(query string) bool {
 	id := strings.ToLower(s.SessionID)
 	for _, t := range terms {
 		// A "!word" term is an exclusion: none of the fields may contain it
-		// (the same syntax the TUI pickers use; a bare "!" stays a plain
-		// substring term).
-		exclude := len(t) > 1 && t[0] == '!'
+		// (the same syntax the TUI pickers use; a term made only of "!"
+		// characters stays a plain substring term).
+		exclude := len(t) > 1 && t[0] == '!' && strings.Trim(t[1:], "!") != ""
 		needle := t
 		if exclude {
 			needle = t[1:]

@@ -163,8 +163,11 @@ as --json (nothing when none; cannot be combined with --json or --prune);
 descending or scope key ascending, with --reverse flipping the final order
 (both apply to text, --json and --jsonl and are rejected with --prune);
 --match QUERY keeps only scopes whose key, kind or mode contains every
-space-separated term (case-insensitive); with --prune it limits the candidates
-(named keys outside the match are treated as not found);
+space-separated term (case-insensitive); a term written !term excludes
+scopes whose fields contain it (a term of only ! characters stays a literal
+term); with --prune
+it limits the candidates (named keys outside the match are treated as not
+found);
 --empty narrows the list to scopes with no comments; --prune (with --as NAME)
 removes empty scopes, optionally only the scope keys named as arguments, and
 --dry-run previews the selection without deleting (a key that still has
@@ -233,8 +236,11 @@ globs (trailing slash) exit 2; --since/--until filter by creation time
 (window, see below); --author filters by root message author
 (case-insensitive, repeatable; one name per --author flag so names containing
 commas work; with resolve/reopen --all it narrows the batch); --text filters
-by thread body (root message or reply, case-insensitive substring, repeatable
-with OR between values, one value per --text flag; also narrows resolve/reopen
+by thread body (root message or reply, case-insensitive substring, repeatable,
+one value per --text flag; include values match with OR, a value written
+!term is an exclusion and drops threads whose body contains it, and include
+and exclusion values combine with AND; a value of only ! characters stays a
+literal term; also narrows resolve/reopen
 --all); --since TIME/--until TIME keep only comments created inside that
 window (RFC3339 like 2026-12-30T08:00:00Z, a UTC date like 2026-12-30 where
 --until means the end of the day, a relative age like 30m/2h/7d/1w, or now);
@@ -1278,41 +1284,76 @@ func (c *commentCLI) validateTextFilters(sub string, pf parsedFlags) bool {
 	return false
 }
 
-// commentTextMatches reports whether any message body of c (root or reply)
-// contains any --text filter as a case-insensitive substring. lowers holds
-// the already-lowercased filters; blank entries never match.
-func commentTextMatches(c comment.Comment, lowers []string) bool {
+// cliIsExcludeTerm reports whether a --text/--match value is an exclusion
+// term written "!word": a leading "!" followed by at least one rune that is
+// neither "!" nor whitespace. A bare "!" or a value made only of "!"
+// characters ("!!", "! ") stays a literal include term so the syntax is
+// unambiguous, the same rule the TUI filters use. The needle keeps any
+// internal or leading space; callers lowercase it for comparison.
+func cliIsExcludeTerm(v string) (needle string, ok bool) {
+	if len(v) < 2 || v[0] != '!' {
+		return "", false
+	}
+	if strings.TrimSpace(strings.Trim(v[1:], "!")) == "" {
+		return "", false
+	}
+	return v[1:], true
+}
+
+// commentTextMatches reports whether c satisfies the --text filters: at
+// least one include filter (OR across include terms) must appear in some
+// message body (root or reply) as a case-insensitive substring, and no
+// exclude filter may appear in any body. An empty include list matches every
+// thread as long as it carries no excluded body. Terms are already
+// lowercased; blank entries never match.
+func commentTextMatches(c comment.Comment, include, exclude []string) bool {
+	incHit := len(include) == 0
 	for _, m := range c.Messages {
 		body := strings.ToLower(m.Body)
-		for _, q := range lowers {
+		for _, q := range exclude {
 			if q != "" && strings.Contains(body, q) {
-				return true
+				return false
+			}
+		}
+		if incHit {
+			continue
+		}
+		for _, q := range include {
+			if q != "" && strings.Contains(body, q) {
+				incHit = true
+				break
 			}
 		}
 	}
-	return false
+	return incHit
 }
 
-// filterCommentsByText keeps only comments whose thread body matches any
-// --text filter (OR across filters).
+// filterCommentsByText keeps only comments whose thread body matches the
+// --text filters: include values match with OR, exclusion values ("!word")
+// must be absent from every message body, and the two groups combine with
+// AND. Blank values are ignored; a pure-exclusion filter still filters.
 func filterCommentsByText(comments map[string]map[string]comment.Comment, filters []string) map[string]map[string]comment.Comment {
 	if len(filters) == 0 {
 		return comments
 	}
-	lowers := make([]string, 0, len(filters))
+	var include, exclude []string
 	for _, f := range filters {
 		if strings.TrimSpace(f) == "" {
 			continue
 		}
-		lowers = append(lowers, strings.ToLower(f))
+		if needle, ok := cliIsExcludeTerm(f); ok {
+			exclude = append(exclude, strings.ToLower(needle))
+			continue
+		}
+		include = append(include, strings.ToLower(f))
 	}
-	if len(lowers) == 0 {
+	if len(include) == 0 && len(exclude) == 0 {
 		return comments
 	}
 	out := map[string]map[string]comment.Comment{}
 	for path, byID := range comments {
 		for id, cm := range byID {
-			if !commentTextMatches(cm, lowers) {
+			if !commentTextMatches(cm, include, exclude) {
 				continue
 			}
 			if out[path] == nil {
@@ -2676,14 +2717,21 @@ type cliScopePruneResult struct {
 // carry no comments; with --prune it removes empty scopes (all of them, or
 // just the keys named as arguments) after requiring --as, with --dry-run
 // previewing the selection.
-// scopeMatchesQuery reports whether every space-separated term of query
-// (case-insensitive) appears in the scope's key, kind or mode.
+// scopeMatchesQuery reports whether the scope satisfies the space-separated
+// --match terms: every include term (case-insensitive) must appear in the
+// scope's key, kind or mode, and no exclusion term ("!word") may appear.
 func scopeMatchesQuery(si store.ScopeInfo, terms []string) bool {
 	if len(terms) == 0 {
 		return true
 	}
 	hay := strings.ToLower(si.Key + " " + si.Kind + " " + si.Mode)
 	for _, t := range terms {
+		if needle, ok := cliIsExcludeTerm(t); ok {
+			if strings.Contains(hay, needle) {
+				return false
+			}
+			continue
+		}
 		if !strings.Contains(hay, t) {
 			return false
 		}
