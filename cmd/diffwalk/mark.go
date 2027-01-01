@@ -40,7 +40,8 @@ list prints every changed file of the current comparison with its review
 state (text: "<reviewed|unreviewed>  <status>  <path>  +A -D"); --reviewed and
 --unreviewed narrow the list (mutually exclusive), --low-attention keeps only
 low-attention files, and --json prints one object with scope/base/head/compare,
-counts and the files array; --jsonl prints one compact JSON object per file
+optional baseline (the scope's recorded baseline commit, first 8 characters,
+omitted when none is recorded), counts and the files array; --jsonl prints one compact JSON object per file
 row in the same order (--stale: {"path":...,"stale":true} per path, --scope:
 {"path":...,"stored":true} per path; no matches print nothing) and cannot be
 combined with --json; --sort path|size|added|deleted|status|low|reviewed|unreviewed
@@ -140,6 +141,7 @@ type markListResult struct {
 	Base       string         `json:"base"`
 	Head       string         `json:"head"`
 	Compare    string         `json:"compare"`
+	Baseline   string         `json:"baseline,omitempty"`
 	Total      int            `json:"total"`
 	Reviewed   int            `json:"reviewed"`
 	Unreviewed int            `json:"unreviewed"`
@@ -196,9 +198,10 @@ type markState struct {
 	repo       *git.Repository
 	spec       scopeSpec
 	baseCommit string
-	files      []diff.FileEntry
-	fps        map[string]string
-	marked     map[string]bool
+
+	files  []diff.FileEntry
+	fps    map[string]string
+	marked map[string]bool
 	// stored lists every path with a stored mark in the scope (including
 	// stale fingerprints and paths no longer in the change list), read from
 	// the same read-only snapshot as marked.
@@ -379,6 +382,10 @@ func (c *markCLI) cmdList(args []string) int {
 		Scope: st.spec.key, Base: st.spec.baseRef.Label(), Head: st.spec.head.Label(),
 		Compare: st.spec.mode.String(), Files: []markFileJSON{},
 		IgnoreWhitespace: ignoreWS,
+	}
+	if db, derr := store.OpenReadOnly(st.repo); derr == nil {
+		res.Baseline = shortBaseline(db.MetaBase(st.spec.key))
+		db.Close()
 	}
 	for _, f := range st.files {
 		rv := st.marked[f.Path]

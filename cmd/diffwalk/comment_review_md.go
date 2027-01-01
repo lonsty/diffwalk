@@ -29,6 +29,11 @@ func renderReviewMarkdown(repoName string, res reviewResult, kind string, change
 	fmt.Fprintf(&b, "- base: `%s`\n", res.Base)
 	fmt.Fprintf(&b, "- head: `%s`\n", res.Head)
 	fmt.Fprintf(&b, "- compare: %s\n", res.Compare)
+	if res.Baseline != "" {
+		fmt.Fprintf(&b, "- baseline: `%s`\n", res.Baseline)
+	} else {
+		fmt.Fprintf(&b, "- baseline: (none)\n")
+	}
 	pct := 0
 	if res.Marks.Files > 0 {
 		pct = res.Marks.Reviewed * 100 / res.Marks.Files

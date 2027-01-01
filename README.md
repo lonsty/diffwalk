@@ -1381,12 +1381,15 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
   `head    : <label>`, `compare : <two-dot|three-dot>`), the comment summary
   `comments: <total> (open O, resolved R, outdated X)`, the mark summary
   `marks   : <files> files · <reviewed> reviewed · <unreviewed> unreviewed · <low> low`,
-  then one row per changed file in path order:
+  the recorded review baseline line `baseline: <short>` (the first 8
+  characters of the scope's stored baseline commit, or `baseline: (none)`
+  when the scope has no stored baseline yet), then one row per changed file in path order:
   `<reviewed|unreviewed>  <status>  <path>  comments: O open, R resolved, X outdated`
   (low-attention files append `  low`); an empty change list prints `no files`
   after the headers. `--json` outputs `scope`/`base`/`head`/`compare`/
-  `comments{total,open,resolved,outdated}`/`marks{files,reviewed,unreviewed,lowAttention}`/
-  `files[{path,status,reviewed,lowAttention,comments{open,resolved,outdated}}]`.
+  optional `baseline` (omitted when no baseline is recorded)/`comments{total,open,resolved,outdated}`/`marks{files,reviewed,unreviewed,lowAttention}`/
+  `files[{path,status,reviewed,lowAttention,comments{open,resolved,outdated}}]`;
+  the `--jsonl` header carries the same optional `baseline` field.
   The same `--status`/`--path`/`--author`/`--text`/`--since`/`--until` filters
   as `list` narrow the comment counts only; file rows and mark counts always
   cover every changed file. `--scope` is rejected (exit 2) because `review`
@@ -1394,7 +1397,8 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
   so a missing database means zero comments and zero marks and is never
   created. `--markdown` prints a Markdown review report instead (mutually
   exclusive with `--json`, exit 2): a `# Review: <repo> — <scope> (<mr|range>)`
-  title, a header list (`- base`, `- head`, `- compare`, `- marks: R/N
+  title, a header list (`- base`, `- head`, `- compare`, `- baseline:
+  \`<short>\`` or `- baseline: (none)`, `- marks: R/N
   reviewed (P%)`, `- comments: T (open O, resolved R, outdated X)`), a
   `## Files` checklist (`- [x] \`path\` (+A -D)` with `(low)` and non-`M`
   status markers and a ` — O open, R resolved, X outdated` tail when the file
@@ -1676,7 +1680,9 @@ diffwalk mark prune [--dry-run] [--json] [--base REF] [--head REF] [--compare MO
   `  low`); `--reviewed` and `--unreviewed` narrow the rows (mutually
   exclusive), `--low-attention` keeps only low-attention files, and no rows
   prints `no files`. `--json` outputs `scope`/`base`/`head`/`compare`/
-  `total`/`reviewed`/`unreviewed`/`files` where `total` counts the listed
+  optional `baseline` (the scope's recorded baseline commit, first 8
+  characters, omitted when none is recorded; same value as `comment review
+  --json`)/`total`/`reviewed`/`unreviewed`/`files` where `total` counts the listed
   rows and the reviewed/unreviewed counts cover all changed files.
   `--jsonl` prints one compact object per listed file row (`path`, `status`,
   `added`, `deleted`, `lowAttention`, `reviewed`) in the same order (filters and `--sort`/`--reverse` apply; no rows print

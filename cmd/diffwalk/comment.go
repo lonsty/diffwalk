@@ -179,8 +179,10 @@ store read-only: a missing database reads as empty and is never created, a
 checkpointed database leaves no -wal/-shm sidecar files, and a corrupt store
 exits 1 (write commands create the database on first use).
 review prints a read-only combined panel of the current range derived from
-the work tree: scope/base/head/compare, comment counts, review-mark counts and
-one row per changed file with its reviewed state and (filtered) comment
+the work tree: scope/base/head/compare, comment counts, review-mark counts,
+the recorded review baseline (baseline: <short>, or (none) when the scope has
+no stored baseline; --json and the --jsonl header add an optional baseline
+field) and one row per changed file with its reviewed state and (filtered) comment
 counts; the filters apply to the comment counts only, the store is opened
 read-only and never created, and --scope is rejected. --markdown prints a
 Markdown report instead (title + header list, a ## Files checklist and a

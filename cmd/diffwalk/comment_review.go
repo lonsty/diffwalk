@@ -55,6 +55,7 @@ type reviewHeaderLineJSON struct {
 	Base     string            `json:"base"`
 	Head     string            `json:"head"`
 	Compare  string            `json:"compare"`
+	Baseline string            `json:"baseline,omitempty"`
 	Comments reviewSummaryJSON `json:"comments"`
 	Marks    reviewMarksJSON   `json:"marks"`
 	Limit    *int              `json:"limit,omitempty"`
@@ -83,6 +84,7 @@ type reviewResult struct {
 	Base     string            `json:"base"`
 	Head     string            `json:"head"`
 	Compare  string            `json:"compare"`
+	Baseline string            `json:"baseline,omitempty"`
 	Comments reviewSummaryJSON `json:"comments"`
 	Marks    reviewMarksJSON   `json:"marks"`
 	Files    []reviewFileJSON  `json:"files"`
@@ -214,7 +216,8 @@ func (c *commentCLI) cmdReview(args []string) int {
 
 	res := reviewResult{
 		Scope: spec.key, Base: spec.baseRef.Label(), Head: spec.head.Label(),
-		Compare: spec.mode.String(), Files: make([]reviewFileJSON, 0, len(files)),
+		Compare: spec.mode.String(), Baseline: shortBaseline(db.MetaBase(spec.key)),
+		Files:            make([]reviewFileJSON, 0, len(files)),
 		IgnoreWhitespace: ignoreWS,
 	}
 	byPath := map[string]reviewCommentsJSON{}
@@ -349,7 +352,7 @@ func (c *commentCLI) cmdReview(args []string) int {
 	}
 	if pf.bools["jsonl"] {
 		enc := json.NewEncoder(c.stdout)
-		header := reviewHeaderLineJSON{Type: "header", Scope: res.Scope, Base: res.Base, Head: res.Head, Compare: res.Compare, Comments: res.Comments, Marks: res.Marks, Limit: res.Limit, Offset: res.Offset, IgnoreWhitespace: res.IgnoreWhitespace}
+		header := reviewHeaderLineJSON{Type: "header", Scope: res.Scope, Base: res.Base, Head: res.Head, Compare: res.Compare, Baseline: res.Baseline, Comments: res.Comments, Marks: res.Marks, Limit: res.Limit, Offset: res.Offset, IgnoreWhitespace: res.IgnoreWhitespace}
 		if err := enc.Encode(header); err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
 			return 1
@@ -404,6 +407,7 @@ func (c *commentCLI) cmdReview(args []string) int {
 	fmt.Fprintf(c.stdout, "compare : %s\n", spec.mode.String())
 	fmt.Fprintf(c.stdout, "comments: %d (open %d, resolved %d, outdated %d)\n", res.Comments.Total, res.Comments.Open, res.Comments.Resolved, res.Comments.Outdated)
 	fmt.Fprintf(c.stdout, "marks   : %d files · %d reviewed · %d unreviewed · %d low\n", res.Marks.Files, res.Marks.Reviewed, res.Marks.Unreviewed, res.Marks.LowAttention)
+	fmt.Fprintf(c.stdout, "baseline: %s\n", baselineLabel(res.Baseline))
 	if len(res.Files) == 0 {
 		fmt.Fprintln(c.stdout, "no files")
 		writeCheckLine()
@@ -423,4 +427,27 @@ func (c *commentCLI) cmdReview(args []string) int {
 	}
 	writeCheckLine()
 	return checkExit()
+}
+
+// shortBaseline shortens a recorded baseline commit to its first 8 characters
+// when it is a hex object id (the convention `comment scopes` uses); non-hex
+// values are returned as recorded instead of being silently truncated. An
+// empty value stays empty.
+func shortBaseline(base string) string {
+	if !isHexRef(base) {
+		return base
+	}
+	if len(base) > 8 {
+		return base[:8]
+	}
+	return base
+}
+
+// baselineLabel renders the review panel's baseline value, naming the absent
+// case explicitly.
+func baselineLabel(baseline string) string {
+	if baseline == "" {
+		return "(none)"
+	}
+	return baseline
 }
