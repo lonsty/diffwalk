@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -27,8 +28,8 @@ const markUsage = `usage:
   diffwalk mark list [--json|--jsonl|--count [--json]] [--reviewed|--unreviewed] [--low-attention] [--sort KEY] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark list --stale [--json|--jsonl] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark list --scope KEY [--json|--jsonl]
-  diffwalk mark add [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
-  diffwalk mark remove [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
+  diffwalk mark add [PATH...] [--all] [--path PATTERN]... [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
+  diffwalk mark remove [PATH...] [--all] [--path PATTERN]... [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark clear [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark prune [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
 
@@ -71,6 +72,10 @@ filters above.
 add marks the named changed files reviewed, remove unmarks them, and clear
 drops every stored mark of the scope (including stale marks of files no
 longer in the change list); --all applies add/remove to every changed file.
+--path PATTERN (repeatable, mutually exclusive with explicit paths and --all)
+selects changed files matching a glob: * and ? within one path segment, **
+across segments, case-sensitive; no match prints "no files match PATTERN" and
+exits 0; --stdin paths combine with the matches (union).
 prune drops only the scope's stale marks (fingerprint changed or path left
 the change list, the same set as list --stale) and keeps still-valid marks;
 --dry-run prints "<path>  would be pruned" without writing, --json prints
@@ -740,16 +745,38 @@ func (c *markCLI) cmdSet(args []string, add bool) int {
 	if add {
 		sub = "add"
 	}
-	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare"}, []string{"all", "json", "dry-run", "stdin", "null"})
+	// --path patterns are pulled out before parseFlagsMulti because a glob
+	// may contain commas or spaces: each --path occurrence is one whole
+	// pattern (verbatim, no comma split) and must be validated.
+	pathPatterns, rest, perr := extractMarkPaths(args)
+	if perr != nil {
+		fmt.Fprintf(c.stderr, "diffwalk mark %s: %v\n", sub, perr)
+		return 2
+	}
+	pf, err := parseFlags(rest, []string{"scope", "base", "head", "compare"}, []string{"all", "json", "dry-run", "stdin", "null"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk mark %s: %v\n", sub, err)
 		return 2
 	}
 	useStdin := pf.bools["stdin"]
 	nullIn := pf.bools["null"]
+	if pf.bools["all"] && len(pathPatterns) > 0 {
+		fmt.Fprintf(c.stderr, "diffwalk mark %s: --all cannot be combined with --path\n", sub)
+		return 2
+	}
 	if pf.bools["all"] && (len(pf.pos) > 0 || useStdin) {
 		fmt.Fprintf(c.stderr, "diffwalk mark %s: --all and explicit paths or --stdin are mutually exclusive\n", sub)
 		return 2
+	}
+	if len(pathPatterns) > 0 && len(pf.pos) > 0 {
+		fmt.Fprintf(c.stderr, "diffwalk mark %s: --path cannot be combined with explicit path arguments\n", sub)
+		return 2
+	}
+	for _, pat := range pathPatterns {
+		if err := validateMarkGlob(pat); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk mark %s: --path %q: %v\n", sub, pat, err)
+			return 2
+		}
 	}
 	if nullIn && !useStdin {
 		fmt.Fprintf(c.stderr, "diffwalk mark %s: --null is only supported with --stdin\n", sub)
@@ -763,8 +790,8 @@ func (c *markCLI) cmdSet(args []string, add bool) int {
 		fmt.Fprintf(c.stderr, "diffwalk mark %s: --scope is not supported; mark commands derive the current comparison from the work tree (use --base/--head)\n", sub)
 		return 2
 	}
-	if !pf.bools["all"] && len(pf.pos) == 0 && !useStdin {
-		fmt.Fprintf(c.stderr, "diffwalk mark %s: need at least one changed file path (or --all, or --stdin)\n", sub)
+	if !pf.bools["all"] && len(pf.pos) == 0 && !useStdin && len(pathPatterns) == 0 {
+		fmt.Fprintf(c.stderr, "diffwalk mark %s: need at least one changed file path (or --all, --path or --stdin)\n", sub)
 		return 2
 	}
 	if useStdin && c.stdin == nil {
@@ -838,9 +865,49 @@ func (c *markCLI) cmdSet(args []string, add bool) int {
 			pf.pos = append(pf.pos, resolved)
 		}
 	}
-	targets, ok := c.selectChanged(sub, st, pf.pos, pf.bools["all"], true)
-	if !ok {
-		return 2
+	var targets []string
+	ok := true
+	if len(pathPatterns) == 0 || len(pf.pos) > 0 || pf.bools["all"] {
+		targets, ok = c.selectChanged(sub, st, pf.pos, pf.bools["all"], true)
+		if !ok {
+			return 2
+		}
+	}
+	if len(pathPatterns) > 0 {
+		matched := matchMarkPatterns(st.files, pathPatterns)
+		if len(matched) == 0 && !useStdin {
+			// No pattern matched any changed file: report the pattern instead
+			// of a generic "no files".
+			if pf.bools["json"] {
+				enc := json.NewEncoder(c.stdout)
+				enc.SetIndent("", "  ")
+				action := "unmarked"
+				if add {
+					action = "marked"
+				}
+				if err := enc.Encode(markSetResult{Action: action, Scope: st.spec.key, Paths: []string{}, Count: 0, DryRun: pf.bools["dry-run"]}); err != nil {
+					fmt.Fprintf(c.stderr, "diffwalk mark: %v\n", err)
+					return 1
+				}
+				return 0
+			}
+			if _, werr := fmt.Fprintf(c.stdout, "no files match %s\n", strings.Join(pathPatterns, ", ")); werr != nil {
+				fmt.Fprintf(c.stderr, "diffwalk mark: %v\n", werr)
+				return 1
+			}
+			return 0
+		}
+		// --stdin paths and --path matches combine (union, order preserved).
+		seen := make(map[string]bool, len(targets)+len(matched))
+		union := make([]string, 0, len(targets)+len(matched))
+		for _, p := range append(append([]string{}, targets...), matched...) {
+			if seen[p] {
+				continue
+			}
+			seen[p] = true
+			union = append(union, p)
+		}
+		targets = union
 	}
 	return c.applyMarks(add, pf, st, targets)
 }
@@ -1036,4 +1103,117 @@ func (c *markCLI) applyMarks(add bool, pf parsedFlags, st *markState, targets []
 		}
 	}
 	return 0
+}
+
+// extractMarkPaths removes every --path PATTERN / --path=PATTERN occurrence
+// from args and returns the patterns verbatim plus the remaining args. A
+// missing value, a blank pattern or a flag-shaped next token is an error.
+func extractMarkPaths(args []string) (paths []string, rest []string, err error) {
+	rest = make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
+		if a == "--path" {
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "--") {
+				return nil, nil, fmt.Errorf("flag --path needs a value")
+			}
+			v := args[i+1]
+			if strings.TrimSpace(v) == "" {
+				return nil, nil, fmt.Errorf("flag --path needs a value")
+			}
+			paths = append(paths, v)
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "--path=") {
+			v := strings.TrimPrefix(a, "--path=")
+			if strings.TrimSpace(v) == "" {
+				return nil, nil, fmt.Errorf("flag --path needs a value")
+			}
+			paths = append(paths, v)
+			continue
+		}
+		rest = append(rest, a)
+	}
+	return paths, rest, nil
+}
+
+// validateMarkGlob checks every non-** segment of pattern compiles with
+// path.Match, so a malformed glob is a usage error instead of matching
+// nothing.
+func validateMarkGlob(pattern string) error {
+	for _, seg := range strings.Split(strings.Trim(pattern, "/"), "/") {
+		if seg == "**" {
+			continue
+		}
+		if _, err := path.Match(seg, ""); err != nil {
+			return fmt.Errorf("invalid pattern: %v", err)
+		}
+	}
+	return nil
+}
+
+// matchMarkGlob reports whether path matches one gitignore-style glob:
+// pattern segments split on "/" match path segments; a "**" segment matches
+// zero or more whole segments, and any other segment uses path.Match
+// (*, ?, [...]) within that segment. Matching is case-sensitive like git.
+func matchMarkGlob(path, pattern string) bool {
+	pseg := strings.Split(strings.TrimPrefix(path, "./"), "/")
+	pat := strings.Split(strings.Trim(pattern, "/"), "/")
+	return matchGlobSegs(pseg, pat)
+}
+
+// matchGlobSegs matches path segments against pattern segments; a "**"
+// pattern segment consumes zero or more path segments.
+func matchGlobSegs(pseg, pat []string) bool {
+	for len(pat) > 0 {
+		if pat[0] == "**" {
+			// Collapse consecutive **; try every suffix length.
+			rest := pat[1:]
+			for len(rest) > 0 && rest[0] == "**" {
+				rest = rest[1:]
+			}
+			if len(rest) == 0 {
+				return true
+			}
+			for i := 0; i <= len(pseg); i++ {
+				if matchGlobSegs(pseg[i:], rest) {
+					return true
+				}
+			}
+			return false
+		}
+		if len(pseg) == 0 {
+			return false
+		}
+		ok, err := path.Match(pat[0], pseg[0])
+		if err != nil || !ok {
+			return false
+		}
+		pseg, pat = pseg[1:], pat[1:]
+	}
+	return len(pseg) == 0
+}
+
+// matchMarkPatterns returns the changed-file paths matching any pattern, in
+// the change list's order (deduplicated).
+func matchMarkPatterns(files []diff.FileEntry, patterns []string) []string {
+	out := make([]string, 0, len(files))
+	seen := map[string]bool{}
+	for i := range files {
+		p := files[i].Path
+		for _, pat := range patterns {
+			if matchMarkGlob(p, pat) {
+				if !seen[p] {
+					seen[p] = true
+					out = append(out, p)
+				}
+				break
+			}
+		}
+	}
+	return out
 }

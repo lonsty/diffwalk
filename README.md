@@ -1646,8 +1646,8 @@ the file tree) outside the TUI:
 diffwalk mark list [--json|--jsonl|--count [--json]] [--reviewed|--unreviewed] [--low-attention] [--sort path|size|added|deleted|status|low|reviewed|unreviewed] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark list --stale [--json|--jsonl] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark list --scope KEY [--json|--jsonl]
-diffwalk mark add [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
-diffwalk mark remove [PATH...] [--all] [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
+diffwalk mark add [PATH...] [--all] [--path PATTERN]... [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
+diffwalk mark remove [PATH...] [--all] [--path PATTERN]... [--stdin] [--null] [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark clear [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
 diffwalk mark prune [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
 ```
@@ -1715,7 +1715,12 @@ diffwalk mark prune [--dry-run] [--json] [--base REF] [--head REF] [--compare MO
 - `add` marks the named changed files reviewed (with their current
   fingerprints), `remove` unmarks them and `clear` drops every stored mark of
   the scope (including stale marks of files no longer in the change list);
-  `--all` applies add/remove to all changed files. `--stdin` appends paths
+  `--all` applies add/remove to all changed files. `--path PATTERN`
+  (repeatable) selects changed files matching a glob (`*`/`?`/`[...]` within
+  one path segment, `**` across segments, case-sensitive); it is mutually
+  exclusive with explicit path arguments and `--all` (exit 2), combines with
+  `--stdin` as a union, prints `no files match PATTERN` (exit 0) when nothing
+  matches (`--json` prints `count: 0` with empty `paths`). `--stdin` appends paths
   read from standard input (newline-separated, trimmed; a line starting with
   `{` is parsed as a JSONL object and its `path` field is taken, with the
   other `mark list --jsonl` fields `status`/`added`/`deleted`/`lowAttention`/
