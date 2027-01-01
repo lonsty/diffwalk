@@ -294,7 +294,7 @@ func TestStatsDirTableWideNames(t *testing.T) {
 		{Dir: "文档", Files: 1, Added: 1},
 	}
 	res.Dirs = &list
-	out := renderStatsText(res, true, false)
+	out := renderStatsText(res, true, false, false)
 	// The table must not panic and the wide directory row must keep the
 	// "dir" column aligned: both rows start at column 0 and numbers follow.
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")

@@ -64,7 +64,7 @@ func TestStatsByDirJSONL(t *testing.T) {
 		t.Fatalf("out of range jsonl: code=%d out=%q", code, out)
 	}
 	// --jsonl needs --by-dir and conflicts with --json.
-	if code, _, errs := runStats(t, dir, "--jsonl"); code != 2 || !strings.Contains(errs, "--jsonl only applies with --by-dir or --by-status") {
+	if code, _, errs := runStats(t, dir, "--jsonl"); code != 2 || !strings.Contains(errs, "--jsonl only applies with --by-dir, --by-status or --by-file") {
 		t.Fatalf("jsonl without by-dir: code=%d errs=%q", code, errs)
 	}
 	if code, _, errs := runStats(t, dir, "--by-dir", "--json", "--jsonl"); code != 2 || !strings.Contains(errs, "--jsonl cannot be combined with --json") {

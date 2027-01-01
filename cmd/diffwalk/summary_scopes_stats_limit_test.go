@@ -386,10 +386,10 @@ func TestStatsByDirLimitOffset(t *testing.T) {
 		t.Fatalf("offset 0 dirs = %s (%v)", dirNames(zero), err)
 	}
 	// Without --by-dir the flags are rejected.
-	if code, _, errs := runStats(t, dir, "--limit", "1"); code != 2 || !strings.Contains(errs, "--limit only applies with --by-dir or --by-status") {
+	if code, _, errs := runStats(t, dir, "--limit", "1"); code != 2 || !strings.Contains(errs, "--limit only applies with --by-dir, --by-status or --by-file") {
 		t.Fatalf("no by-dir limit: code=%d errs=%q", code, errs)
 	}
-	if code, _, errs := runStats(t, dir, "--offset", "1"); code != 2 || !strings.Contains(errs, "--offset only applies with --by-dir or --by-status") {
+	if code, _, errs := runStats(t, dir, "--offset", "1"); code != 2 || !strings.Contains(errs, "--offset only applies with --by-dir, --by-status or --by-file") {
 		t.Fatalf("no by-dir offset: code=%d errs=%q", code, errs)
 	}
 	// Invalid values exit 2.

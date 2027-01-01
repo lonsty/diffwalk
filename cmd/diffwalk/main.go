@@ -32,7 +32,7 @@ usage:
   diffwalk mark <list|add|remove|clear|prune> [options]
   diffwalk completion <bash|zsh|fish>
   diffwalk doctor [--json|--jsonl]
-  diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status] [--path PATTERN]... [--sort path|files|added|deleted|low|avg|attention] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
+  diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status|--by-file] [--path PATTERN]... [--sort path|files|added|deleted|low|avg|attention|status] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
   diffwalk config <path|show|init> [--json|--jsonl] [options]
 
   With no argument the base ref is detected:
