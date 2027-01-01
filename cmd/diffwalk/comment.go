@@ -21,7 +21,7 @@ import (
 )
 
 const commentUsage = `usage:
-  diffwalk comment list [--json|--jsonl|--count [--json]] [--sort path|line|created|updated|status|replies] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment list [--json|--jsonl|--count [--json]] [--sort path|line|created|updated|status|replies|unresolved|open|outdated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment export [--json|--jsonl|--diff] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment sessions [--json] [--match QUERY]
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
@@ -221,8 +221,10 @@ with explicit ids; --count prints only the number of matching comments, and
 --count --json prints {total, open, resolved, outdated, outdatedKnown} for the
 filtered/paged entries instead. list --sort orders
 entries by path (default), line, created, updated, status (open, outdated,
-resolved) or replies (thread message count descending), and --reverse flips
-the final order; list --limit N and --offset N
+resolved), replies (thread message count descending), unresolved (open and
+outdated before resolved), open (open first) or outdated (outdated first),
+and --reverse flips the final order; open/outdated need a derived scope like
+status; list --limit N and --offset N
 page the ordered result (offset skips the first N entries, limit keeps at most
 N; both apply to text, --json, --jsonl and --count; invalid values exit 2);
 summary --sort orders its path lines by path (default), total, open, resolved,
@@ -964,12 +966,22 @@ func (c *commentCLI) statusKnownError(sub string, pf parsedFlags) {
 
 // sortStatusKnownError prints the --sort status unknown-outdated-state error:
 // the status ranking needs outdated state to order open < outdated < resolved.
-func (c *commentCLI) sortStatusKnownError(sub string, pf parsedFlags) {
+// bothKnownError reports that both --status and a state-dependent --sort
+// cannot derive outdated state for this scope.
+func (c *commentCLI) bothKnownError(sub, sortKey string, pf parsedFlags) {
 	if pf.values["scope"] != "" {
-		fmt.Fprintf(c.stderr, "diffwalk comment %s: --sort status cannot tell outdated state for an explicit --scope; drop --scope (or pass --base/--head instead so the scope is derived)\n", sub)
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: --status and --sort %s cannot tell outdated state for an explicit --scope; drop --scope (or pass --base/--head instead so the scope is derived)\n", sub, sortKey)
 		return
 	}
-	fmt.Fprintf(c.stderr, "diffwalk comment %s: --sort status needs the comment scope to be derived from the current work tree (pass --base/--head so outdated state is known)\n", sub)
+	fmt.Fprintf(c.stderr, "diffwalk comment %s: --status and --sort %s need the comment scope to be derived from the current work tree (pass --base/--head so outdated state is known)\n", sub, sortKey)
+}
+
+func (c *commentCLI) sortStatusKnownError(sub, sortKey string, pf parsedFlags) {
+	if pf.values["scope"] != "" {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: --sort %s cannot tell outdated state for an explicit --scope; drop --scope (or pass --base/--head instead so the scope is derived)\n", sub, sortKey)
+		return
+	}
+	fmt.Fprintf(c.stderr, "diffwalk comment %s: --sort %s needs the comment scope to be derived from the current work tree (pass --base/--head so outdated state is known)\n", sub, sortKey)
 }
 
 // cleanPathFilter normalizes one --path value: surrounding slashes are
@@ -1511,7 +1523,13 @@ func sortCommentEntries(items []commentEntry) {
 }
 
 // cliSortKeys are the accepted --sort values for list.
-var cliSortKeys = []string{"path", "line", "created", "updated", "status", "replies"}
+var cliSortKeys = []string{"path", "line", "created", "updated", "status", "replies", "unresolved", "open", "outdated"}
+
+// listSortNeedsOutdated reports whether a list --sort key orders comments by
+// their outdated state (status, open, outdated).
+func listSortNeedsOutdated(sortKey string) bool {
+	return sortKey == "status" || sortKey == "open" || sortKey == "outdated"
+}
 
 // cliSortKey validates a --sort value against allowed (an empty value is
 // already rejected by the flag parser); an empty raw value means the default
@@ -1600,6 +1618,36 @@ func sortCommentEntriesBy(items []commentEntry, key string, outdated map[string]
 	case "status":
 		rank := func(it commentEntry) int {
 			return commentStatusRank(it.c.Resolved, known && outdated[it.path][it.c.ID])
+		}
+		less = func(i, j int) bool {
+			ri, rj := rank(items[i]), rank(items[j])
+			if ri != rj {
+				return ri < rj
+			}
+			return commentPathLess(items[i], items[j])
+		}
+	case "unresolved", "open", "outdated":
+		// Triage honours the TUI overview's sort semantics: unresolved puts
+		// open and outdated (not resolved) first; open puts open first;
+		// outdated puts outdated first. Ties keep the default path order.
+		rank := func(it commentEntry) int {
+			out := known && outdated[it.path][it.c.ID]
+			match := false
+			switch key {
+			case "unresolved":
+				// Outdated wins over resolved everywhere (commentStatusType /
+				// the TUI's unresolvedRank), so a resolved outdated row counts
+				// as unresolved.
+				match = !it.c.Resolved || out
+			case "open":
+				match = !it.c.Resolved && !out
+			case "outdated":
+				match = out
+			}
+			if match {
+				return 0
+			}
+			return 1
 		}
 		less = func(i, j int) bool {
 			ri, rj := rank(items[i]), rank(items[j])
@@ -1815,10 +1863,15 @@ func (c *commentCLI) cmdList(args []string) int {
 		return 1
 	}
 	defer db.Close()
-	if (len(statusFilter) > 0 || sortKey == "status") && !known {
-		if sortKey == "status" && len(statusFilter) == 0 {
-			c.sortStatusKnownError("list", pf)
-		} else {
+	if (len(statusFilter) > 0 || listSortNeedsOutdated(sortKey)) && !known {
+		switch {
+		case listSortNeedsOutdated(sortKey) && len(statusFilter) == 0:
+			c.sortStatusKnownError("list", sortKey, pf)
+		case listSortNeedsOutdated(sortKey):
+			// Both --status and a state-dependent --sort need outdated state:
+			// name both so neither has to be dropped and retried.
+			c.bothKnownError("list", sortKey, pf)
+		default:
 			c.statusKnownError("list", pf)
 		}
 		return 1

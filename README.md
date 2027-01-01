@@ -930,7 +930,7 @@ list.
 through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
-diffwalk comment list [--json|--jsonl|--count [--json]] [--sort path|line|created|updated|status|replies] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment list [--json|--jsonl|--count [--json]] [--sort path|line|created|updated|status|replies|unresolved|open|outdated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment export [--json|--jsonl|--diff] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment sessions [--json] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
@@ -1219,12 +1219,14 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
   `--json`, `--diff` or `--out` (exit 2).
 - `list --sort KEY` orders the filtered comments by `path` (default:
   path → line → created time → id), `line`, `created`, `updated`,
-  `status` (open < outdated < resolved, then path → line → created → id) or
-  `replies` (thread message count descending, then path order);
+  `status` (open < outdated < resolved, then path → line → created → id),
+  `replies` (thread message count descending, then path order), `unresolved`
+  (open and outdated before resolved, matching the TUI overview's sort),
+  `open` (open rows first) or `outdated` (outdated rows first);
   `created`/`updated` sort ascending by time with the path order as
   tie-breaker. `--sort` values are matched case-insensitively after trimming;
-  `--sort status` needs a derivable scope so outdated state is known (an
-  explicit `--scope` exits 1 like `--status`). `list --reverse` flips the
+  `--sort status`/`open`/`outdated` need a derivable scope so outdated state
+  is known (an explicit `--scope` exits 1 like `--status`). `list --reverse` flips the
   final order; text output and the `--json` array always share the same order,
   `--count` ignores sorting, and an unknown `--sort` value prints the accepted
   keys and exits 2. `--limit N` and `--offset N` page the ordered result
