@@ -101,6 +101,24 @@ func (s *ReviewStore) SaveMarks(key, baseCommit string, mode git.CompareMode, ki
 	s.db.SaveMarks(key, compareModeString(mode), kind, baseCommit, reviewed, removed, files, fps) // best effort in the TUI
 }
 
+// LoadBookmarks returns every stored diff-page bookmark of key as path ->
+// anchor key -> true. A nil or unavailable store yields an empty map.
+func (s *ReviewStore) LoadBookmarks(key string) map[string]map[string]bool {
+	if s == nil || s.db == nil {
+		return map[string]map[string]bool{}
+	}
+	return s.db.LoadBookmarks(key)
+}
+
+// SetBookmark persists one bookmark toggle for key, recording the compare
+// mode, scope kind and baseline when adding. Best effort in the TUI.
+func (s *ReviewStore) SetBookmark(key, baseCommit string, mode git.CompareMode, kind, path, anchorKey string, on bool) {
+	if s == nil || s.db == nil {
+		return
+	}
+	_ = s.db.SetBookmark(key, compareModeString(mode), kind, baseCommit, path, anchorKey, on)
+}
+
 // LoadComments returns every comment thread stored for key, keyed by file
 // path and comment id.
 func (s *ReviewStore) LoadComments(key string) map[string]map[string]comment.Comment {

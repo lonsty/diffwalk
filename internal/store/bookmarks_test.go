@@ -1,0 +1,117 @@
+package store
+
+import (
+	"database/sql"
+	"path/filepath"
+	"testing"
+)
+
+// TestBookmarksRoundTripAndScopeIsolation guards SetBookmark/LoadBookmarks:
+// add, reload, remove, re-add idempotence and scope/repo isolation.
+func TestBookmarksRoundTripAndScopeIsolation(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	repo, _ := testRepo(t)
+	db, err := Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	scopeA, scopeB := "master...feature/a", "master...feature/b"
+	if err := db.SetBookmark(scopeA, "two-dot", "mr", "base1", "a.txt", "n:2", true); err != nil {
+		t.Fatalf("add bookmark: %v", err)
+	}
+	if err := db.SetBookmark(scopeA, "two-dot", "mr", "base1", "b.txt", "o:3", true); err != nil {
+		t.Fatalf("add second bookmark: %v", err)
+	}
+	// Adding the same bookmark again is idempotent.
+	if err := db.SetBookmark(scopeA, "two-dot", "mr", "base1", "a.txt", "n:2", true); err != nil {
+		t.Fatalf("re-add bookmark: %v", err)
+	}
+	got := db.LoadBookmarks(scopeA)
+	if len(got) != 2 || !got["a.txt"]["n:2"] || !got["b.txt"]["o:3"] {
+		t.Fatalf("scope A bookmarks = %+v", got)
+	}
+	if other := db.LoadBookmarks(scopeB); len(other) != 0 {
+		t.Fatalf("scope B leaked bookmarks: %+v", other)
+	}
+	// Removing a scope B bookmark never creates the scope or touches A.
+	if err := db.SetBookmark(scopeB, "two-dot", "mr", "base1", "a.txt", "n:2", false); err != nil {
+		t.Fatalf("remove absent scope bookmark: %v", err)
+	}
+	if again := db.LoadBookmarks(scopeA); len(again) != 2 {
+		t.Fatalf("removing other scope changed A: %+v", again)
+	}
+	// Remove one bookmark; reopen and confirm persisted state.
+	if err := db.SetBookmark(scopeA, "two-dot", "mr", "base1", "a.txt", "n:2", false); err != nil {
+		t.Fatalf("remove bookmark: %v", err)
+	}
+	if got := db.LoadBookmarks(scopeA); len(got) != 1 || got["a.txt"] != nil || !got["b.txt"]["o:3"] {
+		t.Fatalf("after remove = %+v", got)
+	}
+	db.Close()
+	db2, err := Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db2.Close()
+	if got := db2.LoadBookmarks(scopeA); len(got) != 1 || !got["b.txt"]["o:3"] {
+		t.Fatalf("reopened bookmarks = %+v", got)
+	}
+	// Validation: empty path or anchor key errors (except on=false no-op path).
+	if err := db2.SetBookmark(scopeA, "two-dot", "mr", "", "", "n:1", true); err == nil {
+		t.Fatal("empty path should error")
+	}
+	if err := db2.SetBookmark(scopeA, "two-dot", "mr", "", "a.txt", "", true); err == nil {
+		t.Fatal("empty anchor should error")
+	}
+	// DeleteScopes removes the scope's bookmarks with it.
+	if _, err := db2.DeleteScopes([]string{scopeA}); err != nil {
+		t.Fatalf("DeleteScopes: %v", err)
+	}
+	if got := db2.LoadBookmarks(scopeA); len(got) != 0 {
+		t.Fatalf("bookmarks survived DeleteScopes: %+v", got)
+	}
+}
+
+// TestLoadBookmarksReadOnlyMissingTable guards an old database created
+// before the bookmarks table exists: the pre-bookmarks schema is built by
+// hand, OpenReadOnly must not create the table or write, and LoadBookmarks
+// must return an empty map instead of failing with "no such table".
+func TestLoadBookmarksReadOnlyMissingTable(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("DIFFWALK_HOME", home)
+	repo, _ := testRepo(t)
+	path := filepath.Join(home, "diffwalk.db")
+	raw, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec("CREATE TABLE repos (repo_key TEXT PRIMARY KEY, name TEXT NOT NULL, root TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec("CREATE TABLE scopes (repo_key TEXT NOT NULL, scope_key TEXT NOT NULL, mode TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT '', base_commit TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL, PRIMARY KEY (repo_key, scope_key))"); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+	ro, err := OpenReadOnly(repo)
+	if err != nil {
+		t.Fatalf("OpenReadOnly: %v", err)
+	}
+	defer ro.Close()
+	if got := ro.LoadBookmarks("s"); len(got) != 0 {
+		t.Fatalf("read-only bookmarks on old schema = %+v", got)
+	}
+	// The read-only open must not have created the table.
+	raw2, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw2.Close()
+	var n int
+	if err := raw2.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='bookmarks'").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("OpenReadOnly created the bookmarks table (count=%d)", n)
+	}
+}

@@ -70,7 +70,7 @@ Environment variables override the config file when non-empty:
 
 | Variable | Values | Default | Meaning |
 |---|---|---|---|
-| `DIFFWALK_HOME` | any directory path | `~/.diffwalk` | data directory for `diffwalk.db` (review marks and comments) and `history.json` (per-input query history, up to 50 entries per input; a corrupt file starts empty with a `history:` notice) |
+| `DIFFWALK_HOME` | any directory path | `~/.diffwalk` | data directory for `diffwalk.db` (review marks, bookmarks and comments) and `history.json` (per-input query history, up to 50 entries per input; a corrupt file starts empty with a `history:` notice) |
 | `DIFFWALK_BASE` | any ref | auto-detected | initial base ref (also `base` in the config file) |
 | `DIFFWALK_COMPARE` | `two-dot`, `three-dot` | `two-dot` | comparison mode (also `compare`) |
 | `DIFFWALK_LAYOUT` | `auto`, `unified`, `split` | `auto` | diff layout; `auto` uses side-by-side at 150+ columns (also `layout`) |
@@ -406,6 +406,18 @@ instead of delta's eight-space default. User `[delta]` gitconfig is ignored
 diffwalk's line anchors; the diff colour follows `DIFFWALK_THEME`
 (`--dark`/`--light`).
 
+### Bookmarks
+
+On the diff page press `B` to toggle a bookmark on the current code line (the
+row shows a `⚑` gutter marker) and `'` to jump to the next bookmark in
+(path, line) order, wrapping and opening another changed file when needed.
+Bookmarks are stored in the global SQLite database per repository and review
+scope (the same scope key review marks and comments use, with the same MR /
+range identity rules), so they survive restarts, reloads and file switches;
+switching compare mode or range shows that scope's own bookmarks. Stored
+bookmarks are kept even when a file's content changes; when the store is
+unavailable the session keeps them in memory only.
+
 ### Inline comments and export
 
 The diff page has a line cursor (shown with a full-row selection background).
@@ -719,7 +731,7 @@ the file to read when a terminal refuses OSC 52.
 | `1` / `2` / `3` | copy to the clipboard: 1 the code line (same as C), 2 the anchor path:line, 3 the file path |
 | `H` | copy the raw unified diff of the hunk under the cursor to the clipboard |
 | `D` | copy the current file's full raw diff to the clipboard |
-| `B` | toggle a session bookmark on the current line (in memory only; bookmarked rows show a marker) |
+| `B` | toggle a bookmark on the current line (persisted per review scope; bookmarked rows show a marker) |
 | `'` | jump to the next bookmark (path, line order, wraps; opens the file when needed) |
 | `c` | switch compare mode and return to the tree (or the comments overview when the diff was opened from it) |
 | `b` / `h` | choose base / head ref and return to the tree |

@@ -79,6 +79,7 @@ type reloadMsg struct {
 	fingerprints map[string]string
 	anchorBlobs  comment.AnchorBlobs
 	storedMarks  map[string]bool
+	bookmarks    map[string]map[string]bool
 	status       git.RepoStatus
 	statusOK     bool
 	// hiddenWS holds the changed files the ignore-whitespace view hid (full
@@ -643,6 +644,7 @@ type reloadResult struct {
 	fingerprints map[string]string
 	anchorBlobs  comment.AnchorBlobs
 	storedMarks  map[string]bool
+	bookmarks    map[string]map[string]bool
 	status       git.RepoStatus
 	statusOK     bool
 	// hiddenWS holds the changed files the ignore-whitespace view hid (full
@@ -737,12 +739,14 @@ func performReload(in reloadInput) reloadResult {
 	}
 	var comments map[string]map[string]Comment
 	storedMarks := map[string]bool{}
+	var bookmarks map[string]map[string]bool
 	if in.store != nil {
 		storedMarks = in.store.Load(scope, paths, fps)
 		for p := range storedMarks {
 			reviewed[p] = true
 		}
 		comments = in.store.LoadComments(scope)
+		bookmarks = in.store.LoadBookmarks(scope)
 	}
 	for i := range files {
 		files[i].Reviewed = reviewed[files[i].Path]
@@ -753,8 +757,8 @@ func performReload(in reloadInput) reloadResult {
 		files: files, base: base, head: head, scope: scope,
 		baseCommit: baseCommit, headBranch: headBranch, headBranchOK: true, baseBefore: baseBefore,
 		comments: comments, outdated: outdated, fingerprints: fps, anchorBlobs: blobs,
-		storedMarks: storedMarks,
-		status:      st, statusOK: !st.Err,
+		storedMarks: storedMarks, bookmarks: bookmarks,
+		status: st, statusOK: !st.Err,
 		hiddenWS: hiddenWS,
 	}
 }
@@ -800,6 +804,28 @@ func (m *model) applyReloadResult(res reloadResult) {
 	m.anchorBlobs = res.anchorBlobs
 	m.fingerprints = res.fingerprints
 	m.savedMarks = res.storedMarks
+	// Bookmarks come from the scope's stored rows when the store is
+	// available; with a nil or unavailable store keep (or merge) whatever the
+	// session already holds in memory.
+	if m.store != nil && m.store.Available() {
+		if res.bookmarks != nil {
+			m.bookmarks = res.bookmarks
+		} else {
+			m.bookmarks = nil
+		}
+	} else if res.bookmarks != nil {
+		if m.bookmarks == nil {
+			m.bookmarks = map[string]map[string]bool{}
+		}
+		for path, byAnchor := range res.bookmarks {
+			if m.bookmarks[path] == nil {
+				m.bookmarks[path] = map[string]bool{}
+			}
+			for key := range byAnchor {
+				m.bookmarks[path][key] = true
+			}
+		}
+	}
 	if res.statusOK {
 		m.status, m.statusOK = res.status, true
 	}
@@ -1083,8 +1109,8 @@ func (m *model) reloadCmd() tea.Cmd {
 			baseBefore: res.baseBefore,
 			comments:   res.comments, outdated: res.outdated,
 			fingerprints: res.fingerprints, anchorBlobs: res.anchorBlobs,
-			storedMarks: res.storedMarks,
-			status:      res.status, statusOK: res.statusOK,
+			storedMarks: res.storedMarks, bookmarks: res.bookmarks,
+			status: res.status, statusOK: res.statusOK,
 			hiddenWS: res.hiddenWS,
 		}
 	}
@@ -1388,8 +1414,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			baseBefore: msg.baseBefore,
 			comments:   msg.comments, outdated: msg.outdated,
 			fingerprints: msg.fingerprints, anchorBlobs: msg.anchorBlobs,
-			storedMarks: msg.storedMarks,
-			status:      msg.status, statusOK: msg.statusOK,
+			storedMarks: msg.storedMarks, bookmarks: msg.bookmarks,
+			status: msg.status, statusOK: msg.statusOK,
 			hiddenWS: msg.hiddenWS,
 		})
 		m.applyReloadOutdated(msg.outdated, msg.baseBefore, msg.baseCommit, commentTotal(msg.comments))

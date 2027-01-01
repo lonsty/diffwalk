@@ -71,6 +71,14 @@ CREATE TABLE IF NOT EXISTS marks (
   PRIMARY KEY (repo_key, scope_key, path),
   FOREIGN KEY (repo_key, scope_key) REFERENCES scopes(repo_key, scope_key) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS bookmarks (
+  repo_key   TEXT NOT NULL,
+  scope_key  TEXT NOT NULL,
+  path       TEXT NOT NULL,
+  anchor_key TEXT NOT NULL,
+  PRIMARY KEY (repo_key, scope_key, path, anchor_key),
+  FOREIGN KEY (repo_key, scope_key) REFERENCES scopes(repo_key, scope_key) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS comments (
   id              TEXT PRIMARY KEY,
   repo_key        TEXT NOT NULL,
@@ -500,6 +508,62 @@ func (d *DB) MarkedPaths(scope string) []string {
 		}
 	}
 	return out
+}
+
+// LoadBookmarks returns every stored bookmark of scope as path ->
+// anchor key -> true. Read errors and a nil/empty scope yield an empty map.
+func (d *DB) LoadBookmarks(scope string) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	if d == nil || d.sql == nil || scope == "" {
+		return out
+	}
+	rows, err := d.sql.Query(`SELECT path, anchor_key FROM bookmarks WHERE repo_key=? AND scope_key=?`, d.repoKey, scope)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var path, key string
+		if err := rows.Scan(&path, &key); err != nil {
+			continue
+		}
+		byAnchor := out[path]
+		if byAnchor == nil {
+			byAnchor = map[string]bool{}
+			out[path] = byAnchor
+		}
+		byAnchor[key] = true
+	}
+	return out
+}
+
+// SetBookmark adds (on=true) or removes (on=false) one bookmark of scope,
+// keyed by path and anchor key ("n:<new>" / "o:<old>"). Adding ensures the
+// scope row exists and records the compare mode, kind and baseline; removing
+// a bookmark whose scope is absent is a no-op and never creates a scope.
+func (d *DB) SetBookmark(scope, mode, kind, baseCommit, path, anchorKey string, on bool) error {
+	if d == nil || d.sql == nil {
+		return fmt.Errorf("bookmark store is not available")
+	}
+	if scope == "" {
+		return fmt.Errorf("bookmark needs a scope key")
+	}
+	if strings.TrimSpace(path) == "" || strings.TrimSpace(anchorKey) == "" {
+		return fmt.Errorf("bookmark needs a path and anchor key")
+	}
+	if !on {
+		_, err := d.sql.Exec(`DELETE FROM bookmarks WHERE repo_key=? AND scope_key=? AND path=? AND anchor_key=?`,
+			d.repoKey, scope, path, anchorKey)
+		return err
+	}
+	return d.inTx(func(tx *sql.Tx) error {
+		if err := d.ensureScope(tx, scope, mode, kind, baseCommit); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT OR IGNORE INTO bookmarks(repo_key, scope_key, path, anchor_key) VALUES(?,?,?,?)`,
+			d.repoKey, scope, path, anchorKey)
+		return err
+	})
 }
 
 // SaveMarks persists the mark changes for scope: reviewed paths in files are
@@ -1712,6 +1776,9 @@ func (d *DB) DeleteScopes(keys []string) (int, error) {
 				return err
 			}
 			if _, err := tx.Exec(`DELETE FROM marks WHERE repo_key=? AND scope_key=?`, d.repoKey, k); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`DELETE FROM bookmarks WHERE repo_key=? AND scope_key=?`, d.repoKey, k); err != nil {
 				return err
 			}
 			res, err := tx.Exec(`DELETE FROM scopes WHERE repo_key=? AND scope_key=?`, d.repoKey, k)

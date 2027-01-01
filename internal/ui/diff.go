@@ -1150,8 +1150,9 @@ func (m model) diffCopyFileDiff(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// diffBookmarkKey (the B key) toggles a session bookmark on the current
-// commentable line (path + anchor). Bookmarks are in memory only.
+// diffBookmarkKey (the B key) toggles a bookmark on the current
+// commentable line (path + anchor). Bookmarks persist in the review store per
+// review scope, with a memory-only fallback when the store is unavailable.
 func (m model) diffBookmarkKey(k string) (tea.Model, tea.Cmd) {
 	if m.diffPath == "" {
 		m.setNotice("nothing to bookmark on this line")
@@ -1176,13 +1177,29 @@ func (m model) diffBookmarkKey(k string) (tea.Model, tea.Cmd) {
 		if len(byAnchor) == 0 {
 			delete(m.bookmarks, m.diffPath)
 		}
+		m.persistBookmark(m.diffPath, key, false)
 		m.setNotice(fmt.Sprintf("unbookmarked %s:%d", m.diffPath, lineNo))
 	} else {
 		byAnchor[key] = true
+		m.persistBookmark(m.diffPath, key, true)
 		m.setNotice(fmt.Sprintf("bookmarked %s:%d", m.diffPath, lineNo))
 	}
 	m.rebuildDiffDisplay()
 	return m, nil
+}
+
+// persistBookmark mirrors a bookmark toggle into the review store for the
+// current scope (best effort: an unavailable store keeps bookmarks in
+// memory only).
+func (m model) persistBookmark(path, anchorKey string, on bool) {
+	if m.store == nil || !m.store.Available() || m.repo == nil {
+		return
+	}
+	kind := "range"
+	if reviewIsMR(m.base, m.head, m.headBranchName()) {
+		kind = "mr"
+	}
+	m.store.SetBookmark(m.rangeKey(), m.baseCommit, m.compare, kind, path, anchorKey, on)
 }
 
 // bookmarkPos is one ordered bookmark target.
