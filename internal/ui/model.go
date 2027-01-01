@@ -339,6 +339,7 @@ type diffState struct {
 	diffMeta       []diffLineMeta    // parsed line numbers, parallel to diffLines
 	diffLineText   map[string]string // anchorKey -> complete original line text from the raw diff
 	diffHunks      []int
+	diffRawHunks   []string // raw unified diff hunk texts, parallel to diffHunks
 	diffOff        int
 	diffCur        int // current line cursor (code line index)
 	diffDisplay    []diffDisplay
@@ -1476,6 +1477,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.diffDisplay = nil
 			m.diffCodePos = nil
 			m.diffHunks = nil
+			m.diffRawHunks = nil
 			m.diffHOff = 0
 			m.diffMaxW = 0
 			return m, nil

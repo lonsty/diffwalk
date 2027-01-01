@@ -317,6 +317,14 @@ func parseRawDiffLineTexts(raw string) map[string]string {
 
 // parseHunkStart extracts old and new start lines from "@@ -a,b +c,d @@".
 func parseHunkStart(line string) (oldLine, newLine int) {
+	if i := strings.Index(line, "@@"); i >= 0 {
+		if j := strings.Index(line[i+2:], "@@"); j >= 0 {
+			// Only the range part between the two "@@" markers belongs to the
+			// header; trailing context (e.g. a function signature with "-1")
+			// must not overwrite the parsed start lines.
+			line = line[:i+2+j]
+		}
+	}
 	fields := strings.Fields(line)
 	for _, f := range fields {
 		if strings.HasPrefix(f, "-") && len(f) > 1 {
@@ -424,4 +432,41 @@ func digitsOrEmpty(s string) bool {
 func atoiOrZero(s string) int {
 	n, _ := strconv.Atoi(strings.TrimSpace(s))
 	return n
+}
+
+// parseRawDiffHunks splits a raw unified diff into its hunks: each entry starts
+// at an "@@" header line and runs up to the line before the next "@@" header
+// (or the end of the diff), keeping a trailing newline on the final line. File
+// headers ("diff --git", index, ---, +++ and rename metadata) are excluded, and
+// the real line text is kept verbatim (no delta decoration or wrapping).
+func parseRawDiffHunks(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	raw = strings.TrimSuffix(raw, "\n")
+	var hunks []string
+	var cur []string
+	for _, ln := range strings.Split(raw, "\n") {
+		if rawHunkHeader(ln) {
+			if len(cur) > 0 {
+				hunks = append(hunks, strings.Join(cur, "\n")+"\n")
+			}
+			cur = []string{ln}
+			continue
+		}
+		if len(cur) > 0 {
+			cur = append(cur, ln)
+		}
+	}
+	if len(cur) > 0 {
+		hunks = append(hunks, strings.Join(cur, "\n")+"\n")
+	}
+	return hunks
+}
+
+// rawHunkHeader reports whether a raw diff line is a hunk header using the
+// same shape findHunksPlain accepts, so diffRawHunks stays aligned with
+// diffHunks even when a body line happens to start with "@@".
+func rawHunkHeader(ln string) bool {
+	return strings.HasPrefix(ln, "@@ ") || ln == "@@"
 }

@@ -346,6 +346,14 @@ original diff line without line numbers, decoration or layout padding, and
 the status bar reports `copied <path>:<line> (N chars)` (N counts
 characters, not bytes); on a hunk header, decoration row, empty line or
 empty diff the key writes nothing and reports `nothing to copy on this line`.
+Press `H` to copy the raw unified diff of the hunk under the cursor (the `@@`
+header through the lines before the next hunk, without delta decoration,
+wrapping or file headers; the status bar reports
+`copied <path> hunk @@<old>,<new> (N chars)`), and `D` to copy the whole file's
+raw diff (`diff --git` onward; `copied diff <path> (N chars)`). On a hunk
+header `H` copies that hunk; above the first hunk, on an empty diff or without
+a raw diff the key writes nothing and reports `nothing to copy in this hunk`
+(`D` reports `nothing to copy`).
 
 Long diff lines scroll horizontally: `Shift+→` moves 8 columns right and
 `Shift+←` moves 8 columns left (the footer shows `col N` while scrolled, and
@@ -705,6 +713,8 @@ the file to read when a terminal refuses OSC 52.
 | `Y` | send open comments to a running Claude Code session |
 | `C` | copy the current code line to the clipboard |
 | `1` / `2` / `3` | copy to the clipboard: 1 the code line (same as C), 2 the anchor path:line, 3 the file path |
+| `H` | copy the raw unified diff of the hunk under the cursor to the clipboard |
+| `D` | copy the current file's full raw diff to the clipboard |
 | `B` | toggle a session bookmark on the current line (in memory only; bookmarked rows show a marker) |
 | `'` | jump to the next bookmark (path, line order, wraps; opens the file when needed) |
 | `c` | switch compare mode and return to the tree (or the comments overview when the diff was opened from it) |

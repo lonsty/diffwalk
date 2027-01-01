@@ -122,6 +122,7 @@ func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
 	m.diffMeta = nil
 	m.diffLineText = nil
 	m.diffHunks = nil
+	m.diffRawHunks = nil
 	m.diffDisplay = nil
 	m.foldedComments = nil
 	m.reattachID = ""
@@ -338,6 +339,7 @@ func (m *model) closeDiff() {
 	m.diffMeta = nil
 	m.diffLineText = nil
 	m.diffHunks = nil
+	m.diffRawHunks = nil
 	m.diffDisplay = nil
 	m.foldedComments = nil
 	m.reattachID = ""
@@ -371,6 +373,7 @@ func (m *model) applyDiffLoaded(text []string, raw string) tea.Cmd {
 	m.diffMeta = parseDiffMeta(m.diffPlain, m.diffWidth())
 	m.diffLineText = parseRawDiffLineTexts(raw)
 	m.diffHunks = findHunksPlain(m.diffPlain)
+	m.diffRawHunks = parseRawDiffHunks(raw)
 	m.diffCur = m.logicalLine(clamp(m.diffCur, 0, max(0, len(m.diffLines)-1)))
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
@@ -1061,6 +1064,72 @@ func (m model) diffCopyAnchor(k string) (tea.Model, tea.Cmd) {
 	anchor := fmt.Sprintf("%s:%d", m.diffPath, lineNo)
 	m.writeClipboard(anchor)
 	m.setNotice(fmt.Sprintf("copied %s (%d chars)", anchor, utf8.RuneCountInString(anchor)))
+	return m, nil
+}
+
+// diffCurrentHunkIndex returns the index (into diffHunks/diffRawHunks) of the
+// hunk containing the cursor's logical line: the last hunk header at or before
+// it. A cursor on the header line belongs to that hunk; -1 only when the
+// cursor is above the first hunk header or there are no hunks.
+func (m *model) diffCurrentHunkIndex() int {
+	if len(m.diffHunks) == 0 {
+		return -1
+	}
+	cur := m.logicalLine(m.diffCur)
+	idx := -1
+	for i, h := range m.diffHunks {
+		if h <= cur {
+			idx = i
+		} else {
+			break
+		}
+	}
+	return idx
+}
+
+// diffCopyHunk (the H key) copies the raw unified diff of the hunk under the
+// cursor (its "@@" header through the lines before the next hunk, with no
+// delta decoration or wrapping). A cursor outside any hunk, an empty diff or a
+// missing raw diff copies nothing and sets a notice.
+func (m model) diffCopyHunk(k string) (tea.Model, tea.Cmd) {
+	idx := m.diffCurrentHunkIndex()
+	if idx < 0 || idx >= len(m.diffRawHunks) || len(m.diffHunks) != len(m.diffRawHunks) {
+		m.setNotice("nothing to copy in this hunk")
+		return m, nil
+	}
+	hunk := m.diffRawHunks[idx]
+	if hunk == "" {
+		m.setNotice("nothing to copy in this hunk")
+		return m, nil
+	}
+	oldStart, newStart := parseHunkStart(strings.SplitN(hunk, "\n", 2)[0])
+	label := fmt.Sprintf("hunk %d", idx+1)
+	if oldStart > 0 || newStart > 0 {
+		label = fmt.Sprintf("hunk @@%d,%d", oldStart, newStart)
+	}
+	target := label
+	if m.diffPath != "" {
+		target = m.diffPath + " " + label
+	}
+	m.writeClipboard(hunk)
+	m.setNotice(fmt.Sprintf("copied %s (%d chars)", target, utf8.RuneCountInString(hunk)))
+	return m, nil
+}
+
+// diffCopyFileDiff (the D key) copies the current file's full raw diff
+// ("diff --git ..." through the last hunk) with no decoration or wrapping.
+func (m model) diffCopyFileDiff(k string) (tea.Model, tea.Cmd) {
+	if m.diffPath == "" || m.diffRaw == "" {
+		m.setNotice("nothing to copy")
+		return m, nil
+	}
+	text := strings.TrimRight(m.diffRaw, "\n")
+	if text == "" {
+		m.setNotice("nothing to copy")
+		return m, nil
+	}
+	m.writeClipboard(text)
+	m.setNotice(fmt.Sprintf("copied diff %s (%d chars)", m.diffPath, utf8.RuneCountInString(text)))
 	return m, nil
 }
 
