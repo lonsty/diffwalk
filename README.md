@@ -696,7 +696,7 @@ the file to read when a terminal refuses OSC 52.
 | `:` | jump to a line by file line number (new side first, then old side) |
 | `Shift+←` | scroll long diff lines left |
 | `Shift+→` | scroll long diff lines right |
-| `[` / `]` | previous / next hunk |
+| `[` / `]` | previous / next hunk (notices at the first / last hunk or when the file has no hunks) |
 | `/` | search in diff: space-separated terms all match a line (AND), !term excludes; type to search, Enter keeps, Esc clears; when the diff has no match, Enter searches the whole file |
 | `n` / `N` | next / previous search match (no-op without an active search match) |
 | `J` / `K` | next / previous file |

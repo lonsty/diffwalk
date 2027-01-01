@@ -352,14 +352,20 @@ func init() {
 	diffPage = pageSpec{
 		Title: segsTitle,
 		TitleSegs: func(m model) []pageTitleSeg {
-			return []pageTitleSeg{
+			segs := []pageTitleSeg{
 				{text: "diff"},
 				{text: m.diffDetail(), body: true},
-				{text: m.diffMode(), body: true, fixed: true},
-				{text: m.modeBadge(m.compareLabel()), raw: true, badge: true},
-				{text: m.modeBadge(m.layout.label()), raw: true, badge: true},
-				{text: m.diffWhitespaceBadge(), raw: true, badge: true},
 			}
+			if num, total, ok := m.diffCurrentHunkNumber(); ok {
+				segs = append(segs, pageTitleSeg{text: fmt.Sprintf("hunk %d/%d", num, total)})
+			}
+			segs = append(segs,
+				pageTitleSeg{text: m.diffMode(), body: true, fixed: true},
+				pageTitleSeg{text: m.modeBadge(m.compareLabel()), raw: true, badge: true},
+				pageTitleSeg{text: m.modeBadge(m.layout.label()), raw: true, badge: true},
+				pageTitleSeg{text: m.diffWhitespaceBadge(), raw: true, badge: true},
+			)
+			return segs
 		},
 		Right: func(m model) string { return m.headerChips() },
 		Chips: true,

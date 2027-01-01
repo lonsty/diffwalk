@@ -1070,7 +1070,9 @@ func (m model) diffCopyAnchor(k string) (tea.Model, tea.Cmd) {
 // diffCurrentHunkIndex returns the index (into diffHunks/diffRawHunks) of the
 // hunk containing the cursor's logical line: the last hunk header at or before
 // it. A cursor on the header line belongs to that hunk; -1 only when the
-// cursor is above the first hunk header or there are no hunks.
+// cursor is above the first hunk header or there are no hunks. Wrapping is
+// handled by mapping continuation rows back to their group's first row, which
+// always belongs to the same hunk as the surrounding rows.
 func (m *model) diffCurrentHunkIndex() int {
 	if len(m.diffHunks) == 0 {
 		return -1
@@ -1085,6 +1087,21 @@ func (m *model) diffCurrentHunkIndex() int {
 		}
 	}
 	return idx
+}
+
+// diffCurrentHunkNumber returns the 1-based hunk number containing the cursor
+// and the total hunk count; ok is false when there are no hunks, the whole
+// file is shown as one continuous view, or the cursor is above the first hunk
+// header.
+func (m *model) diffCurrentHunkNumber() (num, total int, ok bool) {
+	if m.diffFull {
+		return 0, 0, false
+	}
+	idx := m.diffCurrentHunkIndex()
+	if idx < 0 || len(m.diffHunks) == 0 {
+		return 0, len(m.diffHunks), false
+	}
+	return idx + 1, len(m.diffHunks), true
 }
 
 // diffCopyHunk (the H key) copies the raw unified diff of the hunk under the
@@ -1450,9 +1467,13 @@ func disableMouseCmd() tea.Cmd { return func() tea.Msg { return tea.DisableMouse
 func enableMouseCmd() tea.Cmd { return func() tea.Msg { return tea.EnableMouseAllMotion() } }
 
 // jumpHunk moves the cursor to the next/prev hunk start, clamped at the
-// boundaries.
+// boundaries. At a boundary or when the file has no hunks it stays put and
+// explains why in the status bar instead of failing silently.
 func (m *model) jumpHunk(dir int) {
-	if len(m.diffHunks) == 0 {
+	// The whole-file view renders one continuous document whose single @@
+	// header is an artifact of the wide context; it has no hunk navigation.
+	if m.diffFull || len(m.diffHunks) == 0 {
+		m.setNotice("no hunks in this file")
 		return
 	}
 	cur := m.diffCur
@@ -1465,6 +1486,7 @@ func (m *model) jumpHunk(dir int) {
 			}
 		}
 		if m.diffHunks[next] <= cur {
+			m.setNotice("already at last hunk")
 			return
 		}
 		m.diffCur = m.logicalLine(m.diffHunks[next])
@@ -1477,10 +1499,12 @@ func (m *model) jumpHunk(dir int) {
 			}
 		}
 		if m.diffHunks[prev] >= cur {
+			m.setNotice("already at first hunk")
 			return
 		}
 		m.diffCur = m.logicalLine(m.diffHunks[prev])
 	}
+	m.setNotice("")
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
 }
 
