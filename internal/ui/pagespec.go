@@ -676,7 +676,8 @@ func init() {
 	commentsPage = pageSpec{
 		Title: segsTitle,
 		TitleSegs: func(m model) []pageTitleSeg {
-			visible := len(m.commentsVisible())
+			vis := m.commentsVisible()
+			visible := len(vis)
 			detail := countNoun(visible, "comment")
 			if m.commentFilterActive() || m.commentsStateFiltered() {
 				detail += " · " + itoa(visible) + " of " + itoa(len(m.commentRows()))
@@ -684,7 +685,13 @@ func init() {
 			if m.commentsStateFiltered() {
 				detail += " · " + m.commentsPage.stateFilter.label() + " only"
 			}
-			return []pageTitleSeg{{text: "comments"}, {text: detail}}
+			segs := []pageTitleSeg{{text: "comments"}, {text: detail}}
+			// The status breakdown is its own segment so a narrow title sheds
+			// only the breakdown instead of the whole detail segment.
+			if counts, ok := m.commentsVisibleStatusCounts(vis); ok {
+				segs = append(segs, pageTitleSeg{text: "open " + itoa(counts.Open) + " · outdated " + itoa(counts.Outdated) + " · resolved " + itoa(counts.Resolved)})
+			}
+			return segs
 		},
 		Right:  func(m model) string { return m.headerChips() },
 		Chips:  true,

@@ -891,6 +891,9 @@ it), and `s`/`S` cycle a state filter (all / open / resolved / outdated /
 unresolved, where unresolved is open + outdated); the two filters combine,
 the title appends `<state> only`, the footer badge shows `state: <state>`, and
 `Esc` clears the query first, then the state filter, then returns to the tree.
+The title carries the total count (and `N of M` while filtered) followed by
+the visible rows' status breakdown `open N · outdated N · resolved N` (omitted
+when nothing is visible; it follows the text and state filters).
 `o`/`O` cycle the row order between `path` (default: path, line, created, id),
 `status` (open, outdated, resolved, then path order), `updated` (most
 recently updated first — newest-first, unlike the CLI's ascending `--sort

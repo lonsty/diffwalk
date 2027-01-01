@@ -7,6 +7,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/lonsty/diffwalk/internal/comment"
 	"github.com/lonsty/diffwalk/internal/diff"
 )
 
@@ -344,6 +345,26 @@ func commentRowMatchesTerms(row commentRow, terms []string) bool {
 		}
 	}
 	return true
+}
+
+// commentsVisibleStatusCounts classifies the given visible overview rows by
+// their exclusive three-type status through comment.Count (the same rule the
+// CLI/tree counts use). ok is false when no row is visible so the title
+// omits the breakdown.
+func (m model) commentsVisibleStatusCounts(vis []commentRow) (commentCounts, bool) {
+	var c commentCounts
+	if len(vis) == 0 {
+		return c, false
+	}
+	byID := make(map[string]comment.Comment, len(vis))
+	outdated := map[string]bool{}
+	for _, row := range vis {
+		byID[row.c.ID] = row.c
+		if m.commentRowStatus(row) == "outdated" {
+			outdated[row.c.ID] = true
+		}
+	}
+	return comment.Count(byID, outdated), true
 }
 
 // commentsVisible returns the displayed rows: all rows when no filter is kept,
