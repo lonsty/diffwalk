@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"sort"
 	"strings"
 	"sync"
@@ -304,6 +305,13 @@ func NewRepoPicker(root string, opts Options) model {
 	}
 	m := model{opts: opts, theme: opts.Theme, cur: pageRepo, startDir: root, dispatch: &statusDispatch{}, helpCache: &helpLineCache{}, rangeKeyCache: &rangeKeyCacheEntry{}, commentsRowsCache: &commentsVisibleCache{}, commentState: commentState{cardWrapCache: &cardWrapCache{}}}
 	m.rps = repoPickerState{root: root, loading: true}
+	hist, histErr := loadHistory()
+	m.hist = hist
+	m.historyErr = histErr
+	m.historyBlocked = errors.Is(histErr, errHistoryVersion)
+	if histErr != nil {
+		m.setNotice("history: " + histErr.Error())
+	}
 	m.loadIgnore()
 	return m
 }

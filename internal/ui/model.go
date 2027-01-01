@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"io"
 	"strings"
 	"time"
@@ -366,12 +367,18 @@ type diffState struct {
 type searchState struct {
 	// hist holds each query/filter input's Up/Down history cursor for this
 	// session, keyed by textInputKind (nil until the first Enter).
-	hist         map[textInputKind]*histBrowse
-	searchMode   bool
-	searchQuery  string
-	searchCursor int   // rune cursor in the diff search input
-	searchHits   []int // line indices with a match
-	searchIdx    int   // index into searchHits
+	hist map[textInputKind]*histBrowse
+	// historyErr is the startup load error of history.json (shown once as a
+	// notice on the tree page; the UI keeps running with empty history).
+	historyErr error
+	// historyBlocked is set when history.json has an unsupported version: the
+	// file is never overwritten so a newer build's entries survive.
+	historyBlocked bool
+	searchMode     bool
+	searchQuery    string
+	searchCursor   int   // rune cursor in the diff search input
+	searchHits     []int // line indices with a match
+	searchIdx      int   // index into searchHits
 	// searchSpans caches the match rune ranges (start,end) for every line
 	// with a hit, computed once by refreshSearch so rendering never re-runs
 	// lowercasing or matching scans per frame.
@@ -530,12 +537,33 @@ func New(repo *git.Repository, base string, opts Options) (model, error) {
 	m.lastN = 1
 	m.layout = opts.Layout
 	m.diffIgnoreWS = opts.IgnoreWhitespace
+	// Restore persisted query history; a corrupt file never blocks startup,
+	// it just means no history plus a startup notice.
+	hist, histErr := loadHistory()
+	m.hist = hist
+	m.historyErr = histErr
+	m.historyBlocked = errors.Is(histErr, errHistoryVersion)
 	m.loadIgnore()
 	if err := m.reload(); err != nil {
 		return model{}, err
 	}
 	m.warnStoreUnavailable()
+	m.warnHistoryUnreadable()
 	return m, nil
+}
+
+// warnHistoryUnreadable sets a startup notice when history.json could not be
+// read or parsed, so browsing keys silently having no history is explained.
+func (m *model) warnHistoryUnreadable() {
+	if m.historyErr == nil {
+		return
+	}
+	// A store-unavailable notice (blocked data directory) takes precedence:
+	// it explains both the missing database and the unreadable history file.
+	if strings.HasPrefix(m.notice, "comment store unavailable") {
+		return
+	}
+	m.setNotice("history: " + m.historyErr.Error())
 }
 
 // SetHead sets the comparison head (a ref; empty means the working tree).

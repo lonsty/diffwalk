@@ -381,7 +381,18 @@ func (m model) applyTextInput(k string) (tea.Model, tea.Cmd) {
 	// handles it (Esc clears the query but leaves the history alone).
 	if k == "enter" && kind != inputDiffJump {
 		if h := m.historyFor(kind); h != nil {
-			h.push(m.activeLineInput().text)
+			before := len(h.entries)
+			last := ""
+			if before > 0 {
+				last = h.entries[before-1]
+			}
+			q := m.activeLineInput().text
+			h.push(q)
+			// Only write the file when the committed query actually changed
+			// the history (a blank query or an adjacent repeat is a no-op).
+			if q != "" && (before == 0 || last != q) {
+				m.persistHistory()
+			}
 		}
 	}
 	switch kind {

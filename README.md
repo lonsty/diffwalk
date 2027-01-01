@@ -70,7 +70,7 @@ Environment variables override the config file when non-empty:
 
 | Variable | Values | Default | Meaning |
 |---|---|---|---|
-| `DIFFWALK_HOME` | any directory path | `~/.diffwalk` | data directory for `diffwalk.db` (review marks and comments) |
+| `DIFFWALK_HOME` | any directory path | `~/.diffwalk` | data directory for `diffwalk.db` (review marks and comments) and `history.json` (per-input query history, up to 50 entries per input; a corrupt file starts empty with a `history:` notice) |
 | `DIFFWALK_BASE` | any ref | auto-detected | initial base ref (also `base` in the config file) |
 | `DIFFWALK_COMPARE` | `two-dot`, `three-dot` | `two-dot` | comparison mode (also `compare`) |
 | `DIFFWALK_LAYOUT` | `auto`, `unified`, `split` | `auto` | diff layout; `auto` uses side-by-side at 150+ columns (also `layout`) |
@@ -623,7 +623,7 @@ the file to read when a terminal refuses OSC 52.
 | Key | Action |
 |---|---|
 | `Esc` / `q` | back one level: clear search/filter, close help, diff to its opener (tree or comments overview), tree to repository list, quit at the top level |
-| `←` `→` / `Home` `End` / `Ctrl+A` `Ctrl+E` | while typing in a filter or search box: move inside the text (Home/End, Ctrl+A/Ctrl+E), move by word (Ctrl+←/→, Alt+←/→ or Alt+B/F), Backspace/Delete/Ctrl+D remove a character, Ctrl+W/Alt+Backspace delete the previous word, Alt+Delete deletes the next word, Ctrl+U clears to the line start; Enter keeps the query and records it in the input's session history, Esc clears it; ↑/↓ browse committed queries (↑ older, ↓ newer, restoring the draft past the newest; editing the text starts a new draft; not the : line-number input) |
+| `←` `→` / `Home` `End` / `Ctrl+A` `Ctrl+E` | while typing in a filter or search box: move inside the text (Home/End, Ctrl+A/Ctrl+E), move by word (Ctrl+←/→, Alt+←/→ or Alt+B/F), Backspace/Delete/Ctrl+D remove a character, Ctrl+W/Alt+Backspace delete the previous word, Alt+Delete deletes the next word, Ctrl+U clears to the line start; Enter keeps the query and records it in the input's history ($DIFFWALK_HOME/history.json, kept across restarts), Esc clears it without recording; ↑/↓ browse committed queries (↑ older, ↓ newer, restoring the draft past the newest; editing the text starts a new draft; not the : line-number input) |
 
 **Repository picker (outside a git repository)**
 

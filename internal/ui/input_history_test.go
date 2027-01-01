@@ -92,6 +92,7 @@ func pressString(m model, s string) model {
 }
 
 func TestDiffSearchHistoryBrowse(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
 	m := diffModelWithLines(t, unifiedLines())
 	m.width, m.height = 120, 30
 	// Search "TWO" and commit with Enter; Esc clears the query/hits.
@@ -135,6 +136,7 @@ func TestDiffSearchHistoryBrowse(t *testing.T) {
 }
 
 func TestTreeFilterHistoryAndMultipleEntries(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
 	m := testModel(4)
 	m.width, m.height = 120, 30
 	for _, q := range []string{"file_1", "file_3"} {
@@ -180,6 +182,7 @@ func TestTreeFilterHistoryAndMultipleEntries(t *testing.T) {
 }
 
 func TestCommentsFilterHistory(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
 	m, _ := overviewFilterModel(t)
 	m = pressKeyMsg(m, "C")
 	m = pressKeyMsg(m, "/")
@@ -202,6 +205,7 @@ func TestCommentsFilterHistory(t *testing.T) {
 }
 
 func TestHistoryEscDoesNotRecordAndJumpIgnoresHistory(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
 	m := testModel(3)
 	m.width, m.height = 120, 30
 	// Esc in the tree filter records nothing.
@@ -238,6 +242,7 @@ func TestHistoryEscDoesNotRecordAndJumpIgnoresHistory(t *testing.T) {
 }
 
 func TestHistoryUpBeforeAnyCommitIsNoop(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
 	m := diffModelWithLines(t, unifiedLines())
 	m.width, m.height = 120, 30
 	m = pressKeyMsg(m, "/")
