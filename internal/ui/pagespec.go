@@ -426,6 +426,7 @@ func init() {
 				hint("diff-whitespace"),
 				hint("diff-export"),
 				hint("diff-send"),
+				hint("diff-reviewed"),
 				hint("diff-help"),
 			)
 		},

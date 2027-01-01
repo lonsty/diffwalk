@@ -127,6 +127,7 @@ func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
 	m.hasPreAttach = false
 	m.preAttachOld, m.preAttachNew = 0, 0
 	m.diffLoading = true
+	m.diffAutoMarkOff = false
 	m.editor = commentEditor{}
 	m.prepareDiffOpenSearch()
 	m.jumpOpen = false

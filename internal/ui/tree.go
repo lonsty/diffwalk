@@ -121,8 +121,16 @@ func (m model) treeHalfPage(k string) (tea.Model, tea.Cmd) {
 // whose mark changed get fresh fingerprints and persistence; directory counts
 // and filtered views follow the new marks.
 func (m model) treeReviewedAll(k string) (tea.Model, tea.Cmd) {
+	return m.toggleAllReviewed(), nil
+}
+
+// toggleAllReviewed flips the whole change set's reviewed marks: when any
+// file is unreviewed every file is marked reviewed, otherwise all marks are
+// cleared. Shared by the tree page's V and the diff page's V so both report
+// the same notice and persist the same way.
+func (m model) toggleAllReviewed() model {
 	if len(m.files) == 0 {
-		return m, nil
+		return m
 	}
 	mark := false
 	for i := range m.files {
@@ -140,7 +148,7 @@ func (m model) treeReviewedAll(k string) (tea.Model, tea.Cmd) {
 		changed = append(changed, m.files[i].Path)
 	}
 	if len(changed) == 0 {
-		return m, nil
+		return m
 	}
 	// Reconcile detached tree nodes with the new marks before syncing.
 	var walk func([]*diff.TreeNode)
@@ -159,10 +167,19 @@ func (m model) treeReviewedAll(k string) (tea.Model, tea.Cmd) {
 		m.baseTree = nil
 	}
 	walk(m.tree)
+	if m.diffFile != nil {
+		m.diffFile = m.fileAt(m.diffFile.Path)
+	}
+	// An explicit toggle wins over the opening load's auto-mark: the in-flight
+	// diff load must not re-mark the file when it lands.
+	m.diffOpened = false
+	m.diffAutoMarkOff = true
 	m.syncReviewed(changed...)
 	if m.revFilter != filterAll || m.treeSortSortsReviewed() {
 		m.rebuild()
 	}
+	// Clamp unconditionally so returning to the tree after the rows changed
+	// (for example under an active review filter) shows a valid selection.
 	m.cursor = clamp(m.cursor, 0, max(0, len(m.rows)-1))
 	m.syncViewport()
 	if mark {
@@ -170,7 +187,53 @@ func (m model) treeReviewedAll(k string) (tea.Model, tea.Cmd) {
 	} else {
 		m.setNotice("cleared " + countNoun(len(changed), "reviewed mark"))
 	}
+	return m
+}
+
+// diffReviewedKey toggles the reviewed mark of the file shown on the diff
+// page. It shares the tree page's persistence and node sync so directory
+// counts, review filters and stored marks follow immediately.
+func (m model) diffReviewedKey(k string) (tea.Model, tea.Cmd) {
+	if m.diffPath == "" {
+		return m, nil
+	}
+	idx := m.fileIndex(m.diffPath)
+	if idx < 0 {
+		return m, nil
+	}
+	path := m.diffPath
+	mark := !m.files[idx].Reviewed
+	if mark {
+		// Marking records the content the reviewer saw: a failed diff or a
+		// file that changed on disk since it was rendered must not be marked
+		// reviewed for content the user never actually viewed.
+		if m.diffErr != "" {
+			m.setNotice("cannot mark reviewed: diff failed")
+			return m, nil
+		}
+		if fresh := pathFingerprints(m.repo, m.baseCommit, m.head, []string{path})[path]; fresh != "" && m.fingerprints[path] != "" && fresh != m.fingerprints[path] {
+			m.setNotice("file changed on disk · r reloads")
+			return m, nil
+		}
+	}
+	// An explicit toggle wins over the in-flight opening load's auto-mark.
+	m.diffOpened = false
+	m.diffAutoMarkOff = true
+	m.files[idx].Reviewed = mark
+	m.setTreeNodeReviewed(path, mark)
+	m.persist(path)
+	if mark {
+		m.setNotice("marked reviewed · " + path)
+	} else {
+		m.setNotice("unreviewed · " + path)
+	}
 	return m, nil
+}
+
+// diffReviewedAll is the diff page's V key: the same whole-change-set toggle
+// as the tree page's V.
+func (m model) diffReviewedAll(k string) (tea.Model, tea.Cmd) {
+	return m.toggleAllReviewed(), nil
 }
 
 func (m model) treeFold(k string) (tea.Model, tea.Cmd) {

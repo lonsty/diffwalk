@@ -353,6 +353,7 @@ type diffState struct {
 	diffLoading         bool
 	diffErr             string // last diff load failure, shown in the diff body and status bar
 	diffOpened          bool   // the pending diff load was triggered by opening a file
+	diffAutoMarkOff     bool   // an explicit v/V toggle wins over opening-load auto-marking
 	jumpOpen            bool   // diff line-number jump input is active
 	jumpInput           string // digits typed in the jump input
 	diffHOff            int    // horizontal scroll offset in visible columns
@@ -1441,8 +1442,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.outdated != nil {
 			m.applyOutdated(msg.outdated)
 		}
-		m.applyDiffFingerprint(msg.path, msg.fingerprint, msg.opened)
+		m.applyDiffFingerprint(msg.path, msg.fingerprint, msg.opened && !m.diffAutoMarkOff)
 		m.diffOpened = false
+		m.diffAutoMarkOff = false
 		return m, cmd
 
 	case claudeSentMsg:

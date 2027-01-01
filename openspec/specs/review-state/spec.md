@@ -329,3 +329,19 @@
 #### Scenario: 写命令不受影响
 - **WHEN** `DIFFWALK_WHITESPACE=1`，用户运行 `diffwalk mark add --all` 或 `diffwalk mark clear`
 - **THEN** 作用于完整变更集；`--ignore-whitespace` 作为未知标志以退出码 2 失败
+
+### Requirement: diff 页 v/V 切换审阅标记
+
+diff 页 SHALL 支持 `v` 切换当前文件的审阅标记、`V` 切换整个变更集的所有标记（与树页 `V` 相同逻辑）：`v` MUST 立即更新树节点、目录计数、审阅过滤/排序与持久化存储（只重算该文件指纹），并在状态栏提示 `marked reviewed` 或 `unreviewed`；`V` 在存在未审阅文件时全部标为已审阅并提示 `marked N files reviewed`，否则清空全部标记并提示 `cleared N reviewed mark(s)`。无当前文件（`diffPath` 为空或不在变更集）时 `v`/`V` MUST 为 no-op。
+
+#### Scenario: diff 页 v 取消已读
+- **WHEN** 用户打开 a.txt 的 diff（已自动标为 reviewed）后按 `v`
+- **THEN** a.txt 变为 unreviewed、状态栏提示 `unreviewed`，重新打开该文件前 reload 不再视为已审阅，存储中的标记被删除
+
+#### Scenario: diff 页 v 重新标记
+- **WHEN** 文件为 unreviewed 时在 diff 页按 `v`
+- **THEN** 文件变为 reviewed 并写库，树页目录计数同步
+
+#### Scenario: diff 页 V 全部切换
+- **WHEN** 变更集含 2 个文件且仅 1 个已审阅时在 diff 页按 `V`
+- **THEN** 两个文件均变为 reviewed，状态栏提示 `marked 1 file reviewed`；再按 `V` 清空并提示 `cleared 2 reviewed marks`

@@ -299,7 +299,10 @@ across tree rebuilds (typing or clearing a path filter, toggling low-attention
 files, reloading the change list); expanding a directory clears the memory.
 Opening a file marks it reviewed. The diff page is a full screen; `J` / `K`
 move to the next and previous file without going back to the tree, and `n` /
-`N` jump between search matches when a search is active. In the sample above
+`N` jump between search matches when a search is active. On the diff page `v`
+toggles the current file's reviewed mark and `V` toggles every file in the
+change set (the same action as the tree page's `V`); the tree counts, active
+review filter and stored marks follow immediately. In the sample above
 one file has been read, which is why `internal/` shows `1/6`.
 
 A reviewed mark is tied to the file's base/head content fingerprint:
@@ -688,6 +691,8 @@ the file to read when a terminal refuses OSC 52.
 | `f` | whole file vs changed hunks |
 | `s` | cycle diff layout: auto / unified / split |
 | `w` | toggle ignoring whitespace-only changes |
+| `v` | mark the current file reviewed / unreviewed |
+| `V` | toggle all files reviewed (mark every file in the change set, or clear all marks) |
 | `i` | comment on the current line (or double-click an uncommented line; double-clicking a commented line toggles its fold) |
 | `m` | outdated mode: process outdated comments in this file (move/click pre-attach, Enter attach, } next { prev, x resolve (stays), d delete) |
 | `a` | reply to the comment thread on the current line |

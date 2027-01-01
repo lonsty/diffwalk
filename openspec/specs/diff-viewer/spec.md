@@ -398,3 +398,15 @@ diff 页 SHALL 接受 `C` 键把光标所在的代码行文本写出到系统剪
 #### Scenario: 树页切换影响 diff 页
 - **WHEN** 用户先按 `W` 隐藏仅空白文件，再打开 diff 页
 - **THEN** diff 页标题显示 `[ignore-ws]` 且隐藏文件上的评论未变为 outdated
+
+### Requirement: diff 页审阅键位与文档同步
+
+diff 页键位表 SHALL 新增 `v`（切换当前文件 reviewed）与 `V`（切换全部 reviewed）；diff 页 footer hint MUST 在 whitespace 提示之后含 `v reviewed`；README 键位块 MUST 含两行（`| \`v\` | mark the current file reviewed / unreviewed |`、`| \`V\` | toggle all files reviewed (mark every file in the change set, or clear all marks) |`），README Reviewing 段落 MUST 说明 diff 页可直接切换审阅标记。
+
+#### Scenario: 键位与 hint
+- **WHEN** 文件在 diff 页打开（非搜索/编辑/outdated 模态）
+- **THEN** footer hint 含 `v reviewed`，按 `v` 切换当前文件 reviewed，按 `V` 切换全部文件
+
+#### Scenario: 文档一致
+- **WHEN** 运行 `UPDATE_README=1 go test ./internal/ui -run TestReadmeKeymapUpToDate`
+- **THEN** README 键位块包含 `v` 与 `V` 两行
