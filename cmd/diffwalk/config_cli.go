@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/lonsty/diffwalk/internal/config"
@@ -22,6 +23,8 @@ const configUsage = `usage:
   diffwalk config path [--json|--jsonl]
   diffwalk config show [--json|--jsonl]
   diffwalk config init
+  diffwalk config set [--dry-run] [--json|--jsonl] KEY VALUE
+  diffwalk config unset [--dry-run] [--json|--jsonl] KEY [KEY...]
 
 path prints the global configuration file path
 ($XDG_CONFIG_HOME/diffwalk/config, default ~/.config/diffwalk/config) and
@@ -35,9 +38,18 @@ order. show reads the config file like the TUI: an unreadable or malformed
 file exits 1 naming the error.
 init writes the commented default config to the global path and never
 overwrites an existing file (exit 1 when one is already there).
+set validates KEY (base, compare, layout, theme, icons, whitespace) and
+VALUE (the same rules the file parser enforces, normalized to lowercase),
+replaces the key's line in place or appends it (a missing file starts from
+the default template), and writes atomically; comments and other keys are
+kept. unset removes the listed keys' assignment lines (a key that is not
+set is a no-op); unknown keys exit 2 before anything is written. Both accept
+--dry-run (print what would change, write nothing) and --json/--jsonl
+({path,key,value,changed} / {path,keys,removed,changed}, plus dryRun when
+previewing).
 --jsonl cannot be combined with --json (exit 2); unknown flags or
 subcommands exit 2. path and show are read-only; none create the database or
-any directory except init creating the config directory.
+any directory except init and set creating the config directory.
 `
 
 func runConfigCLI(args []string) int {
@@ -62,6 +74,10 @@ func (c *configCLI) run(args []string) int {
 		return c.cmdShow(rest)
 	case "init":
 		return c.cmdInit(rest)
+	case "set":
+		return c.cmdSet(rest)
+	case "unset":
+		return c.cmdUnset(rest)
 	default:
 		fmt.Fprintf(c.stderr, "diffwalk config: unknown subcommand %q\n\n%s", sub, configUsage)
 		return 2
@@ -328,5 +344,337 @@ func (c *configCLI) cmdInit(args []string) int {
 		return 1
 	}
 	fmt.Fprintf(c.stdout, "wrote %s\n", path)
+	return 0
+}
+
+type configSetResult struct {
+	Path    string `json:"path"`
+	Key     string `json:"key"`
+	Value   string `json:"value"`
+	Changed bool   `json:"changed"`
+	DryRun  bool   `json:"dryRun,omitempty"`
+}
+
+type configUnsetResult struct {
+	Path    string   `json:"path"`
+	Keys    []string `json:"keys"`
+	Removed []string `json:"removed"`
+	Changed bool     `json:"changed"`
+	DryRun  bool     `json:"dryRun,omitempty"`
+}
+
+// configEntryLine reports whether line is an active "key = value" assignment
+// for key (comments, blank lines and other keys do not match).
+func configEntryLine(line, key string) bool {
+	t := strings.TrimSpace(line)
+	if t == "" || strings.HasPrefix(t, "#") {
+		return false
+	}
+	eq := strings.IndexByte(t, '=')
+	if eq < 0 {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(t[:eq]), key)
+}
+
+// configInlineComment returns the " #..." suffix of an assignment line (the
+// part parseInto ignores) so set can keep it when rewriting the line.
+func configInlineComment(line string) string {
+	eq := strings.IndexByte(line, '=')
+	if eq < 0 {
+		return ""
+	}
+	val := line[eq+1:]
+	if i := strings.Index(val, " #"); i >= 0 {
+		return val[i:]
+	}
+	return ""
+}
+
+// setConfigLine replaces key's assignment line with "key = value" (keeping a
+// trailing inline comment when the old line had one) or appends one when key
+// is absent; every other line, including comments and blank lines, is kept
+// verbatim. A validated config file has at most one line per key.
+func setConfigLine(text, key, value string) string {
+	lines := strings.Split(text, "\n")
+	out := make([]string, 0, len(lines)+1)
+	replaced := false
+	for _, line := range lines {
+		if !replaced && configEntryLine(line, key) {
+			out = append(out, key+" = "+value+configInlineComment(line))
+			replaced = true
+			continue
+		}
+		out = append(out, line)
+	}
+	res := strings.Join(out, "\n")
+	if !replaced {
+		if res != "" && !strings.HasSuffix(res, "\n") {
+			res += "\n"
+		}
+		res += key + " = " + value + "\n"
+	}
+	return res
+}
+
+// unsetConfigLines removes every assignment line of the listed keys and
+// returns the text plus the keys whose lines were actually removed (in the
+// caller's key order).
+func unsetConfigLines(text string, keys []string) (string, []string) {
+	keySet := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		keySet[k] = true
+	}
+	lines := strings.Split(text, "\n")
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		dropped := false
+		for key := range keySet {
+			if configEntryLine(line, key) {
+				dropped = true
+				break
+			}
+		}
+		if !dropped {
+			out = append(out, line)
+		}
+	}
+	res := strings.Join(out, "\n")
+	removed := make([]string, 0, len(keys))
+	for _, key := range keys {
+		for _, line := range lines {
+			if configEntryLine(line, key) {
+				removed = append(removed, key)
+				break
+			}
+		}
+	}
+	return res, removed
+}
+
+// writeConfigAtomic replaces path with data through a same-directory temp
+// file and rename, preserving an existing file's mode (0644 for new files).
+func writeConfigAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	f, err := os.CreateTemp(dir, ".config.tmp-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Chmod(tmp, mode); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// readConfigForEdit loads the current config text for set/unset: a missing
+// file yields base (Template for set, "" for unset) and existed=false; an
+// unreadable or malformed existing file is an error so a broken file is
+// never rewritten silently.
+func readConfigForEdit(path string, missingBase string) (text string, existed bool, err error) {
+	data, rerr := os.ReadFile(path)
+	if rerr != nil {
+		if errors.Is(rerr, os.ErrNotExist) {
+			return missingBase, false, nil
+		}
+		return "", false, rerr
+	}
+	if _, lerr := config.LoadFile(path); lerr != nil {
+		return "", true, lerr
+	}
+	return string(data), true, nil
+}
+
+func (c *configCLI) cmdSet(args []string) int {
+	if c.subHelp(args) {
+		return 0
+	}
+	pf, err := parseFlags(args, nil, []string{"json", "jsonl", "dry-run"})
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk config set: %v\n", err)
+		return 2
+	}
+	if pf.bools["json"] && pf.bools["jsonl"] {
+		fmt.Fprintln(c.stderr, "diffwalk config set: --jsonl cannot be combined with --json")
+		return 2
+	}
+	if len(pf.pos) != 2 {
+		fmt.Fprintln(c.stderr, "diffwalk config set: usage: diffwalk config set [--dry-run] [--json|--jsonl] KEY VALUE")
+		return 2
+	}
+	rawKey, rawVal := pf.pos[0], pf.pos[1]
+	key := strings.ToLower(strings.TrimSpace(rawKey))
+	val, ok := config.Validate(key, rawVal)
+	if !ok {
+		if !configKeyKnown(key) {
+			fmt.Fprintf(c.stderr, "diffwalk config set: unknown key %q (use %s)\n", rawKey, strings.Join(config.Keys, ", "))
+		} else {
+			fmt.Fprintf(c.stderr, "diffwalk config set: invalid value %q for %s\n", rawVal, key)
+		}
+		return 2
+	}
+	path := config.Path()
+	if path == "" {
+		fmt.Fprintln(c.stderr, "diffwalk config set: cannot resolve the config path (HOME and XDG_CONFIG_HOME unset)")
+		return 1
+	}
+	text, _, err := readConfigForEdit(path, config.Template)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk config set: %v\n", err)
+		return 1
+	}
+	updated := setConfigLine(text, key, val)
+	changed := updated != text
+	dryRun := pf.bools["dry-run"]
+	if changed && !dryRun {
+		if err := writeConfigAtomic(path, []byte(updated)); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk config set: %v\n", err)
+			return 1
+		}
+	}
+	res := configSetResult{Path: path, Key: key, Value: val, Changed: changed, DryRun: dryRun}
+	if pf.bools["json"] || pf.bools["jsonl"] {
+		enc := json.NewEncoder(c.stdout)
+		if pf.bools["json"] {
+			enc.SetIndent("", "  ")
+		}
+		if err := enc.Encode(res); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk config set: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	if dryRun {
+		if changed {
+			fmt.Fprintf(c.stdout, "would set %s = %s\n", key, val)
+		} else {
+			fmt.Fprintf(c.stdout, "would set %s = %s (unchanged)\n", key, val)
+		}
+		return 0
+	}
+	if changed {
+		fmt.Fprintf(c.stdout, "set %s = %s in %s\n", key, val, path)
+	} else {
+		fmt.Fprintf(c.stdout, "%s = %s is already set\n", key, val)
+	}
+	return 0
+}
+
+// configKeyKnown reports whether key (already lowercased/trimmed) is one of
+// the accepted configuration keys.
+func configKeyKnown(key string) bool {
+	for _, k := range config.Keys {
+		if k == key {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *configCLI) cmdUnset(args []string) int {
+	if c.subHelp(args) {
+		return 0
+	}
+	pf, err := parseFlags(args, nil, []string{"json", "jsonl", "dry-run"})
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk config unset: %v\n", err)
+		return 2
+	}
+	if pf.bools["json"] && pf.bools["jsonl"] {
+		fmt.Fprintln(c.stderr, "diffwalk config unset: --jsonl cannot be combined with --json")
+		return 2
+	}
+	if len(pf.pos) == 0 {
+		fmt.Fprintln(c.stderr, "diffwalk config unset: usage: diffwalk config unset [--dry-run] [--json|--jsonl] KEY [KEY...]")
+		return 2
+	}
+	keys := make([]string, 0, len(pf.pos))
+	seenKey := map[string]bool{}
+	for _, raw := range pf.pos {
+		key := strings.ToLower(strings.TrimSpace(raw))
+		if !configKeyKnown(key) {
+			fmt.Fprintf(c.stderr, "diffwalk config unset: unknown key %q (use %s)\n", raw, strings.Join(config.Keys, ", "))
+			return 2
+		}
+		if seenKey[key] {
+			continue
+		}
+		seenKey[key] = true
+		keys = append(keys, key)
+	}
+	path := config.Path()
+	if path == "" {
+		fmt.Fprintln(c.stderr, "diffwalk config unset: cannot resolve the config path (HOME and XDG_CONFIG_HOME unset)")
+		return 1
+	}
+	text, existed, err := readConfigForEdit(path, "")
+	if err != nil {
+		fmt.Fprintf(c.stderr, "diffwalk config unset: %v\n", err)
+		return 1
+	}
+	updated, removed := unsetConfigLines(text, keys)
+	if !existed {
+		removed = []string{}
+	}
+	changed := existed && updated != text
+	dryRun := pf.bools["dry-run"]
+	if changed && !dryRun {
+		if err := writeConfigAtomic(path, []byte(updated)); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk config unset: %v\n", err)
+			return 1
+		}
+	}
+	if removed == nil {
+		removed = []string{}
+	}
+	res := configUnsetResult{Path: path, Keys: keys, Removed: removed, Changed: changed, DryRun: dryRun}
+	if pf.bools["json"] || pf.bools["jsonl"] {
+		enc := json.NewEncoder(c.stdout)
+		if pf.bools["json"] {
+			enc.SetIndent("", "  ")
+		}
+		if err := enc.Encode(res); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk config unset: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	if len(removed) == 0 {
+		fmt.Fprintln(c.stdout, "nothing to unset")
+		return 0
+	}
+	for _, key := range removed {
+		if dryRun {
+			fmt.Fprintf(c.stdout, "would unset %s\n", key)
+		} else {
+			fmt.Fprintf(c.stdout, "unset %s\n", key)
+		}
+	}
 	return 0
 }

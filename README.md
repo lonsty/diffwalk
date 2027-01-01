@@ -1842,6 +1842,8 @@ active.
 diffwalk config path [--json|--jsonl]   # path and whether it exists
 diffwalk config show [--json|--jsonl]   # effective settings and their source
 diffwalk config init                    # write the commented template (no overwrite)
+diffwalk config set [--dry-run] [--json|--jsonl] KEY VALUE
+diffwalk config unset [--dry-run] [--json|--jsonl] KEY [KEY...]
 ```
 
 - `path` prints `path:` and `exists:` lines (`--json`:
@@ -1859,6 +1861,21 @@ diffwalk config init                    # write the commented template (no overw
   defaults.
 - `init` writes the commented template, creating the config directory as
   needed, and never overwrites an existing file (exit 1 when one is there).
+- `set KEY VALUE` validates the key (`base`, `compare`, `layout`, `theme`,
+  `icons`, `whitespace`) and the value with the file parser's rules
+  (normalized to lowercase, e.g. `TRUE` is written as `true`), replaces the
+  key's line in place or appends it when absent, and keeps every comment and
+  other key. A missing config file starts from the default template. Writes
+  are atomic (temp file + rename). `--dry-run` prints `would set KEY = VALUE`
+  without writing; `--json` outputs `{path,key,value,changed}` (plus
+  `dryRun: true` when previewing). Unknown keys and invalid values exit 2
+  and leave the file untouched; a malformed existing file exits 1 and is
+  never rewritten.
+- `unset KEY [KEY...]` removes the listed keys' assignment lines, keeping
+  comments and other keys; a key that is not set is a no-op and unsetting a
+  missing file does not create it. Unknown keys exit 2 before writing.
+  `--dry-run` prints `would unset KEY` per removed key; `--json` outputs
+  `{path,keys,removed,changed}` (plus `dryRun: true` when previewing).
 - `--jsonl` with `--json`, unknown flags and unexpected arguments exit 2.
   `path` and `show` are read-only and never create the database or any
   directory.

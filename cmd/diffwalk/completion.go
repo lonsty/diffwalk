@@ -131,11 +131,13 @@ var completionGroups = []completionGroup{
 	},
 	{
 		name: "config",
-		subs: []string{"path", "show", "init", "help"},
+		subs: []string{"path", "show", "init", "set", "unset", "help"},
 		subFlags: map[string][]string{
-			"path": {"--json", "--jsonl"},
-			"show": {"--json", "--jsonl"},
-			"init": {},
+			"path":  {"--json", "--jsonl"},
+			"show":  {"--json", "--jsonl"},
+			"init":  {},
+			"set":   {"--dry-run", "--json", "--jsonl"},
+			"unset": {"--dry-run", "--json", "--jsonl"},
 		},
 	},
 }

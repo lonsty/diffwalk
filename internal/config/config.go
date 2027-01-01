@@ -257,3 +257,24 @@ func WriteDefault(path string) error {
 	}
 	return f.Close()
 }
+
+// Validate checks key and value with the same rules LoadFile applies and
+// returns the normalized form to write back: compare/layout/theme lowercase,
+// icons/whitespace lowercase boolean word, base trimmed. ok is false for an
+// unknown key or an invalid value.
+func Validate(key, val string) (string, bool) {
+	k := strings.ToLower(strings.TrimSpace(key))
+	v := strings.TrimSpace(val)
+	if !isKey(k) {
+		return "", false
+	}
+	if err := validateValue(k, v); err != nil {
+		return "", false
+	}
+	switch k {
+	case "base":
+		return v, true
+	default:
+		return strings.ToLower(v), true
+	}
+}
