@@ -980,7 +980,7 @@ diffwalk comment export [--json|--jsonl|--diff] [--include-resolved] [--include-
 diffwalk comment sessions [--json|--jsonl] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json|--jsonl] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as Claude]
-diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--sort path|total|open|resolved|outdated|unresolved|author|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--stale [--by-dir [--depth N]]] [--sort path|total|open|resolved|outdated|unresolved|author|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json|--jsonl] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--dry-run] [--json]
@@ -1374,7 +1374,14 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
   comma rules identical; all must match; empty values and an unknown
   `--status` exit 2, `--status` needs a known outdated state or exits 1) and
   counts only the matching comments; without filters it counts the whole
-  scope. It modifies nothing.
+  scope. `--stale` counts only outdated comments: counts and rows mirror
+  `--status outdated` (open/resolved always 0, total = outdated), combinable
+  with `--by-dir [--depth N]`, filters, sorting (except `--sort author`) and
+  paging; text adds a `stale: <N> outdated` line after `total:`, `--json`
+  adds `"stale": true`, and `--stale` is rejected with `--by-author` (exit 2)
+  and exits 1 with a `--stale cannot tell outdated state` hint when outdated
+  state is unknown (an explicit `--scope` not derived from the work tree). It
+  modifies nothing.
 - `review` prints a read-only combined panel of the range derived from the
   work tree, for scripts that want comment and review-mark state in one call:
   four scope header lines (`scope   : <key> (<mr|range>)`, `base    : <label>`,

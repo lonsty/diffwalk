@@ -27,7 +27,7 @@ const commentUsage = `usage:
   diffwalk comment sessions [--json|--jsonl] [--match QUERY]
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json|--jsonl] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as NAME]
-  diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--sort path|total|open|resolved|outdated|unresolved|author|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--stale [--by-dir [--depth N]]] [--sort path|total|open|resolved|outdated|unresolved|author|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json|--jsonl] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--dry-run] [--json]
@@ -171,7 +171,10 @@ per-path counts (optionally narrowed by --status/--path/--author/--text like lis
 --by-dir [--depth N] aggregates the rows by directory using the stats
 --by-dir key rule, replacing the per-path lines with per-directory lines and
 adding byDir/depth/dirs to --json; --depth needs --by-dir, --by-dir cannot
-combine with --sort updated);
+combine with --sort updated); --stale counts only outdated comments (counts and
+rows mirror --status outdated; combinable with --by-dir [--depth N], filters,
+sorting (except --sort author) and paging; --json adds "stale": true; rejected
+with --by-author and exits 1 when outdated state is unknown);
 summary changes no comments, scopes or marks (only scopes --prune deletes).
 Read-only subcommands (list, export, summary, show, scopes without --prune) and
 all --dry-run previews (resolve/reopen/delete, add, move, reply, edit, scopes --prune, send) open the
@@ -439,6 +442,7 @@ type cliSummary struct {
 	Depth         int                `json:"depth,omitempty"`
 	Dirs          *[]cliDirCounts    `json:"dirs,omitempty"`
 	ByAuthor      bool               `json:"byAuthor,omitempty"`
+	Stale         bool               `json:"stale,omitempty"`
 	Authors       *[]cliAuthorCounts `json:"authors,omitempty"`
 	Limit         *int               `json:"limit,omitempty"`
 	Offset        *int               `json:"offset,omitempty"`
@@ -982,6 +986,16 @@ func (c *commentCLI) statusKnownError(sub string, pf parsedFlags) {
 		return
 	}
 	fmt.Fprintf(c.stderr, "diffwalk comment %s: --status needs the comment scope to be derived from the current work tree (pass --base/--head so outdated state is known)\n", sub)
+}
+
+// staleKnownError prints the --stale unknown-outdated-state error, mirroring
+// statusKnownError (--stale counts only outdated comments).
+func (c *commentCLI) staleKnownError(sub string, pf parsedFlags) {
+	if pf.values["scope"] != "" {
+		fmt.Fprintf(c.stderr, "diffwalk comment %s: --stale cannot tell outdated state for an explicit --scope; drop --scope (or pass --base/--head instead so the scope is derived)\n", sub)
+		return
+	}
+	fmt.Fprintf(c.stderr, "diffwalk comment %s: --stale needs the comment scope to be derived from the current work tree (pass --base/--head so outdated state is known)\n", sub)
 }
 
 // sortStatusKnownError prints the --sort status unknown-outdated-state error:
@@ -2147,7 +2161,7 @@ func summaryCountLess(ca, cb int, pathA, pathB string) bool {
 // counts (optionally narrowed by the same --status/--path/--author/--text
 // filters as list) without modifying anything.
 func (c *commentCLI) cmdSummary(args []string) int {
-	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort", "since", "until", "depth", "limit", "offset"}, []string{"json", "jsonl", "reverse", "by-dir", "by-author"}, []string{"status", "path", "author", "text"})
+	pf, err := parseFlagsMulti(args, []string{"scope", "base", "head", "compare", "sort", "since", "until", "depth", "limit", "offset"}, []string{"json", "jsonl", "reverse", "by-dir", "by-author", "stale"}, []string{"status", "path", "author", "text"})
 	if err != nil {
 		fmt.Fprintf(c.stderr, "diffwalk comment summary: %v\n", err)
 		return 2
@@ -2158,6 +2172,12 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		fmt.Fprintln(c.stderr, "diffwalk comment summary: --by-dir cannot be combined with --by-author")
 		return 2
 	}
+	staleOnly := pf.bools["stale"]
+	if staleOnly && byAuthor {
+		fmt.Fprintln(c.stderr, "diffwalk comment summary: --stale cannot be combined with --by-author")
+		return 2
+	}
+
 	depth := 1
 	if raw, ok := pf.values["depth"]; ok {
 		if !byDir {
@@ -2210,6 +2230,10 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		fmt.Fprintln(c.stderr, "diffwalk comment summary: --sort updated only applies without --by-author")
 		return 2
 	}
+	if staleOnly && sortKey == "author" {
+		fmt.Fprintln(c.stderr, "diffwalk comment summary: --sort author only applies without --stale")
+		return 2
+	}
 	limit, offset, pageOK := parsePageFlags(c.stderr, "comment summary", pf)
 	if !pageOK {
 		return 2
@@ -2225,6 +2249,10 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		return 1
 	}
 	defer db.Close()
+	if staleOnly && !known {
+		c.staleKnownError("summary", pf)
+		return 1
+	}
 	if len(statusFilter) > 0 && !known {
 		c.statusKnownError("summary", pf)
 		return 1
@@ -2244,6 +2272,9 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		for id, cm := range comments[path] {
 			st := commentStatusType(cm.Resolved, known && outdated[path][id])
 			if len(filterSet) > 0 && !filterSet[st] {
+				continue
+			}
+			if staleOnly && st != "outdated" {
 				continue
 			}
 			if cm.UpdatedAt.After(latest) {
@@ -2365,6 +2396,7 @@ func (c *commentCLI) cmdSummary(args []string) int {
 			Depth:         byDirDepth(byDir, depth),
 			Dirs:          dirsPtr,
 			ByAuthor:      byAuthor,
+			Stale:         staleOnly,
 			Authors:       authorsPtr,
 			Limit:         limitPtr,
 			Offset:        offsetPtr,
@@ -2411,6 +2443,9 @@ func (c *commentCLI) cmdSummary(args []string) int {
 	} else {
 		// Outdated state is unknown, so the reported total is open+resolved.
 		fmt.Fprintf(c.stdout, "total: %d (open %d, resolved %d) · outdated unknown\n", total.Open+total.Resolved, total.Open, total.Resolved)
+	}
+	if staleOnly {
+		fmt.Fprintf(c.stdout, "stale: %d outdated\n", total.Outdated)
 	}
 	if byDir {
 		for _, dc := range *dirsPtr {
