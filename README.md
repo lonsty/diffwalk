@@ -705,6 +705,8 @@ the file to read when a terminal refuses OSC 52.
 | `Y` | send open comments to a running Claude Code session |
 | `C` | copy the current code line to the clipboard |
 | `1` / `2` / `3` | copy to the clipboard: 1 the code line (same as C), 2 the anchor path:line, 3 the file path |
+| `B` | toggle a session bookmark on the current line (in memory only; bookmarked rows show a marker) |
+| `'` | jump to the next bookmark (path, line order, wraps; opens the file when needed) |
 | `c` | switch compare mode and return to the tree (or the comments overview when the diff was opened from it) |
 | `b` / `h` | choose base / head ref and return to the tree |
 | `Esc` / `q` | back one level: clear the search query, then return to the tree (or to the comments overview when the diff was opened from it) |

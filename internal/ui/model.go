@@ -368,6 +368,15 @@ type searchState struct {
 	// hist holds each query/filter input's Up/Down history cursor for this
 	// session, keyed by textInputKind (nil until the first Enter).
 	hist map[textInputKind]*histBrowse
+	// bookmarks holds diff-page bookmarks per file path, keyed by anchorKey.
+	// They live only in memory for this session.
+	bookmarks map[string]map[string]bool
+	// pendingBookmark/pendingBookmarkPath are the anchor and file a bookmark
+	// jump asked to land on once that file's diff load finishes (consumed in
+	// applyDiffLoaded; cleared when another file is opened or the load fails).
+	pendingBookmark     string
+	pendingBookmarkPath string
+	pendingBookmarkSet  bool
 	// historyErr is the startup load error of history.json (shown once as a
 	// notice on the tree page; the UI keeps running with empty history).
 	historyErr error
@@ -1455,6 +1464,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.diffLoading = false
 		if msg.err != nil {
 			m.commentsPage.jumpSet = false
+			m.pendingBookmarkSet = false
+			m.pendingBookmark = ""
+			m.pendingBookmarkPath = ""
 			m.diffErr = msg.err.Error()
 			m.diffLines = nil
 			m.diffPlain = nil

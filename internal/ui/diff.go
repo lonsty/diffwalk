@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -142,6 +143,13 @@ func (m *model) openDiff(n *diff.TreeNode) tea.Cmd {
 	// A pending overview jump applies only to the load this openDiff starts.
 	if m.commentsPage.jumpSet && m.commentsPage.jumpPath != n.Path {
 		m.commentsPage.jumpSet = false
+	}
+	// A pending bookmark jump is only valid for its target file; opening any
+	// other file (or retrying) drops it.
+	if m.pendingBookmarkSet && m.pendingBookmarkPath != n.Path {
+		m.pendingBookmarkSet = false
+		m.pendingBookmark = ""
+		m.pendingBookmarkPath = ""
 	}
 	// Marking a file reviewed happens once the load confirms its content
 	// fingerprint; see applyDiffFingerprint. A file whose content changed
@@ -367,6 +375,7 @@ func (m *model) applyDiffLoaded(text []string, raw string) tea.Cmd {
 	m.rebuildDiffDisplay()
 	m.ensureDiffCursorVisible(m.diffVisibleRows())
 	m.applyCommentsJump()
+	m.applyBookmarkJump()
 	return m.refreshSearch(true)
 }
 
@@ -1053,6 +1062,247 @@ func (m model) diffCopyAnchor(k string) (tea.Model, tea.Cmd) {
 	m.writeClipboard(anchor)
 	m.setNotice(fmt.Sprintf("copied %s (%d chars)", anchor, utf8.RuneCountInString(anchor)))
 	return m, nil
+}
+
+// diffBookmarkKey (the B key) toggles a session bookmark on the current
+// commentable line (path + anchor). Bookmarks are in memory only.
+func (m model) diffBookmarkKey(k string) (tea.Model, tea.Cmd) {
+	if m.diffPath == "" {
+		m.setNotice("nothing to bookmark on this line")
+		return m, nil
+	}
+	mt, lineNo, ok := m.diffCopyCurrentAnchor()
+	if !ok {
+		m.setNotice("nothing to bookmark on this line")
+		return m, nil
+	}
+	key := anchorKey(mt.old, mt.new)
+	if m.bookmarks == nil {
+		m.bookmarks = map[string]map[string]bool{}
+	}
+	byAnchor := m.bookmarks[m.diffPath]
+	if byAnchor == nil {
+		byAnchor = map[string]bool{}
+		m.bookmarks[m.diffPath] = byAnchor
+	}
+	if byAnchor[key] {
+		delete(byAnchor, key)
+		if len(byAnchor) == 0 {
+			delete(m.bookmarks, m.diffPath)
+		}
+		m.setNotice(fmt.Sprintf("unbookmarked %s:%d", m.diffPath, lineNo))
+	} else {
+		byAnchor[key] = true
+		m.setNotice(fmt.Sprintf("bookmarked %s:%d", m.diffPath, lineNo))
+	}
+	m.rebuildDiffDisplay()
+	return m, nil
+}
+
+// bookmarkPos is one ordered bookmark target.
+type bookmarkPos struct {
+	path     string
+	key      string
+	old, new int
+	line     int
+}
+
+// parseAnchorKey decodes an AnchorKey ("n:<new>" or "o:<old>") into its old
+// and new line numbers (one side is always 0).
+func parseAnchorKey(key string) (old, new int) {
+	if strings.HasPrefix(key, "n:") {
+		new, _ = strconv.Atoi(key[2:])
+		return 0, new
+	}
+	if strings.HasPrefix(key, "o:") {
+		old, _ = strconv.Atoi(key[2:])
+		return old, 0
+	}
+	return 0, 0
+}
+
+// bookmarkList returns every bookmark ordered by path, then old, then new.
+func (m model) bookmarkList() []bookmarkPos {
+	paths := make([]string, 0, len(m.bookmarks))
+	for p, byAnchor := range m.bookmarks {
+		if len(byAnchor) > 0 {
+			paths = append(paths, p)
+		}
+	}
+	sort.Strings(paths)
+	out := make([]bookmarkPos, 0, len(paths))
+	for _, p := range paths {
+		var positions []bookmarkPos
+		for key := range m.bookmarks[p] {
+			o, n := parseAnchorKey(key)
+			line := n
+			if line == 0 {
+				line = o
+			}
+			positions = append(positions, bookmarkPos{path: p, key: key, old: o, new: n, line: line})
+		}
+		sort.Slice(positions, func(i, j int) bool {
+			if positions[i].line != positions[j].line {
+				return positions[i].line < positions[j].line
+			}
+			if positions[i].old != positions[j].old {
+				return positions[i].old < positions[j].old
+			}
+			return positions[i].new < positions[j].new
+		})
+		out = append(out, positions...)
+	}
+	return out
+}
+
+// currentAnchor returns the anchor meta and line numbers of the current diff
+// line (ok=false on non-commentable rows).
+func (m model) currentAnchor() (diffLineMeta, bool) {
+	mt, _, ok := m.diffCopyCurrentAnchor()
+	return mt, ok
+}
+
+// diffBookmarkNext (the ' key) jumps to the next bookmark in (path, line)
+// order, wrapping around; a bookmark in another file opens that file and lands
+// on the line once its load finishes. When the cursor is on a bookmarked line
+// the jump moves to the following bookmark; otherwise it goes to the first
+// bookmark after the current path/line (or wraps to the first).
+func (m model) diffBookmarkNext(k string) (tea.Model, tea.Cmd) {
+	list := m.bookmarkList()
+	if len(list) == 0 {
+		m.setNotice("no bookmarks")
+		return m, nil
+	}
+	curLine := 0
+	curKey := ""
+	if cur, ok := m.currentAnchor(); ok {
+		curLine = cur.new
+		if curLine == 0 {
+			curLine = cur.old
+		}
+		curKey = anchorKey(cur.old, cur.new)
+	}
+	onBookmarked := false
+	for _, b := range list {
+		if b.path == m.diffPath && curKey != "" && b.key == curKey {
+			onBookmarked = true
+			break
+		}
+	}
+	target := 0
+	afterCur := func(b bookmarkPos) bool {
+		if b.path != m.diffPath {
+			return b.path > m.diffPath
+		}
+		return b.line > curLine
+	}
+	if onBookmarked {
+		// Skip past the current bookmark: the first one strictly after it.
+		found := false
+		for i, b := range list {
+			if b.path == m.diffPath && b.key == curKey {
+				if i+1 < len(list) {
+					target = i + 1
+				}
+				found = true
+				break
+			}
+		}
+		if !found {
+			target = 0
+		}
+	} else if curLine > 0 || m.diffPath != "" {
+		for i, b := range list {
+			if afterCur(b) {
+				target = i
+				break
+			}
+		}
+	}
+	b := list[target]
+	if b.path == m.diffPath {
+		m.jumpToBookmark(b)
+		return m, nil
+	}
+	node := m.findTreeNodeForPath(b.path)
+	if node == nil {
+		m.setNotice("bookmark file is not in the change list: " + b.path)
+		return m, nil
+	}
+	m.pendingBookmark = b.key
+	m.pendingBookmarkPath = b.path
+	m.pendingBookmarkSet = true
+	cmd := m.openDiff(node)
+	return m, cmd
+}
+
+// jumpToBookmark moves the cursor to the bookmark's line in the current file
+// and rebuilds the display.
+func (m *model) jumpToBookmark(b bookmarkPos) {
+	idx := -1
+	for i, mt := range m.diffMeta {
+		if !mt.commentable {
+			continue
+		}
+		if anchorKey(mt.old, mt.new) == b.key {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		m.setNotice("bookmark line is not in this diff")
+		return
+	}
+	m.scrollToLine(idx)
+	m.rebuildDiffDisplay()
+	m.scrollToLine(idx)
+}
+
+// applyBookmarkJump lands a pending bookmark jump once the target file's diff
+// has loaded.
+func (m *model) applyBookmarkJump() {
+	if !m.pendingBookmarkSet {
+		return
+	}
+	key, path := m.pendingBookmark, m.pendingBookmarkPath
+	m.pendingBookmarkSet = false
+	m.pendingBookmark = ""
+	m.pendingBookmarkPath = ""
+	if path != "" && path != m.diffPath {
+		return
+	}
+	oldLine, newLine := parseAnchorKey(key)
+	m.jumpToBookmark(bookmarkPos{path: m.diffPath, key: key, old: oldLine, new: newLine})
+}
+
+// lineBookmarked reports whether the diff line at code index i carries a
+// bookmark in the current file.
+func (m model) lineBookmarked(i int) bool {
+	if i < 0 || i >= len(m.diffMeta) || m.diffPath == "" || m.bookmarks == nil {
+		return false
+	}
+	byAnchor := m.bookmarks[m.diffPath]
+	if len(byAnchor) == 0 {
+		return false
+	}
+	mt := m.diffMeta[i]
+	if mt.continuation {
+		// A wrapped continuation row shares the group start's anchor; mark
+		// only the first row of the group to avoid repeated markers.
+		return false
+	}
+	return byAnchor[anchorKey(mt.old, mt.new)]
+}
+
+// bookmarkMarker is the visible gutter prefix shown on a bookmarked diff row.
+func (m model) bookmarkMarker(lineIdx int) string {
+	if !m.lineBookmarked(lineIdx) {
+		return ""
+	}
+	if m.opts.Icons {
+		return fg(m.theme.Accent, "⚑ ")
+	}
+	return fg(m.theme.Accent, "* ")
 }
 
 func (m model) diffSend(k string) (tea.Model, tea.Cmd) {
@@ -1743,10 +1993,18 @@ func (m model) viewDiff() string {
 			} else {
 				line = withHover(line, selected, hovered, m.theme)
 			}
+			if marker := m.bookmarkMarker(d.codeIdx); marker != "" {
+				line = marker + line
+				fitted = false
+			}
 			if scrollable {
 				// Horizontal scroll: drop the first hoff visible columns of
-				// the already-styled code row, then clip to the viewport.
+				// the already-styled code row, then clip to the viewport; a
+				// bookmark marker stays pinned at the left edge.
 				line = clip(ansi.TruncateLeft(line, m.diffHOff, ""), w)
+				if marker := m.bookmarkMarker(d.codeIdx); marker != "" {
+					line = clip(marker+line, w)
+				}
 				view = append(view, line)
 				continue
 			}
