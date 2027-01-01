@@ -90,11 +90,13 @@ const (
 	commentsSortOpen
 	commentsSortOutdated
 	commentsSortReplies
+	commentsSortAuthor
 )
 
 var commentsSorts = []commentsSort{
 	commentsSortPath, commentsSortStatus, commentsSortUpdated,
 	commentsSortUnresolved, commentsSortOpen, commentsSortOutdated, commentsSortReplies,
+	commentsSortAuthor,
 }
 
 func (s commentsSort) next(dir int) commentsSort {
@@ -121,6 +123,8 @@ func (s commentsSort) label() string {
 		return "outdated"
 	case commentsSortReplies:
 		return "replies"
+	case commentsSortAuthor:
+		return "author"
 	}
 	return "path"
 }
@@ -315,10 +319,25 @@ func (m model) commentRows() []commentRow {
 			if na != nb {
 				return na > nb
 			}
+		case commentsSortAuthor:
+			aa, ab := overviewAuthorSortKey(a.c.RootAuthor()), overviewAuthorSortKey(b.c.RootAuthor())
+			if aa != ab {
+				return aa < ab
+			}
 		}
 		return commentRowPathLess(a, b)
 	})
 	return rows
+}
+
+// overviewAuthorSortKey is the overview's case-insensitive author sort key;
+// blank authors sort as "unknown" (matching the CLI's --sort author).
+func overviewAuthorSortKey(author string) string {
+	a := strings.ToLower(strings.TrimSpace(author))
+	if a == "" {
+		return "unknown"
+	}
+	return a
 }
 
 // unresolvedRank puts open and outdated ahead of resolved (0 vs 1).

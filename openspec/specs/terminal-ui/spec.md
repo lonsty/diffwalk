@@ -2144,3 +2144,11 @@ comments overview 页 SHALL 支持 `a` 键对选中评论线程打开内联回�
 #### Scenario: 概览回复的按键与渲染
 - **WHEN** 概览的回复编辑器打开时用户输入字符、`Enter`、`Esc` 或 `Ctrl+C`
 - **THEN** 按键进入编辑器而非触发概览快捷键（`o`/`s`/`x`/`d` 等不触发），编辑器盒体渲染在概览正文区域下方/覆盖正文并随宽度重排
+
+### Requirement: 评论概览排序循环增加 author
+
+comments overview 的 `o`/`O` 排序循环 SHALL 增加 `author` 模式（排在 `replies` 之后）：按根消息作者名不区分大小写升序（空白为 `unknown`），并列按默认 path 顺序；光标保持在选中评论上，footer 显示 `o sort: author`；keymap 文案与 README keymap 同步。
+
+#### Scenario: 概览按作者排序
+- **WHEN** 概览含 ann、bob 与空白作者的评论，用户按 `o` 循环到 `author`
+- **THEN** 行顺序为 ann、bob、unknown（并列路径顺序），footer 显示 `sort: author`，光标留在原评论

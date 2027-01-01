@@ -710,7 +710,7 @@ the file to read when a terminal refuses OSC 52.
 | `Ctrl+U` / `PgUp` | half page up |
 | `Enter` / `l` / `→` | jump to the comment's diff line |
 | `/` | filter comments by path, text or author: space-separated terms all match (AND, each term may hit any field; type to filter, Enter keeps, Esc clears) |
-| `o` / `O` | cycle comment sort: path / status / updated / unresolved / open / outdated / replies (O cycles backwards) |
+| `o` / `O` | cycle comment sort: path / status / updated / unresolved / open / outdated / replies / author (O cycles backwards) |
 | `s` / `S` | cycle comment state filter: all / open / resolved / outdated / unresolved (S cycles backwards) |
 | `a` | reply to the selected comment thread (inline reply editor) |
 | `x` | mark the selected comment resolved / reopened (with a text or state filter active: every visible comment) |
@@ -903,7 +903,8 @@ the overview and the cursor stays on the thread after saving).
 `status` (open, outdated, resolved, then path order), `updated` (most
 recently updated first — newest-first, unlike the CLI's ascending `--sort
 updated`), `unresolved` (open and outdated before resolved), `open` (open
-first), `outdated` (outdated first) and `replies` (most messages first);
+first), `outdated` (outdated first), `replies` (most messages first) and `author`
+(root author ascending, blank as `unknown`);
 ties fall back to path order; the cursor stays on the selected comment by
 path and id and a
 non-default sort shows `o sort: <mode>` in the footer. The sort survives a
@@ -935,12 +936,12 @@ list.
 through the same SQLite database the TUI uses, while the TUI is running:
 
 ```bash
-diffwalk comment list [--json|--jsonl|--count [--json]] [--sort path|line|created|updated|status|replies|unresolved|open|outdated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment list [--json|--jsonl|--count [--json]] [--sort path|line|created|updated|status|replies|author|unresolved|open|outdated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment export [--json|--jsonl|--diff] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment sessions [--json|--jsonl] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json|--jsonl] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as Claude]
-diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--sort path|total|open|resolved|outdated|unresolved|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--sort path|total|open|resolved|outdated|unresolved|author|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json|--jsonl] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--dry-run] [--json]
@@ -1227,7 +1228,8 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
 - `list --sort KEY` orders the filtered comments by `path` (default:
   path → line → created time → id), `line`, `created`, `updated`,
   `status` (open < outdated < resolved, then path → line → created → id),
-  `replies` (thread message count descending, then path order), `unresolved`
+  `replies` (thread message count descending, then path order), `author`
+  (root author, case-insensitive ascending, blank as `unknown`), `unresolved`
   (open and outdated before resolved, matching the TUI overview's sort),
   `open` (open rows first) or `outdated` (outdated rows first);
   `created`/`updated` sort ascending by time with the path order as
@@ -1242,7 +1244,8 @@ diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL 
   integer and `--offset` a non-negative integer, other values exit 2). `export` keeps the fixed path-grouped Markdown order.
 - `summary --sort KEY` orders the per-path lines by `path` (default),
   `total`, `open`, `resolved`, `outdated` or `unresolved` (that count
-  descending; `unresolved` counts open + outdated) or
+  descending; `unresolved` counts open + outdated), `author` (smallest root
+  author, blank as `unknown`; with `--by-author` the author name) or
   `updated` (latest update among the comments included by
   `--status`/filters, descending), ties broken by path; `--reverse` flips the
   final order (ties included); `--json`'s `paths` array, `--jsonl` and the

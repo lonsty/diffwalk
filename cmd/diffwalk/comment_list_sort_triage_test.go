@@ -244,10 +244,10 @@ func TestCommentListSortTriageCompletion(t *testing.T) {
 					break
 				}
 			}
-			if !strings.Contains(line, "--sort") || pos < 0 || pos+3 >= len(fields) {
+			if !strings.Contains(line, "--sort") || pos < 0 || pos+4 >= len(fields) {
 				continue
 			}
-			if fields[pos+1] == "unresolved" && fields[pos+2] == "open" && fields[pos+3] == "outdated" {
+			if fields[pos+1] == "author" && fields[pos+2] == "unresolved" && fields[pos+3] == "open" && fields[pos+4] == "outdated" {
 				found = true
 			}
 		}

@@ -21,12 +21,12 @@ import (
 )
 
 const commentUsage = `usage:
-  diffwalk comment list [--json|--jsonl|--count [--json]] [--sort path|line|created|updated|status|replies|unresolved|open|outdated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment list [--json|--jsonl|--count [--json]] [--sort path|line|created|updated|status|replies|author|unresolved|open|outdated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment export [--json|--jsonl|--diff] [--include-resolved] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment sessions [--json|--jsonl] [--match QUERY]
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json|--jsonl] [--empty] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as NAME]
-  diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--sort path|total|open|resolved|outdated|unresolved|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--sort path|total|open|resolved|outdated|unresolved|author|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json|--jsonl] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--dry-run] [--json]
@@ -222,14 +222,15 @@ with explicit ids; --count prints only the number of matching comments, and
 --count --json prints {total, open, resolved, outdated, outdatedKnown} for the
 filtered/paged entries instead. list --sort orders
 entries by path (default), line, created, updated, status (open, outdated,
-resolved), replies (thread message count descending), unresolved (open and
+resolved), replies (thread message count descending), author (root author,
+case-insensitive, blank as unknown), unresolved (open and
 outdated before resolved), open (open first) or outdated (outdated first),
 and --reverse flips the final order; open/outdated need a derived scope like
 status; list --limit N and --offset N
 page the ordered result (offset skips the first N entries, limit keeps at most
 N; both apply to text, --json, --jsonl and --count; invalid values exit 2);
 summary --sort orders its path lines by path (default), total, open, resolved,
-outdated, unresolved (open+outdated) (counts descending) or updated (latest comment), and --reverse flips
+outdated, unresolved (open+outdated) (counts descending), author (smallest root author) or updated (latest comment), and --reverse flips
 the final order; --limit N and --offset N page the path lines (with --by-dir
 the dir lines, or with --by-author the author lines) while total and the other
 counts stay full; --json echoes
@@ -370,6 +371,9 @@ type cliPathCounts struct {
 	// comments counted for this path; it feeds --sort updated and is not
 	// part of the JSON output.
 	LatestUpdated time.Time `json:"-"`
+	// AuthorKey is the smallest root-author sort key among the row's counted
+	// comments; it feeds --sort author and is not part of the JSON output.
+	AuthorKey string `json:"-"`
 }
 
 type cliDirCounts struct {
@@ -1525,7 +1529,17 @@ func sortCommentEntries(items []commentEntry) {
 }
 
 // cliSortKeys are the accepted --sort values for list.
-var cliSortKeys = []string{"path", "line", "created", "updated", "status", "replies", "unresolved", "open", "outdated"}
+var cliSortKeys = []string{"path", "line", "created", "updated", "status", "replies", "author", "unresolved", "open", "outdated"}
+
+// commentAuthorSortKey is the case-insensitive author sort key; blank
+// authors sort as "unknown" (the same label --by-author shows).
+func commentAuthorSortKey(author string) string {
+	a := strings.ToLower(strings.TrimSpace(author))
+	if a == "" {
+		return "unknown"
+	}
+	return a
+}
 
 // listSortNeedsOutdated reports whether a list --sort key orders comments by
 // their outdated state (status, open, outdated).
@@ -1614,6 +1628,14 @@ func sortCommentEntriesBy(items []commentEntry, key string, outdated map[string]
 			ni, nj := len(items[i].c.Messages), len(items[j].c.Messages)
 			if ni != nj {
 				return ni > nj
+			}
+			return commentPathLess(items[i], items[j])
+		}
+	case "author":
+		less = func(i, j int) bool {
+			ai, aj := commentAuthorSortKey(items[i].c.RootAuthor()), commentAuthorSortKey(items[j].c.RootAuthor())
+			if ai != aj {
+				return ai < aj
 			}
 			return commentPathLess(items[i], items[j])
 		}
@@ -2034,10 +2056,12 @@ func nonEmpty(s, fallback string) string {
 }
 
 // cliSummarySortKeys are the accepted --sort values for summary.
-var cliSummarySortKeys = []string{"path", "total", "open", "resolved", "outdated", "unresolved", "updated"}
+var cliSummarySortKeys = []string{"path", "total", "open", "resolved", "outdated", "unresolved", "author", "updated"}
 
 // sortSummaryPaths orders the summary's per-path counts: path ascending
-// (default), total/open/resolved/outdated descending or latest comment update
+// (default), total/open/resolved/outdated descending, unresolved
+// (open+outdated) descending, author (the row's smallest root-author sort key
+// ascending, populated in cmdSummary's AuthorKey) or latest comment update
 // descending, with the path ascending as tie-breaker; reverse flips the final
 // order (ties included).
 func sortSummaryPaths(paths []cliPathCounts, key string, reverse bool) {
@@ -2061,6 +2085,13 @@ func sortSummaryPaths(paths []cliPathCounts, key string, reverse bool) {
 	case "unresolved":
 		sort.SliceStable(paths, func(i, j int) bool {
 			return summaryCountLess(paths[i].Open+paths[i].Outdated, paths[j].Open+paths[j].Outdated, paths[i].Path, paths[j].Path)
+		})
+	case "author":
+		sort.SliceStable(paths, func(i, j int) bool {
+			if paths[i].AuthorKey != paths[j].AuthorKey {
+				return paths[i].AuthorKey < paths[j].AuthorKey
+			}
+			return paths[i].Path < paths[j].Path
 		})
 	case "updated":
 		sort.SliceStable(paths, func(i, j int) bool {
@@ -2195,6 +2226,7 @@ func (c *commentCLI) cmdSummary(args []string) int {
 	for _, path := range sortedCommentPaths(comments) {
 		cnt := comment.Counts{}
 		var latest time.Time
+		authorKey := ""
 		for id, cm := range comments[path] {
 			st := commentStatusType(cm.Resolved, known && outdated[path][id])
 			if len(filterSet) > 0 && !filterSet[st] {
@@ -2202,6 +2234,9 @@ func (c *commentCLI) cmdSummary(args []string) int {
 			}
 			if cm.UpdatedAt.After(latest) {
 				latest = cm.UpdatedAt
+			}
+			if ak := commentAuthorSortKey(cm.RootAuthor()); authorKey == "" || ak < authorKey {
+				authorKey = ak
 			}
 			switch st {
 			case "outdated":
@@ -2219,7 +2254,7 @@ func (c *commentCLI) cmdSummary(args []string) int {
 				key := strings.ToLower(author)
 				a := authorAgg[key]
 				if a == nil {
-					a = &cliPathCounts{Path: author}
+					a = &cliPathCounts{Path: author, AuthorKey: key}
 					authorAgg[key] = a
 				}
 				a.Total++
@@ -2241,7 +2276,7 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		total.Outdated += cnt.Outdated
 		paths = append(paths, cliPathCounts{
 			Path: path, Total: cnt.Total(), Open: cnt.Open, Resolved: cnt.Resolved, Outdated: cnt.Outdated,
-			LatestUpdated: latest,
+			LatestUpdated: latest, AuthorKey: authorKey,
 		})
 	}
 	var authorsPtr *[]cliAuthorCounts
@@ -2259,8 +2294,11 @@ func (c *commentCLI) cmdSummary(args []string) int {
 			key := statsDirKeyDepth(pc.Path, depth)
 			a := agg[key]
 			if a == nil {
-				a = &cliPathCounts{Path: key}
+				a = &cliPathCounts{Path: key, AuthorKey: pc.AuthorKey}
 				agg[key] = a
+			}
+			if pc.AuthorKey != "" && (a.AuthorKey == "" || pc.AuthorKey < a.AuthorKey) {
+				a.AuthorKey = pc.AuthorKey
 			}
 			a.Total += pc.Total
 			a.Open += pc.Open

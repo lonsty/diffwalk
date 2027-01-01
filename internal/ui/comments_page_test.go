@@ -1209,10 +1209,11 @@ func TestCommentsOverviewSortTriageKeys(t *testing.T) {
 	if got := paths(); got != "a.txt,b.txt,c.txt,d.txt" {
 		t.Fatalf("path order = %s", got)
 	}
-	// o: status -> updated -> unresolved -> open -> outdated -> replies.
+	// o: status -> updated -> unresolved -> open -> outdated -> replies ->
+	// author.
 	for _, want := range []commentsSort{
 		commentsSortStatus, commentsSortUpdated, commentsSortUnresolved,
-		commentsSortOpen, commentsSortOutdated, commentsSortReplies,
+		commentsSortOpen, commentsSortOutdated, commentsSortReplies, commentsSortAuthor,
 	} {
 		nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
 		m = nm.(model)
@@ -1254,10 +1255,10 @@ func TestCommentsOverviewSortTriageKeys(t *testing.T) {
 	if commentsSortHint(m).skip != true {
 		t.Fatal("path sort should skip the footer hint")
 	}
-	// O from path goes backwards to replies, then outdated, open, unresolved,
-	// updated, status, path.
+	// O from path goes backwards to author, replies, then outdated, open,
+	// unresolved, updated, status, path.
 	wantBack := []commentsSort{
-		commentsSortReplies, commentsSortOutdated, commentsSortOpen,
+		commentsSortAuthor, commentsSortReplies, commentsSortOutdated, commentsSortOpen,
 		commentsSortUnresolved, commentsSortUpdated, commentsSortStatus, commentsSortPath,
 	}
 	for _, want := range wantBack {

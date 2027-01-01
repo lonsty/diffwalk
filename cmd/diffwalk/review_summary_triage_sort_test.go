@@ -193,7 +193,7 @@ func TestReviewSummaryTriageCompletion(t *testing.T) {
 			t.Fatalf("%s: code=%d stderr=%q", shell, code, errs)
 		}
 		// The summary --sort value hints list unresolved.
-		if !strings.Contains(out, "path total open resolved outdated unresolved updated") {
+		if !strings.Contains(out, "path total open resolved outdated unresolved author updated") {
 			t.Fatalf("%s missing summary unresolved sort hint", shell)
 		}
 		if !strings.Contains(out, "path size added deleted status low reviewed unreviewed comments open outdated unresolved") {
