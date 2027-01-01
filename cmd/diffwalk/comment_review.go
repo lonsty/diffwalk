@@ -145,6 +145,9 @@ func (c *commentCLI) cmdReview(args []string) int {
 	if !c.validateAuthorFilters("review", pf) {
 		return 2
 	}
+	if !c.validatePathFilters("review", pf) {
+		return 2
+	}
 	if !c.validateTextFilters("review", pf) {
 		return 2
 	}

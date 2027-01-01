@@ -1218,7 +1218,19 @@ database or the config file).
   requires a derivable scope so outdated state is known. `list` and `export` also accept
   a repeatable or comma-separated `--path PATH` that keeps only comments whose
   path equals PATH or sits under that directory prefix (`dir`, `dir/`,
-  `dir//` and `./dir` match `dir/b.txt`, not `dirty.txt`); `--path` combines with `--status`, an empty
+  `dir//` and `./dir` match `dir/b.txt`, not `dirty.txt`). A `--path` value
+  carrying `*`, `?` or a `[...]` character class (a `[` with a closing `]`)
+  is instead a gitignore-style glob with the same semantics as
+  `mark add --path` / `stats --path` (`*`/`?`/`[...]` within one path
+  segment, `**` across segments, case-sensitive, leading `./` ignored;
+  e.g. `--path '**/*_test.go'` or `--path 'pkg/*'`); each flag is one whole
+  pattern when it is a glob, so a comma inside `[...]` (like
+  `--path 'pkg/x[_,]*'`) stays part of the class, while plain values still
+  split on commas. A literal prefix match always wins first, so a real
+  directory such as `app/[slug]` keeps matching by prefix; an unclosed `[` is
+  a plain prefix too. Plain and glob values combine as a union, and a
+  malformed glob (such as a trailing slash) exits with code 2
+  (`invalid --path pattern`). `--path` combines with `--status`, an empty
   `--path=` exits with code 2, and a filtered-out empty `list` prints
   `no comments` without the stored-scopes hint. `list`, `export`,
   `resolve --all` and `reopen --all` also accept repeatable `--author NAME`

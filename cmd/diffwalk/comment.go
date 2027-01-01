@@ -224,7 +224,12 @@ object per id in input order, a single id as one line, and cannot be combined
 with --json).
 --status filters list/export/summary/review/delete to open, resolved, outdated or unresolved (open+outdated) comments
 (repeatable or comma-separated); --path filters to a file or directory prefix
-(repeatable or comma-separated); --since/--until filter by creation time
+for plain values, or a gitignore-style glob when the value contains * ? or a
+[...] character class (a [ with a closing ]) -- the mark/stats --path syntax:
+* / ? / [...] within one segment, ** across segments, case-sensitive, one
+whole pattern per flag for globs, repeatable or comma-separated for plain
+values, union of values; a literal prefix match wins first and malformed
+globs (trailing slash) exit 2; --since/--until filter by creation time
 (window, see below); --author filters by root message author
 (case-insensitive, repeatable; one name per --author flag so names containing
 commas work; with resolve/reopen --all it narrows the batch); --text filters
@@ -810,6 +815,14 @@ func parseFlagsMulti(args []string, valueFlags, boolFlags, multiFlags []string) 
 			p.bools["__seen_"+key] = true
 			return
 		}
+		if key == "path" && isGlobPathFilter(val) {
+			// A glob --path is one whole pattern (like mark/stats --path):
+			// commas inside a character class such as [a,b].txt must not
+			// split it into two broken patterns.
+			p.multi[key] = append(p.multi[key], strings.TrimSpace(val))
+			p.bools["__seen_"+key] = true
+			return
+		}
 		for _, v := range strings.Split(val, ",") {
 			if v = strings.TrimSpace(v); v != "" {
 				p.multi[key] = append(p.multi[key], v)
@@ -1082,21 +1095,84 @@ func cleanPathFilter(f string) string {
 	return strings.TrimSuffix(string(out), "/")
 }
 
+// isGlobPathFilter reports whether a --path value is a glob pattern: any
+// value carrying * or ? anywhere, or a [...] character class (a [ with a
+// closing ] after it). Plain values, including a literal "[" with no closing
+// bracket (framework routes like app/[slug]/page.tsx), keep the directory/
+// file prefix semantics.
+func isGlobPathFilter(f string) bool {
+	if strings.ContainsAny(f, "*?") {
+		return true
+	}
+	if i := strings.IndexByte(f, '['); i >= 0 {
+		return strings.IndexByte(f[i+1:], ']') >= 0
+	}
+	return false
+}
+
+// globPathFilter normalizes a glob --path value like the file paths it is
+// matched against: leading "./" and "/" are dropped so "./pkg/*" and "/pkg/*"
+// mean "pkg/*". A trailing slash is kept so validation rejects it like
+// mark/stats --path do; an empty result leaves the raw value so validation
+// can reject it.
+func globPathFilter(f string) string {
+	for {
+		switch {
+		case strings.HasPrefix(f, "./"):
+			f = f[2:]
+		case strings.HasPrefix(f, "/"):
+			f = f[1:]
+		default:
+			return f
+		}
+		if f == "" {
+			return f
+		}
+	}
+}
+
+// validatePathFilters checks every glob --path value (see isGlobPathFilter)
+// against the same gitignore-style syntax mark/stats use, so a malformed
+// pattern is a usage error (exit 2) instead of silently matching nothing.
+// Plain prefix values are accepted as before.
+func (c *commentCLI) validatePathFilters(sub string, pf parsedFlags) bool {
+	for _, f := range pf.multi["path"] {
+		if !isGlobPathFilter(f) {
+			continue
+		}
+		pat := globPathFilter(f)
+		if pat == "" {
+			fmt.Fprintf(c.stderr, "diffwalk comment %s: invalid --path pattern %q\n", sub, f)
+			return false
+		}
+		if err := validateMarkGlob(pat); err != nil {
+			fmt.Fprintf(c.stderr, "diffwalk comment %s: invalid --path pattern %q: %v\n", sub, f, err)
+			return false
+		}
+	}
+	return true
+}
+
 // cliPathMatches reports whether path matches any --path filter: an exact
-// file match or a directory prefix (a filter with a trailing slash, or a
-// target path directly under the filter directory). A filter cleaning to
-// empty never matches.
+// file match or a directory prefix for plain values (a filter with a trailing
+// slash, or a target path directly under the filter directory), or a
+// gitignore-style glob for values with * ? [ (matchMarkGlob, the same
+// semantics as mark/stats --path). A filter cleaning to empty never matches.
 func cliPathMatches(path string, filters []string) bool {
 	if len(filters) == 0 {
 		return true
 	}
 	for _, f := range filters {
-		base := cleanPathFilter(f)
-		if base == "" {
-			continue
-		}
-		if path == base || strings.HasPrefix(path, base+"/") {
+		// A literal prefix match always wins first: a real directory named
+		// app/[slug] keeps matching even though [slug] is also a valid
+		// character class.
+		if base := cleanPathFilter(f); base != "" && (path == base || strings.HasPrefix(path, base+"/")) {
 			return true
+		}
+		if isGlobPathFilter(f) {
+			if pat := globPathFilter(f); pat != "" && matchMarkGlob(path, pat) {
+				return true
+			}
 		}
 	}
 	return false
@@ -1328,6 +1404,9 @@ func (c *commentCLI) cmdExport(args []string) int {
 		return 2
 	}
 	if !c.validateAuthorFilters("export", pf) {
+		return 2
+	}
+	if !c.validatePathFilters("export", pf) {
 		return 2
 	}
 	if !c.validateTextFilters("export", pf) {
@@ -1956,6 +2035,9 @@ func (c *commentCLI) cmdList(args []string) int {
 	if !c.validateAuthorFilters("list", pf) {
 		return 2
 	}
+	if !c.validatePathFilters("list", pf) {
+		return 2
+	}
 	if !c.validateTextFilters("list", pf) {
 		return 2
 	}
@@ -2278,6 +2360,9 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		return 2
 	}
 	if !c.validateAuthorFilters("summary", pf) {
+		return 2
+	}
+	if !c.validatePathFilters("summary", pf) {
 		return 2
 	}
 	if !c.validateTextFilters("summary", pf) {
@@ -4857,6 +4942,9 @@ func (c *commentCLI) cmdResolve(args []string, resolved bool) int {
 	if !c.validateAuthorFilters(sub, pf) {
 		return 2
 	}
+	if !c.validatePathFilters(sub, pf) {
+		return 2
+	}
 	if !c.validateTextFilters(sub, pf) {
 		return 2
 	}
@@ -5383,6 +5471,9 @@ func (c *commentCLI) cmdDelete(args []string) int {
 		return 2
 	}
 	if !c.validateAuthorFilters(sub, pf) {
+		return 2
+	}
+	if !c.validatePathFilters(sub, pf) {
 		return 2
 	}
 	if !c.validateTextFilters(sub, pf) {

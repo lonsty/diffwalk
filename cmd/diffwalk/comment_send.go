@@ -221,6 +221,9 @@ func (c *commentCLI) cmdSend(args []string) int {
 	if !c.validateAuthorFilters("send", pf) {
 		return 2
 	}
+	if !c.validatePathFilters("send", pf) {
+		return 2
+	}
 	if !c.validateTextFilters("send", pf) {
 		return 2
 	}
