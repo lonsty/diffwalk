@@ -364,6 +364,9 @@ type diffState struct {
 
 // searchState is the diff page search unit: query, matches and current match.
 type searchState struct {
+	// hist holds each query/filter input's Up/Down history cursor for this
+	// session, keyed by textInputKind (nil until the first Enter).
+	hist         map[textInputKind]*histBrowse
 	searchMode   bool
 	searchQuery  string
 	searchCursor int   // rune cursor in the diff search input

@@ -354,7 +354,37 @@ func (l *lineInput) editLineInput(k string) (handled, changed bool) {
 // query/filter, Esc clears the query/filter and leaves the input.
 // Non-printable keys are consumed so page shortcuts never fire while typing.
 func (m model) applyTextInput(k string) (tea.Model, tea.Cmd) {
-	switch m.textInputKind() {
+	kind := m.textInputKind()
+	// Up/Down browse committed queries for every query/filter input (the
+	// line-number jump keeps no history and keeps its own key handling).
+	// Without any committed query yet the key falls through to the page
+	// handler (which consumes it like before).
+	if kind != inputDiffJump && (k == "up" || k == "down") {
+		if h := m.historyFor(kind); len(h.entries) > 0 {
+			li := m.activeLineInput()
+			var next string
+			var changed bool
+			if k == "up" {
+				next, changed = h.up(li.text)
+			} else {
+				next, changed = h.down(li.text)
+			}
+			if changed {
+				li.set(next)
+				cmd := m.setPageLineInput(li, true)
+				return m, cmd
+			}
+			return m, nil
+		}
+	}
+	// Enter commits a non-blank query to the input's history before the page
+	// handles it (Esc clears the query but leaves the history alone).
+	if k == "enter" && kind != inputDiffJump {
+		if h := m.historyFor(kind); h != nil {
+			h.push(m.activeLineInput().text)
+		}
+	}
+	switch kind {
 	case inputTreeFilter:
 		return m.applyTreeFilterKey(k)
 	case inputDiffJump:
