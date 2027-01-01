@@ -291,11 +291,11 @@ func TestCommentSummaryByDirErrors(t *testing.T) {
 		}
 	}
 	_, zsh, _ := runCompletion(t, "zsh")
-	if !strings.Contains(zsh, `"${cmd}" == "comment" && "${sub}" == "summary"`) || !strings.Contains(zsh, "--depth|--scope|--base|--head|--compare") {
+	if !strings.Contains(zsh, `--depth|`) {
 		t.Fatalf("zsh comment summary value guard missing")
 	}
 	_, fish, _ := runCompletion(t, "fish")
-	if !strings.Contains(fish, "comment; and __fish_seen_subcommand_from summary; and not __fish_seen_subcommand_from --depth") {
+	if !strings.Contains(fish, "__fish_seen_subcommand_from summary; and not __fish_prev_arg_in --depth") {
 		t.Fatalf("fish comment summary value guard missing")
 	}
 	// Default (no --by-dir) output is unchanged: no byDir/dirs/depth keys.

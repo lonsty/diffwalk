@@ -181,8 +181,8 @@ func TestCommentResolveBatchCompletion(t *testing.T) {
 	var resFlags []string
 	for _, g := range completionGroups {
 		if g.name == "comment" {
-			resFlags = append(resFlags, g.subFlags["resolve"]...)
-			resFlags = append(resFlags, g.subFlags["reopen"]...)
+			resFlags = append(resFlags, optNames(g.subOpts["resolve"])...)
+			resFlags = append(resFlags, optNames(g.subOpts["reopen"])...)
 		}
 	}
 	joined := strings.Join(resFlags, " ")

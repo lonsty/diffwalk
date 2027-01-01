@@ -2003,8 +2003,10 @@ diffwalk completion fish > ~/.config/fish/completions/diffwalk.fish
 
 It completes the top-level options and subcommands (`comment`, `ignore`,
 `mark`, `completion`, `doctor`, `stats`, `config`), each subcommand's sub-subcommands and flags, and the
-fixed values of `--compare` (`two-dot`/`three-dot`) and `--status`
-(`open`/`resolved`/`outdated`) at every level where they apply. The zsh
+fixed values of value-taking options (`--compare`, `--status`, `--sort`,
+`--source`) at every level where they apply: after such an option only its
+values are offered, and after a free-form value option (`--path`, `--base`,
+`--limit`, ...) no flag words are offered. The zsh
 script registers itself with `compdef`, so `eval "$(diffwalk completion zsh)"`
 works as well as dropping it on `fpath`. The command is read-only and never touches a
 repository or the database; `completion help` prints usage (exit 0) and an

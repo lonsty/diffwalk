@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -140,5 +141,131 @@ func TestCompletionUsageLineInHelp(t *testing.T) {
 	// The top-level usage head advertises the completion subcommand.
 	if !strings.Contains(usageHead, "diffwalk completion <bash|zsh|fish>") {
 		t.Fatalf("usageHead missing completion line")
+	}
+}
+
+// TestCompletionValueOptionOnlyOffersItsValues guards that after a
+// value-taking option each shell offers only that option's values (or
+// nothing for free-form options) instead of the subcommand's flag list.
+func TestCompletionValueOptionOnlyOffersItsValues(t *testing.T) {
+	cases := []struct {
+		shell string
+		want  []string
+	}{
+		{"bash", []string{
+			`--sort) COMPREPLY=( $(compgen -W "path line created updated status replies author unresolved open outdated" -- "${cur}") ); return 0 ;;`,
+			`--status) COMPREPLY=( $(compgen -W "open resolved outdated unresolved" -- "${cur}") ); return 0 ;;`,
+			"--base|--head|--path|--depth|--limit|--offset) return 0 ;;",
+		}},
+		{"zsh", []string{
+			`--sort) compadd -- path line created updated status replies author unresolved open outdated ; return ;;`,
+			`--status) compadd -- open resolved outdated unresolved ; return ;;`,
+			`--base|--head|--path|--depth|--limit|--offset) return ;;`,
+		}},
+		{"fish", []string{
+			`__fish_prev_arg_in --sort' -l 'sort' -x -a 'path line created updated status replies author unresolved open outdated'`,
+			`__fish_prev_arg_in --status' -l 'status' -x -a 'open resolved outdated unresolved'`,
+			`__fish_seen_subcommand_from stats; and not __fish_prev_arg_in --base --head --path --depth --limit --offset --sort --compare' -a '--json --jsonl --by-dir --by-status --by-file --reverse`,
+		}},
+	}
+	for _, tc := range cases {
+		_, out, _ := runCompletion(t, tc.shell)
+		for _, want := range tc.want {
+			if !strings.Contains(out, want) {
+				t.Fatalf("%s script missing value completion rule:\n%s", tc.shell, want)
+			}
+		}
+		// send --status offers only open.
+		if tc.shell == "bash" && !strings.Contains(out, `"comment:send") case "${prev}" in --status) COMPREPLY=( $(compgen -W "open" -- "${cur}") ); return 0 ;;`) {
+			t.Fatalf("bash send --status rule should offer only open")
+		}
+		if tc.shell == "zsh" && !strings.Contains(out, `"comment:send") case "${words[CURRENT-1]}" in --status) compadd -- open ; return ;;`) {
+			t.Fatalf("zsh send --status rule should offer only open")
+		}
+		if tc.shell == "fish" && !strings.Contains(out, `__fish_prev_arg_in --status' -l 'status' -x -a 'open'`) {
+			t.Fatalf("fish send --status rule should offer only open")
+		}
+	}
+}
+
+// TestCompletionNoDuplicateValueWords guards the flag lists no longer mix
+// value words next to the flags (values come only from the value rules).
+func TestCompletionNoDuplicateValueWords(t *testing.T) {
+	_, bashOut, _ := runCompletion(t, "bash")
+	if !strings.Contains(bashOut, `"comment:list") case "${prev}" in --sort)`) {
+		t.Fatalf("bash comment:list missing --sort value rule")
+	}
+	if strings.Contains(bashOut, `COMPREPLY=( $(compgen -W "--json --jsonl --count --sort --reverse --limit --offset --status --path --author --text --since --until --scope --base --head --compare path line`) {
+		t.Fatalf("bash comment:list still mixes --sort values into the flag list")
+	}
+	_, zshOut, _ := runCompletion(t, "zsh")
+	if strings.Contains(zshOut, `'--compare' 'path' 'line'`) {
+		t.Fatalf("zsh flag list still mixes values next to flags")
+	}
+}
+
+// TestCompletionScriptsPassShellSyntax runs bash -n and zsh -n over the
+// generated scripts so malformed shell cannot ship.
+func TestCompletionScriptsPassShellSyntax(t *testing.T) {
+	job := t.TempDir()
+	bashPath := filepath.Join(job, "comp.bash")
+	zshPath := filepath.Join(job, "comp.zsh")
+	_, bashScript, _ := runCompletion(t, "bash")
+	_, zshScript, _ := runCompletion(t, "zsh")
+	if err := os.WriteFile(bashPath, []byte(bashScript), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(zshPath, []byte(zshScript), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if bashBin, err := exec.LookPath("bash"); err == nil {
+		if out, err := exec.Command(bashBin, "-n", bashPath).CombinedOutput(); err != nil {
+			t.Fatalf("bash -n failed: %v\n%s", err, out)
+		}
+	} else {
+		t.Log("bash not found; skipping bash -n")
+	}
+	if zshBin, err := exec.LookPath("zsh"); err == nil {
+		if out, err := exec.Command(zshBin, "-n", zshPath).CombinedOutput(); err != nil {
+			t.Fatalf("zsh -n failed: %v\n%s", err, out)
+		}
+	} else {
+		t.Log("zsh not found; skipping zsh -n")
+	}
+}
+
+// TestCompletionStatsOmitsScope guards stats does not advertise --scope: the
+// stats CLI rejects it as unsupported. It checks the stats blocks/flag list
+// structurally (bash/zsh stats case arm, fish stats flag/list lines).
+func TestCompletionStatsOmitsScope(t *testing.T) {
+	_, bash, _ := runCompletion(t, "bash")
+	_, zsh, _ := runCompletion(t, "zsh")
+	_, fish, _ := runCompletion(t, "fish")
+	// bash and zsh: lines from the stats guard until the closing `fi`.
+	checkBlocks := func(shell, script string) {
+		lines := strings.Split(script, "\n")
+		inStats := false
+		for _, line := range lines {
+			if strings.Contains(line, `"${cmd}" == "stats"`) {
+				inStats = true
+				continue
+			}
+			if inStats {
+				if strings.HasPrefix(strings.TrimSpace(line), "fi") {
+					inStats = false
+					continue
+				}
+				if strings.Contains(line, "--scope") {
+					t.Fatalf("%s stats completion advertises unsupported --scope: %s", shell, line)
+				}
+			}
+		}
+	}
+	checkBlocks("bash", bash)
+	checkBlocks("zsh", zsh)
+	for _, line := range strings.Split(fish, "\n") {
+		if strings.Contains(line, "__fish_seen_subcommand_from stats") && strings.Contains(line, "--scope") {
+			t.Fatalf("fish stats completion advertises unsupported --scope: %s", line)
+		}
 	}
 }

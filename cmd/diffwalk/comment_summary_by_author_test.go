@@ -372,7 +372,7 @@ func TestCommentSummaryByAuthor(t *testing.T) {
 					}
 				}
 			case "fish":
-				if strings.Contains(line, `-n '__fish_seen_subcommand_from comment; and __fish_seen_subcommand_from summary; and not __fish_seen_subcommand_from`) {
+				if strings.Contains(line, `-n '__fish_seen_subcommand_from comment; and __fish_seen_subcommand_from summary; and not __fish_prev_arg_in`) {
 					summaryFound = true
 					if !strings.Contains(line, "--by-author") {
 						t.Fatalf("fish summary list missing --by-author: %s", line)

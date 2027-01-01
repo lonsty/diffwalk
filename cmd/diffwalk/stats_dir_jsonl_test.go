@@ -148,39 +148,16 @@ func TestStatsCompletionJSONLAndSort(t *testing.T) {
 			if strings.Contains(line, "--by-author") && strings.Contains(line, "stats") {
 				t.Fatalf("%s stats line advertises --by-author: %s", shell, line)
 			}
-			if strings.Contains(line, "--jsonl --by-dir") || strings.Contains(line, "--json --jsonl --by-dir") {
+			if strings.Contains(line, "--jsonl --by-dir") || strings.Contains(line, "--json --jsonl --by-dir") ||
+				strings.Contains(line, "'--jsonl' '--by-dir'") || strings.Contains(line, "'--json' '--jsonl' '--by-dir'") {
 				jsonlOK = true
 			}
 		}
 		if !jsonlOK {
 			t.Fatalf("%s completion missing stats --jsonl option", shell)
 		}
-		if shell == "zsh" {
-			// The zsh summary special block shadows the generic arm; both its
-			// flag lists must carry --by-author.
-			// Collect the two compadd lines following the summary branch.
-			lines := strings.Split(script, "\n")
-			found, lists := false, 0
-			for i, line := range lines {
-				if !strings.Contains(line, `"comment" && "${sub}" == "summary"`) {
-					continue
-				}
-				found = true
-				for _, next := range lines[i+1:] {
-					if strings.Contains(next, "compadd -- --json") {
-						lists++
-						if !strings.Contains(next, "--by-author") {
-							t.Fatalf("zsh summary special list missing --by-author: %s", next)
-						}
-					}
-					if strings.Contains(next, "esac; return; fi") {
-						break
-					}
-				}
-			}
-			if !found || lists != 2 {
-				t.Fatalf("zsh summary special block not found or lists=%d", lists)
-			}
+		if shell == "zsh" && !strings.Contains(script, `"comment:summary") case "${words[CURRENT-1]}" in`) {
+			t.Fatalf("zsh comment:summary line missing value-aware case: %s", script)
 		}
 		if !strings.Contains(script, "path files added deleted low avg attention") {
 			t.Fatalf("%s completion missing stats --sort avg attention hints", shell)

@@ -306,12 +306,26 @@ func TestCommentScopesSortCompletion(t *testing.T) {
 	var scopesFlags []string
 	for _, g := range completionGroups {
 		if g.name == "comment" {
-			scopesFlags = g.subFlags["scopes"]
+			scopesFlags = optNames(g.subOpts["scopes"])
 		}
 	}
 	flags := strings.Join(scopesFlags, " ")
-	if !strings.Contains(flags, "--sort(updated|comments|key)") || !strings.Contains(flags, "--reverse") {
+	if !strings.Contains(flags, "--sort") || !strings.Contains(flags, "--reverse") {
 		t.Fatalf("scopes completion flags = %q", flags)
+	}
+	// The sort values are declared on the --sort option and offered after it.
+	var scopesSortVals []string
+	for _, g := range completionGroups {
+		if g.name == "comment" {
+			for _, o := range g.subOpts["scopes"] {
+				if o.name == "--sort" {
+					scopesSortVals = o.values
+				}
+			}
+		}
+	}
+	if got := strings.Join(scopesSortVals, " "); got != "updated comments key" {
+		t.Fatalf("scopes --sort values = %q", got)
 	}
 }
 

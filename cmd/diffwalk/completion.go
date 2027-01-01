@@ -20,9 +20,10 @@ The zsh script registers itself with compdef, so eval "$(diffwalk completion zsh
 also works in the current shell.
 
 The scripts complete the top-level options and subcommands (comment, ignore,
-mark, completion, doctor, stats, config), each subcommand's sub-subcommands and flags, and the
-fixed values of --compare (two-dot|three-dot) and --status
-(open|resolved|outdated|unresolved).
+mark, completion, doctor, stats, config), each subcommand's sub-subcommands and
+flags, and the fixed values of value-taking options (--compare, --status,
+--sort, --source): after such an option only its values are offered, and
+after a free-form value option (--path, --base, ...) no flag words are offered.
 `
 
 func runCompletionCLI(args []string) int {
@@ -74,106 +75,336 @@ func (c *completionCLI) run(args []string) int {
 	return 0
 }
 
+// completionOpt declares one command-line option or bare word for completion.
+// values lists the fixed allowed values of an enum option (which consumes the
+// next word); takesValue marks a free-form option that consumes the next word
+// (for example --path or --base). Bare words such as "help" are plain entries
+// with takesValue false and no values.
+type completionOpt struct {
+	name       string
+	values     []string
+	takesValue bool
+}
+
+func completionBool(name string) completionOpt { return completionOpt{name: name} }
+func completionValue(name string) completionOpt {
+	return completionOpt{name: name, takesValue: true}
+}
+func completionEnum(name string, values ...string) completionOpt {
+	return completionOpt{name: name, values: values, takesValue: true}
+}
+
 // completionGroup is one subcommand family: its sub-subcommands and the
 // options each sub-subcommand accepts.
 type completionGroup struct {
 	name string
 	subs []string
-	// subFlags maps a sub-subcommand to its options. Value-hinted options are
-	// written "flag(a|b)": the completion offers the values.
-	subFlags map[string][]string
+	// subOpts maps a sub-subcommand to its declared options; the three shell
+	// generators derive both flag lists and value completion from it.
+	subOpts map[string][]completionOpt
 }
 
-var completionTopFlags = []string{"--compare(two-dot|three-dot)", "--debug-diff", "--json", "-h", "--help", "-v", "--version"}
+var completionTopOpts = []completionOpt{
+	completionEnum("--compare", "two-dot", "three-dot"),
+	completionBool("--debug-diff"),
+	completionBool("--json"),
+	completionBool("-h"),
+	completionBool("--help"),
+	completionBool("-v"),
+	completionBool("--version"),
+}
+
+var completionShellWords = []string{"bash", "zsh", "fish", "help"}
+
+var statsCompletionOpts = []completionOpt{
+	completionBool("--json"),
+	completionBool("--jsonl"),
+	completionBool("--by-dir"),
+	completionBool("--by-status"),
+	completionBool("--by-file"),
+	completionBool("--reverse"),
+	completionBool("--ignore-whitespace"),
+	completionBool("--no-ignore-whitespace"),
+	completionValue("--base"),
+	completionValue("--head"),
+	completionValue("--path"),
+	completionValue("--depth"),
+	completionValue("--limit"),
+	completionValue("--offset"),
+	completionEnum("--sort", "path", "files", "added", "deleted", "low", "avg", "attention", "status"),
+	completionEnum("--compare", "two-dot", "three-dot"),
+	completionBool("help"),
+	completionBool("-h"),
+	completionBool("--help"),
+}
+
+var doctorCompletionOpts = []completionOpt{
+	completionBool("--json"),
+	completionBool("--jsonl"),
+	completionBool("help"),
+	completionBool("-h"),
+	completionBool("--help"),
+}
 
 var completionGroups = []completionGroup{
 	{
 		name: "comment",
 		subs: []string{"list", "export", "sessions", "send", "scopes", "summary", "review", "show", "reply", "edit", "add", "move", "resolve", "reopen", "delete", "help"},
-		subFlags: map[string][]string{
-			"list":     {"--json", "--jsonl", "--count", "--sort(path|line|created|updated|status|replies|author|unresolved|open|outdated)", "--reverse", "--limit", "--offset", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"export":   {"--json", "--jsonl", "--diff", "--include-resolved", "--exclude-outdated", "--include-patch", "--out", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"sessions": {"--json", "--jsonl", "--match"},
-			"send":     {"--to", "--dry-run", "--json", "--status(open)", "--path", "--author", "--text", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"scopes":   {"--json", "--jsonl", "--empty", "--match", "--sort(updated|comments|key)", "--reverse", "--limit", "--offset", "--prune", "--dry-run", "--as"},
-			"summary":  {"--json", "--jsonl", "--by-dir", "--by-author", "--stale", "--depth", "--sort(path|total|open|resolved|outdated|unresolved|author|updated)", "--reverse", "--limit", "--offset", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"review":   {"--json", "--jsonl", "--markdown", "--out", "--check", "--sort(path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved)", "--reverse", "--limit", "--offset", "--ignore-whitespace", "--no-ignore-whitespace", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"show":     {"--json", "--jsonl", "--scope", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"reply":    {"--as", "--message", "--stdin", "--resolve", "--reopen", "--dry-run", "--json"},
-			"edit":     {"--seq", "--as", "--message", "--stdin", "--dry-run", "--json"},
-			"add":      {"--path", "--new", "--old", "--stdin", "--as", "--message", "--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"move":     {"--path", "--new", "--old", "--stdin", "--as", "--json", "--dry-run", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"resolve":  {"--all", "--stdin", "--path", "--author", "--text", "--since", "--until", "--dry-run", "--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)", "--as"},
-			"reopen":   {"--all", "--stdin", "--path", "--author", "--text", "--since", "--until", "--dry-run", "--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)", "--as"},
-			"delete":   {"--all", "--seq", "--stdin", "--status(open|resolved|outdated|unresolved)", "--path", "--author", "--text", "--since", "--until", "--dry-run", "--json", "--scope", "--base", "--head", "--compare(two-dot|three-dot)", "--as"},
+		subOpts: map[string][]completionOpt{
+			"list": {
+				completionBool("--json"), completionBool("--jsonl"), completionBool("--count"),
+				completionEnum("--sort", "path", "line", "created", "updated", "status", "replies", "author", "unresolved", "open", "outdated"),
+				completionBool("--reverse"), completionValue("--limit"), completionValue("--offset"),
+				completionEnum("--status", "open", "resolved", "outdated", "unresolved"),
+				completionValue("--path"), completionValue("--author"), completionValue("--text"),
+				completionValue("--since"), completionValue("--until"), completionValue("--scope"),
+				completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+			},
+			"export": {
+				completionBool("--json"), completionBool("--jsonl"), completionBool("--diff"),
+				completionBool("--include-resolved"), completionBool("--exclude-outdated"), completionBool("--include-patch"),
+				completionValue("--out"),
+				completionEnum("--status", "open", "resolved", "outdated", "unresolved"),
+				completionValue("--path"), completionValue("--author"), completionValue("--text"),
+				completionValue("--since"), completionValue("--until"), completionValue("--scope"),
+				completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+			},
+			"sessions": {
+				completionBool("--json"), completionBool("--jsonl"), completionValue("--match"),
+			},
+			"send": {
+				completionValue("--to"), completionBool("--dry-run"), completionBool("--json"),
+				completionEnum("--status", "open"),
+				completionValue("--path"), completionValue("--author"), completionValue("--text"),
+				completionValue("--scope"), completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+			},
+			"scopes": {
+				completionBool("--json"), completionBool("--jsonl"), completionBool("--empty"),
+				completionValue("--match"),
+				completionEnum("--sort", "updated", "comments", "key"),
+				completionBool("--reverse"), completionValue("--limit"), completionValue("--offset"),
+				completionBool("--prune"), completionBool("--dry-run"), completionValue("--as"),
+			},
+			"summary": {
+				completionBool("--json"), completionBool("--jsonl"), completionBool("--by-dir"),
+				completionBool("--by-author"), completionBool("--stale"), completionValue("--depth"),
+				completionEnum("--sort", "path", "total", "open", "resolved", "outdated", "unresolved", "author", "updated"),
+				completionBool("--reverse"), completionValue("--limit"), completionValue("--offset"),
+				completionEnum("--status", "open", "resolved", "outdated", "unresolved"),
+				completionValue("--path"), completionValue("--author"), completionValue("--text"),
+				completionValue("--since"), completionValue("--until"), completionValue("--scope"),
+				completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+			},
+			"review": {
+				completionBool("--json"), completionBool("--jsonl"), completionBool("--markdown"),
+				completionValue("--out"), completionBool("--check"),
+				completionEnum("--sort", "path", "size", "added", "deleted", "status", "low", "reviewed", "unreviewed", "comments", "open", "outdated", "unresolved"),
+				completionBool("--reverse"), completionValue("--limit"), completionValue("--offset"),
+				completionBool("--ignore-whitespace"), completionBool("--no-ignore-whitespace"),
+				completionEnum("--status", "open", "resolved", "outdated", "unresolved"),
+				completionValue("--path"), completionValue("--author"), completionValue("--text"),
+				completionValue("--since"), completionValue("--until"),
+				completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+			},
+			"show": {
+				completionBool("--json"), completionBool("--jsonl"),
+				completionValue("--scope"), completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+			},
+			"reply": {
+				completionValue("--as"), completionValue("--message"),
+				completionBool("--stdin"), completionBool("--resolve"), completionBool("--reopen"),
+				completionBool("--dry-run"), completionBool("--json"),
+			},
+			"edit": {
+				completionValue("--seq"), completionValue("--as"), completionValue("--message"),
+				completionBool("--stdin"), completionBool("--dry-run"), completionBool("--json"),
+			},
+			"add": {
+				completionValue("--path"), completionValue("--new"), completionValue("--old"),
+				completionBool("--stdin"), completionValue("--as"), completionValue("--message"),
+				completionBool("--dry-run"), completionBool("--json"),
+				completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+			},
+			"move": {
+				completionValue("--path"), completionValue("--new"), completionValue("--old"),
+				completionBool("--stdin"), completionValue("--as"),
+				completionBool("--json"), completionBool("--dry-run"),
+				completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+			},
+			"resolve": {
+				completionBool("--all"), completionBool("--stdin"),
+				completionValue("--path"), completionValue("--author"), completionValue("--text"),
+				completionValue("--since"), completionValue("--until"),
+				completionBool("--dry-run"), completionBool("--json"),
+				completionValue("--scope"), completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+				completionValue("--as"),
+			},
+			"reopen": {
+				completionBool("--all"), completionBool("--stdin"),
+				completionValue("--path"), completionValue("--author"), completionValue("--text"),
+				completionValue("--since"), completionValue("--until"),
+				completionBool("--dry-run"), completionBool("--json"),
+				completionValue("--scope"), completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+				completionValue("--as"),
+			},
+			"delete": {
+				completionBool("--all"), completionValue("--seq"), completionBool("--stdin"),
+				completionEnum("--status", "open", "resolved", "outdated", "unresolved"),
+				completionValue("--path"), completionValue("--author"), completionValue("--text"),
+				completionValue("--since"), completionValue("--until"),
+				completionBool("--dry-run"), completionBool("--json"),
+				completionValue("--scope"), completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+				completionValue("--as"),
+			},
 		},
 	},
 	{
 		name: "ignore",
 		subs: []string{"check", "rules", "path", "init", "help"},
-		subFlags: map[string][]string{
-			"check": {"--stdin", "--null", "--json", "--jsonl", "--quiet"},
-			"rules": {"--json", "--jsonl", "--count", "--source(default|global|repo)"},
-			"path":  {"--json", "--jsonl"},
-			"init":  {"--repo"},
+		subOpts: map[string][]completionOpt{
+			"check": {
+				completionBool("--stdin"), completionBool("--null"),
+				completionBool("--json"), completionBool("--jsonl"), completionBool("--quiet"),
+			},
+			"rules": {
+				completionBool("--json"), completionBool("--jsonl"), completionBool("--count"),
+				completionEnum("--source", "default", "global", "repo"),
+			},
+			"path": {
+				completionBool("--json"), completionBool("--jsonl"),
+			},
+			"init": {
+				completionBool("--repo"),
+			},
 		},
 	},
 	{
 		name: "mark",
 		subs: []string{"list", "add", "remove", "clear", "prune", "help"},
-		subFlags: map[string][]string{
-			"list":   {"--json", "--jsonl", "--count", "--reviewed", "--unreviewed", "--low-attention", "--stale", "--scope", "--path", "--sort(path|size|added|deleted|status|low|reviewed|unreviewed)", "--reverse", "--limit", "--offset", "--ignore-whitespace", "--no-ignore-whitespace", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"add":    {"--all", "--path", "--stdin", "--null", "--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"remove": {"--all", "--path", "--stdin", "--null", "--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"clear":  {"--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
-			"prune":  {"--dry-run", "--json", "--base", "--head", "--compare(two-dot|three-dot)"},
+		subOpts: map[string][]completionOpt{
+			"list": {
+				completionBool("--json"), completionBool("--jsonl"), completionBool("--count"),
+				completionBool("--reviewed"), completionBool("--unreviewed"), completionBool("--low-attention"),
+				completionBool("--stale"), completionValue("--scope"), completionValue("--path"),
+				completionEnum("--sort", "path", "size", "added", "deleted", "status", "low", "reviewed", "unreviewed"),
+				completionBool("--reverse"), completionValue("--limit"), completionValue("--offset"),
+				completionBool("--ignore-whitespace"), completionBool("--no-ignore-whitespace"),
+				completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+			},
+			"add": {
+				completionBool("--all"), completionValue("--path"), completionBool("--stdin"),
+				completionBool("--null"), completionBool("--dry-run"), completionBool("--json"),
+				completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+			},
+			"remove": {
+				completionBool("--all"), completionValue("--path"), completionBool("--stdin"),
+				completionBool("--null"), completionBool("--dry-run"), completionBool("--json"),
+				completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+			},
+			"clear": {
+				completionBool("--dry-run"), completionBool("--json"),
+				completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+			},
+			"prune": {
+				completionBool("--dry-run"), completionBool("--json"),
+				completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+			},
 		},
 	},
 	{
 		name: "config",
 		subs: []string{"path", "show", "init", "set", "unset", "help"},
-		subFlags: map[string][]string{
-			"path":  {"--json", "--jsonl"},
-			"show":  {"--json", "--jsonl"},
-			"init":  {},
-			"set":   {"--dry-run", "--json", "--jsonl"},
-			"unset": {"--dry-run", "--json", "--jsonl"},
+		subOpts: map[string][]completionOpt{
+			"path": {
+				completionBool("--json"), completionBool("--jsonl"),
+			},
+			"show": {
+				completionBool("--json"), completionBool("--jsonl"),
+			},
+			"init": {},
+			"set": {
+				completionBool("--dry-run"), completionBool("--json"), completionBool("--jsonl"),
+			},
+			"unset": {
+				completionBool("--dry-run"), completionBool("--json"), completionBool("--jsonl"),
+			},
 		},
 	},
 }
 
-// flagWords strips a value hint from a "flag(a|b)" entry.
-func flagWords(entries []string) []string {
-	out := make([]string, 0, len(entries))
-	for _, e := range entries {
-		if i := strings.IndexByte(e, '('); i >= 0 {
-			e = e[:i]
-		}
-		out = append(out, e)
+// optNames returns the option/word names of opts in declaration order.
+func optNames(opts []completionOpt) []string {
+	out := make([]string, 0, len(opts))
+	for _, o := range opts {
+		out = append(out, o.name)
 	}
 	return out
 }
 
-// flagValueHints returns "flag=value" pairs for the flagged words, for the
-// shells that can offer option values directly.
-func flagValueHints(entries []string) []string {
+// valueOptNames returns the names of every option in opts that consumes the
+// next word (enum or free-form).
+func valueOptNames(opts []completionOpt) []string {
 	var out []string
-	for _, e := range entries {
-		i := strings.IndexByte(e, '(')
-		if i < 0 || !strings.HasSuffix(e, ")") {
-			continue
-		}
-		flag := e[:i]
-		for _, v := range strings.Split(e[i+1:len(e)-1], "|") {
-			out = append(out, flag+"="+v)
+	for _, o := range opts {
+		if o.takesValue {
+			out = append(out, o.name)
 		}
 	}
 	return out
+}
+
+// enumOpts returns the options of opts with fixed values, in declaration order.
+func enumOpts(opts []completionOpt) []completionOpt {
+	var out []completionOpt
+	for _, o := range opts {
+		if len(o.values) > 0 {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// freeValueNames returns the value-taking options of opts with no fixed
+// allowed values (--path, --base, ...).
+func freeValueNames(opts []completionOpt) []string {
+	var out []string
+	for _, o := range opts {
+		if o.takesValue && len(o.values) == 0 {
+			out = append(out, o.name)
+		}
+	}
+	return out
+}
+
+// topCompareValues returns the fixed values of the top-level --compare option.
+func topCompareValues() []string {
+	for _, o := range completionTopOpts {
+		if o.name == "--compare" {
+			return o.values
+		}
+	}
+	return nil
 }
 
 func completionTopWords() []string {
 	words := []string{"comment", "ignore", "mark", "completion", "doctor", "stats", "config"}
-	return append(words, flagWords(completionTopFlags)...)
+	return append(words, optNames(completionTopOpts)...)
 }
 
 // completionSubWords lists the sub-subcommand names of a group (top-level
@@ -181,29 +412,6 @@ func completionTopWords() []string {
 // subcommands, so only the sub names are offered).
 func completionSubWords(g completionGroup) []string {
 	return append([]string{}, g.subs...)
-}
-
-// completionFlagWordsFor lists the options a sub-subcommand accepts plus the
-// fixed values of its value-hinted options (bash's flat compgen list).
-func completionFlagWordsFor(g completionGroup, sub string) []string {
-	words := append([]string{}, flagWords(g.subFlags[sub])...)
-	for _, h := range flagValueHints(g.subFlags[sub]) {
-		if i := strings.IndexByte(h, '='); i >= 0 {
-			words = append(words, h[i+1:])
-		}
-	}
-	return words
-}
-
-// topValueHints returns the fixed values of the top-level options.
-func topValueHints() []string {
-	var out []string
-	for _, h := range flagValueHints(completionTopFlags) {
-		if i := strings.IndexByte(h, '='); i >= 0 {
-			out = append(out, h[i+1:])
-		}
-	}
-	return out
 }
 
 func quoteWords(words []string) string {
@@ -214,8 +422,66 @@ func quoteWords(words []string) string {
 	return strings.Join(quoted, " ")
 }
 
+// writeBashOptCase emits a bash case block that handles the previous word
+// when it is a value-taking option: enum options offer only their own values,
+// free-form value options offer nothing. The caller then prints its default
+// flag list for every other previous word.
+func writeBashOptCase(b *strings.Builder, opts []completionOpt, indent string) {
+	enums := enumOpts(opts)
+	free := freeValueNames(opts)
+	if len(enums) == 0 && len(free) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "%scase \"${prev}\" in\n", indent)
+	for _, o := range enums {
+		fmt.Fprintf(b, "%s  %s) COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); return 0 ;;\n", indent, o.name, strings.Join(o.values, " "))
+	}
+	if len(free) > 0 {
+		fmt.Fprintf(b, "%s  %s) return 0 ;;\n", indent, strings.Join(free, "|"))
+	}
+	fmt.Fprintf(b, "%sesac\n", indent)
+}
+
+// writeBashOptCaseInline emits a one-line bash case block for a subcommand
+// entry: value-taking options only offer their own values (or nothing for
+// free-form options), followed by the default flag list on the same line so
+// every subcommand entry stays a single line in the generated script.
+func writeBashOptCaseInline(b *strings.Builder, opts []completionOpt) {
+	enums := enumOpts(opts)
+	free := freeValueNames(opts)
+	if len(enums) == 0 && len(free) == 0 {
+		return
+	}
+	b.WriteString("case \"${prev}\" in ")
+	for _, o := range enums {
+		fmt.Fprintf(b, "%s) COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); return 0 ;; ", o.name, strings.Join(o.values, " "))
+	}
+	if len(free) > 0 {
+		fmt.Fprintf(b, "%s) return 0 ;; ", strings.Join(free, "|"))
+	}
+	b.WriteString("esac; ")
+}
+
+// writeZshOptCaseInline emits a one-line zsh case block for a subcommand
+// entry: value-taking options handled before the default flag list.
+func writeZshOptCaseInline(b *strings.Builder, opts []completionOpt) {
+	enums := enumOpts(opts)
+	free := freeValueNames(opts)
+	if len(enums) == 0 && len(free) == 0 {
+		return
+	}
+	b.WriteString("case \"${words[CURRENT-1]}\" in ")
+	for _, o := range enums {
+		fmt.Fprintf(b, "%s) compadd -- %s ; return ;; ", o.name, strings.Join(o.values, " "))
+	}
+	if len(free) > 0 {
+		fmt.Fprintf(b, "%s) return ;; ", strings.Join(free, "|"))
+	}
+	b.WriteString("esac; ")
+}
+
 // buildBashCompletion renders a static bash completion script from the
-// metadata table.
+// declaration table.
 func buildBashCompletion() string {
 	var b strings.Builder
 	b.WriteString("# bash completion for diffwalk\n")
@@ -225,21 +491,15 @@ func buildBashCompletion() string {
 	b.WriteString("  cur=\"${COMP_WORDS[COMP_CWORD]}\"\n")
 	b.WriteString("  prev=\"${COMP_WORDS[COMP_CWORD-1]}\"\n")
 	fmt.Fprintf(&b, "  if [[ ${COMP_CWORD} -eq 1 ]]; then COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); return 0; fi\n", strings.Join(completionTopWords(), " "))
-	fmt.Fprintf(&b, "  if [[ ${COMP_CWORD} -eq 2 && \"${COMP_WORDS[1]}\" == \"--compare\" ]]; then COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); return 0; fi\n", strings.Join(topValueHints(), " "))
+	fmt.Fprintf(&b, "  if [[ ${COMP_CWORD} -eq 2 && \"${COMP_WORDS[1]}\" == \"--compare\" ]]; then COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); return 0; fi\n", strings.Join(topCompareValues(), " "))
 	b.WriteString("  cmd=\"${COMP_WORDS[1]}\"\n")
-	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"completion\" ]]; then if [[ ${COMP_CWORD} -eq 2 ]]; then COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); fi; return 0; fi\n", "bash zsh fish help")
-	// doctor and stats are flat top-level commands: their flags all come
-	// after the command word, at any position and in any combination.
-	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"doctor\" ]]; then COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); return 0; fi\n", "--json --jsonl help -h --help")
-	// stats: when the previous word is a value option, offer only that
-	// option's values (--compare) or nothing (--base/--head take a ref).
+	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"completion\" ]]; then if [[ ${COMP_CWORD} -eq 2 ]]; then COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); fi; return 0; fi\n", strings.Join(completionShellWords, " "))
+	// doctor, stats: flags all come after the command word.
+	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"doctor\" ]]; then COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); return 0; fi\n", strings.Join(optNames(doctorCompletionOpts), " "))
 	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"stats\" ]]; then\n")
-	fmt.Fprintf(&b, "    case \"${prev}\" in\n")
-	fmt.Fprintf(&b, "      --compare) COMPREPLY=( $(compgen -W %q -- \"${cur}\") ) ;;\n", "two-dot three-dot")
-	fmt.Fprintf(&b, "      --base|--head|--path|--depth|--limit|--offset) ;;\n")
-	fmt.Fprintf(&b, "      --sort) COMPREPLY=( $(compgen -W %q -- \"${cur}\") ) ;;\n", "path files added deleted low avg attention status")
-	fmt.Fprintf(&b, "      *) COMPREPLY=( $(compgen -W %q -- \"${cur}\") ) ;;\n", "--json --jsonl --by-dir --by-status --by-file --depth --sort --reverse --limit --offset --ignore-whitespace --no-ignore-whitespace --base --head --path --compare two-dot three-dot help -h --help")
-	fmt.Fprintf(&b, "    esac; return 0; fi\n")
+	writeBashOptCase(&b, statsCompletionOpts, "    ")
+	fmt.Fprintf(&b, "    COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); return 0\n", strings.Join(optNames(statsCompletionOpts), " "))
+	fmt.Fprintf(&b, "  fi\n")
 	fmt.Fprintf(&b, "  if [[ \"--compare\" == \"${cmd}\" || \"--debug-diff\" == \"${cmd}\" ]]; then return 0; fi\n")
 	fmt.Fprintf(&b, "  if [[ ${COMP_CWORD} -eq 2 ]]; then case \"${cmd}\" in\n")
 	for _, g := range completionGroups {
@@ -253,14 +513,15 @@ func buildBashCompletion() string {
 			if sub == "help" {
 				continue
 			}
-			words := completionFlagWordsFor(g, sub)
-			if g.name == "mark" && sub == "list" {
-				// After --path the next token is the glob pattern: offer no
-				// flag words (file completion stays on).
-				fmt.Fprintf(&b, "    %q) if [[ \"${prev}\" == \"--path\" ]]; then return 0; fi; COMPREPLY=( $(compgen -W %q -- \"${cur}\") ) ;;\n", g.name+":"+sub, strings.Join(words, " "))
+			opts := g.subOpts[sub]
+			key := g.name + ":" + sub
+			if len(valueOptNames(opts)) == 0 {
+				fmt.Fprintf(&b, "    %q) COMPREPLY=( $(compgen -W %q -- \"${cur}\") ) ;;\n", key, strings.Join(optNames(opts), " "))
 				continue
 			}
-			fmt.Fprintf(&b, "    %q) COMPREPLY=( $(compgen -W %q -- \"${cur}\") ) ;;\n", g.name+":"+sub, strings.Join(words, " "))
+			fmt.Fprintf(&b, "    %q) ", key)
+			writeBashOptCaseInline(&b, opts)
+			fmt.Fprintf(&b, "COMPREPLY=( $(compgen -W %q -- \"${cur}\") ) ;;\n", strings.Join(optNames(opts), " "))
 		}
 	}
 	b.WriteString("  esac\n")
@@ -270,21 +531,41 @@ func buildBashCompletion() string {
 	return b.String()
 }
 
+// writeZshOptCase emits a zsh case block handling the previous word when it
+// is a value-taking option: enum options add only their own values, free-form
+// value options return so no flag words are offered.
+func writeZshOptCase(b *strings.Builder, opts []completionOpt, indent string) {
+	enums := enumOpts(opts)
+	free := freeValueNames(opts)
+	if len(enums) == 0 && len(free) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "%scase \"${words[CURRENT-1]}\" in\n", indent)
+	for _, o := range enums {
+		fmt.Fprintf(b, "%s  %s) compadd -- %s ; return ;;\n", indent, o.name, strings.Join(o.values, " "))
+	}
+	if len(free) > 0 {
+		fmt.Fprintf(b, "%s  %s) return ;;\n", indent, strings.Join(free, "|"))
+	}
+	fmt.Fprintf(b, "%sesac\n", indent)
+}
+
 // buildZshCompletion renders a static zsh completion script from the
-// metadata table.
+// declaration table.
 func buildZshCompletion() string {
 	var b strings.Builder
 	b.WriteString("#compdef diffwalk\n\n")
 	b.WriteString("_diffwalk() {\n")
 	fmt.Fprintf(&b, "  local -a opts\n  opts=( %s )\n", quoteWords(completionTopWords()))
 	b.WriteString("  if (( CURRENT == 2 )); then _describe 'command' opts; return; fi\n")
-	fmt.Fprintf(&b, "  if [[ \"${words[2]}\" == \"--compare\" ]] && (( CURRENT == 3 )); then compadd -- %s; return; fi\n", strings.Join(topValueHints(), " "))
+	fmt.Fprintf(&b, "  if [[ \"${words[2]}\" == \"--compare\" ]] && (( CURRENT == 3 )); then compadd -- %s; return; fi\n", strings.Join(topCompareValues(), " "))
 	b.WriteString("  local cmd=\"${words[2]}\" sub=\"${words[3]}\"\n")
-	b.WriteString("  if [[ \"${cmd}\" == \"completion\" ]]; then if (( CURRENT == 3 )); then compadd -- bash zsh fish help; fi; return; fi\n")
-	b.WriteString("  if [[ \"${cmd}\" == \"doctor\" ]]; then compadd -- --json --jsonl help -h --help; return; fi\n")
-	b.WriteString("  if [[ \"${cmd}\" == \"stats\" ]]; then\n    case \"${words[CURRENT-1]}\" in\n      --compare) compadd -- two-dot three-dot ;;\n      --base|--head|--path|--depth|--limit|--offset) ;;\n      --sort) compadd -- path files added deleted low avg attention status ;;\n      --*) compadd -- --json --jsonl --by-dir --by-status --by-file --depth --sort --reverse --limit --offset --ignore-whitespace --no-ignore-whitespace --base --head --path --compare --help ;;\n      *) compadd -- --json --jsonl --by-dir --by-status --by-file --depth --sort path files added deleted low avg attention status --reverse --limit --offset --ignore-whitespace --no-ignore-whitespace --base --head --path --compare help -h --help ;;\n    esac; return; fi\n")
-	b.WriteString("  if [[ \"${cmd}\" == \"comment\" && \"${sub}\" == \"summary\" ]]; then\n    case \"${words[CURRENT-1]}\" in\n      --depth|--scope|--base|--head|--compare|--path|--author|--text|--since|--until|--limit|--offset) ;;\n      --status) compadd -- open resolved outdated unresolved ;;\n      --sort) compadd -- path total open resolved outdated unresolved author updated ;;\n      --*) compadd -- --json --jsonl --by-dir --by-author --stale --depth --sort --reverse --limit --offset --status --path --author --text --since --until --scope --base --head --compare --help ;;\n      *) compadd -- --json --jsonl --by-dir --by-author --stale --depth --sort path total open resolved outdated unresolved author updated --reverse --limit --offset --status open resolved outdated --path --author --text --since --until --scope --base --head --compare help -h --help ;;\n    esac; return; fi\n")
-	b.WriteString("  if [[ \"${cmd}\" == \"comment\" && \"${sub}\" == \"review\" ]]; then\n    case \"${words[CURRENT-1]}\" in\n      --scope|--base|--head|--compare|--path|--author|--text|--since|--until|--limit|--offset|--out) ;;\n      --status) compadd -- open resolved outdated unresolved ;;\n      --sort) compadd -- path size added deleted status low reviewed unreviewed comments open outdated unresolved ;;\n      --*) compadd -- --json --jsonl --markdown --out --check --sort --reverse --limit --offset --ignore-whitespace --no-ignore-whitespace --status --path --author --text --since --until --base --head --compare --help ;;\n      *) compadd -- --json --jsonl --markdown --out --check --sort path size added deleted status low reviewed unreviewed comments open outdated unresolved --reverse --limit --offset --ignore-whitespace --no-ignore-whitespace --status open resolved outdated --path --author --text --since --until --base --head --compare help -h --help ;;\n    esac; return; fi\n")
+	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"completion\" ]]; then if (( CURRENT == 3 )); then compadd -- %s; fi; return; fi\n", strings.Join(completionShellWords, " "))
+	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"doctor\" ]]; then compadd -- %s; return; fi\n", strings.Join(optNames(doctorCompletionOpts), " "))
+	b.WriteString("  if [[ \"${cmd}\" == \"stats\" ]]; then\n")
+	writeZshOptCase(&b, statsCompletionOpts, "    ")
+	fmt.Fprintf(&b, "    compadd -- %s\n", quoteWords(optNames(statsCompletionOpts)))
+	b.WriteString("    return; fi\n")
 	b.WriteString("  if [[ \"${cmd}\" == --* ]]; then return; fi\n")
 	b.WriteString("  if (( CURRENT == 3 )); then\n    case \"${cmd}\" in\n")
 	for _, g := range completionGroups {
@@ -297,29 +578,41 @@ func buildZshCompletion() string {
 			if sub == "help" {
 				continue
 			}
-			words := completionFlagWordsFor(g, sub)
-			if g.name == "mark" && sub == "list" {
-				fmt.Fprintf(&b, "    %q) if [[ \"${words[CURRENT-1]}\" == \"--path\" ]]; then return; fi; compadd -- %s\n", g.name+":"+sub, quoteWords(words))
-			} else {
-				fmt.Fprintf(&b, "    %q) compadd -- %s\n", g.name+":"+sub, quoteWords(words))
+			opts := g.subOpts[sub]
+			key := g.name + ":" + sub
+			if len(valueOptNames(opts)) == 0 {
+				fmt.Fprintf(&b, "    %q) compadd -- %s ;;\n", key, quoteWords(optNames(opts)))
+				continue
 			}
-			hints := flagValueHints(g.subFlags[sub])
-			if len(hints) > 0 {
-				fmt.Fprintf(&b, "      compadd -- %s ;;\n", quoteWords(hints))
-			} else {
-				b.WriteString("      ;;\n")
-			}
+			fmt.Fprintf(&b, "    %q) ", key)
+			writeZshOptCaseInline(&b, opts)
+			fmt.Fprintf(&b, "compadd -- %s ;;\n", quoteWords(optNames(opts)))
 		}
 	}
 	b.WriteString("  esac\n")
-	b.WriteString("  if [[ \"${cmd}\" == \"mark\" && \"${sub}\" == \"list\" && \"${words[CURRENT-1]}\" == \"--path\" ]]; then return; fi\n")
 	b.WriteString("}\n\n")
 	b.WriteString("if [ \"$funcstack[1]\" = \"_diffwalk\" ]; then\n  _diffwalk \"$@\"\nelse\n  compdef _diffwalk diffwalk\nfi\n")
 	return b.String()
 }
 
+// writeFishOptRules emits fish completion rules for one condition: a flag
+// list line that suppresses flag words while the previous argument is a
+// value-taking option, and one value rule per enum option.
+func writeFishOptRules(b *strings.Builder, cond string, opts []completionOpt) {
+	values := valueOptNames(opts)
+	flagCond := cond
+	if len(values) > 0 {
+		flagCond += "; and not __fish_prev_arg_in " + strings.Join(values, " ")
+	}
+	fmt.Fprintf(b, "complete -c diffwalk -n '%s' -a '%s'\n", flagCond, strings.Join(optNames(opts), " "))
+	for _, o := range enumOpts(opts) {
+		valueCond := cond + "; and __fish_prev_arg_in " + o.name
+		fmt.Fprintf(b, "complete -c diffwalk -n '%s' -l '%s' -x -a '%s'\n", valueCond, strings.TrimLeft(o.name, "-"), strings.Join(o.values, " "))
+	}
+}
+
 // buildFishCompletion renders a static fish completion script from the
-// metadata table. Conditions use fish's built-in __fish_use_subcommand and
+// declaration table. Conditions use fish's built-in __fish_use_subcommand and
 // __fish_seen_subcommand_from helpers; file completion is left enabled so
 // path-taking commands (mark add/remove, comment add --path) keep it.
 func buildFishCompletion() string {
@@ -328,49 +621,32 @@ func buildFishCompletion() string {
 	// config joins the flat top-level commands (its subcommands are listed by
 	// the group loop below).
 	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_use_subcommand' -a '%s'\n", strings.Join(append([]string{"completion", "doctor", "stats"}, completionSubWordsOfAll()...), " "))
-	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from completion' -a 'bash zsh fish help'\n")
-	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from doctor' -a '--json --jsonl help -h --help'\n")
-	// stats: flags are offered only when the previous token is not a
-	// value-taking option; --compare offers its fixed values.
-	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from stats; and not __fish_prev_arg_in --base --head --path --compare --sort --depth --limit --offset' -a '--json --jsonl --by-dir --by-status --by-file --depth --sort path files added deleted low avg attention status --reverse --limit --offset --ignore-whitespace --no-ignore-whitespace --base --head --path --compare help -h --help'\n")
-	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from stats; and __fish_prev_arg_in --sort' -a 'path files added deleted low avg attention status'\n")
-	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from stats; and __fish_prev_arg_in --compare' -a 'two-dot three-dot'\n")
-	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from comment; and __fish_seen_subcommand_from summary; and not __fish_seen_subcommand_from --depth --scope --base --head --compare --path --author --text --since --until --sort --limit --offset --status' -a '%s'\n", "--json --jsonl --by-dir --by-author --depth --sort path total open resolved outdated unresolved author updated --reverse --limit --offset --status open resolved outdated --path --author --text --since --until --scope --base --head --compare help -h --help")
-	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from comment; and __fish_seen_subcommand_from summary; and __fish_prev_arg_in --sort' -a 'path total open resolved outdated unresolved author updated'\n")
-	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from comment; and __fish_seen_subcommand_from summary; and __fish_prev_arg_in --status' -a 'open resolved outdated unresolved'\n")
-	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from comment; and __fish_seen_subcommand_from summary; and __fish_prev_arg_in --compare' -a 'two-dot three-dot'\n")
-	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from comment; and __fish_seen_subcommand_from review; and not __fish_seen_subcommand_from --scope --base --head --compare --path --author --text --since --until --sort --limit --offset --out --status' -a '%s'\n", "--json --jsonl --markdown --out --check --sort path size added deleted status low reviewed unreviewed comments open outdated unresolved --reverse --limit --offset --ignore-whitespace --no-ignore-whitespace --status open resolved outdated --path --author --text --since --until --base --head --compare help -h --help")
-	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from comment; and __fish_seen_subcommand_from review; and __fish_prev_arg_in --sort' -a 'path size added deleted status low reviewed unreviewed comments open outdated unresolved'\n")
-	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from comment; and __fish_seen_subcommand_from review; and __fish_prev_arg_in --status' -a 'open resolved outdated unresolved'\n")
-	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from comment; and __fish_seen_subcommand_from review; and __fish_prev_arg_in --compare' -a 'two-dot three-dot'\n")
-	for _, f := range completionTopFlags {
-		i := strings.IndexByte(f, '(')
-		if i < 0 {
-			fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_use_subcommand' -a '%s'\n", f)
-			continue
-		}
-		flag := f[:i]
-		vals := strings.Split(f[i+1:len(f)-1], "|")
-		fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_use_subcommand' -l '%s' -a '%s'\n", strings.TrimLeft(flag, "-"), strings.Join(vals, " "))
+	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from completion' -a '%s'\n", strings.Join(completionShellWords, " "))
+	writeFishOptRules(&b, "__fish_seen_subcommand_from doctor", doctorCompletionOpts)
+	writeFishOptRules(&b, "__fish_seen_subcommand_from stats", statsCompletionOpts)
+	// Top-level options: flags only while the previous argument is not the
+	// value-taking --compare, whose values get their own rule.
+	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_use_subcommand; and not __fish_prev_arg_in %s' -a '%s'\n", strings.Join(valueOptNames(completionTopOpts), " "), strings.Join(optNames(completionTopOpts), " "))
+	for _, o := range enumOpts(completionTopOpts) {
+		fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_use_subcommand; and __fish_prev_arg_in %s' -l '%s' -x -a '%s'\n", o.name, strings.TrimLeft(o.name, "-"), strings.Join(o.values, " "))
 	}
 	for _, g := range completionGroups {
-		fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from %s' -a '%s'\n", g.name, strings.Join(g.subs, " "))
+		// Offer the group's subcommands only until one has been typed: a
+		// plain __fish_seen_subcommand_from matches the group name anywhere
+		// on the line, including after a subcommand and its options.
+		subList := make([]string, 0, len(g.subs))
+		for _, sub := range g.subs {
+			if sub != "help" {
+				subList = append(subList, sub)
+			}
+		}
+		fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from %s; and not __fish_seen_subcommand_from %s' -a '%s'\n", g.name, strings.Join(subList, " "), strings.Join(g.subs, " "))
 		for _, sub := range g.subs {
 			if sub == "help" {
 				continue
 			}
-			words := completionFlagWordsFor(g, sub)
 			cond := fmt.Sprintf("__fish_seen_subcommand_from %s; and __fish_seen_subcommand_from %s", g.name, sub)
-			if g.name == "mark" && sub == "list" {
-				// After --path the next token is the glob pattern: suppress
-				// flag words (file completion remains available).
-				cond += "; and not __fish_prev_arg_in --path"
-			}
-			fmt.Fprintf(&b, "complete -c diffwalk -n '%s' -a '%s'\n", cond, strings.Join(words, " "))
-			for _, h := range flagValueHints(g.subFlags[sub]) {
-				parts := strings.SplitN(h, "=", 2)
-				fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from %s; and __fish_seen_subcommand_from %s' -l '%s' -a '%s'\n", g.name, sub, strings.TrimLeft(parts[0], "-"), strings.ReplaceAll(parts[1], "|", " "))
-			}
+			writeFishOptRules(&b, cond, g.subOpts[sub])
 		}
 	}
 	return b.String()

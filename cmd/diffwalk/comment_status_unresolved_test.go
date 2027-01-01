@@ -146,10 +146,10 @@ func TestCommentStatusUnresolvedErrorsAndCompletion(t *testing.T) {
 		if !strings.Contains(out, "unresolved") {
 			t.Fatalf("%s completion missing unresolved status value", shell)
 		}
-		if shell == "zsh" && !strings.Contains(out, "--status=unresolved") {
-			t.Fatalf("%s completion missing --status=unresolved hint", shell)
+		if shell == "zsh" && !strings.Contains(out, "--status) compadd -- open resolved outdated unresolved ; return ;;") {
+			t.Fatalf("%s completion missing --status value hint", shell)
 		}
-		if shell == "fish" && !strings.Contains(out, "-l 'status' -a 'unresolved'") {
+		if shell == "fish" && !strings.Contains(out, "-l 'status' -x -a 'open resolved outdated unresolved'") {
 			t.Fatalf("%s completion missing --status unresolved hint", shell)
 		}
 	}

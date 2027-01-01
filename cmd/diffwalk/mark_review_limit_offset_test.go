@@ -368,7 +368,7 @@ func TestCompletionLimitOffsetFlags(t *testing.T) {
 			key := g.name + ":" + sub
 			found := false
 			for _, line := range strings.Split(script, "\n") {
-				if strings.Contains(line, key) || (shell == "fish" && strings.Contains(line, `-n '__fish_seen_subcommand_from `+g.name+`; and __fish_seen_subcommand_from `+sub+`'`)) {
+				if strings.Contains(line, key) || (shell == "fish" && strings.Contains(line, `-n '__fish_seen_subcommand_from `+g.name+`; and __fish_seen_subcommand_from `+sub+`;`)) {
 					found = true
 					if shell == "fish" && strings.Contains(line, "-l '") {
 						continue // per-flag value hint lines follow the flag list
