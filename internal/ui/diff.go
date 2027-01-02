@@ -1185,7 +1185,17 @@ func (m model) diffBookmarkKey(k string) (tea.Model, tea.Cmd) {
 		m.setNotice(fmt.Sprintf("bookmarked %s:%d", m.diffPath, lineNo))
 	}
 	m.rebuildDiffDisplay()
+	m.rebuildIfBookmarkFilter()
 	return m, nil
+}
+
+// fileBookmarkCount returns how many bookmarks the current scope holds for
+// path (used by the tree row token and the bookmarked review filter).
+func (m model) fileBookmarkCount(path string) int {
+	if m.bookmarks == nil || path == "" {
+		return 0
+	}
+	return len(m.bookmarks[path])
 }
 
 // persistBookmark mirrors a bookmark toggle into the review store for the

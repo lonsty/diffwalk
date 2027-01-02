@@ -37,6 +37,10 @@ func refRebuildTree(m model) []*diff.TreeNode {
 			if len(m.outdatedComments[f.Path]) == 0 {
 				continue
 			}
+		case filterBookmarked:
+			if len(m.bookmarks[f.Path]) == 0 {
+				continue
+			}
 		}
 		if q != "" && !strings.Contains(strings.ToLower(f.Path), q) {
 			continue
@@ -101,8 +105,12 @@ func TestRebuildUsesPrunedBaseTreeMatchingFullBuild(t *testing.T) {
 		"a/one.go":  {"c1": {ID: "c1", Path: "a/one.go"}},
 		"b/four.go": {"c2": {ID: "c2", Path: "b/four.go", Resolved: true}},
 	}
+	m.bookmarks = map[string]map[string]bool{
+		"a/one.go":   {"n:1": true},
+		"b/three.go": {"n:2": true, "o:2": true},
+	}
 	for _, showAll := range []bool{false, true} {
-		for _, rf := range []reviewedFilter{filterAll, filterUnreviewed, filterReviewed, filterWithComments, filterOutdated} {
+		for _, rf := range []reviewedFilter{filterAll, filterUnreviewed, filterReviewed, filterWithComments, filterOutdated, filterBookmarked} {
 			for _, filter := range []string{"", "a/", "one", "zzz"} {
 				for _, collapse := range []string{"", "a", "b"} {
 					m.showAll = showAll

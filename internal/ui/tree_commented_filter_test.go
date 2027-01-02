@@ -36,15 +36,13 @@ func commentedFilterModel() model {
 
 func TestTreeCommentedFilter(t *testing.T) {
 	m := commentedFilterModel()
-	// Cycle to commented with two U presses from all (outdated is the new
-	// step before commented in the backwards order).
-	m = pressKey(m, "U")
-	if m.revFilter != filterOutdated {
-		t.Fatalf("revFilter = %v, want outdated", m.revFilter)
-	}
-	m = pressKey(m, "U")
-	if m.revFilter != filterWithComments {
-		t.Fatalf("revFilter = %v, want commented", m.revFilter)
+	// Cycle to commented with three U presses from all (bookmarked and
+	// outdated come before commented in the backwards order).
+	for _, want := range []reviewedFilter{filterBookmarked, filterOutdated, filterWithComments} {
+		m = pressKey(m, "U")
+		if m.revFilter != want {
+			t.Fatalf("revFilter = %v, want %v", m.revFilter, want)
+		}
 	}
 	if got := strings.Join(treeRowPaths(m), ","); got != "a/one.go" {
 		t.Fatalf("commented rows = %q, want only a/one.go (low-attention hidden, resolved/outdated keep the file)", got)
@@ -77,16 +75,14 @@ func TestTreeCommentedFilter(t *testing.T) {
 	if len(treeRowPaths(m)) != 0 {
 		t.Fatalf("no-match rows = %v", treeRowPaths(m))
 	}
-	// u continues commented -> outdated -> all.
+	// u continues commented -> outdated -> bookmarked -> all.
 	m.filter = ""
 	m.rebuild()
-	m = pressKey(m, "u")
-	if m.revFilter != filterOutdated {
-		t.Fatalf("u from commented revFilter = %v, want outdated", m.revFilter)
-	}
-	m = pressKey(m, "u")
-	if m.revFilter != filterAll {
-		t.Fatalf("u from outdated revFilter = %v, want all", m.revFilter)
+	for _, want := range []reviewedFilter{filterOutdated, filterBookmarked, filterAll} {
+		m = pressKey(m, "u")
+		if m.revFilter != want {
+			t.Fatalf("u revFilter = %v, want %v", m.revFilter, want)
+		}
 	}
 }
 

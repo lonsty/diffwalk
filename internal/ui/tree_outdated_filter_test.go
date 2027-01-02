@@ -70,7 +70,12 @@ func TestTreeOutdatedFilterCycleAndRows(t *testing.T) {
 	if hint := stripANSI(m.pageSpec().Hint(m)); !strings.Contains(hint, "filter: outdated") {
 		t.Fatalf("footer hint = %q, want filter: outdated", hint)
 	}
-	// u wraps back to all; U from all goes straight to outdated.
+	// u goes outdated -> bookmarked -> all; U from all goes to bookmarked,
+	// then outdated.
+	m = pressKey(m, "u")
+	if m.revFilter != filterBookmarked {
+		t.Fatalf("revFilter after outdated = %v, want bookmarked", m.revFilter)
+	}
 	m = pressKey(m, "u")
 	if m.revFilter != filterAll {
 		t.Fatalf("revFilter after wrap = %v, want all", m.revFilter)
@@ -79,8 +84,12 @@ func TestTreeOutdatedFilterCycleAndRows(t *testing.T) {
 		t.Fatalf("all rows = %d, want 3", got)
 	}
 	m = pressKey(m, "U")
+	if m.revFilter != filterBookmarked {
+		t.Fatalf("U from all revFilter = %v, want bookmarked", m.revFilter)
+	}
+	m = pressKey(m, "U")
 	if m.revFilter != filterOutdated {
-		t.Fatalf("U from all revFilter = %v, want outdated", m.revFilter)
+		t.Fatalf("U from bookmarked revFilter = %v, want outdated", m.revFilter)
 	}
 }
 

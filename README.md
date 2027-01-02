@@ -244,7 +244,8 @@ The loop is: open a file, read it, go to the next one.
   when all are (mirroring the directory `reviewed/total`; the icon is Nerd Font
   `nf-md-comment_text_outline`, or `◆` with `DIFFWALK_ICONS=0`), followed by a
   warning `!N` when the file has outdated comments (`N` = all outdated comments,
-  resolved outdated ones included); `low` for low-attention files shown by `a`;
+  resolved outdated ones included); `b N` when the file has N bookmarks of the
+  current scope (accent colour, hidden when zero); `low` for low-attention files shown by `a`;
   then the diff stat. Rows stay compact with no marker column before the icons;
   on narrow terminals the name clips first, then the bar column drops, then
   tokens drop from the left while the diff stat stays visible.
@@ -271,8 +272,9 @@ The loop is: open a file, read it, go to the next one.
   reloads without being stored.
 - **Review-state filter**: `u` cycles the tree between all files, unreviewed
   files only, reviewed files only, commented files only (files with any
-  comment, open/resolved/outdated) and outdated files only (files with at
-  least one outdated comment; `U` cycles backwards). While a path filter
+  comment, open/resolved/outdated), outdated files only (files with at
+  least one outdated comment) and bookmarked files only (files with at
+  least one bookmark of the current scope; `U` cycles backwards). While a path filter
   is typed, the matched characters in directory and file names are shown in
   bold accent colour. The path filter and
   the low-attention toggle combine with it; the title and footer name the
@@ -416,7 +418,10 @@ scope (the same scope key review marks and comments use, with the same MR /
 range identity rules), so they survive restarts, reloads and file switches;
 switching compare mode or range shows that scope's own bookmarks. Stored
 bookmarks are kept even when a file's content changes; when the store is
-unavailable the session keeps them in memory only.
+unavailable the session keeps them in memory only. The tree page shows a
+`b N` token in each file row that has bookmarks and its review-state filter
+(`u`) can show only bookmarked files; toggling `B` in the diff page
+updates both immediately.
 
 ### Inline comments and export
 
@@ -681,7 +686,7 @@ the file to read when a terminal refuses OSC 52.
 | `Shift+↓` / `Shift+↑` | expand all / collapse all |
 | `g` / `G` | first / last row |
 | `a` | include low-attention files |
-| `u` / `U` | filter files by review state: all / unreviewed / reviewed / commented / outdated (U cycles backwards) |
+| `u` / `U` | filter files by review state: all / unreviewed / reviewed / commented / outdated / bookmarked (U cycles backwards) |
 | `o` / `O` | cycle file sort: name / changes / status / low / reviewed / unreviewed (O cycles backwards) |
 | `/` | filter files by path: space-separated terms all match (AND), !term excludes; type to filter, Enter keeps, Esc clears |
 | `n` / `N` | jump to the next / previous unreviewed file (wraps) |

@@ -1664,11 +1664,11 @@ ref picker 的列行与列头排版 MUST 通过单次宽度测量的 `fillClip(s
 
 ### Requirement: 树页评审过滤包含 commented 状态
 
-树页 `u`/`U` 评审过滤 MUST 循环四种状态 all → unreviewed → reviewed → commented（`U` 反向）；`commented` 状态 MUST 只显示有任意状态评论（open、resolved 或 outdated）的文件，并与路径过滤、low-attention 开关同时满足（AND）；过滤标签 MUST 为 `commented` 并体现在树标题（`commented only`）与页脚提示（`filter: commented`）；当没有可见评论文件时空态 MUST 显示 `no commented files` / `the tree shows only files with comments` / `u show all files`；评论新增、删除、解决或外部重读导致文件评论集合变化时，`commented` 过滤的可见行 MUST 随之刷新；`u`/`U` 与其它过滤状态的行为 MUST 不变。
+树页 `u`/`U` 评审过滤 MUST 循环这些状态 all → unreviewed → reviewed → commented → outdated → bookmarked（`U` 反向）；`commented` 状态 MUST 只显示有任意状态评论（open、resolved 或 outdated）的文件，并与路径过滤、low-attention 开关同时满足（AND）；过滤标签 MUST 为 `commented` 并体现在树标题（`commented only`）与页脚提示（`filter: commented`）；当没有可见评论文件时空态 MUST 显示 `no commented files` / `the tree shows only files with comments` / `u show all files`；评论新增、删除、解决或外部重读导致文件评论集合变化时，`commented` 过滤的可见行 MUST 随之刷新；`u`/`U` 与其它过滤状态的行为 MUST 不变。
 
 #### Scenario: 循环与过滤
-- **WHEN** 树页依次按 `u` 四次（从 all 开始）或按 `U` 一次
-- **THEN** 标签依次为 unreviewed、reviewed、commented、all（`U` 从 all 直接到 commented），树行仅显示选中状态的文件，commented 仅保留有评论的文件
+- **WHEN** 树页依次按 `u` 六次（从 all 开始）或按 `U` 一次
+- **THEN** 标签依次为 unreviewed、reviewed、commented、outdated、bookmarked、all（`U` 从 all 到 bookmarked），树行仅显示选中状态的文件，commented 仅保留有评论的文件
 
 #### Scenario: 组合过滤与空态
 - **WHEN** 用户设置路径过滤后再切到 commented，或在没有评论的变更集中切到 commented
@@ -1870,15 +1870,15 @@ diff 页的水平偏移大于 0 时，页脚尾部 MUST 在行进度信息之前
 - **THEN** 行渲染与引入高亮前的输出逐字节一致，无强调色加粗残留
 
 ### Requirement: 文件树按 outdated 评论过滤
-文件树评审状态过滤 SHALL 在 `u`/`U` 循环中新增 outdated 档位：all → unreviewed → reviewed → commented → outdated → all（`U` 反向），标签为 `outdated`。该档位 MUST 只显示存在 至少一个 outdated 评论的文件（依据已加载的 outdated 快照，不修改任何标记或评论），标题统计、可见行与评论改动（解决/删除/重新锚定）后的重建 MUST 保持一致；无可见文件时 MUST 居中显示 `no outdated files` 与 `u show all files` 清除提示。键位单一来源表 MUST 更新 `tree-review-filter` 描述并同步帮助页、`--help` 与 README。
+文件树评审状态过滤 SHALL 在 `u`/`U` 循环中包含 outdated 档位：all → unreviewed → reviewed → commented → outdated → bookmarked → all（`U` 反向），标签为 `outdated`。该档位 MUST 只显示存在 至少一个 outdated 评论的文件（依据已加载的 outdated 快照，不修改任何标记或评论），标题统计、可见行与评论改动（解决/删除/重新锚定）后的重建 MUST 保持一致；无可见文件时 MUST 居中显示 `no outdated files` 与 `u show all files` 清除提示。键位单一来源表 MUST 更新 `tree-review-filter` 描述并同步帮助页、`--help` 与 README。
 
 #### Scenario: u 循环到 outdated 只留过期评论文件
 - **WHEN** 仓库有 A（outdated 评论）、B（open 评论）、C（无评论）三个改动文件，用户连续按 `u` 到过滤档位为 outdated
-- **THEN** 树只显示 A，标题含 `outdated only`，页脚提示 `filter: outdated`；再按 `u` 回到 all 显示全部文件
+- **THEN** 树只显示 A，标题含 `outdated only`，页脚提示 `filter: outdated`；再按 `u` 经 bookmarked 回到 all 显示全部文件
 
 #### Scenario: 空态与 U 反向
 - **WHEN** 仅 B（open 评论）存在时处于 outdated 过滤，或用户在 all 档位按 `U`
-- **THEN** 前者显示 `no outdated files` 与 `u show all files`；后者直接进入 outdated 档位
+- **THEN** 前者显示 `no outdated files` 与 `u show all files`；后者经 bookmarked 进入 outdated 档位
 
 #### Scenario: 评论改动后即时刷新
 - **WHEN** 在 outdated 过滤下解决或删除 A 的 outdated 评论
@@ -2352,3 +2352,22 @@ diff 页标题 MUST 在光标位于某个 hunk 内时显示当前 hunk 序号与
 #### Scenario: 无 hunk 文件提示
 - **WHEN** 当前 diff 没有 hunk（如整文件视图或空 diff）时用户按 `]`
 - **THEN** 状态栏显示 `no hunks in this file`
+
+
+### Requirement: 树页显示书签计数 token
+树页文件行状态区 SHALL 在当前 scope 下该文件有书签时显示书签 token `b N`（N 为该书签数），位于评论计数之后、low-attention 之前、diff stat 之前；无书签的文件 MUST NOT 显示该 token；token 颜色使用主题 accent 色，宽度在窄终端下与其它 token 一起按现有裁剪规则从左侧丢弃。
+
+#### Scenario: 有书签与无书签
+- **WHEN** 当前 scope 的 bookmarks 中 `a.txt` 有 2 个书签、`b.txt` 无书签，树页渲染这两行
+- **THEN** `a.txt` 行状态区出现 `b 2`，`b.txt` 行不出现 `b`
+
+### Requirement: 树页审阅状态过滤支持 bookmarked
+树页 `u`/`U` 审阅状态过滤 SHALL 增加 `bookmarked` 状态（至少有一个书签的文件），循环顺序 all → unreviewed → reviewed → commented → outdated → bookmarked → all（`U` 反向）；标题计数、目录计数与过滤后行数一致；无匹配时显示 `no bookmarked files` / `the tree shows only bookmarked files` / `u show all files`；在 diff 页用 `B` 切换书签或 reload 后，处于 `bookmarked` 过滤时树 MUST 重建并反映最新书签集合。
+
+#### Scenario: 过滤只显示有书签文件
+- **WHEN** 当前 scope 中只有 `a.txt` 有书签，树页按 `u` 切到 bookmarked 过滤
+- **THEN** 树只剩 `a.txt` 行，footer 显示 `filter: bookmarked`
+
+#### Scenario: 切换书签后过滤刷新
+- **WHEN** bookmarked 过滤下在 diff 页对 `b.txt` 某行按 `B` 加书签并返回树页
+- **THEN** `b.txt` 出现在树中；再次按 `B` 取消后树中不再显示 `b.txt`

@@ -96,7 +96,8 @@ type fetchMsg struct {
 
 // reviewedFilter selects which files the tree shows by review state (or by
 // comment presence: filterWithComments keeps files with any comment,
-// filterOutdated keeps files with at least one outdated comment).
+// filterOutdated keeps files with at least one outdated comment,
+// filterBookmarked keeps files with at least one bookmark of the scope).
 type reviewedFilter int
 
 const (
@@ -105,14 +106,17 @@ const (
 	filterReviewed
 	filterWithComments
 	filterOutdated
+	filterBookmarked
 )
 
-// next cycles all -> unreviewed -> reviewed -> commented -> outdated -> all;
-// dir -1 reverses the order.
+// next cycles all -> unreviewed -> reviewed -> commented -> outdated ->
+// bookmarked -> all; dir -1 reverses the order.
 func (f reviewedFilter) next(dir int) reviewedFilter {
 	if dir < 0 {
 		switch f {
 		case filterAll:
+			return filterBookmarked
+		case filterBookmarked:
 			return filterOutdated
 		case filterOutdated:
 			return filterWithComments
@@ -133,6 +137,8 @@ func (f reviewedFilter) next(dir int) reviewedFilter {
 		return filterWithComments
 	case filterWithComments:
 		return filterOutdated
+	case filterOutdated:
+		return filterBookmarked
 	default:
 		return filterAll
 	}
@@ -148,6 +154,8 @@ func (f reviewedFilter) label() string {
 		return "commented"
 	case filterOutdated:
 		return "outdated"
+	case filterBookmarked:
+		return "bookmarked"
 	}
 	return "all"
 }
@@ -177,7 +185,7 @@ type changeListState struct {
 	cursor       int
 	offset       int
 	showAll      bool
-	revFilter    reviewedFilter    // tree filter: all / unreviewed / reviewed / commented / outdated
+	revFilter    reviewedFilter    // tree filter: all / unreviewed / reviewed / commented / outdated / bookmarked
 	filterMode   bool              // tree path filter input is active
 	filter       string            // tree path filter query (case-insensitive substring)
 	filterCursor int               // rune cursor in the tree filter input
@@ -1052,6 +1060,10 @@ func (m *model) rebuild() {
 			if m.fileCommentCounts(f.Path).Outdated == 0 {
 				return false
 			}
+		case filterBookmarked:
+			if m.fileBookmarkCount(f.Path) == 0 {
+				return false
+			}
 		}
 		if len(terms) > 0 {
 			lp, ok := m.lowerPaths[f.Path]
@@ -1088,6 +1100,14 @@ func (m *model) rebuild() {
 // re-select the rows.
 func (m *model) rebuildIfCommentedFilter() {
 	if m.revFilter == filterWithComments || m.revFilter == filterOutdated {
+		m.rebuild()
+	}
+}
+
+// rebuildIfBookmarkFilter re-prunes the tree after a bookmark toggle when the
+// bookmarked filter is active: visibility depends on the bookmark set.
+func (m *model) rebuildIfBookmarkFilter() {
+	if m.revFilter == filterBookmarked {
 		m.rebuild()
 	}
 }

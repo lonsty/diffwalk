@@ -655,6 +655,8 @@ func (m model) emptyTreeLines() []string {
 			head, dim = "no commented files", "the tree shows only files with comments"
 		case filterOutdated:
 			head, dim = "no outdated files", "the tree shows only files with outdated comments"
+		case filterBookmarked:
+			head, dim = "no bookmarked files", "the tree shows only bookmarked files"
 		}
 		return []string{
 			fg(m.theme.Body, head),
@@ -700,6 +702,10 @@ func (m model) counts() (files, reviewed, lowAttention int) {
 			}
 		case filterOutdated:
 			if m.fileCommentCounts(f.Path).Outdated == 0 {
+				continue
+			}
+		case filterBookmarked:
+			if m.fileBookmarkCount(f.Path) == 0 {
 				continue
 			}
 		}
@@ -961,6 +967,9 @@ func (m model) appendStatusTokens(dst []statusToken, f *diff.FileEntry) []status
 	}
 	if counts := m.fileCommentCounts(f.Path); counts.Total() > 0 {
 		dst = appendCommentCountToken(dst, m, counts)
+	}
+	if n := m.fileBookmarkCount(f.Path); n > 0 {
+		dst = append(dst, makeStatusTokenKnown(fg(m.theme.Accent, "b "+itoa(n)), 2+digitLen(n), true))
 	}
 	if f.LowAttention {
 		dst = append(dst, makeStatusTokenKnown(fg(m.theme.LowAttention, "low"), 3, true))
@@ -1391,9 +1400,10 @@ func (m model) buildRow(b *lineBuilder, r diff.Row, width int) {
 		// then drop leading status tokens; the diff stat stays last.
 		// Token collection without a slice: the common row has just the diff
 		// stat, so the status zone is built into a small array on the stack.
-		// appendStatusTokens currently emits at most four tokens; a fifth
-		// would grow past tokBuf onto the heap (still correct, just allocated).
-		var tokBuf [4]statusToken
+		// appendStatusTokens emits at most five tokens (reviewed, comment
+		// count, bookmark count, low, diff stat); a sixth would grow past
+		// tokBuf onto the heap (still correct, just allocated).
+		var tokBuf [5]statusToken
 		tokens := m.appendStatusTokens(tokBuf[:0], f)
 		// The separator string and its width are only needed when the zone
 		// joins two or more tokens; the common single-token row (diff stat

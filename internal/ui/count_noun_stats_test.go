@@ -86,7 +86,7 @@ func TestTreeTitleStatsMatchReference(t *testing.T) {
 	_, base := newModelRepo(t)
 	var states []model
 	for _, showAll := range []bool{false, true} {
-		for _, rf := range []reviewedFilter{filterAll, filterUnreviewed, filterReviewed, filterWithComments, filterOutdated} {
+		for _, rf := range []reviewedFilter{filterAll, filterUnreviewed, filterReviewed, filterWithComments, filterOutdated, filterBookmarked} {
 			m := base
 			m.showAll = showAll
 			m.revFilter = rf
