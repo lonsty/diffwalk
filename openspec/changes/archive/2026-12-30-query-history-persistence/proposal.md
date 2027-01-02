@@ -2,7 +2,7 @@
 
 ## 背景
 
-第 270 轮给树过滤、diff 搜索、comments/picker/repo/help/claude 过滤输入加了
+给树过滤、diff 搜索、comments/picker/repo/help/claude 过滤输入加了
 Up/Down 历史回溯，但历史只存在内存里，每次退出 TUI 就丢失。成熟工具（fzf、
 shell、VS Code 搜索历史）都把查询历史跨会话保存，用户重启后仍能 ↑ 调出上次
 的过滤词。

@@ -42,17 +42,11 @@ func (m model) View() string {
 // error is showing. An empty string means the bar shows the page's hint
 // (including mode/input context keycaps provided by the page declaration).
 func (m model) statusBarText() (text, color string) {
-	if m.pendingConfirm != confirmNone {
-		if m.pendingConfirm == confirmDeleteComments && len(m.commentsPage.pendingRows) > 0 {
-			return "delete " + countNoun(len(m.commentsPage.pendingRows), "comment") + "? d confirm · any other key cancel", m.theme.Body
+	if text, _, ok := m.confirmPrompt(); ok {
+		if m.confirmDanger() {
+			return text, m.theme.Deleted
 		}
-		return m.pendingConfirm.prompt(), m.theme.Body
-	}
-	if m.editor.confirmQuit {
-		return "quit diffwalk? Ctrl+C confirm · any other key keep editing", m.theme.Body
-	}
-	if m.editor.confirmDiscard {
-		return "discard unsaved comment? Esc confirm · any other key keep editing", m.theme.Body
+		return text, m.theme.Modified
 	}
 	if spec := m.pageSpec(); spec.Status != nil {
 		if text, color := spec.Status(m); text != "" {
@@ -65,11 +59,78 @@ func (m model) statusBarText() (text, color string) {
 	return "", ""
 }
 
-// footerBadge renders the footer's left mode badge: bracketed, accent-coloured
-// and bold so a mode or input context is always visible at the start of the
-// status bar, independent of the hint/feedback in the middle segment.
-func (m model) footerBadge(label string) string {
-	open := sgrFgOpen(m.theme.Accent)
+// confirmParts returns the structured confirmation prompt: question, confirm
+// key, cancel/keep-editing tail and whether a confirmation is armed. An armed
+// destructive action wins, then the editor's quit and discard confirmations.
+func (m model) confirmParts() (question, key, tail string, ok bool) {
+	if m.pendingConfirm != confirmNone {
+		q, k, t := m.pendingConfirm.parts()
+		if q == "" {
+			return "", "", "", false
+		}
+		if m.pendingConfirm == confirmDeleteComments && len(m.commentsPage.pendingRows) > 0 {
+			q = "delete " + countNoun(len(m.commentsPage.pendingRows), "comment") + "?"
+		}
+		return q, k, t, true
+	}
+	if m.editor.confirmQuit {
+		return "quit diffwalk?", "Ctrl+C", "any other key keep editing", true
+	}
+	if m.editor.confirmDiscard {
+		return "discard unsaved comment?", "Esc", "any other key keep editing", true
+	}
+	return "", "", "", false
+}
+
+// confirmPrompt returns the plain confirmation text and confirm key (kept
+// for callers and tests that need the text form).
+func (m model) confirmPrompt() (text, key string, ok bool) {
+	q, k, t, armed := m.confirmParts()
+	if !armed {
+		return "", "", false
+	}
+	return q + " " + k + " confirm · " + t, k, true
+}
+
+// confirmDanger reports whether the confirmation currently armed by the
+// pending action deletes user data (deletion prompts are red; the editor
+// discard/quit and ignore-config confirmations are amber).
+func (m model) confirmDanger() bool {
+	return m.pendingConfirm != confirmNone && m.pendingConfirm.danger()
+}
+
+// confirmBadgeColor returns the colour of the [confirm] badge and prompt:
+// error colour for destructive confirmations, warning colour otherwise.
+func (m model) confirmBadgeColor() string {
+	if m.confirmDanger() {
+		return m.theme.Deleted
+	}
+	return m.theme.Modified
+}
+
+// confirmMain renders the styled confirmation prompt. Its plain text is
+// identical to confirmPrompt's text; only styling is added: the question in
+// the warning colour, the confirm key as a bold body keycap, and the
+// "confirm · <tail>" action hint faint.
+func (m model) confirmMain() string {
+	q, key, tail, ok := m.confirmParts()
+	if !ok {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(q) + len(key) + len(tail) + 56)
+	writeFg(&b, m.confirmBadgeColor(), q)
+	b.WriteByte(' ')
+	b.WriteString(bold(fg(m.theme.Body, key)))
+	b.WriteByte(' ')
+	writeFg(&b, m.theme.Faint, "confirm · "+tail)
+	return b.String()
+}
+
+// footerBadgeColored renders the bracketed bold mode badge in colour c (the
+// accent colour for ordinary badges, error/warning for confirm badges).
+func (m model) footerBadgeColored(label, c string) string {
+	open := sgrFgOpen(c)
 	var b strings.Builder
 	b.Grow(len(open)*3 + len(label) + 26)
 	if open != "" {
@@ -98,6 +159,13 @@ func (m model) footerBadge(label string) string {
 	return b.String()
 }
 
+// footerBadge renders the footer's left mode badge: bracketed, accent-coloured
+// and bold so a mode or input context is always visible at the start of the
+// status bar, independent of the hint/feedback in the middle segment.
+func (m model) footerBadge(label string) string {
+	return m.footerBadgeColored(label, m.theme.Accent)
+}
+
 // footerLine lays out the three-segment status bar: the left mode badge
 // (empty when idle), the middle main segment (confirmation prompt, error/
 // loading status, transient notice or the page's keycap hint) and the right
@@ -113,6 +181,11 @@ func (m model) footerLine(badgeLabel, main, tail string) string {
 // clips its right tail without an ellipsis, while regular hints keep their
 // trailing ellipsis.
 func (m model) footerLineMode(badgeLabel, main, tail string, hover bool) string {
+	return m.footerLineModeColored(badgeLabel, m.theme.Accent, main, tail, hover)
+}
+
+// footerLineModeColored is footerLineMode with an explicit badge colour.
+func (m model) footerLineModeColored(badgeLabel, badgeColor, main, tail string, hover bool) string {
 	w := m.width
 	if w < 1 {
 		return ""
@@ -140,11 +213,11 @@ func (m model) footerLineMode(badgeLabel, main, tail string, hover bool) string 
 	}
 	badgeSeg := ""
 	if badgeLabel != "" {
-		open := sgrFgOpen(m.theme.Accent)
+		open := sgrFgOpen(badgeColor)
 		var bb strings.Builder
 		bb.Grow(len(open)*3 + len(badgeLabel) + 28)
 		bb.WriteByte(' ')
-		bb.WriteString(m.footerBadge(badgeLabel))
+		bb.WriteString(m.footerBadgeColored(badgeLabel, badgeColor))
 		bb.WriteByte(' ')
 		badgeSeg = bb.String()
 		if maxW := w - vw(tailSeg) - tailSpace; vw(badgeSeg) > maxW {
@@ -707,8 +780,13 @@ func (m model) scaffoldLinesMode(lines []string, trim bool) string {
 	// scope text before the badge or the tail.
 	main := hint
 	hoverMode := false
+	confirming := false
 	if status, statusColor := m.statusBarText(); status != "" {
 		main = fg(statusColor, status)
+		if _, _, _, ok := m.confirmParts(); ok {
+			confirming = true
+			main = m.confirmMain()
+		}
 	} else if m.hoverChip == 1 || m.hoverChip == 2 {
 		if text := m.chipHoverText(m.hoverChip); text != "" {
 			main = fg(m.theme.Dim, text)
@@ -716,10 +794,14 @@ func (m model) scaffoldLinesMode(lines []string, trim bool) string {
 		}
 	}
 	badgeLabel := ""
-	if spec.Badge != nil {
+	badgeColor := m.theme.Accent
+	if confirming {
+		badgeLabel = "confirm"
+		badgeColor = m.confirmBadgeColor()
+	} else if spec.Badge != nil {
 		badgeLabel = spec.Badge(m)
 	}
-	hintLine := m.footerLineMode(badgeLabel, main, tail, hoverMode)
+	hintLine := m.footerLineModeColored(badgeLabel, badgeColor, main, tail, hoverMode)
 	// Assemble the whole frame into one pre-sized builder instead of joining
 	// the body into an intermediate string and concatenating the segments.
 	header := m.renderHeaderWithTitle(title)

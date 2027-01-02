@@ -2,7 +2,7 @@
 
 ## Why
 
-第 1 轮把顶层 `diffwalk --help` 改成分区布局并新增 `diffwalk help`，但各命令组（尤其 `comment` 291 行、`mark` 76 行、`bookmark` 80 行、`stats` 63 行）仍是“usage 行堆 + 散文段落”的混合体：
+把顶层 `diffwalk --help` 改成分区布局并新增 `diffwalk help`，但各命令组（尤其 `comment` 291 行、`mark` 76 行、`bookmark` 80 行、`stats` 63 行）仍是“usage 行堆 + 散文段落”的混合体：
 `diffwalk comment --help` 先是 24 行超长 synopsis，随后 230 行无标题散文（flag 语义埋在段落中），`diffwalk comment list --help` 打印整组 291 行。
 成熟 CLI（`git help`、`gh <cmd> --help`、`cargo --help`、`kubectl --help`、`rustup help <sub>`）给出的是“该子命令的 USAGE + OPTIONS 定义表 + 必要的说明”；
 组帮助是各子命令一行摘要表。

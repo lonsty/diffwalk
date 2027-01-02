@@ -2,7 +2,7 @@
 
 ## Why
 
-`diffwalk comment review`（第 204 轮）提供了文本/JSON 联合视图，`comment export` 提供了给 Claude 的 Markdown 评论清单，但没有一份**面向人类审阅者/PR 描述的复核报告**：一次查看"这个范围改了什么、哪些还没读、哪些评论未解决"，并能作为文件保存/贴到 MR。成熟工具（如 `gh pr view`、IDE 的 review summary、`git diff --stat` + checklist）都有这样的 summary。
+`diffwalk comment review`提供了文本/JSON 联合视图，`comment export` 提供了给 Claude 的 Markdown 评论清单，但没有一份**面向人类审阅者/PR 描述的复核报告**：一次查看"这个范围改了什么、哪些还没读、哪些评论未解决"，并能作为文件保存/贴到 MR。成熟工具（如 `gh pr view`、IDE 的 review summary、`git diff --stat` + checklist）都有这样的 summary。
 
 ## What Changes
 

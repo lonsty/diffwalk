@@ -2,7 +2,7 @@
 
 ## Why
 
-脚本/agent 批量标记审阅时常见模式是 `git diff --name-only | diffwalk mark add ...` 或 `git diff -z --name-only | xargs -0 ...`。目前 `mark add/remove` 只接受位置参数：路径多时受命令行长度限制，含空格/换行的路径在 shell 里也要小心转义。`diffwalk ignore check` 已有 `--stdin`/`--null` 先例（第 202 轮），mark 应保持一致，形成可组合的管道接口。
+脚本/agent 批量标记审阅时常见模式是 `git diff --name-only | diffwalk mark add ...` 或 `git diff -z --name-only | xargs -0 ...`。目前 `mark add/remove` 只接受位置参数：路径多时受命令行长度限制，含空格/换行的路径在 shell 里也要小心转义。`diffwalk ignore check` 已有 `--stdin`/`--null` 先例，mark 应保持一致，形成可组合的管道接口。
 
 ## What Changes
 
@@ -18,5 +18,5 @@
 
 ## Assumptions
 
-- `splitStdinPaths`（第 202 轮实现）复用：换行模式 TrimSpace，NUL 模式保留原样。
+- `splitStdinPaths`复用：换行模式 TrimSpace，NUL 模式保留原样。
 - 纯文本输出在 `--null` 时用 NUL 终止（与 ignore check 一致），`--json` 始终为 JSON。

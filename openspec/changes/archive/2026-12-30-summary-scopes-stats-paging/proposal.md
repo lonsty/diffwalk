@@ -2,7 +2,7 @@
 
 ## 背景
 
-第 241 轮已为 `comment list`、`mark list`、`comment review` 加上共享的 `--limit`/`--offset` 分页，但其余按行输出的 CLI（`comment summary` 的路径/目录行、`comment scopes` 的范围列表、`stats --by-dir` 的目录表）仍只能整段输出。脚本要分页读取大量路径或范围时只能自己截断文本。
+已为 `comment list`、`mark list`、`comment review` 加上共享的 `--limit`/`--offset` 分页，但其余按行输出的 CLI（`comment summary` 的路径/目录行、`comment scopes` 的范围列表、`stats --by-dir` 的目录表）仍只能整段输出。脚本要分页读取大量路径或范围时只能自己截断文本。
 
 ## 目标
 

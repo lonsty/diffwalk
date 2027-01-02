@@ -477,6 +477,7 @@ func (m *model) resetTransient() {
 	m.commentsPage.pendingID, m.commentsPage.pendingPath = "", ""
 	m.commentsPage.pendingRows = nil
 	m.editor.confirmDiscard = false
+	m.editor.confirmQuit = false
 	m.reattachID = ""
 	m.hasPreAttach = false
 	m.preAttachOld, m.preAttachNew = 0, 0

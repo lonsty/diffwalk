@@ -2,7 +2,7 @@
 
 ## Why
 
-第 179 轮让 `comment edit --seq N` 可以修改指定回复，但回复仍无法删除；agent 写错一条回复或需要撤回时只能整条删除评论线程（破坏根消息、其它回复和 resolved 状态）。成熟评论系统（GitHub PR review comments）都允许单独编辑和删除一条 review comment。store 已有 `UpdateMessage` 的序号语义，补上对称的 `DeleteMessage` 是最小完整闭环。
+让 `comment edit --seq N` 可以修改指定回复，但回复仍无法删除；agent 写错一条回复或需要撤回时只能整条删除评论线程（破坏根消息、其它回复和 resolved 状态）。成熟评论系统（GitHub PR review comments）都允许单独编辑和删除一条 review comment。store 已有 `UpdateMessage` 的序号语义，补上对称的 `DeleteMessage` 是最小完整闭环。
 
 ## What Changes
 

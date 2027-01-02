@@ -41,8 +41,13 @@ func refScaffoldJoin(m model, lines []string) string {
 	}
 	main := hint
 	hoverMode := false
+	confirming := false
 	if status, statusColor := m.statusBarText(); status != "" {
 		main = fg(statusColor, status)
+		if _, _, _, ok := m.confirmParts(); ok {
+			confirming = true
+			main = m.confirmMain()
+		}
 	} else if m.hoverChip == 1 || m.hoverChip == 2 {
 		if text := m.chipHoverText(m.hoverChip); text != "" {
 			main = fg(m.theme.Dim, text)
@@ -50,10 +55,14 @@ func refScaffoldJoin(m model, lines []string) string {
 		}
 	}
 	badgeLabel := ""
-	if spec.Badge != nil {
+	badgeColor := m.theme.Accent
+	if confirming {
+		badgeLabel = "confirm"
+		badgeColor = m.confirmBadgeColor()
+	} else if spec.Badge != nil {
 		badgeLabel = spec.Badge(m)
 	}
-	hintLine := m.footerLineMode(badgeLabel, main, tail, hoverMode)
+	hintLine := m.footerLineModeColored(badgeLabel, badgeColor, main, tail, hoverMode)
 	return m.renderHeaderWithTitle(title) + "\n" +
 		m.rule() + "\n" +
 		strings.Join(trimmed, "\n") + "\n" +

@@ -2,7 +2,7 @@
 
 ## 背景
 
-CLI 的 `mark list --sort` 与 `comment review --sort` 已支持 `low`、`reviewed`、`unreviewed` 等分诊排序键（第 233 轮），但 TUI 文件树页的 `o` 排序循环只有 `name` / `changes` / `status` 三种，无法在界面里把低关注文件、已审阅/未审阅文件排到前面。审核大量文件时最常用的正是"未审阅优先"。
+CLI 的 `mark list --sort` 与 `comment review --sort` 已支持 `low`、`reviewed`、`unreviewed` 等分诊排序键，但 TUI 文件树页的 `o` 排序循环只有 `name` / `changes` / `status` 三种，无法在界面里把低关注文件、已审阅/未审阅文件排到前面。审核大量文件时最常用的正是"未审阅优先"。
 
 ## 目标
 

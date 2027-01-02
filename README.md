@@ -890,7 +890,11 @@ ignore config unreadable, export result, comment saved/deleted/resolved, and so
 on), the status bar shows that feedback instead of the key hint and the page
 body never gains an extra line. Key hints use keycaps (bold key, dim
 description); while the tree's `n` input is open the footer shows the input
-hint (`type n  ⏎ apply  Esc cancel`). Short-lived operation messages use the
+hint (`type n  ⏎ apply  Esc cancel`). A confirmation prompt (deleting a comment or comment
+batch, generating the default ignore config, discarding or quitting a modified
+editor) shows a coloured `[confirm]` badge at the left — red for deletions,
+amber for the rest — and the question in the same warning colour followed by
+keycap actions (`d confirm · any other key cancel`). Short-lived operation messages use the
 neutral body colour, disappear on their own after about 3 seconds; errors stay
 until a later successful action clears them. The right-hand position/count
 readout stays visible (including the ref picker's focused-column

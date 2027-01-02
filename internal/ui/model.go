@@ -465,15 +465,33 @@ const (
 
 // prompt is the confirmation text shown in the status bar while armed.
 func (c confirmKind) prompt() string {
+	q, key, tail := c.parts()
+	if q == "" {
+		return ""
+	}
+	return q + " " + key + " confirm · " + tail
+}
+
+// parts returns the structured confirmation prompt: the question, the key
+// that confirms it and the cancel/keep-editing hint. Renderers style the
+// three pieces separately instead of parsing display text.
+func (c confirmKind) parts() (question, key, tail string) {
 	switch c {
 	case confirmDeleteComment:
-		return "delete comment? d confirm · any other key cancel"
+		return "delete comment?", "d", "any other key cancel"
 	case confirmDeleteComments:
-		return "delete comments? d confirm · any other key cancel"
+		return "delete comments?", "d", "any other key cancel"
 	case confirmIgnoreConfig:
-		return "write default ignore config? I confirm · any other key cancel"
+		return "write default ignore config?", "I", "any other key cancel"
 	}
-	return ""
+	return "", "", ""
+}
+
+// danger reports whether the armed confirmation deletes user data; danger
+// confirmations get the error-coloured badge and prompt, ordinary ones get
+// the warning colour.
+func (c confirmKind) danger() bool {
+	return c == confirmDeleteComment || c == confirmDeleteComments
 }
 
 // cancelNotice is the status-bar text shown when a confirmation is cancelled.
