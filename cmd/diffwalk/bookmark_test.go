@@ -58,8 +58,13 @@ func newBookmarkRepo(t *testing.T) bookmarkRepo {
 
 func runBookmark(t *testing.T, dir string, args ...string) (int, string, string) {
 	t.Helper()
+	return runBookmarkStdin(t, dir, "", args...)
+}
+
+func runBookmarkStdin(t *testing.T, dir, stdin string, args ...string) (int, string, string) {
+	t.Helper()
 	var out, errb bytes.Buffer
-	c := &bookmarkCLI{stdout: &out, stderr: &errb, dir: dir}
+	c := &bookmarkCLI{stdout: &out, stderr: &errb, dir: dir, stdin: strings.NewReader(stdin)}
 	code := c.run(args)
 	return code, out.String(), errb.String()
 }
@@ -441,5 +446,406 @@ func TestBookmarkClearKeepsOtherScopes(t *testing.T) {
 	code, out, _ = runBookmark(t, r.dir, "list", "--scope", scope, "--json")
 	if code != 0 {
 		t.Fatalf("list current scope: code=%d out=%q", code, out)
+	}
+}
+
+func TestBookmarkListSideFilter(t *testing.T) {
+	r := newBookmarkRepo(t)
+	t.Setenv("DIFFWALK_HOME", r.home)
+	for _, args := range [][]string{{"add", "a.txt:2"}, {"add", "--path", "b.txt", "--old", "1"}} {
+		if code, _, errs := runBookmark(t, r.dir, args...); code != 0 {
+			t.Fatalf("%v: code=%d err=%q", args, code, errs)
+		}
+	}
+	code, out, errs := runBookmark(t, r.dir, "list", "--side", "old")
+	if code != 0 || out != "b.txt:1  old 1\n" {
+		t.Fatalf("side old: code=%d out=%q err=%q", code, out, errs)
+	}
+	code, out, errs = runBookmark(t, r.dir, "list", "--side", "new", "--json")
+	if code != 0 {
+		t.Fatalf("side new json: code=%d err=%q", code, errs)
+	}
+	var res bookmarkListResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil || len(res.Bookmarks) != 1 || res.Bookmarks[0].Path != "a.txt" || res.Bookmarks[0].New != 2 {
+		t.Fatalf("side new json = %+v err=%v", res, err)
+	}
+	code, _, errs = runBookmark(t, r.dir, "list", "--side", "bogus")
+	if code != 2 || !strings.Contains(errs, "unknown side") {
+		t.Fatalf("bad side: code=%d err=%q", code, errs)
+	}
+}
+
+func TestBookmarkChecksStatuses(t *testing.T) {
+	r := newBookmarkRepo(t)
+	t.Setenv("DIFFWALK_HOME", r.home)
+	if code, _, errs := runBookmark(t, r.dir, "add", "a.txt:2"); code != 0 {
+		t.Fatalf("add: code=%d err=%q", code, errs)
+	}
+	// Seed stale bookmarks directly (the CLI rejects them).
+	scope := bookmarkScope(t, r)
+	repo, err := discoverIn(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetBookmark(scope, "two-dot", "mr", "b", "ghost.txt", "n:1", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetBookmark(scope, "two-dot", "mr", "b", "a.txt", "o:99", true); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	code, out, errs := runBookmark(t, r.dir, "checks")
+	if code != 0 {
+		t.Fatalf("checks: code=%d err=%q", code, errs)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 3 ||
+		lines[0] != "ok  a.txt:2  new 2" ||
+		lines[1] != "stale-line  a.txt:99  old 99" ||
+		lines[2] != "stale-file  ghost.txt:1  new 1" {
+		t.Fatalf("checks text = %q", lines)
+	}
+	code, out, errs = runBookmark(t, r.dir, "checks", "--json")
+	if code != 0 {
+		t.Fatalf("checks json: code=%d err=%q", code, errs)
+	}
+	var res bookmarkChecksResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("checks json invalid: %v\n%s", err, out)
+	}
+	if res.Scope == "" || res.Base == "" || res.Head == "" || res.Compare != "two-dot" || res.Stored || res.Stale != 2 || len(res.Bookmarks) != 3 {
+		t.Fatalf("checks json = %+v", res)
+	}
+	if res.Bookmarks[0].Status != "ok" || res.Bookmarks[0].Reason != "" ||
+		res.Bookmarks[1].Status != "stale-line" || !strings.Contains(res.Bookmarks[1].Reason, "old:99 is not in this file's diff") ||
+		res.Bookmarks[2].Status != "stale-file" || !strings.Contains(res.Bookmarks[2].Reason, "ghost.txt") {
+		t.Fatalf("checks entries = %+v", res.Bookmarks)
+	}
+	// --path keeps only matching entries; --jsonl one object per line.
+	code, out, _ = runBookmark(t, r.dir, "checks", "--path", "a.txt", "--jsonl")
+	if code != 0 {
+		t.Fatalf("checks jsonl code=%d", code)
+	}
+	jl := strings.Split(strings.TrimSpace(out), "\n")
+	if len(jl) != 2 {
+		t.Fatalf("checks jsonl = %q", jl)
+	}
+	for _, ln := range jl {
+		var ce bookmarkCheckEntryJSON
+		if err := json.Unmarshal([]byte(ln), &ce); err != nil || ce.Path != "a.txt" || ce.Status == "" {
+			t.Fatalf("checks jsonl row = %q err=%v", ln, err)
+		}
+	}
+	// Explicit --scope reports stored without a diff check.
+	code, out, errs = runBookmark(t, r.dir, "checks", "--scope", scope, "--json")
+	if code != 0 {
+		t.Fatalf("checks --scope: code=%d err=%q", code, errs)
+	}
+	var stored bookmarkChecksResult
+	if err := json.Unmarshal([]byte(out), &stored); err != nil || !stored.Stored || stored.Base != "" || stored.Stale != 0 || len(stored.Bookmarks) != 3 {
+		t.Fatalf("checks --scope json = %+v err=%v", stored, err)
+	}
+	for _, ce := range stored.Bookmarks {
+		if ce.Status != "stored" {
+			t.Fatalf("stored entry status = %q", ce.Status)
+		}
+	}
+	// Conflict and errors.
+	if code, _, errs := runBookmark(t, r.dir, "checks", "--scope", scope, "--base", "master"); code != 2 || !strings.Contains(errs, "--base cannot be combined with --scope") {
+		t.Fatalf("checks scope conflict: code=%d err=%q", code, errs)
+	}
+	if code, _, errs := runBookmark(t, r.dir, "checks", "--json", "--jsonl"); code != 2 || !strings.Contains(errs, "--jsonl cannot be combined") {
+		t.Fatalf("checks json conflict: code=%d err=%q", code, errs)
+	}
+	if code, _, errs := runBookmark(t, r.dir, "checks", "--sort", "bogus"); code != 2 || !strings.Contains(errs, "unknown sort") {
+		t.Fatalf("checks bad sort: code=%d err=%q", code, errs)
+	}
+	// Empty scope prints no bookmarks and never creates the database.
+	r2 := newBookmarkRepo(t)
+	if code, out, _ := runBookmark(t, r2.dir, "checks"); code != 0 || out != "no bookmarks\n" {
+		t.Fatalf("empty checks: code=%d out=%q", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(r2.home, "diffwalk.db")); err == nil {
+		t.Fatal("checks created the database")
+	}
+}
+
+func TestBookmarkPrune(t *testing.T) {
+	r := newBookmarkRepo(t)
+	t.Setenv("DIFFWALK_HOME", r.home)
+	if code, _, errs := runBookmark(t, r.dir, "add", "a.txt:2"); code != 0 {
+		t.Fatalf("add: code=%d err=%q", code, errs)
+	}
+	// No stale bookmarks: text and json, database opened read-only.
+	code, out, errs := runBookmark(t, r.dir, "prune")
+	if code != 0 || out != "no stale bookmarks\n" {
+		t.Fatalf("prune clean: code=%d out=%q err=%q", code, out, errs)
+	}
+	code, out, _ = runBookmark(t, r.dir, "prune", "--json")
+	var pres bookmarkPruneResult
+	if err := json.Unmarshal([]byte(out), &pres); err != nil || pres.Action != "pruned" || pres.Count != 0 || pres.Stale != 0 || len(pres.Paths) != 0 {
+		t.Fatalf("prune clean json = %+v err=%v", pres, err)
+	}
+	// Add stale rows plus another scope row.
+	scope := bookmarkScope(t, r)
+	repo, err := discoverIn(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetBookmark(scope, "two-dot", "mr", "b", "ghost.txt", "n:1", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetBookmark(scope, "two-dot", "mr", "b", "a.txt", "o:99", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetBookmark("other...scope", "two-dot", "mr", "b", "ghost.txt", "n:1", true); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	// Dry-run previews sorted rows without deleting.
+	code, out, errs = runBookmark(t, r.dir, "prune", "--dry-run")
+	if code != 0 {
+		t.Fatalf("prune dry-run: code=%d err=%q", code, errs)
+	}
+	want := "a.txt:99  old 99  would be pruned\nghost.txt:1  new 1  would be pruned\n"
+	if out != want {
+		t.Fatalf("prune dry-run out = %q, want %q", out, want)
+	}
+	code, out, _ = runBookmark(t, r.dir, "prune", "--dry-run", "--json")
+	if code != 0 || !strings.Contains(out, "\"dryRun\": true") || !strings.Contains(out, "\"stale\": 2") {
+		t.Fatalf("prune dry-run json = %q", out)
+	}
+	// Real prune removes only stale rows and reports them sorted.
+	code, out, errs = runBookmark(t, r.dir, "prune", "--json")
+	if code != 0 {
+		t.Fatalf("prune: code=%d err=%q", code, errs)
+	}
+	pres = bookmarkPruneResult{}
+	if err := json.Unmarshal([]byte(out), &pres); err != nil || pres.Action != "pruned" || pres.Count != 2 || pres.Stale != 2 ||
+		strings.Join(pres.Paths, ",") != "a.txt:99,ghost.txt:1" || pres.DryRun {
+		t.Fatalf("prune json = %+v err=%v", pres, err)
+	}
+	code, out, _ = runBookmark(t, r.dir, "list")
+	if code != 0 || out != "a.txt:2  new 2\n" {
+		t.Fatalf("list after prune = %q", out)
+	}
+	code, out, _ = runBookmark(t, r.dir, "list", "--scope", "other...scope", "--json")
+	var other bookmarkListResult
+	if err := json.Unmarshal([]byte(out), &other); err != nil || len(other.Bookmarks) != 1 {
+		t.Fatalf("other scope touched by prune: %+v err=%v", other, err)
+	}
+	// Real text prune.
+	db, _ = store.Open(repo)
+	if err := db.SetBookmark(scope, "two-dot", "mr", "b", "ghost.txt", "n:1", true); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	code, out, errs = runBookmark(t, r.dir, "prune")
+	if code != 0 || out != "ghost.txt:1  new 1  pruned\n" {
+		t.Fatalf("prune text: code=%d out=%q err=%q", code, out, errs)
+	}
+	if code, _, errs := runBookmark(t, r.dir, "prune", "--scope", "k"); code != 2 || !strings.Contains(errs, "--scope is only supported by list and checks") {
+		t.Fatalf("prune --scope: code=%d err=%q", code, errs)
+	}
+	// Prune on a fresh home with no database never creates it.
+	r2 := newBookmarkRepo(t)
+	if code, out, _ := runBookmark(t, r2.dir, "prune"); code != 0 || out != "no stale bookmarks\n" {
+		t.Fatalf("empty prune: code=%d out=%q", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(r2.home, "diffwalk.db")); err == nil {
+		t.Fatal("prune created the database")
+	}
+}
+
+func TestBookmarkStdinBatch(t *testing.T) {
+	r := newBookmarkRepo(t)
+	t.Setenv("DIFFWALK_HOME", r.home)
+	// Valid mixed records: anchorKey, new, old, and PATH:LINE suffix.
+	input := strings.Join([]string{
+		`{"path":"a.txt","new":2}`,
+		`{"path":"b.txt","old":1}`,
+		`{"path":"a.txt","anchorKey":"n:4"}`,
+		`{"path":"b.txt:1"}`,
+		"",
+	}, "\n")
+	code, out, errs := runBookmarkStdin(t, r.dir, input, "add", "--stdin", "--json")
+	if code != 0 {
+		t.Fatalf("add --stdin: code=%d err=%q", code, errs)
+	}
+	var sum bookmarkStdinSummary
+	if err := json.Unmarshal([]byte(out), &sum); err != nil {
+		t.Fatalf("add --stdin json invalid: %v\n%s", err, out)
+	}
+	if sum.Action != "bookmarked" || sum.Changed != 4 || sum.Unchanged != 0 || sum.Failed != 0 || sum.Scope == "" || len(sum.Results) != 4 {
+		t.Fatalf("add --stdin summary = %+v", sum)
+	}
+	if sum.Results[0].Path != "a.txt" || sum.Results[0].New != 2 || sum.Results[0].Line != 2 || !sum.Results[0].Changed ||
+		sum.Results[1].Path != "b.txt" || sum.Results[1].Old != 1 || sum.Results[1].Line != 1 ||
+		sum.Results[2].AnchorKey != "n:4" || sum.Results[3].AnchorKey != "n:1" {
+		t.Fatalf("results = %+v", sum.Results)
+	}
+	code, out, _ = runBookmark(t, r.dir, "list")
+	if code != 0 {
+		t.Fatalf("list code=%d", code)
+	}
+	for _, want := range []string{"a.txt:2  new 2", "a.txt:4  new 4", "b.txt:1  new 1", "b.txt:1  old 1"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("list missing %q: %q", want, out)
+		}
+	}
+	// Re-adding the same records is idempotent (unchanged), and text output
+	// says already.
+	code, out, errs = runBookmarkStdin(t, r.dir, input, "add", "--stdin", "--json")
+	if code != 0 {
+		t.Fatalf("re-add: code=%d err=%q", code, errs)
+	}
+	sum = bookmarkStdinSummary{}
+	if err := json.Unmarshal([]byte(out), &sum); err != nil || sum.Changed != 0 || sum.Unchanged != 4 || sum.Failed != 0 {
+		t.Fatalf("re-add summary = %+v err=%v", sum, err)
+	}
+	code, out, errs = runBookmarkStdin(t, r.dir, "{\"path\":\"a.txt\",\"new\":2}\n", "add", "--stdin")
+	if code != 0 || out != "already bookmarked a.txt:2\n" {
+		t.Fatalf("add --stdin text no-op: code=%d out=%q err=%q", code, out, errs)
+	}
+	// Mixed valid + bad anchors: valid ones apply, bad ones are failed, exit 1.
+	mixed := "{\"path\":\"a.txt\",\"new\":4}\n{\"path\":\"ghost.txt\",\"new\":1}\n{\"path\":\"a.txt\",\"old\":99}\n"
+	code, out, errs = runBookmarkStdin(t, r.dir, mixed, "remove", "--stdin", "--json")
+	if code != 1 {
+		t.Fatalf("remove mixed code=%d want 1 (out=%q err=%q)", code, out, errs)
+	}
+	sum = bookmarkStdinSummary{}
+	if err := json.Unmarshal([]byte(out), &sum); err != nil {
+		t.Fatalf("remove mixed json invalid: %v\n%s", err, out)
+	}
+	if sum.Action != "unbookmarked" || sum.Changed != 1 || sum.Failed != 2 || len(sum.Results) != 3 {
+		t.Fatalf("remove mixed summary = %+v", sum)
+	}
+	if !sum.Results[0].Changed || sum.Results[0].Error != "" ||
+		sum.Results[1].Error == "" || !strings.Contains(sum.Results[1].Error, "ghost.txt") ||
+		sum.Results[2].Error == "" || !strings.Contains(sum.Results[2].Error, "old:99") {
+		t.Fatalf("remove mixed results = %+v", sum.Results)
+	}
+	if !strings.Contains(errs, "ghost.txt:1") || !strings.Contains(errs, "a.txt:99") {
+		t.Fatalf("failed records not reported on stderr: %q", errs)
+	}
+	code, out, _ = runBookmark(t, r.dir, "list")
+	if code != 0 || strings.Contains(out, "a.txt:4") || !strings.Contains(out, "a.txt:2") {
+		t.Fatalf("list after mixed remove = %q", out)
+	}
+	// Dry-run reports would-be changes and writes nothing; fresh home stays
+	// without a database.
+	r2 := newBookmarkRepo(t)
+	code, out, errs = runBookmarkStdin(t, r2.dir, "{\"path\":\"a.txt\",\"new\":2}\n", "add", "--stdin", "--dry-run", "--json")
+	if code != 0 {
+		t.Fatalf("dry-run stdin: code=%d err=%q", code, errs)
+	}
+	sum = bookmarkStdinSummary{}
+	if err := json.Unmarshal([]byte(out), &sum); err != nil || !sum.DryRun || sum.Changed != 1 || len(sum.Results) != 1 || !sum.Results[0].Changed {
+		t.Fatalf("dry-run summary = %+v err=%v", sum, err)
+	}
+	if _, err := os.Stat(filepath.Join(r2.home, "diffwalk.db")); err == nil {
+		t.Fatal("dry-run stdin created the database")
+	}
+	code, out, errs = runBookmarkStdin(t, r2.dir, "{\"path\":\"a.txt\",\"new\":2}\n", "add", "--stdin", "--dry-run")
+	if code != 0 || out != "would be bookmarked a.txt:2\n" {
+		t.Fatalf("dry-run text: code=%d out=%q err=%q", code, out, errs)
+	}
+	// Bad input rejects the whole batch with exit 2 and writes nothing.
+	for _, bad := range []string{
+		`{"path":"a.txt","new":0}`,
+		`{"path":"a.txt","new":2,"old":2}`,
+		`{"path":"a.txt"}`,
+		`{"path":"a.txt","anchorKey":"x:1"}`,
+		`{"path":"a.txt","new":3,"anchorKey":"n:2"}`,
+		`{"path":"a.txt","new":2,"bogus":1}`,
+		"not json",
+		`{"path":""}`,
+	} {
+		r3 := newBookmarkRepo(t)
+		code, _, errs := runBookmarkStdin(t, r3.dir, bad+"\n", "add", "--stdin")
+		if code != 2 {
+			t.Errorf("bad input %q: code=%d err=%q", bad, code, errs)
+			continue
+		}
+		if strings.Contains(bad, `"new":2`) && !strings.Contains(bad, "bogus") && !strings.Contains(bad, `"old"`) {
+			// A valid record on the same stream must still not be written.
+			code, out, _ := runBookmarkStdin(t, r3.dir, "{\"path\":\"a.txt\",\"new\":2}\n"+bad+"\n", "add", "--stdin")
+			if code != 2 {
+				t.Errorf("batch with bad line: code=%d out=%q", code, out)
+			}
+			if _, err := os.Stat(filepath.Join(r3.home, "diffwalk.db")); err == nil {
+				t.Errorf("bad batch wrote the database for %q", bad)
+			}
+		}
+	}
+	// Empty stdin and conflicting flags.
+	if code, _, errs := runBookmarkStdin(t, r.dir, "\n\n", "add", "--stdin"); code != 2 || !strings.Contains(errs, "no bookmark records") {
+		t.Fatalf("empty stdin: code=%d err=%q", code, errs)
+	}
+	if code, _, errs := runBookmarkStdin(t, r.dir, "", "add", "--stdin", "a.txt:2"); code != 2 || !strings.Contains(errs, "cannot be combined with a PATH:LINE") {
+		t.Fatalf("stdin + pos: code=%d err=%q", code, errs)
+	}
+	if code, _, errs := runBookmarkStdin(t, r.dir, "", "add", "--stdin", "--path", "a.txt", "--new", "2"); code != 2 || !strings.Contains(errs, "cannot be combined with --path") {
+		t.Fatalf("stdin + --path: code=%d err=%q", code, errs)
+	}
+}
+
+// TestBookmarkStdinPipesListJSONL guards the documented pipeline: the
+// list --jsonl and checks --jsonl rows (which always carry both old and new,
+// with 0 on the unused side) are accepted by --stdin.
+func TestBookmarkStdinPipesListJSONL(t *testing.T) {
+	r := newBookmarkRepo(t)
+	t.Setenv("DIFFWALK_HOME", r.home)
+	if code, _, errs := runBookmark(t, r.dir, "add", "a.txt:2"); code != 0 {
+		t.Fatalf("add: code=%d err=%q", code, errs)
+	}
+	if code, _, errs := runBookmark(t, r.dir, "add", "--path", "b.txt", "--old", "1"); code != 0 {
+		t.Fatalf("add old: code=%d err=%q", code, errs)
+	}
+	_, listOut, _ := runBookmark(t, r.dir, "list", "--jsonl")
+	code, out, errs := runBookmarkStdin(t, r.dir, listOut, "remove", "--stdin", "--json")
+	if code != 0 {
+		t.Fatalf("remove from list --jsonl: code=%d err=%q", code, errs)
+	}
+	var sum bookmarkStdinSummary
+	if err := json.Unmarshal([]byte(out), &sum); err != nil || sum.Changed != 2 || sum.Failed != 0 {
+		t.Fatalf("remove from list --jsonl summary = %+v err=%v", sum, err)
+	}
+	if code, out, _ := runBookmark(t, r.dir, "list"); code != 0 || out != "no bookmarks\n" {
+		t.Fatalf("list after removing all: %q", out)
+	}
+	_, checksOut, _ := runBookmark(t, r.dir, "checks", "--jsonl")
+	if strings.TrimSpace(checksOut) != "" {
+		t.Fatalf("expected empty checks jsonl, got %q", checksOut)
+	}
+}
+
+func TestBookmarkBinaryStdin(t *testing.T) {
+	r := newBookmarkRepo(t)
+	bin := filepath.Join(t.TempDir(), "diffwalk")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = "."
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	cmd := exec.Command(bin, "bookmark", "add", "--stdin", "--json")
+	cmd.Dir = r.dir
+	cmd.Env = append(os.Environ(), "DIFFWALK_HOME="+r.home)
+	cmd.Stdin = strings.NewReader("{\"path\":\"a.txt\",\"new\":2}\n")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("binary add --stdin: %v\n%s", err, out)
+	}
+	var sum bookmarkStdinSummary
+	if err := json.Unmarshal(out, &sum); err != nil || sum.Changed != 1 || len(sum.Results) != 1 {
+		t.Fatalf("binary add --stdin summary = %+v err=%v raw=%s", sum, err, out)
 	}
 }

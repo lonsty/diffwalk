@@ -19,7 +19,7 @@ func runCompletion(t *testing.T, args ...string) (int, string, string) {
 func TestCompletionScriptsCoverSubcommandsAndFlags(t *testing.T) {
 	wantSubs := []string{"comment", "ignore", "mark", "bookmark", "completion", "doctor", "stats",
 		"list", "export", "sessions", "send", "scopes", "summary", "review", "show", "reply", "edit", "add", "move", "resolve", "reopen", "delete",
-		"check", "rules", "path", "init", "remove", "clear"}
+		"check", "rules", "path", "init", "remove", "clear", "checks", "prune"}
 	wantFlags := []string{"--json", "--status", "--base", "--head", "--compare", "--scope", "--dry-run", "--stale", "--markdown", "--check"}
 	for _, shell := range []string{"bash", "zsh", "fish"} {
 		code, out, errs := runCompletion(t, shell)

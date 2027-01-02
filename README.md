@@ -1833,22 +1833,25 @@ Every `diffwalk bookmark` subcommand accepts `-h` / `--help` anywhere and
 prints this usage with exit 0.
 
 ```bash
-diffwalk bookmark list [--json|--jsonl] [--scope KEY] [--path PATTERN]... [--sort path|line] [--reverse] [--base REF] [--head REF] [--compare MODE]
-diffwalk bookmark add (PATH:LINE | --path PATH (--new N | --old M)) [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
-diffwalk bookmark remove (PATH:LINE | --path PATH (--new N | --old M)) [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
+diffwalk bookmark list [--json|--jsonl] [--scope KEY] [--path PATTERN]... [--side new|old] [--sort path|line] [--reverse] [--base REF] [--head REF] [--compare MODE]
+diffwalk bookmark add (PATH:LINE | --path PATH (--new N | --old M) | --stdin) [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
+diffwalk bookmark remove (PATH:LINE | --path PATH (--new N | --old M) | --stdin) [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
 diffwalk bookmark clear [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
+diffwalk bookmark checks [--json|--jsonl] [--path PATTERN]... [--scope KEY] [--sort path|line] [--reverse] [--base REF] [--head REF] [--compare MODE]
+diffwalk bookmark prune [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
 ```
 
 - Bookmarks are stored per repository and review scope in the same global
   SQLite database as marks and comments, keyed by repo-relative path and line
   anchor (`n:<new>` new side, `o:<old>` deletions). The comparison is derived
   from the work tree like the mark and comment CLIs (`DIFFWALK_BASE` and
-  `DIFFWALK_COMPARE` provide defaults). `--scope` is only accepted by `list`
-  (`add`/`remove`/`clear` reject it with exit 2).
+  `DIFFWALK_COMPARE` provide defaults). `--scope` is accepted by `list` and
+  `checks`; `add`/`remove`/`clear`/`prune` reject it with exit 2.
 - `list` prints `<path>:<line>  new N` (or `old M`) rows in path order;
   `--sort line` orders by line first, `--reverse` flips either order;
   `--path PATTERN` (repeatable, the same gitignore-style glob as `mark`
-  `--path`, union) keeps matching paths. No bookmarks prints `no bookmarks`.
+  `--path`, union) keeps matching paths, and `--side new|old` keeps only
+  new-side or old-side anchors before sorting. No bookmarks prints `no bookmarks`.
   `--json` outputs `{scope,base,head,compare,bookmarks:[{path,old,new,line,anchorKey}]}`;
   `--jsonl` prints one bookmark object per line. `--scope KEY` lists an
   explicit stored scope without deriving the comparison (`--json` carries
@@ -1865,9 +1868,40 @@ diffwalk bookmark clear [--dry-run] [--json] [--base REF] [--head REF] [--compar
   dry-run rows read `would be cleared`); `--json` outputs
   `{action:"cleared",scope,paths,count}` plus `dryRun:true` under
   `--dry-run`.
-- Read-only commands (`list`, every `--dry-run`) and a `clear` with nothing
-  to remove open the store read-only and never create the database; usage
-  errors exit 2 and repository/scope errors exit 1.
+- `add`/`remove --stdin` read JSONL records from standard input instead of a
+  single target: each line has `path` (optionally with a `:LINE` suffix)
+  plus `new`/`old` (positive integers) or `anchorKey` (`n:N`/`o:N`); the
+  extra fields of `list --jsonl` / `checks --jsonl` are ignored so those
+  streams pipe straight in. Every line is parsed and validated before anything
+  runs (malformed JSON, unknown fields, non-positive lines, missing fields exit
+  2 and write nothing). Valid records whose anchor is not in the derived diff
+  are reported as failed results (error text on stderr, not written) while the
+  rest proceed; the command exits 1 when any failed and 0 otherwise. `--json`
+  prints `{action,scope,results:[{path,old,new,line,anchorKey,changed,error?}],
+  changed,unchanged,failed,dryRun?}`; text prints one outcome line per record.
+  `--stdin` cannot be combined with `PATH:LINE` or `--path/`--new/`--old`
+  (exit 2), and `--dry-run` stays read-only.
+- `checks` lists every bookmark of the derived scope (or an explicit
+  `--scope KEY`) with its status: `ok` (path in the change set and anchor in
+  its diff), `stale-file` (path not in the change set) or `stale-line`
+  (anchor not in the file's diff); explicit `--scope` skips the diff check and
+  reports `stored`. Text rows are `<status>  <path>:<line>  new N|old M`, no
+  bookmarks prints `no bookmarks`, `--json` prints
+  `{scope,base,head,compare,stale,bookmarks:[{path,old,new,line,anchorKey,
+  status,reason}]}` (`stale` counts non-ok entries), `--jsonl` prints one
+  entry per line; `--path`, `--sort` and `--reverse` apply as in `list`.
+  `checks` is read-only, never creates the database, and exits 0 when it only
+  finds stale entries; `--scope` and `--base/`--head/`--compare` are
+  mutually exclusive (exit 2).
+- `prune` removes the current derived scope's stale bookmarks (same rule as
+  `checks`): text rows are `<path>:<line>  new N|old M  pruned` (dry-run:
+  `would be pruned`), no stale bookmarks prints `no stale bookmarks`,
+  `--json` prints `{action:"pruned",scope,paths,count}` (`dryRun: true` when
+  previewing); `--scope` is rejected (exit 2) and `--dry-run` or an empty
+  stale set never creates the database.
+- Read-only commands (`list`, `checks`, every `--dry-run`) and a `clear` or
+  `prune` with nothing to remove open the store read-only and never create the
+  database; usage errors exit 2 and repository/scope errors exit 1.
 
 ## Doctor
 

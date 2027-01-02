@@ -619,6 +619,45 @@ func (d *DB) DeleteBookmarks(scope string) ([]BookmarkRow, error) {
 	return removed, nil
 }
 
+// DeleteBookmarksByKeys removes the given (path, anchor key) rows of scope in
+// one transaction and returns the rows that were actually deleted (a row that
+// disappeared concurrently is not reported). An empty rows slice deletes
+// nothing and never creates the database; when at least one row was deleted
+// the scope's updated_at is advanced.
+func (d *DB) DeleteBookmarksByKeys(scope string, rows []BookmarkRow) ([]BookmarkRow, error) {
+	if d == nil || d.sql == nil {
+		return nil, fmt.Errorf("bookmark store is not available")
+	}
+	if scope == "" {
+		return nil, fmt.Errorf("bookmark needs a scope key")
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	removed := make([]BookmarkRow, 0, len(rows))
+	err := d.inTx(func(tx *sql.Tx) error {
+		for _, r := range rows {
+			res, err := tx.Exec(`DELETE FROM bookmarks WHERE repo_key=? AND scope_key=? AND path=? AND anchor_key=?`,
+				d.repoKey, scope, r.Path, r.AnchorKey)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				removed = append(removed, r)
+			}
+		}
+		if len(removed) == 0 {
+			return nil
+		}
+		_, err := tx.Exec(`UPDATE scopes SET updated_at=? WHERE repo_key=? AND scope_key=?`, nowMillis(), d.repoKey, scope)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return removed, nil
+}
+
 // SaveMarks persists the mark changes for scope: reviewed paths in files are
 // upserted, and paths in removed are deleted. Rows for paths not mentioned
 // are left untouched, so a concurrent writer's marks in the same scope are

@@ -20,7 +20,7 @@ func TestSubcommandHelpFlag(t *testing.T) {
 	commentSubs := []string{"list", "export", "sessions", "send", "scopes", "summary", "review", "show", "reply", "edit", "add", "move", "resolve", "reopen", "delete"}
 	ignoreSubs := []string{"check", "rules", "path", "init"}
 	markSubs := []string{"list", "add", "remove", "clear", "prune"}
-	bookmarkSubs := []string{"list", "add", "remove", "clear"}
+	bookmarkSubs := []string{"list", "add", "remove", "clear", "checks", "prune"}
 	configSubs := []string{"path", "show", "init", "set", "unset"}
 
 	for _, flag := range []string{"-h", "--help"} {

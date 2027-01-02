@@ -160,3 +160,58 @@ func TestDeleteBookmarksScopeIsolation(t *testing.T) {
 		t.Fatalf("second delete = %v, %v", again, err)
 	}
 }
+
+// TestDeleteBookmarksByKeys guards selective stale pruning: only the named
+// (path, anchor key) rows of the scope are deleted, rows deleted concurrently
+// are not reported, other scopes are untouched, and an empty slice is a no-op.
+func TestDeleteBookmarksByKeys(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	repo, _ := testRepo(t)
+	db, err := Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.DeleteBookmarksByKeys("", []BookmarkRow{{Path: "a.txt", AnchorKey: "n:1"}}); err == nil {
+		t.Fatal("empty scope should error")
+	}
+	var nilDB *DB
+	if _, err := nilDB.DeleteBookmarksByKeys("s", []BookmarkRow{{Path: "a.txt", AnchorKey: "n:1"}}); err == nil {
+		t.Fatal("nil db should error")
+	}
+	scopeA, scopeB := "master...feature/a", "master...feature/b"
+	for _, sc := range []string{scopeA, scopeB} {
+		for _, row := range []BookmarkRow{{Path: "a.txt", AnchorKey: "n:2"}, {Path: "b.txt", AnchorKey: "o:3"}, {Path: "c.txt", AnchorKey: "n:1"}} {
+			if err := db.SetBookmark(sc, "two-dot", "mr", "base1", row.Path, row.AnchorKey, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if rows, err := db.DeleteBookmarksByKeys(scopeA, nil); err != nil || len(rows) != 0 {
+		t.Fatalf("empty slice delete = %v, %v", rows, err)
+	}
+	if got := db.LoadBookmarks(scopeA); len(got) != 3 {
+		t.Fatalf("empty slice deleted rows: %+v", got)
+	}
+	// Delete two rows (one missing), keep c.txt.
+	rows, err := db.DeleteBookmarksByKeys(scopeA, []BookmarkRow{
+		{Path: "a.txt", AnchorKey: "n:2"},
+		{Path: "missing.txt", AnchorKey: "n:9"},
+		{Path: "b.txt", AnchorKey: "o:3"},
+	})
+	if err != nil || len(rows) != 2 || rows[0].Path != "a.txt" || rows[1].Path != "b.txt" {
+		t.Fatalf("DeleteBookmarksByKeys = %+v, %v", rows, err)
+	}
+	got := db.LoadBookmarks(scopeA)
+	if len(got) != 1 || !got["c.txt"]["n:1"] {
+		t.Fatalf("scope A after delete = %+v", got)
+	}
+	if other := db.LoadBookmarks(scopeB); len(other) != 3 {
+		t.Fatalf("scope B touched: %+v", other)
+	}
+	// Deleting an already-removed row reports nothing.
+	again, err := db.DeleteBookmarksByKeys(scopeA, []BookmarkRow{{Path: "a.txt", AnchorKey: "n:2"}})
+	if err != nil || len(again) != 0 {
+		t.Fatalf("repeat delete = %+v, %v", again, err)
+	}
+}

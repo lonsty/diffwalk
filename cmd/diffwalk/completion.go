@@ -329,28 +329,39 @@ var completionGroups = []completionGroup{
 	},
 	{
 		name: "bookmark",
-		subs: []string{"list", "add", "remove", "clear", "help"},
+		subs: []string{"list", "add", "remove", "clear", "checks", "prune", "help"},
 		subOpts: map[string][]completionOpt{
 			"list": {
 				completionBool("--json"), completionBool("--jsonl"), completionValue("--scope"),
-				completionValue("--path"),
+				completionValue("--path"), completionEnum("--side", "new", "old"),
 				completionEnum("--sort", "path", "line"), completionBool("--reverse"),
 				completionValue("--base"), completionValue("--head"),
 				completionEnum("--compare", "two-dot", "three-dot"),
 			},
 			"add": {
 				completionValue("--path"), completionValue("--new"), completionValue("--old"),
-				completionBool("--dry-run"), completionBool("--json"),
+				completionBool("--stdin"), completionBool("--dry-run"), completionBool("--json"),
 				completionValue("--base"), completionValue("--head"),
 				completionEnum("--compare", "two-dot", "three-dot"),
 			},
 			"remove": {
 				completionValue("--path"), completionValue("--new"), completionValue("--old"),
-				completionBool("--dry-run"), completionBool("--json"),
+				completionBool("--stdin"), completionBool("--dry-run"), completionBool("--json"),
 				completionValue("--base"), completionValue("--head"),
 				completionEnum("--compare", "two-dot", "three-dot"),
 			},
 			"clear": {
+				completionBool("--dry-run"), completionBool("--json"),
+				completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+			},
+			"checks": {
+				completionBool("--json"), completionBool("--jsonl"), completionValue("--scope"),
+				completionValue("--path"), completionEnum("--sort", "path", "line"),
+				completionBool("--reverse"), completionValue("--base"), completionValue("--head"),
+				completionEnum("--compare", "two-dot", "three-dot"),
+			},
+			"prune": {
 				completionBool("--dry-run"), completionBool("--json"),
 				completionValue("--base"), completionValue("--head"),
 				completionEnum("--compare", "two-dot", "three-dot"),
