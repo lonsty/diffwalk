@@ -24,53 +24,6 @@ type ignoreCLI struct {
 
 var ignoreSubSummaries = [][2]string{{"check", "classify paths as low-attention or not"}, {"rules", "list the active ignore rules"}, {"path", "print the ignore config paths"}, {"init", "write the default ignore config (never overwrites)"}}
 
-var ignoreUsage = legacyGroupDoc("diffwalk ignore — inspect low-attention ignore rules", legacyIgnoreUsage, ignoreSubSummaries)
-
-// IgnoreSubDoc is the per-subcommand help document (same text as ignore <sub> --help).
-func ignoreSubDoc(sub string) usageDoc {
-	return legacySubDoc("ignore", "diffwalk ignore "+sub+" — "+subUsageSummary(ignoreSubSummaries, sub), legacyIgnoreUsage, sub, subNames(ignoreSubSummaries))
-}
-
-const legacyIgnoreUsage = `usage:
-  diffwalk ignore check [PATH...] [--stdin] [--null] [--json|--jsonl] [--quiet]
-  diffwalk ignore rules [--json|--jsonl|--count [--json]] [--source default|global|repo]...
-  diffwalk ignore path [--json|--jsonl]
-  diffwalk ignore init [--repo]
-
-check reports whether each path is a low-attention file under the active
-ignore rules and which rule line matched (exit 0 when at least one path is
-low-attention, 1 when none are, 2 on a usage or path error). Paths may be
-relative to the current directory or the repository root, or absolute inside
-the repository. --stdin reads more paths from standard input (one per line, or
-NUL-separated with --null), after any positional ones; --jsonl prints one JSON
-object per path; --null switches both the --stdin input separator and the
-output record terminator to NUL instead of a newline (not with --json);
---quiet prints nothing and only sets the exit code.
-rules lists the active rules (the user config file when present, otherwise
-the built-in defaults) with their source line numbers; --source default|global|repo
-(repeatable, comma-separated) keeps only rules from those sources (the --json
-metadata fields stay complete); --count prints "<N> rules" and with --json
-{total,negated,default,global,repo} over the filtered set (rejected with
---jsonl); --jsonl prints one compact rule object per line.
-path prints the global ignore config path and whether it exists; --jsonl
-prints the same object as one compact line. Both reject --jsonl with --json
-(exit 2).
-init writes the commented default rules to the global ignore config; it never
-overwrites an existing file and exits 1 when one is already there. With --repo
-it writes the commented repository template to .diffwalkignore in the current
-repository root instead (exit 2 outside a repository; it never overwrites an
-existing file).
-
-The global ignore config path is $XDG_CONFIG_HOME/diffwalk/ignore, or
-~/.config/diffwalk/ignore when XDG_CONFIG_HOME is unset. A .diffwalkignore
-file at the repository root is layered on top of it: its rules are appended
-after the global (or built-in default) rules, so a local rule can override a
-global one with !pattern. checks, rules and path report the local file when
-run inside a repository; init without --repo only writes the global config.
-
-Every subcommand accepts -h/--help and prints this usage on stdout (exit 0).
-`
-
 func runIgnoreCLI(args []string) int {
 	c := &ignoreCLI{stdout: os.Stdout, stderr: os.Stderr, stdin: os.Stdin}
 	if len(args) == 0 {
