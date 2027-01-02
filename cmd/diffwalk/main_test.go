@@ -109,13 +109,14 @@ func TestDebugDiffCompareModesAndErrors(t *testing.T) {
 	if strings.Contains(out, "unknown compare mode") {
 		t.Fatalf("compare error must not go to stdout: %q", out)
 	}
-	// Missing base ref: listChanged fails, exit 1, error on stderr.
+	// Missing base ref: a diffwalk-owned unknown-ref error, exit 2, no git
+	// ambiguous-argument leak on stdout or stderr.
 	code, out, errs = runDebugIn(dir, "nosuchref")
-	if code != 1 || !strings.Contains(errs, "diffwalk:") {
+	if code != 2 || !strings.Contains(errs, "unknown subcommand or ref") || !strings.Contains(errs, "diffwalk:") {
 		t.Fatalf("missing base: code=%d out=%q errs=%q", code, out, errs)
 	}
-	if !strings.Contains(out, "listChanged: error:") {
-		t.Fatalf("missing base stdout should show the listChanged error line:\n%s", out)
+	if strings.Contains(out, "ambiguous argument") || strings.Contains(errs, "ambiguous argument") || strings.Contains(out, "listChanged: error:") {
+		t.Fatalf("missing base leaked git error: out=%q errs=%q", out, errs)
 	}
 	// Missing --compare value.
 	code, _, errs = runDebugIn(dir, "--compare")

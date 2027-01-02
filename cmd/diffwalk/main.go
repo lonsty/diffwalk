@@ -222,15 +222,9 @@ func main() {
 			os.Exit(1)
 		}
 		if len(positionals) > 0 {
-			dash := afterDashDash(os.Args[1:])
-			if err := checkTopLevelRef(repo, positionals[0], dash); err != nil {
+			if err := checkPositionalRefs(repo, positionals); err != nil {
 				fmt.Fprintln(os.Stderr, "diffwalk:", err)
 				os.Exit(2)
-			}
-			if dash && strings.HasPrefix(positionals[0], "-") {
-				if full, ok := repo.ResolveAfterDashDash(positionals[0]); ok {
-					positionals[0] = full
-				}
 			}
 		}
 		base := opts.Base
@@ -308,30 +302,38 @@ func isKnownTopLevelRef(repo *git.Repository, arg string, explicitRef bool) bool
 	return repo.IsRef(arg)
 }
 
-// afterDashDash reports whether the first positional in args is preceded by
-// the "--" terminator. parseCompareFlag strips "--" while collecting
-// positionals, so this recovers whether the base ref was given explicitly.
-func afterDashDash(args []string) bool {
-	seenTerminator := false
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "--" {
-			seenTerminator = true
+// checkPositionalRefs validates the first two positional refs (base, head)
+// against repo: the first reports "unknown subcommand or ref" (with
+// subcommand suggestions), the head reports "unknown ref" and must resolve to
+// a single commit (git diff rejects ranges there). An empty head positional
+// means the working tree and is skipped. Any positional starting with "-"
+// must have followed "--" (parseCompareFlag rejects it otherwise) and is
+// resolved to its commit hash before it reaches git; resolved values are
+// written back into positionals. An error means the caller should exit 2.
+func checkPositionalRefs(repo *git.Repository, positionals []string) error {
+	for i := 0; i < len(positionals) && i < 2; i++ {
+		arg := positionals[i]
+		if arg == "" && i > 0 {
 			continue
 		}
-		if seenTerminator {
-			return true // first positional came after "--"
+		if i == 0 {
+			if err := checkTopLevelRef(repo, arg, strings.HasPrefix(arg, "-")); err != nil {
+				return err
+			}
+		} else if strings.HasPrefix(arg, "-") {
+			if _, ok := repo.ResolveAfterDashDash(arg); !ok {
+				return fmt.Errorf("%s", unknownHeadRefMessage(arg))
+			}
+		} else if !repo.IsCommitRef(arg) {
+			return fmt.Errorf("%s", unknownHeadRefMessage(arg))
 		}
-		switch {
-		case a == "--compare":
-			i++ // skip the mode value
-		case strings.HasPrefix(a, "--compare=") || a == "-h" || a == "--help" || a == "-v" || a == "--version" || a == "--debug-diff" || a == "--json":
-			// known option without a separate value
-		default:
-			return false // first positional came before any "--"
+		if strings.HasPrefix(arg, "-") {
+			if full, ok := repo.ResolveAfterDashDash(arg); ok {
+				positionals[i] = full
+			}
 		}
 	}
-	return false
+	return nil
 }
 
 // checkTopLevelRef rejects a first positional that is not a resolvable ref
@@ -359,6 +361,21 @@ func unknownRefMessage(arg string) string {
 		suffix = " (did you mean " + strings.Join(hits, " or ") + "?)"
 	}
 	return fmt.Sprintf("unknown subcommand or ref: %q%s\nRun \"diffwalk --help\" for usage.", arg, suffix)
+}
+
+// unknownHeadRefMessage formats the diffwalk-owned error for a non-first
+// positional (head ref) that is not a resolvable git ref: "unknown ref"
+// plus the same did-you-mean suggestion over the subcommand names and the
+// help hint.
+func unknownHeadRefMessage(arg string) string {
+	suffix := ""
+	if hits := suggestNearest(arg, topLevelCommandNames, 2); len(hits) > 0 {
+		for i, h := range hits {
+			hits[i] = fmt.Sprintf("%q", h)
+		}
+		suffix = " (did you mean " + strings.Join(hits, " or ") + "?)"
+	}
+	return fmt.Sprintf("unknown ref: %q%s\nRun \"diffwalk --help\" for usage.", arg, suffix)
 }
 
 // topLevelOptionCandidates lists the top-level flags the did-you-mean
@@ -605,16 +622,27 @@ func runDebugDiff(args []string, stdout, stderr io.Writer, getwd func() (string,
 		return 0
 	}
 
-	// A dash-prefixed first positional (given after "--") is resolved to its
-	// commit hash so git diff never sees it as an option; other refs are left
-	// for the diff pipeline to report (debug-diff keeps its listChanged: error
-	// line for a missing base).
-	if len(args) > 0 && (afterDashDash(args) || strings.HasPrefix(args[0], "-")) && strings.HasPrefix(args[0], "-") {
-		if full, ok := repo.ResolveAfterDashDash(args[0]); ok {
-			args[0] = full
-		} else {
-			fmt.Fprintln(stderr, "diffwalk:", unknownRefMessage(args[0]))
+	// Match the TUI: an empty repository reports its own message before any
+	// ref validation.
+	if !repo.HasCommits() {
+		fmt.Fprintln(stderr, "diffwalk: this repository has no commits yet")
+		return 1
+	}
+	// Validate the positional refs (base, head) before any diff runs: a
+	// misspelled subcommand or unknown head ref gets the diffwalk-owned error
+	// and exit 2 instead of git's ambiguous-argument message. A dash-prefixed
+	// ref (given after "--") is resolved to its commit hash first.
+	if len(args) > 0 {
+		pos := args
+		if len(pos) > 2 {
+			pos = pos[:2]
+		}
+		if err := checkPositionalRefs(repo, pos); err != nil {
+			fmt.Fprintln(stderr, "diffwalk:", err)
 			return 2
+		}
+		if len(pos) <= len(args) {
+			copy(args, pos)
 		}
 	}
 	cfg, cfgErr := config.Load()

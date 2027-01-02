@@ -111,22 +111,126 @@ func TestCheckTopLevelRefNoCommits(t *testing.T) {
 	}
 }
 
-func TestAfterDashDash(t *testing.T) {
-	for _, tc := range []struct {
-		args []string
-		want bool
-	}{
-		{[]string{"--", "-foo"}, true},
-		{[]string{"--compare", "three-dot", "--", "-foo"}, true},
-		{[]string{"--compare=three-dot", "--", "-foo"}, true},
-		{[]string{"-foo"}, false},
-		{[]string{"main", "--", "-foo"}, false},
-		{[]string{"main"}, false},
-		{[]string{"--debug-diff", "--", "-foo"}, true},
-		{[]string{"--json", "--", "-foo"}, true},
-	} {
-		if got := afterDashDash(tc.args); got != tc.want {
-			t.Fatalf("afterDashDash(%v) = %v, want %v", tc.args, got, tc.want)
+func TestCheckPositionalRefsHead(t *testing.T) {
+	dir := newDebugRepo(t)
+	t.Chdir(dir)
+	repo, err := git.Discover()
+	if err != nil {
+		t.Fatalf("discover: %v", err)
+	}
+	pos := []string{"master", "commet"}
+	err = checkPositionalRefs(repo, pos)
+	if err == nil {
+		t.Fatal("head typo: expected error")
+	}
+	msg := err.Error()
+	for _, want := range []string{`unknown ref: "commet"`, `did you mean "comment"`, `Run "diffwalk --help" for usage.`} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("head error %q missing %q", msg, want)
 		}
+	}
+	if strings.Contains(msg, "ambiguous argument") || strings.Contains(msg, "git diff") {
+		t.Fatalf("head error leaked git: %q", msg)
+	}
+	// A real head ref is accepted; resolved values stay intact.
+	pos = []string{"master", "feature/x"}
+	if err := checkPositionalRefs(repo, pos); err != nil {
+		t.Fatalf("valid head: %v", err)
+	}
+	// Far-off head gets no suggestion.
+	if err := checkPositionalRefs(repo, []string{"master", "zzzzzz"}); err == nil || strings.Contains(err.Error(), "did you mean") {
+		t.Fatalf("zzzzzz head error = %v", err)
+	}
+	// A dash-prefixed head after -- resolves to its hash.
+	if out, err := gitCmd(dir, "update-ref", "refs/heads/-foo", "HEAD"); err != nil {
+		t.Fatalf("update-ref: %v\n%s", err, out)
+	}
+	pos = []string{"master", "-foo"}
+	if err := checkPositionalRefs(repo, pos); err != nil {
+		t.Fatalf("dash head: %v", err)
+	}
+	if strings.HasPrefix(pos[1], "-") || len(pos[1]) < 8 {
+		t.Fatalf("dash head not resolved: %q", pos[1])
+	}
+}
+
+func TestDebugDiffHeadRefErrors(t *testing.T) {
+	dir := newDebugRepo(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	t.Setenv("DIFFWALK_COMPARE", "")
+	code, out, errs := runDebugIn(dir, "master", "commet")
+	if code != 2 || !strings.Contains(errs, `unknown ref: "commet"`) || !strings.Contains(errs, "comment") {
+		t.Fatalf("debug head typo: code=%d out=%q errs=%q", code, out, errs)
+	}
+	if strings.Contains(out, "ambiguous argument") || strings.Contains(errs, "ambiguous argument") || strings.Contains(out, "listChanged: error:") {
+		t.Fatalf("debug head typo leaked git: out=%q errs=%q", out, errs)
+	}
+	// Valid two-ref debug compare still succeeds.
+	if code, out, errs := runDebugIn(dir, "master", "feature/x"); code != 0 || !strings.Contains(out, "head      :") {
+		t.Fatalf("valid debug head: code=%d out=%q errs=%q", code, out, errs)
+	}
+}
+
+func TestCheckPositionalRefsDashHeadAfterBase(t *testing.T) {
+	dir := newDebugRepo(t)
+	t.Chdir(dir)
+	repo, err := git.Discover()
+	if err != nil {
+		t.Fatalf("discover: %v", err)
+	}
+	if out, err := gitCmd(dir, "update-ref", "refs/heads/-foo", "HEAD"); err != nil {
+		t.Fatalf("update-ref: %v\n%s", err, out)
+	}
+	pos := []string{"master", "-foo"}
+	if err := checkPositionalRefs(repo, pos); err != nil {
+		t.Fatalf("dash head after base: %v", err)
+	}
+	if strings.HasPrefix(pos[1], "-") || len(pos[1]) < 8 {
+		t.Fatalf("dash head not resolved: %q", pos[1])
+	}
+}
+
+func TestCheckPositionalRefsRangeAndEmptyHead(t *testing.T) {
+	dir := newDebugRepo(t)
+	t.Chdir(dir)
+	repo, err := git.Discover()
+	if err != nil {
+		t.Fatalf("discover: %v", err)
+	}
+	// A range is valid as a base ref but not as a single head commit; it must
+	// be rejected before git diff prints its usage.
+	if err := checkPositionalRefs(repo, []string{"master", "master..feature/x"}); err == nil {
+		t.Fatal("range head should be rejected")
+	} else if !strings.Contains(err.Error(), `unknown ref: "master..feature/x"`) {
+		t.Fatalf("range head error = %v", err)
+	}
+	// An empty head means the working tree and passes validation.
+	pos := []string{"master", ""}
+	if err := checkPositionalRefs(repo, pos); err != nil {
+		t.Fatalf("empty head: %v", err)
+	}
+	if pos[1] != "" {
+		t.Fatalf("empty head changed: %q", pos[1])
+	}
+	// Extra positionals beyond head are not validated (matching debug-diff).
+	if err := checkPositionalRefs(repo, []string{"master", "feature/x", "extra"}); err != nil {
+		t.Fatalf("third positional: %v", err)
+	}
+}
+
+func TestDebugDiffNoCommits(t *testing.T) {
+	dir := t.TempDir()
+	if out, err := gitCmd(dir, "init", "-q", "-b", "master"); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	code, out, errs := runDebugIn(dir, "HEAD")
+	if code != 1 || !strings.Contains(errs, "this repository has no commits yet") {
+		t.Fatalf("no-commits debug: code=%d out=%q errs=%q", code, out, errs)
+	}
+	if strings.Contains(errs, "unknown subcommand") {
+		t.Fatalf("no-commits debug reported ref error: %q", errs)
 	}
 }

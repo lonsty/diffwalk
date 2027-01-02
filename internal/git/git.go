@@ -399,6 +399,17 @@ func (r *Repository) ResolveAfterDashDash(name string) (string, bool) {
 	return out, true
 }
 
+// IsCommitRef reports whether name resolves to a single commit (a branch,
+// tag, commit hash or revision expression like HEAD~1), unlike IsRef it
+// rejects ranges such as "a..b" that git diff cannot take as one side.
+func (r *Repository) IsCommitRef(name string) bool {
+	if name == "" {
+		return false
+	}
+	out, err := r.Out("rev-parse", "--verify", "--quiet", "--end-of-options", name+"^{commit}")
+	return err == nil && out != ""
+}
+
 // AutoBase picks a base when none was given.
 func (r *Repository) AutoBase() string {
 	if len(r.Remotes) > 0 {

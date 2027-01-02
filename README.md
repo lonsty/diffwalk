@@ -880,7 +880,13 @@ fails the same way with `unknown subcommand or ref: "commet" (did you mean
 "comment"?)` and the help hint (exit 2) instead of git's `unknown revision`
 message; a branch, tag or rev expression with that name is still accepted as
 a ref, and after `--` a ref whose name starts with `-` is resolved to its
-commit hash before it reaches git.
+commit hash before it reaches git. A second positional (head ref) is
+validated as a single commit ref and reports `unknown ref: "<arg>"` (with
+the same did-you-mean suggestion and exit code 2; an empty head means the
+working tree, and a range such as `a..b` is rejected); `--debug-diff`
+rejects an unknown base or head ref the same way instead of printing git's
+ambiguous-argument message, and an empty repository reports `this repository
+has no commits yet` there too.
 
 On a colour terminal (not redirected, `NO_COLOR` unset) the help is styled in
 the same two-tone scheme as clap/gh: the title line is bold, the upper-case
