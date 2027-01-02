@@ -867,7 +867,10 @@ close enough (case-insensitive edit distance, at most two suggestions), for
 example `diffwalk comment lis` prints `unknown subcommand "lis" (did you mean
 "list"?)` and `diffwalk comment list --jason` prints `unknown flag --jason (did
 you mean --json or --jsonl?)`; exit code stays 2 and a far-off name suggests
-nothing.
+nothing. The same applies to top-level options: `diffwalk -V` prints
+`unknown option: -V (did you mean -v or --version?)` and `Run "diffwalk --help" for usage.`
+(exit 2) instead of forwarding the flag to git; `--` ends option parsing so a
+ref starting with `-` can still be given.
 
 On a colour terminal (not redirected, `NO_COLOR` unset) the help is styled in
 the same two-tone scheme as clap/gh: the title line is bold, the upper-case

@@ -119,7 +119,7 @@ func TestDebugDiffCompareModesAndErrors(t *testing.T) {
 	}
 	// Missing --compare value.
 	code, _, errs = runDebugIn(dir, "--compare")
-	if code != 1 || !strings.Contains(errs, "unknown compare mode") && !strings.Contains(errs, "needs a mode") {
+	if code != 2 || !strings.Contains(errs, "unknown compare mode") && !strings.Contains(errs, "needs a mode") {
 		t.Fatalf("--compare without mode: code=%d errs=%q", code, errs)
 	}
 }

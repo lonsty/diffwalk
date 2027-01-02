@@ -158,8 +158,17 @@ func main() {
 		fmt.Println("diffwalk " + version)
 		return
 	}
+	// Scan top-level options up to "--" (a ref starting with "-" can follow
+	// it). Help and version win immediately; --debug-diff switches to the
+	// read-only diagnostic mode with the remaining arguments.
+	debugMode := false
 	debugArgs := make([]string, 0, len(os.Args))
-	for _, a := range os.Args[1:] {
+	for i := 1; i < len(os.Args); i++ {
+		a := os.Args[i]
+		if a == "--" {
+			debugArgs = append(debugArgs, os.Args[i:]...)
+			break
+		}
 		switch a {
 		case "-h", "--help":
 			fmt.Print(usageTopTextFor(os.Stdout))
@@ -168,21 +177,21 @@ func main() {
 			fmt.Println("diffwalk " + version)
 			return
 		case "--debug-diff":
+			debugMode = true
+			debugArgs = append(debugArgs, a)
 		default:
 			debugArgs = append(debugArgs, a)
 		}
 	}
-	for _, a := range os.Args[1:] {
-		if a == "--debug-diff" {
-			os.Exit(runDebugDiff(debugArgs, os.Stdout, os.Stderr, os.Getwd, git.Discover))
-		}
+	if debugMode {
+		os.Exit(runDebugDiff(debugArgs, os.Stdout, os.Stderr, os.Getwd, git.Discover))
 	}
 
 	opts := ui.OptionsFromEnv()
 	positionals, compareFlag, err := parseCompareFlag(os.Args[1:])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "diffwalk:", err)
-		os.Exit(1)
+		os.Exit(2)
 	}
 	if compareFlag != "" {
 		mode, err := git.ParseCompareMode(compareFlag)
@@ -267,12 +276,71 @@ func main() {
 	}
 }
 
+// topLevelOptionCandidates lists the top-level flags the did-you-mean
+// suggester compares unknown options against, without the leading dashes.
+var topLevelOptionCandidates = []string{"h", "help", "v", "version", "compare", "debug-diff", "json"}
+
+// unknownTopLevelOptionError builds the diffwalk-owned error for an unknown
+// top-level option: the option name plus a did-you-mean suggestion. The
+// argument is never forwarded to git.
+func unknownTopLevelOptionError(arg string) error {
+	base := strings.TrimLeft(arg, "-")
+	suffix := ""
+	hits := suggestNearest(base, topLevelOptionCandidates, 2)
+	if len(hits) == 0 {
+		lower := strings.ToLower(base)
+		// A single-dash long option (-version/-help) has an exact bare-name
+		// match; suggestNearest skips exact matches, so add the canonical form.
+		for _, c := range topLevelOptionCandidates {
+			if len(c) > 1 && c == lower {
+				hits = []string{c}
+				break
+			}
+		}
+	}
+	if len(hits) == 0 {
+		lower := strings.ToLower(base)
+		if len(base) == 1 {
+			// suggestNearest needs two characters; a single-letter flag still
+			// gets its case-insensitive short option and long counterpart.
+			for _, c := range topLevelOptionCandidates {
+				if len(c) == 1 && c == lower {
+					hits = append(hits, c)
+					if c == "v" {
+						hits = append(hits, "version")
+					} else if c == "h" {
+						hits = append(hits, "help")
+					}
+					break
+				}
+			}
+		}
+	}
+	if len(hits) > 0 {
+		for i, h := range hits {
+			prefix := "--"
+			if len(h) == 1 {
+				prefix = "-"
+			}
+			hits[i] = prefix + h
+		}
+		suffix = " (did you mean " + strings.Join(hits, " or ") + "?)"
+	}
+	return fmt.Errorf("unknown option: %s%s\nRun \"diffwalk --help\" for usage.", arg, suffix)
+}
+
 // parseCompareFlag pulls --compare (with either "--compare MODE" or
 // "--compare=MODE") out of the arguments and returns the remaining
-// positionals.
+// positionals. Unknown top-level options are rejected with a did-you-mean
+// error instead of being passed to git as refs; "--" ends option parsing and
+// the remaining arguments are positionals even when they start with "-".
 func parseCompareFlag(args []string) (positionals []string, compare string, err error) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		if a == "--" {
+			positionals = append(positionals, args[i+1:]...)
+			return positionals, compare, nil
+		}
 		switch {
 		case a == "--compare":
 			if i+1 >= len(args) {
@@ -282,6 +350,18 @@ func parseCompareFlag(args []string) (positionals []string, compare string, err 
 			i++
 		case strings.HasPrefix(a, "--compare="):
 			compare = strings.TrimPrefix(a, "--compare=")
+			if compare == "" {
+				return nil, "", fmt.Errorf("--compare needs a mode (two-dot or three-dot)")
+			}
+		case a == "-h" || a == "--help" || a == "-v" || a == "--version" || a == "--debug-diff":
+			// Handled by main's earlier flag scan; ignore here so both paths
+			// accept the same option set.
+		case a == "--json":
+			// --json is only meaningful with --debug-diff (runDebugDiff strips
+			// it before calling parseCompareFlag); reaching it here is an error.
+			return nil, "", fmt.Errorf("--json requires --debug-diff")
+		case len(a) > 1 && a[0] == '-':
+			return nil, "", unknownTopLevelOptionError(a)
 		default:
 			positionals = append(positionals, a)
 		}
@@ -380,7 +460,11 @@ func writeDebugJSON(stdout io.Writer, rep debugReport) int {
 func runDebugDiff(args []string, stdout, stderr io.Writer, getwd func() (string, error), discover func() (*git.Repository, error)) int {
 	jsonOut := false
 	filtered := make([]string, 0, len(args))
-	for _, a := range args {
+	for i, a := range args {
+		if a == "--" {
+			filtered = append(filtered, args[i:]...)
+			break
+		}
 		if a == "--json" {
 			jsonOut = true
 			continue
@@ -388,6 +472,14 @@ func runDebugDiff(args []string, stdout, stderr io.Writer, getwd func() (string,
 		filtered = append(filtered, a)
 	}
 	args = filtered
+	// Validate top-level options before any repository discovery so unknown
+	// flags fail the same way inside and outside a work tree.
+	pos, compare, perr := parseCompareFlag(args)
+	if perr != nil {
+		fmt.Fprintln(stderr, "diffwalk:", perr)
+		return 2
+	}
+	args = pos
 	repo, err := discover()
 	if err != nil {
 		// Outside a git work tree, report what the repository picker would
@@ -428,11 +520,6 @@ func runDebugDiff(args []string, stdout, stderr io.Writer, getwd func() (string,
 		return 0
 	}
 
-	args, compare, perr := parseCompareFlag(args)
-	if perr != nil {
-		fmt.Fprintln(stderr, "diffwalk:", perr)
-		return 1
-	}
 	cfg, cfgErr := config.Load()
 	if cfgErr != nil {
 		fmt.Fprintln(stderr, "diffwalk:", cfgErr)
