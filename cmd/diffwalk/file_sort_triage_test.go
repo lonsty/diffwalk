@@ -93,8 +93,16 @@ func TestCommentReviewTriageSorts(t *testing.T) {
 	var fileOrder []string
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		var obj reviewFileLineJSON
-		if err := json.Unmarshal([]byte(line), &obj); err != nil {
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(line), &raw); err != nil {
 			t.Fatalf("jsonl: %v", err)
+		}
+		// Header lines carry a "bookmarks" summary object while file lines
+		// carry a "bookmarks" count; decode only file lines into the struct.
+		if string(raw["type"]) == `"file"` {
+			if err := json.Unmarshal([]byte(line), &obj); err != nil {
+				t.Fatalf("jsonl file: %v", err)
+			}
 		}
 		if obj.Type == "file" {
 			fileOrder = append(fileOrder, obj.Path)

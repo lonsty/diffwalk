@@ -31,6 +31,12 @@ type reviewMarksJSON struct {
 	LowAttention int `json:"lowAttention"`
 }
 
+type reviewBookmarksJSON struct {
+	Total int `json:"total"`
+	Files int `json:"files"`
+	Stale int `json:"stale"`
+}
+
 type reviewFileJSON struct {
 	Path         string             `json:"path"`
 	Status       string             `json:"status"`
@@ -39,27 +45,30 @@ type reviewFileJSON struct {
 	Reviewed     bool               `json:"reviewed"`
 	LowAttention bool               `json:"lowAttention"`
 	Comments     reviewCommentsJSON `json:"comments"`
+	Bookmarks    int                `json:"bookmarks"`
 }
 
 type reviewCheckJSON struct {
-	OK         bool `json:"ok"`
-	Unreviewed int  `json:"unreviewed"`
-	Open       int  `json:"open"`
-	Outdated   int  `json:"outdated"`
+	OK             bool `json:"ok"`
+	Unreviewed     int  `json:"unreviewed"`
+	Open           int  `json:"open"`
+	Outdated       int  `json:"outdated"`
+	StaleBookmarks int  `json:"staleBookmarks"`
 }
 
 // reviewHeaderLineJSON is the first line of `comment review --jsonl`.
 type reviewHeaderLineJSON struct {
-	Type     string            `json:"type"`
-	Scope    string            `json:"scope"`
-	Base     string            `json:"base"`
-	Head     string            `json:"head"`
-	Compare  string            `json:"compare"`
-	Baseline string            `json:"baseline,omitempty"`
-	Comments reviewSummaryJSON `json:"comments"`
-	Marks    reviewMarksJSON   `json:"marks"`
-	Limit    *int              `json:"limit,omitempty"`
-	Offset   *int              `json:"offset,omitempty"`
+	Type      string              `json:"type"`
+	Scope     string              `json:"scope"`
+	Base      string              `json:"base"`
+	Head      string              `json:"head"`
+	Compare   string              `json:"compare"`
+	Baseline  string              `json:"baseline,omitempty"`
+	Comments  reviewSummaryJSON   `json:"comments"`
+	Marks     reviewMarksJSON     `json:"marks"`
+	Bookmarks reviewBookmarksJSON `json:"bookmarks"`
+	Limit     *int                `json:"limit,omitempty"`
+	Offset    *int                `json:"offset,omitempty"`
 	// IgnoreWhitespace is emitted only when the whitespace-ignoring view is
 	// active (flag or DIFFWALK_WHITESPACE).
 	IgnoreWhitespace bool `json:"ignoreWhitespace,omitempty"`
@@ -80,17 +89,18 @@ type reviewCheckLineJSON struct {
 }
 
 type reviewResult struct {
-	Scope    string            `json:"scope"`
-	Base     string            `json:"base"`
-	Head     string            `json:"head"`
-	Compare  string            `json:"compare"`
-	Baseline string            `json:"baseline,omitempty"`
-	Comments reviewSummaryJSON `json:"comments"`
-	Marks    reviewMarksJSON   `json:"marks"`
-	Files    []reviewFileJSON  `json:"files"`
-	Check    *reviewCheckJSON  `json:"check,omitempty"`
-	Limit    *int              `json:"limit,omitempty"`
-	Offset   *int              `json:"offset,omitempty"`
+	Scope     string              `json:"scope"`
+	Base      string              `json:"base"`
+	Head      string              `json:"head"`
+	Compare   string              `json:"compare"`
+	Baseline  string              `json:"baseline,omitempty"`
+	Comments  reviewSummaryJSON   `json:"comments"`
+	Marks     reviewMarksJSON     `json:"marks"`
+	Bookmarks reviewBookmarksJSON `json:"bookmarks"`
+	Files     []reviewFileJSON    `json:"files"`
+	Check     *reviewCheckJSON    `json:"check,omitempty"`
+	Limit     *int                `json:"limit,omitempty"`
+	Offset    *int                `json:"offset,omitempty"`
 	// IgnoreWhitespace is emitted only when the whitespace-ignoring view is
 	// active (flag or DIFFWALK_WHITESPACE).
 	IgnoreWhitespace bool `json:"ignoreWhitespace,omitempty"`
@@ -202,6 +212,7 @@ func (c *commentCLI) cmdReview(args []string) int {
 	}
 	marked := db.LoadMarks(spec.key, paths, fps)
 	comments := db.LoadComments(spec.key)
+	bookmarkRows := db.LoadBookmarks(spec.key)
 	outdated, known := outdatedMap(spec, comments)
 	if !known && (len(statusFilter) > 0 || sortKey == "open" || sortKey == "outdated" || sortKey == "unresolved") {
 		if len(statusFilter) > 0 {
@@ -228,6 +239,54 @@ func (c *commentCLI) cmdReview(args []string) int {
 		IgnoreWhitespace: ignoreWS,
 	}
 	byPath := map[string]reviewCommentsJSON{}
+	// Bookmarks: per-file counts cover the changed files; the summary's
+	// stale count uses the same anchor evaluator as `bookmark checks` (path
+	// left the change set or anchor left the file's diff).
+	// Files hidden by the whitespace view still count in total but sit
+	// outside the visible change list, like comments on hidden files: their
+	// bookmarks are never silently dropped.
+	hiddenWS := map[string]bool{}
+	if ignoreWS {
+		if all, lerr := repo.ListChanged(spec.mode, spec.baseRev, spec.head.Rev(), nil); lerr == nil {
+			for i := range all {
+				if !changedSet[all[i].Path] {
+					hiddenWS[all[i].Path] = true
+				}
+			}
+		}
+	}
+	bookmarksByPath := map[string]int{}
+	bookmarkEval := newBookmarkAnchorEvaluator(spec)
+	for path, byAnchor := range bookmarkRows {
+		n := len(byAnchor)
+		if n == 0 {
+			continue
+		}
+		res.Bookmarks.Total += n
+		if changedSet[path] {
+			bookmarksByPath[path] = n
+			res.Bookmarks.Files++
+		} else if hiddenWS[path] {
+			// The anchor may still be valid, but the file is not visible in
+			// this view; count it as pending for --check.
+			res.Bookmarks.Stale += n
+			continue
+		}
+		for key := range byAnchor {
+			o, nl := bookmarkAnchor(key)
+			st, _, verr := bookmarkEval.status(path, o, nl)
+			if verr != nil {
+				// A git failure is not a stale bookmark: report it instead
+				// of miscounting healthy bookmarks (bookmark checks exits 1
+				// on git errors for the same reason).
+				fmt.Fprintf(c.stderr, "diffwalk comment review: bookmarks: %v\n", verr)
+				return 1
+			}
+			if st != bookmarkStatusOK {
+				res.Bookmarks.Stale++
+			}
+		}
+	}
 	for path, byID := range filtered {
 		// Only comments on files in the current change list are counted, so
 		// the header total always equals the sum of the file rows.
@@ -278,6 +337,7 @@ func (c *commentCLI) cmdReview(args []string) int {
 		res.Files = append(res.Files, reviewFileJSON{
 			Path: f.Path, Status: string(status), Added: f.Added, Deleted: f.Deleted,
 			Reviewed: rv, LowAttention: f.LowAttention, Comments: byPath[f.Path],
+			Bookmarks: bookmarksByPath[f.Path],
 		})
 	}
 	if sortKey != "path" || reverse {
@@ -286,7 +346,7 @@ func (c *commentCLI) cmdReview(args []string) int {
 			rows[i] = fileSortRow{path: f.Path, status: f.Status, added: f.Added, deleted: f.Deleted,
 				low: b2i(f.LowAttention), reviewed: b2i(f.Reviewed),
 				comments: f.Comments.Open + f.Comments.Resolved + f.Comments.Outdated,
-				open:     f.Comments.Open, outdated: f.Comments.Outdated}
+				open:     f.Comments.Open, outdated: f.Comments.Outdated, bookmarks: f.Bookmarks}
 		}
 		sortFileRows(rows, sortKey, reverse)
 		byPath := make(map[string]reviewFileJSON, len(res.Files))
@@ -326,11 +386,12 @@ func (c *commentCLI) cmdReview(args []string) int {
 			}
 		}
 	}
-	checkOK := res.Marks.Unreviewed == 0 && checkOpen == 0 && checkOutdated == 0
+	checkOK := res.Marks.Unreviewed == 0 && checkOpen == 0 && checkOutdated == 0 && res.Bookmarks.Stale == 0
 	if pf.bools["check"] {
 		res.Check = &reviewCheckJSON{
 			OK: checkOK, Unreviewed: res.Marks.Unreviewed,
 			Open: checkOpen, Outdated: checkOutdated,
+			StaleBookmarks: res.Bookmarks.Stale,
 		}
 	}
 	if _, has := pf.values["limit"]; has {
@@ -354,12 +415,15 @@ func (c *commentCLI) cmdReview(args []string) int {
 			fmt.Fprintln(c.stdout, "check   : ok")
 			return
 		}
-		fmt.Fprintf(c.stdout, "check   : pending (%d unreviewed, %d open, %d outdated)\n",
-			res.Marks.Unreviewed, checkOpen, checkOutdated)
+		fmt.Fprintf(c.stdout, "check   : pending (%d unreviewed, %d open, %d outdated", res.Marks.Unreviewed, checkOpen, checkOutdated)
+		if res.Bookmarks.Stale > 0 {
+			fmt.Fprintf(c.stdout, ", %d stale bookmarks", res.Bookmarks.Stale)
+		}
+		fmt.Fprintln(c.stdout, ")")
 	}
 	if pf.bools["jsonl"] {
 		enc := json.NewEncoder(c.stdout)
-		header := reviewHeaderLineJSON{Type: "header", Scope: res.Scope, Base: res.Base, Head: res.Head, Compare: res.Compare, Baseline: res.Baseline, Comments: res.Comments, Marks: res.Marks, Limit: res.Limit, Offset: res.Offset, IgnoreWhitespace: res.IgnoreWhitespace}
+		header := reviewHeaderLineJSON{Type: "header", Scope: res.Scope, Base: res.Base, Head: res.Head, Compare: res.Compare, Baseline: res.Baseline, Comments: res.Comments, Marks: res.Marks, Bookmarks: res.Bookmarks, Limit: res.Limit, Offset: res.Offset, IgnoreWhitespace: res.IgnoreWhitespace}
 		if err := enc.Encode(header); err != nil {
 			fmt.Fprintf(c.stderr, "diffwalk comment review: %v\n", err)
 			return 1
@@ -420,6 +484,7 @@ func (c *commentCLI) cmdReview(args []string) int {
 	fmt.Fprintf(c.stdout, "compare : %s\n", spec.mode.String())
 	fmt.Fprintf(c.stdout, "comments: %d (open %d, resolved %d, outdated %d)\n", res.Comments.Total, res.Comments.Open, res.Comments.Resolved, res.Comments.Outdated)
 	fmt.Fprintf(c.stdout, "marks   : %d files · %d reviewed · %d unreviewed · %d low\n", res.Marks.Files, res.Marks.Reviewed, res.Marks.Unreviewed, res.Marks.LowAttention)
+	fmt.Fprintf(c.stdout, "bookmarks: %d (%d files, %d stale)\n", res.Bookmarks.Total, res.Bookmarks.Files, res.Bookmarks.Stale)
 	fmt.Fprintf(c.stdout, "baseline: %s\n", baselineLabel(res.Baseline))
 	if len(res.Files) == 0 {
 		fmt.Fprintln(c.stdout, "no files")
@@ -435,8 +500,8 @@ func (c *commentCLI) cmdReview(args []string) int {
 		if f.LowAttention {
 			low = "  low"
 		}
-		fmt.Fprintf(c.stdout, "%s  %s  %s  comments: %d open, %d resolved, %d outdated%s\n",
-			state, f.Status, f.Path, f.Comments.Open, f.Comments.Resolved, f.Comments.Outdated, low)
+		fmt.Fprintf(c.stdout, "%s  %s  %s  comments: %d open, %d resolved, %d outdated  bookmarks: %d%s\n",
+			state, f.Status, f.Path, f.Comments.Open, f.Comments.Resolved, f.Comments.Outdated, f.Bookmarks, low)
 	}
 	writeCheckLine()
 	return checkExit()

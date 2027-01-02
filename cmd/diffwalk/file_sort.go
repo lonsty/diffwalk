@@ -9,21 +9,22 @@ import (
 // fileSortKeys are the accepted --sort values for the file lists of mark list
 // and comment review. markListSortKeys leaves out comments, which only
 // comment review can count.
-var fileSortKeys = []string{"path", "size", "added", "deleted", "status", "low", "reviewed", "unreviewed", "comments", "open", "outdated", "unresolved"}
+var fileSortKeys = []string{"path", "size", "added", "deleted", "status", "low", "reviewed", "unreviewed", "comments", "open", "outdated", "unresolved", "bookmarks"}
 
 var markListSortKeys = []string{"path", "size", "added", "deleted", "status", "low", "reviewed", "unreviewed"}
 
 // fileSortRow is the sortable view of one changed file.
 type fileSortRow struct {
-	path     string
-	status   string
-	added    int
-	deleted  int
-	low      int // 1 for low-attention
-	reviewed int // 1 when reviewed
-	comments int // comment count (comment review only)
-	open     int // open comments (comment review only)
-	outdated int // outdated comments (comment review only)
+	path      string
+	status    string
+	added     int
+	deleted   int
+	low       int // 1 for low-attention
+	reviewed  int // 1 when reviewed
+	comments  int // comment count (comment review only)
+	open      int // open comments (comment review only)
+	outdated  int // outdated comments (comment review only)
+	bookmarks int // bookmarks of the file (comment review only)
 }
 
 // parseFileSort validates a --sort value against allowed; an empty value means
@@ -109,6 +110,10 @@ func sortFileRows(rows []fileSortRow, key string, reverse bool) {
 			ua, ub := a.open+a.outdated, b.open+b.outdated
 			if ua != ub {
 				return ua > ub
+			}
+		case "bookmarks":
+			if a.bookmarks != b.bookmarks {
+				return a.bookmarks > b.bookmarks
 			}
 		}
 		return a.path < b.path

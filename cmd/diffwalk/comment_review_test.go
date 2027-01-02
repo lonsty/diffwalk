@@ -76,9 +76,10 @@ func TestCommentReviewPanelTextAndJSON(t *testing.T) {
 		"compare : two-dot",
 		"comments: 1 (open 1, resolved 0, outdated 0)",
 		"marks   : 3 files · 1 reviewed · 2 unreviewed · 1 low",
-		"reviewed  M  a.txt  comments: 1 open, 0 resolved, 0 outdated",
-		"unreviewed  M  b.txt  comments: 0 open, 0 resolved, 0 outdated",
-		"unreviewed  M  pkg/x_test.go  comments: 0 open, 0 resolved, 0 outdated  low",
+		"bookmarks: 0 (0 files, 0 stale)",
+		"reviewed  M  a.txt  comments: 1 open, 0 resolved, 0 outdated  bookmarks: 0",
+		"unreviewed  M  b.txt  comments: 0 open, 0 resolved, 0 outdated  bookmarks: 0",
+		"unreviewed  M  pkg/x_test.go  comments: 0 open, 0 resolved, 0 outdated  bookmarks: 0  low",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("review text missing %q:\n%s", want, out)

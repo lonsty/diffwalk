@@ -1030,7 +1030,7 @@ diffwalk comment sessions [--json|--jsonl] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment scopes [--json|--jsonl] [--empty] [--match QUERY] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as Claude]
 diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--stale [--by-dir [--depth N]]] [--sort path|total|open|resolved|outdated|unresolved|author|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
+diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved|bookmarks] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json|--jsonl] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment reply <id> --as Claude --message "fixed in a.go" [--resolve|--reopen] [--dry-run] [--json]
 diffwalk comment reply --stdin --as Claude [--resolve|--reopen] [--dry-run] [--json]  # batch JSONL {"id","message"}
@@ -1470,14 +1470,15 @@ database or the config file).
   `head    : <label>`, `compare : <two-dot|three-dot>`), the comment summary
   `comments: <total> (open O, resolved R, outdated X)`, the mark summary
   `marks   : <files> files · <reviewed> reviewed · <unreviewed> unreviewed · <low> low`,
+  the bookmark summary `bookmarks: <total> (<files> files, <stale> stale)`,
   the recorded review baseline line `baseline: <short>` (the first 8
   characters of the scope's stored baseline commit, or `baseline: (none)`
   when the scope has no stored baseline yet), then one row per changed file in path order:
-  `<reviewed|unreviewed>  <status>  <path>  comments: O open, R resolved, X outdated`
+  `<reviewed|unreviewed>  <status>  <path>  comments: O open, R resolved, X outdated  bookmarks: N`
   (low-attention files append `  low`); an empty change list prints `no files`
   after the headers. `--json` outputs `scope`/`base`/`head`/`compare`/
-  optional `baseline` (omitted when no baseline is recorded)/`comments{total,open,resolved,outdated}`/`marks{files,reviewed,unreviewed,lowAttention}`/
-  `files[{path,status,reviewed,lowAttention,comments{open,resolved,outdated}}]`;
+  optional `baseline` (omitted when no baseline is recorded)/`comments{total,open,resolved,outdated}`/`marks{files,reviewed,unreviewed,lowAttention}`/`bookmarks{total,files,stale}`/
+  `files[{path,status,reviewed,lowAttention,comments{open,resolved,outdated},bookmarks}]`;
   the `--jsonl` header carries the same optional `baseline` field.
   The same `--status`/`--path`/`--author`/`--text`/`--since`/`--until` filters
   as `list` narrow the comment counts only; file rows and mark counts always
@@ -1488,10 +1489,12 @@ database or the config file).
   exclusive with `--json`, exit 2): a `# Review: <repo> — <scope> (<mr|range>)`
   title, a header list (`- base`, `- head`, `- compare`, `- baseline:
   \`<short>\`` or `- baseline: (none)`, `- marks: R/N
-  reviewed (P%)`, `- comments: T (open O, resolved R, outdated X)`), a
+  reviewed (P%)`, `- comments: T (open O, resolved R, outdated X)`,
+  `- bookmarks: T (M files, K stale)`), a
   `## Files` checklist (`- [x] \`path\` (+A -D)` with `(low)` and non-`M`
-  status markers and a ` — O open, R resolved, X outdated` tail when the file
-  has filtered comments; `no files` when the range is empty) and a
+  status markers, a ` — O open, R resolved, X outdated` tail when the file
+  has filtered comments and a ` — N bookmarks` tail when it has bookmarks;
+  `no files` when the range is empty) and a
   `## Comments` section (`### \`path:line\` — <open|resolved|outdated>`,
   author, quoted root body and `- reply by <author>: <body>` lines; omitted
   when no filtered comment matches). `--markdown --out FILE` writes the report
@@ -1501,14 +1504,25 @@ database or the config file).
   into a CI-style completion gate: it exits 0 only when every changed file is
   reviewed and no open or outdated comment remains after the filters
   (including threads on files that left the change list; a resolved outdated
-  thread still counts until deleted or reattached), else exit 1; the text output appends `check   : ok` or `check   : pending (N
-  unreviewed, M open, K outdated)` after the file rows, `--json` adds
-  `"check": {ok, unreviewed, open, outdated}`, and `--markdown` keeps its
+  thread still counts until deleted or reattached, and stale bookmarks of the
+  scope — path left the change set or anchor left the file's diff, the same
+  rule as `diffwalk bookmark checks` — count as pending), else exit 1; the text output appends `check   : ok` or `check   : pending (N
+  unreviewed, M open, K outdated[, S stale bookmarks])` after the file rows, `--json` adds
+  `"check": {ok, unreviewed, open, outdated, staleBookmarks}`, and `--markdown` keeps its
   report unchanged while following the same exit code (with `--out` the file
   is still written when the gate fails). Without `--check`
-  nothing changes. `--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved`
+  nothing changes. `review` also reports the scope's bookmarks: text output
+  adds a `bookmarks: N (M files, K stale)` summary line and `bookmarks: N` on
+  each file row; `--json` and the `--jsonl` header carry
+  `"bookmarks": {total, files, stale}` and each file entry its `bookmarks`
+  count (in `--jsonl` the header line's `bookmarks` is the summary object
+  while each file line's `bookmarks` is the integer count); bookmarks on files
+  hidden by `--ignore-whitespace` still count in `total` and as stale for the
+  gate; `--markdown` adds the summary line and a `N bookmarks` suffix on
+  files with bookmarks. `--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved|bookmarks`
   and `--reverse` order the file rows (`open`/`outdated`/`unresolved` sort by
-  the file's open, outdated or open+outdated comment count descending) (text, `--json`/`--jsonl` `files` and the
+  the file's open, outdated or open+outdated comment count descending,
+  `bookmarks` by bookmark count descending) (text, `--json`/`--jsonl` `files` and the
   Markdown `## Files` checklist; the `## Comments` section keeps its path/line
   order). `--limit N` (positive integer) and `--offset N` (non-negative
   integer) page the sorted file rows (text, `--json`/`--jsonl` `files` and

@@ -202,7 +202,7 @@ var completionGroups = []completionGroup{
 			"review": {
 				completionBool("--json"), completionBool("--jsonl"), completionBool("--markdown"),
 				completionValue("--out"), completionBool("--check"),
-				completionEnum("--sort", "path", "size", "added", "deleted", "status", "low", "reviewed", "unreviewed", "comments", "open", "outdated", "unresolved"),
+				completionEnum("--sort", "path", "size", "added", "deleted", "status", "low", "reviewed", "unreviewed", "comments", "open", "outdated", "unresolved", "bookmarks"),
 				completionBool("--reverse"), completionValue("--limit"), completionValue("--offset"),
 				completionBool("--ignore-whitespace"), completionBool("--no-ignore-whitespace"),
 				completionEnum("--status", "open", "resolved", "outdated", "unresolved"),

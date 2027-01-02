@@ -28,7 +28,7 @@ const commentUsage = `usage:
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment scopes [--json|--jsonl] [--empty] [--match QUERY] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as NAME]
   diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--stale [--by-dir [--depth N]]] [--sort path|total|open|resolved|outdated|unresolved|author|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
+  diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved|bookmarks] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json|--jsonl] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--dry-run] [--json]
   diffwalk comment reply --stdin --as NAME [--resolve|--reopen] [--dry-run] [--json]
@@ -203,10 +203,17 @@ only when every changed file is reviewed and no open or outdated comment
 remains (after filters, including threads on files no longer in the change
 list; resolved outdated threads still count until deleted or reattached),
 otherwise exit 1; text appends "check   : ok" or
-"check   : pending (N unreviewed, M open, K outdated)" after the file rows and
---json adds a "check": {ok, unreviewed, open, outdated} object. --sort
-path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved orders the
-file rows (size/added/deleted/comments/open/outdated/unresolved descending,
+"check   : pending (N unreviewed, M open, K outdated[, S stale bookmarks])" after the file rows and
+--json adds a "check": {ok, unreviewed, open, outdated, staleBookmarks} object. Stale
+bookmarks (path left the change set or anchor left the file's diff, the same
+rule as "diffwalk bookmark checks") also fail the gate. review also reports
+the scope's bookmarks: text adds a "bookmarks: N (M files, K stale)" summary
+line and "bookmarks: N" on each file row, --json/--jsonl header carry
+"bookmarks": {total, files, stale} and each file entry carries its "bookmarks"
+count, and --markdown adds the summary line and a "N bookmarks" suffix on
+files that have any. --sort
+path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved|bookmarks orders the
+file rows (size/added/deleted/comments/open/outdated/unresolved/bookmarks descending,
 status ascending, low/reviewed/unreviewed putting matching files first, ties by path; unresolved is open+outdated; the
 Comments section keeps its path/line order), --reverse flips the final
 order, and --limit N / --offset N page the file rows (text, --json/--jsonl

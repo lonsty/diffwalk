@@ -655,7 +655,7 @@ README `Comment CLI` 命令行块与说明 MUST 记录 `resolve`/`reopen` 的 `-
 
 ### Requirement: diffwalk comment review 过滤与文件行语义
 
-`diffwalk comment review` 的过滤参数 MUST 只作用于评论计数，文件行 MUST 始终列出全部变更文件且 reviewed 状态不受过滤影响。comment 汇总 MUST 只统计当前变更文件上的评论（已不在变更列表的文件上的评论不计入），使 `comments.total` 始终等于文件行计数之和。文件行格式 MUST 为 `<reviewed|unreviewed>  <status>  <path>  comments: O open, R resolved, X outdated`（低关注文件行尾附 `  low`）；审阅汇总行 MUST 为 `marks   : <files> files · <reviewed> reviewed · <unreviewed> unreviewed · <low> low`；评论汇总行 MUST 为 `comments: <total> (open O, resolved R, outdated X)`。
+`diffwalk comment review` 的过滤参数 MUST 只作用于评论计数，文件行 MUST 始终列出全部变更文件且 reviewed 状态不受过滤影响。comment 汇总 MUST 只统计当前变更文件上的评论（已不在变更列表的文件上的评论不计入），使 `comments.total` 始终等于文件行计数之和。文件行格式 MUST 为 `<reviewed|unreviewed>  <status>  <path>  comments: O open, R resolved, X outdated  bookmarks: N`（低关注文件行尾附 `  low`）；审阅汇总行 MUST 为 `marks   : <files> files · <reviewed> reviewed · <unreviewed> unreviewed · <low> low`；书签汇总行 MUST 为 `bookmarks: <total> (<files> files, <stale> stale)`；评论汇总行 MUST 为 `comments: <total> (open O, resolved R, outdated X)`。
 
 #### Scenario: 过滤只影响评论计数
 - **WHEN** 当前范围 a.txt 有 1 条 resolved 评论，用户运行 `diffwalk comment review --status open`
@@ -671,7 +671,7 @@ README `Comment CLI` 命令行块与说明 MUST 记录 `resolve`/`reopen` 的 `-
 
 ### Requirement: diffwalk comment review 的 JSON 输出
 
-`diffwalk comment review --json` MUST 输出一个对象：`scope`/`base`/`head`/`compare`、`comments`（`total`/`open`/`resolved`/`outdated`）、`marks`（`files`/`reviewed`/`unreviewed`/`lowAttention`）、`files` 数组（每项 `path`/`status`/`added`/`deleted`/`reviewed`/`lowAttention`/`comments{open,resolved,outdated}`，按路径升序）；范围无变更文件时 `files` 为 `[]` 且 `marks.files` 为 0；审阅状态 MUST 使用与 TUI/mark 相同的双端 fingerprint 校验，文件内容变化后旧标记不再算已读；`comments.total` MUST 等于过滤后各文件计数之和。
+`diffwalk comment review --json` MUST 输出一个对象：`scope`/`base`/`head`/`compare`、`comments`（`total`/`open`/`resolved`/`outdated`）、`marks`（`files`/`reviewed`/`unreviewed`/`lowAttention`）、`bookmarks`（`total`/`files`/`stale`）、`files` 数组（每项 `path`/`status`/`added`/`deleted`/`reviewed`/`lowAttention`/`comments{open,resolved,outdated}`/`bookmarks`，按路径升序）；范围无变更文件时 `files` 为 `[]` 且 `marks.files` 为 0；审阅状态 MUST 使用与 TUI/mark 相同的双端 fingerprint 校验，文件内容变化后旧标记不再算已读；`comments.total` MUST 等于过滤后各文件计数之和。
 
 #### Scenario: JSON 字段与计数
 - **WHEN** 用户运行 `diffwalk comment review --json`
@@ -695,7 +695,7 @@ README `Comment CLI` 命令行块与说明 MUST 记录 `resolve`/`reopen` 的 `-
 
 ### Requirement: comment review --markdown 报告头
 
-`diffwalk comment review --markdown` SHALL 输出 Markdown 复核报告（与 `--json` 互斥，退出码 2），且 MUST 只读。首行标题 `# Review: <repo> — <scope> (<mr|range>)`，随后项目列表依次含 `- base`、`- head`、`- compare`、`- marks: <reviewed>/<files> reviewed (<pct>%)`、`- comments: <total> (open O, resolved R, outdated X)`。
+`diffwalk comment review --markdown` SHALL 输出 Markdown 复核报告（与 `--json` 互斥，退出码 2），且 MUST 只读。首行标题 `# Review: <repo> — <scope> (<mr|range>)`，随后项目列表依次含 `- base`、`- head`、`- compare`、`- marks: <reviewed>/<files> reviewed (<pct>%)`、`- comments: <total> (open O, resolved R, outdated X)`、`- bookmarks: <total> (<files> files, <stale> stale)`。
 
 #### Scenario: 报告头
 - **WHEN** 当前范围有 a.txt（已读）与 b.txt（未读）且 a.txt 有 1 条 open 评论，用户运行 `diffwalk comment review --markdown`
@@ -703,7 +703,7 @@ README `Comment CLI` 命令行块与说明 MUST 记录 `resolve`/`reopen` 的 `-
 
 ### Requirement: comment review --markdown 文件清单小节
 
-Markdown 报告的 `## Files` 小节 MUST 按路径升序列出全部变更文件，每行 `- [x] \`path\` (+A -D)`（A/D 为增删行数）（已读，未读为 `- [ ]`），非 M 状态在路径后附 \`STATUS\`，低关注文件附 `(low)`，该文件有过滤后评论时行尾附 ` — O open, R resolved, X outdated`；无变更文件时该小节写 `no files`。过滤参数 MUST 只影响 Comments 小节与评论计数，Files 小节 MUST 始终列全部变更文件。
+Markdown 报告的 `## Files` 小节 MUST 按路径升序列出全部变更文件，每行 `- [x] \`path\` (+A -D)`（A/D 为增删行数）（已读，未读为 `- [ ]`），非 M 状态在路径后附 \`STATUS\`，低关注文件附 `(low)`，该文件有过滤后评论时行尾附 ` — O open, R resolved, X outdated`，有书签时附 ` — N bookmarks`；无变更文件时该小节写 `no files`。过滤参数 MUST 只影响 Comments 小节与评论计数，Files 小节 MUST 始终列全部变更文件。
 
 #### Scenario: Markdown 报告结构
 - **WHEN** 当前范围有 a.txt（已读，1 条 open 评论）与 b.txt（未读），用户运行 `diffwalk comment review --markdown`
@@ -1516,3 +1516,25 @@ comment 子命令的 `--path` MUST 同时支持既有目录/文件前缀匹配�
 #### Scenario: scopes --match 排除
 - **WHEN** 存在 scope `master...feature/x` 与 `master...feature/x-old`，用户运行 `diffwalk comment scopes --match 'feature !old' --jsonl`
 - **THEN** 只输出 `master...feature/x`
+
+
+### Requirement: comment review 汇总包含书签
+`diffwalk comment review` 的输出（text/--json/--jsonl/markdown）SHALL 包含当前派生 scope 的书签汇总：`bookmarks` 对象 `{total, files, stale}`（total=scope 全部书签数，files=有书签的变更文件数，stale=不在变更集或其 diff 锚点不存在的书签数），每个文件条目 SHALL 带 `bookmarks`（该文件书签数）；无书签时各项为 0；text 汇总行输出 `bookmarks: N (M files, K stale)`，每文件行追加 `bookmarks: N`；review MUST 只读且不创建数据库。
+
+#### Scenario: 汇总与每文件计数
+- **WHEN** 当前 scope 在 `a.txt` 有 2 个有效书签、`ghost.txt` 有 1 个 stale 书签，运行 `diffwalk comment review --json`
+- **THEN** 输出 `bookmarks: {total:3, files:1, stale:1}`，`a.txt` 文件条目 `bookmarks: 2`，text 输出含 `bookmarks: 3 (1 files, 1 stale)`
+
+### Requirement: comment review --check 计入 stale 书签
+`diffwalk comment review --check` SHALL 把 stale 书签计入未决项：`check` 对象带 `staleBookmarks`，stale 书签 > 0 时 `ok=false` 并退出 1，text check 行在末尾追加 `, N stale bookmarks`（为 0 时输出与原格式一致）；无 stale 书签时 check 行为不变。
+
+#### Scenario: stale 书签使 check 失败
+- **WHEN** 所有文件已 reviewed 且无 open/outdated 评论，但存在 1 条 stale 书签，运行 `diffwalk comment review --check --json`
+- **THEN** `check.ok=false`、`check.staleBookmarks=1`，退出 1
+
+### Requirement: comment review --sort bookmarks
+`diffwalk comment review --sort bookmarks` SHALL 按文件书签数降序排序（ties 按 path 升序），`--reverse` 反转；markdown 报告汇总段 SHALL 显示书签汇总，文件行显示书签数；completion 的 review `--sort` 枚举包含 `bookmarks`。
+
+#### Scenario: 按书签数排序
+- **WHEN** `a.txt` 有 2 个书签、`b.txt` 有 1 个、`c.txt` 无书签，运行 `diffwalk comment review --sort bookmarks --json`
+- **THEN** files 顺序为 a.txt、b.txt、c.txt

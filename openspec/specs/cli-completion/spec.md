@@ -40,7 +40,7 @@
 
 ### Requirement: 补全脚本给出值型选项的固定取值
 
-三种 shell 的补全脚本 MUST 为值型选项给出固定取值提示：顶层与子命令层的 `--compare` 给出 `two-dot`/`three-dot`，`--status` 给出 `open`/`resolved`/`outdated`；`--sort` 在 list 给出 `path|line|created|updated|status|replies`、在 summary 给出 `path|total|open|resolved|outdated|updated`、在 scopes 给出 `updated|comments|key`、在 mark list 给出 `path|size|added|deleted|status|low|reviewed|unreviewed`、在 comment review 给出 `path|size|added|deleted|status|low|reviewed|unreviewed|comments`，summary、scopes、mark list 与 comment review 另提供 `--reverse` 标志；`comment summary` 另提供 `--by-dir` 与值型 `--depth` 标志。bash 的平铺候选 MUST 包含这些取值词；zsh/fish MUST 能单独补全这些取值。
+三种 shell 的补全脚本 MUST 为值型选项给出固定取值提示：顶层与子命令层的 `--compare` 给出 `two-dot`/`three-dot`，`--status` 给出 `open`/`resolved`/`outdated`；`--sort` 在 list 给出 `path|line|created|updated|status|replies`、在 summary 给出 `path|total|open|resolved|outdated|updated`、在 scopes 给出 `updated|comments|key`、在 mark list 给出 `path|size|added|deleted|status|low|reviewed|unreviewed`、在 comment review 给出 `path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved|bookmarks`，summary、scopes、mark list 与 comment review 另提供 `--reverse` 标志；`comment summary` 另提供 `--by-dir` 与值型 `--depth` 标志。bash 的平铺候选 MUST 包含这些取值词；zsh/fish MUST 能单独补全这些取值。
 
 #### Scenario: 顶层 --compare 取值
 - **WHEN** 用户运行 `diffwalk completion bash|zsh|fish`
@@ -52,7 +52,7 @@
 
 ### Requirement: 补全脚本同步新增排序取值
 
-三种 shell 的补全脚本 MUST 同步新增排序取值：`comment list` 的 `--sort` 取值含 `replies`；`mark list` 的 `--sort` 取值含 `low`/`reviewed`/`unreviewed`；`comment review` 的 `--sort` 取值含 `low`/`reviewed`/`unreviewed`/`comments`。bash 平铺候选 MUST 包含这些取值词，zsh/fish MUST 能补全这些取值。
+三种 shell 的补全脚本 MUST 同步新增排序取值：`comment list` 的 `--sort` 取值含 `replies`；`mark list` 的 `--sort` 取值含 `low`/`reviewed`/`unreviewed`；`comment review` 的 `--sort` 取值含 `low`/`reviewed`/`unreviewed`/`comments`/`bookmarks`。bash 平铺候选 MUST 包含这些取值词，zsh/fish MUST 能补全这些取值。
 
 #### Scenario: 新排序值出现在补全中
 - **WHEN** 用户运行 `diffwalk completion bash|zsh|fish`
@@ -208,7 +208,7 @@
 
 ### Requirement: 补全脚本包含 review 与 summary 新排序键
 
-三种 shell 的补全脚本 MUST 在 `comment review` 的 `--sort` 提示中包含 `open`、`outdated`、`unresolved`，并在 `comment summary` 的 `--sort` 提示中包含 `unresolved`。
+三种 shell 的补全脚本 MUST 在 `comment review` 的 `--sort` 提示中包含 `open`、`outdated`、`unresolved`、`bookmarks`，并在 `comment summary` 的 `--sort` 提示中包含 `unresolved`。
 
 #### Scenario: 补全含 triage 排序键
 

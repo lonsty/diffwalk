@@ -40,6 +40,7 @@ func renderReviewMarkdown(repoName string, res reviewResult, kind string, change
 	}
 	fmt.Fprintf(&b, "- marks: %d/%d reviewed (%d%%)\n", res.Marks.Reviewed, res.Marks.Files, pct)
 	fmt.Fprintf(&b, "- comments: %d (open %d, resolved %d, outdated %d)\n", res.Comments.Total, res.Comments.Open, res.Comments.Resolved, res.Comments.Outdated)
+	fmt.Fprintf(&b, "- bookmarks: %d (%d files, %d stale)\n", res.Bookmarks.Total, res.Bookmarks.Files, res.Bookmarks.Stale)
 	if res.Check != nil && len(hiddenPending) > 0 {
 		paths := make([]string, 0, len(hiddenPending))
 		for p := range hiddenPending {
@@ -69,6 +70,9 @@ func renderReviewMarkdown(repoName string, res reviewResult, kind string, change
 		hasComments := f.Comments.Open+f.Comments.Resolved+f.Comments.Outdated > 0
 		if hasComments {
 			suffix += fmt.Sprintf(" — %d open, %d resolved, %d outdated", f.Comments.Open, f.Comments.Resolved, f.Comments.Outdated)
+		}
+		if f.Bookmarks > 0 {
+			suffix += fmt.Sprintf(" — %d bookmarks", f.Bookmarks)
 		}
 		fmt.Fprintf(&b, "- [%s] `%s` (+%d -%d)%s\n", box, f.Path, f.Added, f.Deleted, suffix)
 	}
