@@ -100,7 +100,7 @@ func (c *ignoreCLI) run(args []string) int {
 	case "init":
 		return c.cmdInit(rest)
 	default:
-		fmt.Fprintf(c.stderr, "diffwalk ignore: unknown subcommand %q\n\n%s", sub, usageTextFor(c.stderr, ignoreUsage))
+		fmt.Fprintf(c.stderr, "diffwalk ignore: unknown subcommand %q%s\n\n%s", sub, suggestNote(sub, append(subNames(ignoreSubSummaries), "help")), usageTextFor(c.stderr, ignoreUsage))
 		return 2
 	}
 }

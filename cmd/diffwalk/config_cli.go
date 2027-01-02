@@ -88,7 +88,7 @@ func (c *configCLI) run(args []string) int {
 	case "unset":
 		return c.cmdUnset(rest)
 	default:
-		fmt.Fprintf(c.stderr, "diffwalk config: unknown subcommand %q\n\n%s", sub, usageTextFor(c.stderr, configUsage))
+		fmt.Fprintf(c.stderr, "diffwalk config: unknown subcommand %q%s\n\n%s", sub, suggestNote(sub, append(subNames(configSubSummaries), "help")), usageTextFor(c.stderr, configUsage))
 		return 2
 	}
 }

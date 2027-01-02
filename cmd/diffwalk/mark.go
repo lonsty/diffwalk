@@ -142,7 +142,7 @@ func (c *markCLI) run(args []string) int {
 	case "prune":
 		return c.cmdPrune(rest)
 	default:
-		fmt.Fprintf(c.stderr, "diffwalk mark: unknown subcommand %q\n\n%s", sub, usageTextFor(c.stderr, markUsage))
+		fmt.Fprintf(c.stderr, "diffwalk mark: unknown subcommand %q%s\n\n%s", sub, suggestNote(sub, append(subNames(markSubSummaries), "help")), usageTextFor(c.stderr, markUsage))
 		return 2
 	}
 }

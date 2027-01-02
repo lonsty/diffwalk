@@ -9,6 +9,7 @@ import "io"
 // the output width by formatUsage, the same pipeline as the top-level help.
 
 // commentSubOrder is the order the group overview lists the subcommands in.
+// commentSubOrder is the order the group overview lists the subcommands in.
 var commentSubOrder = []string{
 	"list", "export", "summary", "scopes", "review", "show",
 	"reply", "edit", "add", "move", "resolve", "reopen", "delete",
@@ -33,6 +34,11 @@ var commentSubSummaries = map[string]string{
 	"sessions": "list running Claude Code sessions",
 	"send":     "send the open-comment export to a running session",
 }
+
+// commentSubNames lists the accepted comment subcommand names (including
+// help) for unknown-subcommand suggestions, derived from commentSubOrder so
+// the two cannot drift.
+var commentSubNames = append(append([]string{}, commentSubOrder...), "help")
 
 // commentScopesHelp lists the common range-selection flags shared by the
 // read and filter commands.

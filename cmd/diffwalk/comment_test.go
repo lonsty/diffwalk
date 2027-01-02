@@ -1977,8 +1977,12 @@ func TestCommentCLIExportIncludeResolved(t *testing.T) {
 		t.Fatalf("open,resolved: code=%d errs=%q md=%q", code, errs, mdBoth)
 	}
 	// Unknown flags still rejected.
-	if code, _, errs := r.run(t, "", "export", "--include-resolved=yes"); code != 2 || !strings.Contains(errs, "unknown flag") {
+	if code, _, errs := r.run(t, "", "export", "--include-resolved=yes"); code != 2 || !strings.Contains(errs, "does not take a value") {
 		t.Fatalf("include-resolved with value: code=%d errs=%q", code, errs)
+	}
+	// An unknown bool-looking flag still gets the did-you-mean suggestion.
+	if code, _, errs := r.run(t, "", "export", "--include-resovled"); code != 2 || !strings.Contains(errs, "unknown flag") || !strings.Contains(errs, "--include-resolved") {
+		t.Fatalf("unknown flag suggestion: code=%d errs=%q", code, errs)
 	}
 
 	// A scope with only resolved comments: the default export is empty and

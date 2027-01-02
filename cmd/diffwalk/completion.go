@@ -79,7 +79,7 @@ func (c *completionCLI) run(args []string) int {
 	case "fish":
 		script = buildFishCompletion()
 	default:
-		fmt.Fprintf(c.stderr, "diffwalk completion: unknown shell %q (use bash, zsh or fish)\n\n%s", sub, usageTextFor(c.stderr, completionUsage))
+		fmt.Fprintf(c.stderr, "diffwalk completion: unknown shell %q%s (use bash, zsh or fish)\n\n%s", sub, suggestNote(sub, append(subNames(completionSubSummaries), "help")), usageTextFor(c.stderr, completionUsage))
 		return 2
 	}
 	if _, err := io.WriteString(c.stdout, script); err != nil {

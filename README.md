@@ -862,6 +862,13 @@ spaces), long descriptions (including `DIFFWALK_*` / `NO_COLOR` and file
 paths) word-wrap with continuation rows aligned to the description column, and
 no text is truncated; the README key tables below stay single-line.
 
+Unknown subcommands, flags and help topics name the closest match when one is
+close enough (case-insensitive edit distance, at most two suggestions), for
+example `diffwalk comment lis` prints `unknown subcommand "lis" (did you mean
+"list"?)` and `diffwalk comment list --jason` prints `unknown flag --jason (did
+you mean --json or --jsonl?)`; exit code stays 2 and a far-off name suggests
+nothing.
+
 On a colour terminal (not redirected, `NO_COLOR` unset) the help is styled in
 the same two-tone scheme as clap/gh: the title line is bold, the upper-case
 section headings (`USAGE`, `COMMANDS`, `OPTIONS`, `ENVIRONMENT`, `FILES`,

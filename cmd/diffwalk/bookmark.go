@@ -146,7 +146,7 @@ func (c *bookmarkCLI) run(args []string) int {
 	case "prune":
 		return c.cmdPrune(rest)
 	default:
-		fmt.Fprintf(c.stderr, "diffwalk bookmark: unknown subcommand %q\n\n%s", sub, usageTextFor(c.stderr, bookmarkUsage))
+		fmt.Fprintf(c.stderr, "diffwalk bookmark: unknown subcommand %q%s\n\n%s", sub, suggestNote(sub, append(subNames(bookmarkSubSummaries), "help")), usageTextFor(c.stderr, bookmarkUsage))
 		return 2
 	}
 }

@@ -466,7 +466,7 @@ func (c *commentCLI) run(args []string) int {
 	case "delete":
 		return c.cmdDelete(rest)
 	default:
-		fmt.Fprintf(c.stderr, "diffwalk comment: unknown subcommand %q\n\n%s", sub, usageTextFor(c.stderr, commentUsage))
+		fmt.Fprintf(c.stderr, "diffwalk comment: unknown subcommand %q%s\n\n%s", sub, suggestNote(sub, commentSubNames), usageTextFor(c.stderr, commentUsage))
 		return 2
 	}
 }
@@ -514,6 +514,7 @@ func parseFlagsMulti(args []string, valueFlags, boolFlags, multiFlags []string) 
 	for _, f := range boolFlags {
 		isBool[f] = true
 	}
+	flagCands := knownFlags(valueFlags, boolFlags, multiFlags)
 	p := parsedFlags{values: map[string]string{}, multi: map[string][]string{}, bools: map[string]bool{}}
 	if hasHelpFlag(args) {
 		// -h/--help works anywhere before "--" and wins over other flags
@@ -575,8 +576,11 @@ func parseFlagsMulti(args []string, valueFlags, boolFlags, multiFlags []string) 
 				addMulti(key, val)
 				continue
 			}
+			if isBool[key] {
+				return p, fmt.Errorf("flag --%s does not take a value", key)
+			}
 			if !isValue[key] {
-				return p, fmt.Errorf("unknown flag --%s", key)
+				return p, fmt.Errorf("unknown flag --%s%s", key, suggestFlagNote(key, flagCands))
 			}
 			if key != "message" && strings.TrimSpace(val) == "" {
 				// An explicitly empty value (--scope=, --as= "", ...) is a
@@ -613,7 +617,7 @@ func parseFlagsMulti(args []string, valueFlags, boolFlags, multiFlags []string) 
 			p.values[name] = args[i+1]
 			i++
 		default:
-			return p, fmt.Errorf("unknown flag --%s", name)
+			return p, fmt.Errorf("unknown flag --%s%s", name, suggestFlagNote(name, flagCands))
 		}
 	}
 	return p, nil

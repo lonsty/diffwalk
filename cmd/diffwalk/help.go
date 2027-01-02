@@ -81,6 +81,17 @@ var helpGroupUsage = map[string]helpGroup{
 	"config":     {configUsage, []string{"path", "show", "init", "set", "unset", "help"}, genericSubHelp(configSubDoc, "path", "show", "init", "set", "unset")},
 }
 
+// helpTopicCandidates lists the top-level topic names accepted after
+// "diffwalk help" (subcommands need the two-word "help <group> <sub>" form,
+// so they are not top-level suggestions).
+func helpTopicCandidates() []string {
+	out := []string{"keys", "version", "help"}
+	for group := range helpGroupUsage {
+		out = append(out, group)
+	}
+	return out
+}
+
 func helpTopicNames() string {
 	return "comment, mark, bookmark, ignore, stats, config, doctor, completion, keys"
 }
@@ -147,7 +158,11 @@ func (c *helpCLI) run(args []string) int {
 				if len(g.subs) > 0 {
 					what = "subcommand"
 				}
-				fmt.Fprintf(c.stderr, "diffwalk help %s: unknown %s %q (try: %s)\n\n%s", topic, what, rest[0], strings.Join(g.subs, ", "), usageTextFor(c.stderr, helpUsage))
+				try := ""
+				if len(g.subs) > 0 {
+					try = " (try: " + strings.Join(g.subs, ", ") + ")"
+				}
+				fmt.Fprintf(c.stderr, "diffwalk help %s: unknown %s %q%s%s\n\n%s", topic, what, rest[0], suggestNote(rest[0], g.subs), try, usageTextFor(c.stderr, helpUsage))
 				return 2
 			}
 			if g.subHelp != nil {
@@ -160,6 +175,6 @@ func (c *helpCLI) run(args []string) int {
 		fmt.Fprint(c.stdout, usageTextFor(c.stdout, g.usage))
 		return 0
 	}
-	fmt.Fprintf(c.stderr, "diffwalk help: unknown topic %q (try: %s)\n\n%s", topic, helpTopicNames(), usageTextFor(c.stderr, helpUsage))
+	fmt.Fprintf(c.stderr, "diffwalk help: unknown topic %q%s (try: %s)\n\n%s", topic, suggestNote(topic, helpTopicCandidates()), helpTopicNames(), usageTextFor(c.stderr, helpUsage))
 	return 2
 }
