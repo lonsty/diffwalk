@@ -64,8 +64,25 @@ func TestHelpSubcommandTopics(t *testing.T) {
 			case "bookmark":
 				sub = "bookmark checks"
 			}
-			if code, out2, _ := runHelp(t, strings.Fields(sub)...); code != 0 || out2 != out {
-				t.Fatalf("help %s: code=%d, differs from group usage", sub, code)
+			// Every group's subcommand help is its own document (USAGE scoped
+			// to the subcommand), not the group overview.
+			wantSub := out
+			switch topic {
+			case "comment":
+				wantSub = commentSubText("list")
+			case "mark":
+				wantSub = usageDocText(markSubDoc("list"))
+			case "bookmark":
+				wantSub = usageDocText(bookmarkSubDoc("checks"))
+			case "ignore":
+				wantSub = usageDocText(ignoreSubDoc("rules"))
+			case "config":
+				wantSub = usageDocText(configSubDoc("show"))
+			case "completion":
+				wantSub = usageDocText(completionSubDoc("bash"))
+			}
+			if code, out2, _ := runHelp(t, strings.Fields(sub)...); code != 0 || out2 != wantSub {
+				t.Fatalf("help %s: code=%d, differs from expected usage", sub, code)
 			}
 			if code, _, errs := runHelp(t, topic, "bogus"); code != 2 || !strings.Contains(errs, "unknown subcommand") {
 				t.Fatalf("help %s bogus: code=%d errs=%q", topic, code, errs)

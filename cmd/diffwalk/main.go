@@ -114,6 +114,12 @@ func usageTopText() string {
 	return formatUsage(usageHead, w) + formatUsage(usageTail, w)
 }
 
+// usageTopTextFor renders the top-level help for stream w (styled on a
+// colour terminal).
+func usageTopTextFor(w io.Writer) string {
+	return usageColorizePlain(usageTopText(), w)
+}
+
 func main() {
 	// The comment subcommand group is a non-interactive CLI: dispatch it before
 	// the TUI flag parsing so `diffwalk comment ...` never starts the TUI.
@@ -156,7 +162,7 @@ func main() {
 	for _, a := range os.Args[1:] {
 		switch a {
 		case "-h", "--help":
-			fmt.Print(usageTopText())
+			fmt.Print(usageTopTextFor(os.Stdout))
 			return
 		case "-v", "--version":
 			fmt.Println("diffwalk " + version)

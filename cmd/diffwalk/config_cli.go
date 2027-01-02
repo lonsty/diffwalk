@@ -19,7 +19,16 @@ type configCLI struct {
 	stderr io.Writer
 }
 
-const configUsage = `usage:
+var configSubSummaries = [][2]string{{"path", "print the config file path"}, {"show", "print effective values and their sources"}, {"init", "write a commented config template (never overwrites)"}, {"set", "set a config key"}, {"unset", "remove a config key"}}
+
+var configUsage = legacyGroupDoc("diffwalk config — show, init, set or unset settings", legacyConfigUsage, configSubSummaries)
+
+// ConfigSubDoc is the per-subcommand help document (same text as config <sub> --help).
+func configSubDoc(sub string) usageDoc {
+	return legacySubDoc("config", "diffwalk config "+sub+" — "+subUsageSummary(configSubSummaries, sub), legacyConfigUsage, sub, subNames(configSubSummaries))
+}
+
+const legacyConfigUsage = `usage:
   diffwalk config path [--json|--jsonl]
   diffwalk config show [--json|--jsonl]
   diffwalk config init
@@ -55,7 +64,7 @@ any directory except init and set creating the config directory.
 func runConfigCLI(args []string) int {
 	c := &configCLI{stdout: os.Stdout, stderr: os.Stderr}
 	if len(args) == 0 {
-		fmt.Fprint(c.stderr, usageText(configUsage))
+		fmt.Fprint(c.stderr, usageTextFor(c.stderr, configUsage))
 		return 2
 	}
 	return c.run(args)
@@ -66,7 +75,7 @@ func (c *configCLI) run(args []string) int {
 	rest := args[1:]
 	switch sub {
 	case "help", "-h", "--help":
-		fmt.Fprint(c.stdout, usageText(configUsage))
+		fmt.Fprint(c.stdout, usageTextFor(c.stdout, configUsage))
 		return 0
 	case "path":
 		return c.cmdPath(rest)
@@ -79,17 +88,17 @@ func (c *configCLI) run(args []string) int {
 	case "unset":
 		return c.cmdUnset(rest)
 	default:
-		fmt.Fprintf(c.stderr, "diffwalk config: unknown subcommand %q\n\n%s", sub, usageText(configUsage))
+		fmt.Fprintf(c.stderr, "diffwalk config: unknown subcommand %q\n\n%s", sub, usageTextFor(c.stderr, configUsage))
 		return 2
 	}
 }
 
 // subHelp reports whether args asks for help (-h/--help), printing the usage
 // and returning true so the caller exits 0.
-func (c *configCLI) subHelp(args []string) bool {
+func (c *configCLI) subHelp(sub string, args []string) bool {
 	for _, a := range args {
 		if a == "-h" || a == "--help" || a == "help" {
-			fmt.Fprint(c.stdout, usageText(configUsage))
+			fmt.Fprint(c.stdout, usageDocTextFor(c.stdout, configSubDoc(sub)))
 			return true
 		}
 	}
@@ -99,7 +108,7 @@ func (c *configCLI) subHelp(args []string) bool {
 // parseSimple parses the shared path/show flags. It returns (pf, exitCode, ok)
 // where ok is false when the caller should return exitCode immediately.
 func (c *configCLI) parseSimple(sub string, args []string) (parsedFlags, int, bool) {
-	if c.subHelp(args) {
+	if c.subHelp(sub, args) {
 		return parsedFlags{}, 0, false
 	}
 	pf, err := parseFlags(args, nil, []string{"json", "jsonl"})
@@ -318,7 +327,7 @@ func (c *configCLI) cmdShow(args []string) int {
 }
 
 func (c *configCLI) cmdInit(args []string) int {
-	if c.subHelp(args) {
+	if c.subHelp("init", args) {
 		return 0
 	}
 	pf, err := parseFlags(args, nil, nil)
@@ -512,7 +521,7 @@ func readConfigForEdit(path string, missingBase string) (text string, existed bo
 }
 
 func (c *configCLI) cmdSet(args []string) int {
-	if c.subHelp(args) {
+	if c.subHelp("set", args) {
 		return 0
 	}
 	pf, err := parseFlags(args, nil, []string{"json", "jsonl", "dry-run"})
@@ -598,7 +607,7 @@ func configKeyKnown(key string) bool {
 }
 
 func (c *configCLI) cmdUnset(args []string) int {
-	if c.subHelp(args) {
+	if c.subHelp("unset", args) {
 		return 0
 	}
 	pf, err := parseFlags(args, nil, []string{"json", "jsonl", "dry-run"})

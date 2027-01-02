@@ -25,7 +25,9 @@ type statsCLI struct {
 	dir    string // working directory used for repository discovery
 }
 
-const statsUsage = `usage:
+var statsUsage = legacyGroupDoc("diffwalk stats — read-only size summary of the change set", legacyStatsUsage, nil)
+
+const legacyStatsUsage = `usage:
   diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status|--by-file] [--path PATTERN]... [--sort path|files|added|deleted|low|avg|attention|status|bookmarks] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
 
 Prints a read-only size summary of the current change set: total files and
@@ -172,7 +174,7 @@ func runStatsCLI(args []string) int {
 
 func (c *statsCLI) run(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, usageText(statsUsage))
+		fmt.Fprint(c.stdout, usageTextFor(c.stdout, statsUsage))
 		return 0
 	}
 	// --path patterns are pulled out before flag parsing: a glob may contain
@@ -198,7 +200,7 @@ func (c *statsCLI) run(args []string) int {
 	// bare word "help" only counts in the command-word position so a branch
 	// named "help" passed to --base is not swallowed as help.
 	if len(pf.pos) > 0 && len(args) > 0 && args[0] == "help" {
-		fmt.Fprint(c.stdout, usageText(statsUsage))
+		fmt.Fprint(c.stdout, usageTextFor(c.stdout, statsUsage))
 		return 0
 	}
 	if _, ok := pf.values["scope"]; ok {

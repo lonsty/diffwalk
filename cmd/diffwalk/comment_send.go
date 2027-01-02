@@ -63,7 +63,7 @@ func (c *commentCLI) cmdSessions(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(commentUsage))
+		fmt.Fprint(c.stdout, commentSubTextFor(c.stdout, "sessions"))
 		return 0
 	}
 	if pf.bools["jsonl"] && pf.bools["json"] {
@@ -198,7 +198,7 @@ func (c *commentCLI) cmdSend(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(commentUsage))
+		fmt.Fprint(c.stdout, commentSubTextFor(c.stdout, "send"))
 		return 0
 	}
 	if len(pf.pos) > 0 {

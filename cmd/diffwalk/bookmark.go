@@ -22,7 +22,16 @@ type bookmarkCLI struct {
 	dir    string    // working directory used for repository discovery
 }
 
-const bookmarkUsage = `usage:
+var bookmarkSubSummaries = [][2]string{{"list", "list bookmarks of the current range"}, {"add", "bookmark a line"}, {"remove", "remove a bookmark"}, {"clear", "clear every bookmark of the scope"}, {"checks", "report ok / stale-file / stale-line per bookmark"}, {"prune", "remove stale bookmarks"}}
+
+var bookmarkUsage = legacyGroupDoc("diffwalk bookmark — manage line bookmarks", legacyBookmarkUsage, bookmarkSubSummaries)
+
+// BookmarkSubDoc is the per-subcommand help document (same text as bookmark <sub> --help).
+func bookmarkSubDoc(sub string) usageDoc {
+	return legacySubDoc("bookmark", "diffwalk bookmark "+sub+" — "+subUsageSummary(bookmarkSubSummaries, sub), legacyBookmarkUsage, sub, subNames(bookmarkSubSummaries))
+}
+
+const legacyBookmarkUsage = `usage:
   diffwalk bookmark list [--json|--jsonl] [--scope KEY] [--path PATTERN]...
     [--side new|old] [--sort path|line] [--reverse] [--base REF] [--head REF] [--compare MODE]
   diffwalk bookmark add (PATH:LINE | --path PATH (--new N | --old M) | --stdin)
@@ -107,7 +116,7 @@ Every subcommand accepts -h/--help and prints this usage on stdout (exit 0).
 func runBookmarkCLI(args []string) int {
 	c := &bookmarkCLI{stdout: os.Stdout, stderr: os.Stderr, stdin: os.Stdin}
 	if len(args) == 0 {
-		fmt.Fprint(c.stderr, usageText(bookmarkUsage))
+		fmt.Fprint(c.stderr, usageTextFor(c.stderr, bookmarkUsage))
 		return 2
 	}
 	return c.run(args)
@@ -115,14 +124,14 @@ func runBookmarkCLI(args []string) int {
 
 func (c *bookmarkCLI) run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprint(c.stderr, usageText(bookmarkUsage))
+		fmt.Fprint(c.stderr, usageTextFor(c.stderr, bookmarkUsage))
 		return 2
 	}
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
 	case "help", "-h", "--help":
-		fmt.Fprint(c.stdout, usageText(bookmarkUsage))
+		fmt.Fprint(c.stdout, usageTextFor(c.stdout, bookmarkUsage))
 		return 0
 	case "list":
 		return c.cmdList(rest)
@@ -137,7 +146,7 @@ func (c *bookmarkCLI) run(args []string) int {
 	case "prune":
 		return c.cmdPrune(rest)
 	default:
-		fmt.Fprintf(c.stderr, "diffwalk bookmark: unknown subcommand %q\n\n%s", sub, usageText(bookmarkUsage))
+		fmt.Fprintf(c.stderr, "diffwalk bookmark: unknown subcommand %q\n\n%s", sub, usageTextFor(c.stderr, bookmarkUsage))
 		return 2
 	}
 }
@@ -336,7 +345,7 @@ func filterBookmarkSide(entries []bookmarkEntryJSON, side string) []bookmarkEntr
 
 func (c *bookmarkCLI) cmdList(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, usageText(bookmarkUsage))
+		fmt.Fprint(c.stdout, usageDocTextFor(c.stdout, bookmarkSubDoc("list")))
 		return 0
 	}
 	pathPatterns, rest, perr := extractMarkPaths(args)
@@ -356,7 +365,7 @@ func (c *bookmarkCLI) cmdList(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(bookmarkUsage))
+		fmt.Fprint(c.stdout, usageTextFor(c.stdout, bookmarkUsage))
 		return 0
 	}
 	if pf.bools["json"] && pf.bools["jsonl"] {
@@ -619,7 +628,7 @@ func (c *bookmarkCLI) cmdSet(args []string, add bool) int {
 		sub = "add"
 	}
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, usageText(bookmarkUsage))
+		fmt.Fprint(c.stdout, usageDocTextFor(c.stdout, bookmarkSubDoc(sub)))
 		return 0
 	}
 	pf, err := parseFlags(args, []string{"path", "new", "old", "scope", "base", "head", "compare"}, []string{"dry-run", "json", "stdin"})
@@ -628,7 +637,7 @@ func (c *bookmarkCLI) cmdSet(args []string, add bool) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(bookmarkUsage))
+		fmt.Fprint(c.stdout, usageTextFor(c.stdout, bookmarkUsage))
 		return 0
 	}
 	if _, ok := pf.values["scope"]; ok {
@@ -1009,7 +1018,7 @@ func (c *bookmarkCLI) printBookmarkSet(spec scopeSpec, path string, oldLine, new
 
 func (c *bookmarkCLI) cmdClear(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, usageText(bookmarkUsage))
+		fmt.Fprint(c.stdout, usageDocTextFor(c.stdout, bookmarkSubDoc("clear")))
 		return 0
 	}
 	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare"}, []string{"dry-run", "json"})
@@ -1018,7 +1027,7 @@ func (c *bookmarkCLI) cmdClear(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(bookmarkUsage))
+		fmt.Fprint(c.stdout, usageTextFor(c.stdout, bookmarkUsage))
 		return 0
 	}
 	if len(pf.pos) > 0 {
@@ -1125,7 +1134,7 @@ func (c *bookmarkCLI) printBookmarkClear(scope string, entries []bookmarkEntryJS
 // derived change set and diff. Read-only: never creates the database.
 func (c *bookmarkCLI) cmdChecks(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, usageText(bookmarkUsage))
+		fmt.Fprint(c.stdout, usageDocTextFor(c.stdout, bookmarkSubDoc("checks")))
 		return 0
 	}
 	pathPatterns, rest, perr := extractMarkPaths(args)
@@ -1145,7 +1154,7 @@ func (c *bookmarkCLI) cmdChecks(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(bookmarkUsage))
+		fmt.Fprint(c.stdout, usageTextFor(c.stdout, bookmarkUsage))
 		return 0
 	}
 	if pf.bools["json"] && pf.bools["jsonl"] {
@@ -1298,7 +1307,7 @@ func (c *bookmarkCLI) staleBookmarkEntries(ev *bookmarkAnchorEvaluator, entries 
 
 func (c *bookmarkCLI) cmdPrune(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, usageText(bookmarkUsage))
+		fmt.Fprint(c.stdout, usageDocTextFor(c.stdout, bookmarkSubDoc("prune")))
 		return 0
 	}
 	pf, err := parseFlags(args, []string{"scope", "base", "head", "compare"}, []string{"dry-run", "json"})
@@ -1307,7 +1316,7 @@ func (c *bookmarkCLI) cmdPrune(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(bookmarkUsage))
+		fmt.Fprint(c.stdout, usageTextFor(c.stdout, bookmarkUsage))
 		return 0
 	}
 	if len(pf.pos) > 0 {

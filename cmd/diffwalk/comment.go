@@ -21,298 +21,7 @@ import (
 	"github.com/lonsty/diffwalk/internal/store"
 )
 
-const commentUsage = `usage:
-  diffwalk comment list [--json|--jsonl|--count [--json]] [--sort path|line|created|updated|status|replies|author|unresolved|open|outdated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment export [--json|--jsonl|--diff] [--include-resolved] [--exclude-outdated] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment sessions [--json|--jsonl] [--match QUERY]
-  diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment scopes [--json|--jsonl] [--empty] [--match QUERY] [--sort updated|comments|bookmarks|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as NAME]
-  diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--stale [--by-dir [--depth N]]] [--sort path|total|open|resolved|outdated|unresolved|author|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved|bookmarks] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment show <id>... [--json|--jsonl] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment reply <id> --as NAME --message TEXT|- [--resolve|--reopen] [--dry-run] [--json]
-  diffwalk comment reply --stdin --as NAME [--resolve|--reopen] [--dry-run] [--json]
-  diffwalk comment edit <id> [--seq N] --as NAME --message TEXT|- [--dry-run] [--json]
-  diffwalk comment edit --stdin --as NAME [--dry-run] [--json]
-  diffwalk comment add --path PATH (--new N | --old N) --as NAME --message TEXT|- [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment add --stdin [--message TEXT] --as NAME [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment move <id> --path PATH (--new N | --old N) --as NAME [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment move --stdin --as NAME [--dry-run] [--json] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment resolve <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
-  diffwalk comment resolve --stdin --as NAME [--dry-run] [--json]
-  diffwalk comment reopen <id>... [--all [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
-  diffwalk comment reopen --stdin --as NAME [--dry-run] [--json]
-  diffwalk comment delete <id>... [--all [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME]] [--dry-run] [--json] [--scope KEY] [--base REF] [--head REF] [--compare MODE] --as NAME
-  diffwalk comment delete <id> --seq N --as NAME [--dry-run] [--json]
-  diffwalk comment delete --stdin --as NAME [--dry-run] [--json]
-
-All write commands require --as NAME (agents pass e.g. --as Claude).
-Explicitly empty flag values (for example --scope= or --as "") are usage
-errors (exit code 2).
-resolve/reopen take one or more ids (comma-separated too) atomically, or
---all [--path PATH]... [--author NAME]... [--text SUBSTR]... to act on every open/resolved comment in the scope
-(--path, --author and --text apply only with --all). --dry-run previews the batch
-(prints would-be changes) without modifying the database. resolve --stdin and
-reopen --stdin read JSONL rows {"id"} (apply the subcommand's action) or
-{"id","resolve":true|false} (per-row override) from standard input in one
-transaction: a bad row, duplicate id, missing id or unknown field rejects or
-rolls back the whole batch naming the input line; text prints one
-"<id> resolved by <as>" / "<id> reopened by <as>" line per row and --json
-prints an array of comment objects. --dry-run runs every row check with the
-store opened read-only and changes nothing: text prints "<id> would be
-resolved|would be reopened by <as>" per row and --json prints the array of
-current comment objects.
---message - reads the message body from standard input (reply or edit).
-reply --stdin reads JSONL rows {"id","message"} from standard input (blank
-lines skipped; a row id and non-empty message are required; the same id may
-appear on several rows and each row appends the next reply). --stdin rejects
-positional ids and --message (exit 2); --resolve and --reopen still apply to
-the whole batch. Every row is validated before writing and the replies are
-appended in one transaction: a bad row exits 2, an unknown or foreign id
-exits 1 naming the input line and rolls the whole batch back. Text prints one
-"replied to <id> (message N, open|resolved)" line per reply; --json prints an
-array of comment objects (outdated derived from the current work tree).
---dry-run (single or --stdin) runs every check with the store opened read-only
-and writes nothing: text prints "<id> would reply (message N, open|resolved)"
-per row (batch in input order, same id rows get ascending seqs) and --json
-prints the simulated comment object or array (new message appended, --resolve/
---reopen applied, outdated as show --json).
-edit replaces the root message of a comment in place (id, replies and resolved
-state stay); --seq N edits message N (1 = root, N >= 2 = reply), keeping the other
-messages and authors. reply and edit --json print the updated comment
-object (same shape as show --json); the --stdin batch variants of reply and
-edit print an array of those objects.
-edit --stdin reads JSONL rows {"id","seq","message"} from standard input
-(blank lines skipped; seq omitted defaults to 1, the root message; a null,
-non-integer or non-positive seq is rejected; id and a non-empty message are
-required; each (id, seq) may appear once). --stdin rejects
-positional ids, --message and --seq (exit 2); every row is validated before
-writing and the edits are applied in one transaction: a bad row or duplicate
-edit exits 2, an unknown comment or message seq exits 1 naming the input line
-and rolls the whole batch back. Text prints one "edited <id> (message N,
-open|resolved)" line per edit; --json prints an array of comment objects.
---dry-run (single or --stdin) runs every check with the store opened read-only
-and writes nothing: text prints "<id> would be edited (message N, open|resolved)"
-per row (batch in input order) and --json prints the simulated comment object
-or array (the target message body replaced, outdated as show --json).
-add creates a new inline thread on a line of the current range's diff: --path
-must be a changed file and --new N (new side) or --old N (old side) a line in
-its raw diff (context lines, additions and deletions included); the quote and
-blob come from that line, and a line that already carries a comment (active
-or outdated) is rejected naming the existing id. It needs the range derived
-from the work tree, so --scope is not accepted (use --base/--head instead).
-add --dry-run (single or --stdin) runs every check (actor, target line,
-duplicate anchor, anchor conflict) with the store opened read-only and creates
-nothing: text prints "would add (<path> <loc>, open)" per comment (batch rows
-in input order) and --json prints a preview comment object whose id/timestamps
-are empty and resolved false.
-add --stdin reads JSONL rows {"path","new"|"old","message"} from standard
-input (blank lines skipped; a missing row message falls back to --message;
---message - and --path/--new/--old are rejected with --stdin), validates every
-row before writing and creates the batch atomically: a bad row, duplicate
-anchor, conflict or write failure leaves no partial comments (exit 2 for input
-errors, 1 for path/conflict errors, naming the input line); text prints one
-"added <id> ..." line per comment, --json prints an array.
-move reattaches an existing comment in the current range to a target line
-with the same --path/--new/--old rules (the path may differ from the
-comment's file), refreshing its quote and blob while keeping its id, messages
-and resolved state; the comment must belong to the derived scope, and a target
-line already carrying another comment is rejected.
-move --dry-run runs every check (actor, comment/scope, target line, anchor
-conflict) without writing: the store is opened read-only and the anchor stays
-put; text prints "would move <id> ..." per comment (batch in input order) and
---json prints the original comment or, for a batch, an array of comments.
-move --stdin reads JSONL rows {"id","path","new"|"old"} from standard input
-(blank lines skipped; comment ids are rejected as arguments and --path/--new/
---old/--scope are rejected with --stdin, exit 2), validates every row before writing
-(unknown id, wrong scope, duplicate id, duplicate target anchor or conflict
-aborts the whole batch), and applies all anchor updates in one transaction so
-no partial moves are left; input errors exit 2 and id/scope/conflict errors
-exit 1 naming the input line; text prints one "moved <id> ..." line per
-comment, --json prints an array.
-delete <id> --seq N deletes reply message N (N >= 2) keeping the root message,
-the other replies and the resolved state; remaining messages keep their seq.
---dry-run checks the comment and message exist with the store opened
-read-only and deletes nothing: text prints "<id> message N would be deleted
-by <as> (<K> messages)" and --json prints the comment without that message.
-delete takes one or more ids (space or comma separated) atomically, or
---all [--status ...] [--path ...] [--author ...] [--text ...] to delete every
-matching comment in the derived scope; --dry-run previews without deleting,
-and --json prints {action, scope, ids, count}. delete --stdin reads JSONL rows
-{"id"} (delete the thread) or {"id","seq"} (delete reply message seq >= 2)
-from standard input in one transaction: any bad row or missing id rolls the
-whole batch back and names the input line; text prints one "deleted ..."
-line per row and --json prints an array. --dry-run simulates the rows in
-input order without deleting: text prints "<id> would be deleted by <as>" or
-"<id> message N would be deleted by <as> (<K> messages)" per row and --json
-prints the array of current comment objects (a message row omits that
-message).
-sessions lists running Claude Code sessions (same discovery as the TUI Y
-picker; --match filters by name, directory or session id, space-separated terms
-all matching and a !term excluding sessions carrying it; text rows quote a display name or working directory containing
-whitespace, --json keeps the raw values; --jsonl prints one compact session
-object per line in the same order, empty when none); send delivers the
-open-comment export to one of them (--to matches a full session id, a
-display name, a session id prefix or a PID), writes .git/diffwalk/comments.md
-first and uses the same socket protocol as the TUI; --dry-run resolves the
-target and text without writing or connecting;
-scopes lists stored scope keys for this repository (discover --scope values);
---jsonl prints one compact scope object per line in the same order and shape
-as --json (nothing when none; cannot be combined with --json or --prune);
---sort updated|comments|bookmarks|key orders by latest update (default), comment count, bookmark count
-descending or scope key ascending, with --reverse flipping the final order
-(both apply to text, --json and --jsonl and are rejected with --prune);
---match QUERY keeps only scopes whose key, kind or mode contains every
-space-separated term (case-insensitive); a term written !term excludes
-scopes whose fields contain it (a term of only ! characters stays a literal
-term); with --prune
-it limits the candidates (named keys outside the match are treated as not
-found);
---empty narrows the list to scopes with no comments or bookmarks; --prune (with --as NAME)
-removes empty scopes, optionally only the scope keys named as arguments, and
---dry-run previews the selection without deleting (a key that still has
-comments or bookmarks rejects the whole batch with exit code 2);
-summary prints the scope overall counts (total/open/resolved/outdated) and
-per-path counts (optionally narrowed by --status/--path/--author/--text like list;
---by-dir [--depth N] aggregates the rows by directory using the stats
---by-dir key rule, replacing the per-path lines with per-directory lines and
-adding byDir/depth/dirs to --json; --depth needs --by-dir, --by-dir cannot
-combine with --sort updated); --stale counts only outdated comments (counts and
-rows mirror --status outdated; combinable with --by-dir [--depth N], filters,
-sorting (except --sort author) and paging; --json adds "stale": true; rejected
-with --by-author and exits 1 when outdated state is unknown);
-summary changes no comments, scopes or marks (only scopes --prune deletes).
-Read-only subcommands (list, export, summary, show, scopes without --prune) and
-all --dry-run previews (resolve/reopen/delete, add, move, reply, edit, scopes --prune, send) open the
-store read-only: a missing database reads as empty and is never created, a
-checkpointed database leaves no -wal/-shm sidecar files, and a corrupt store
-exits 1 (write commands create the database on first use).
-review prints a read-only combined panel of the current range derived from
-the work tree: scope/base/head/compare, comment counts, review-mark counts,
-the recorded review baseline (baseline: <short>, or (none) when the scope has
-no stored baseline; --json and the --jsonl header add an optional baseline
-field) and one row per changed file with its reviewed state and (filtered) comment
-counts; the filters apply to the comment counts only, the store is opened
-read-only and never created, and --scope is rejected. --markdown prints a
-Markdown report instead (title + header list, a ## Files checklist and a
-## Comments section with the filtered threads; --json cannot be combined with
-it), and --markdown --out FILE writes that report atomically to FILE and
-prints "exported review to <path>" (--out - streams the report to stdout
-without the confirmation line). --check adds an exit-code gate: exit 0
-only when every changed file is reviewed and no open or outdated comment
-remains (after filters, including threads on files no longer in the change
-list; resolved outdated threads still count until deleted or reattached),
-otherwise exit 1; text appends "check   : ok" or
-"check   : pending (N unreviewed, M open, K outdated[, S stale bookmarks])" after the file rows and
---json adds a "check": {ok, unreviewed, open, outdated, staleBookmarks} object. Stale
-bookmarks (path left the change set or anchor left the file's diff, the same
-rule as "diffwalk bookmark checks") also fail the gate. review also reports
-the scope's bookmarks: text adds a "bookmarks: N (M files, K stale)" summary
-line and "bookmarks: N" on each file row, --json/--jsonl header carry
-"bookmarks": {total, files, stale} and each file entry carries its "bookmarks"
-count, and --markdown adds the summary line and a "N bookmarks" suffix on
-files that have any. --sort
-path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved|bookmarks orders the
-file rows (size/added/deleted/comments/open/outdated/unresolved/bookmarks descending,
-status ascending, low/reviewed/unreviewed putting matching files first, ties by path; unresolved is open+outdated; the
-Comments section keeps its path/line order), --reverse flips the final
-order, and --limit N / --offset N page the file rows (text, --json/--jsonl
-files and the Markdown ## Files checklist; counts, --check and ## Comments
-stay full).
---ignore-whitespace / --no-ignore-whitespace (mutually exclusive) hide files
-whose changes are whitespace-only (git -w), or force the full change set,
-overriding the DIFFWALK_WHITESPACE default: file rows, marks/files counts,
-the Markdown Files checklist and Comments section follow the visible files,
-outdated state is still derived from the full change set, --check still counts
-unresolved open/outdated comments on hidden files as pending, and --json /
---jsonl header add "ignoreWhitespace": true when active.
-Without --scope, list/export/summary/show derive the current scope from the
-work tree the same way the TUI does. show accepts one or more comment ids
-(space or comma separated); one id prints one comment, several print each in
-input order (--json becomes an array; --jsonl prints one compact comment
-object per id in input order, a single id as one line, and cannot be combined
-with --json).
---status filters list/export/summary/review/delete to open, resolved, outdated or unresolved (open+outdated) comments
-(repeatable or comma-separated); --path filters to a file or directory prefix
-for plain values, or a gitignore-style glob when the value contains * ? or a
-[...] character class (a [ with a closing ]) -- the mark/stats --path syntax:
-* / ? / [...] within one segment, ** across segments, case-sensitive, one
-whole pattern per flag for globs, repeatable or comma-separated for plain
-values, union of values; a literal prefix match wins first and malformed
-globs (trailing slash) exit 2; --since/--until filter by creation time
-(window, see below); --author filters by root message author
-(case-insensitive, repeatable; one name per --author flag so names containing
-commas work; with resolve/reopen --all it narrows the batch); --text filters
-by thread body (root message or reply, case-insensitive substring, repeatable,
-one value per --text flag; include values match with OR, a value written
-!term is an exclusion and drops threads whose body contains it, and include
-and exclusion values combine with AND; a value of only ! characters stays a
-literal term; also narrows resolve/reopen
---all); --since TIME/--until TIME keep only comments created inside that
-window (RFC3339 like 2026-12-30T08:00:00Z, a UTC date like 2026-12-30 where
---until means the end of the day, a relative age like 30m/2h/7d/1w, or now);
-they combine with the other filters (AND); list/export/summary accept them
-directly, resolve/reopen/delete accept them only with --all and reject them
-with explicit ids; --count prints only the number of matching comments, and
---count --json prints {total, open, resolved, outdated, outdatedKnown} for the
-filtered/paged entries instead. list --sort orders
-entries by path (default), line, created, updated, status (open, outdated,
-resolved), replies (thread message count descending), author (root author,
-case-insensitive, blank as unknown), unresolved (open and
-outdated before resolved), open (open first) or outdated (outdated first),
-and --reverse flips the final order; open/outdated need a derived scope like
-status; list --limit N and --offset N
-page the ordered result (offset skips the first N entries, limit keeps at most
-N; both apply to text, --json, --jsonl and --count; invalid values exit 2);
-summary --sort orders its path lines by path (default), total, open, resolved,
-outdated, unresolved (open+outdated) (counts descending), author (smallest root author) or updated (latest comment), and --reverse flips
-the final order; --limit N and --offset N page the path lines (with --by-dir
-the dir lines, or with --by-author the author lines) while total and the other
-counts stay full; --json echoes
-limit/offset when given, --jsonl lines do not carry them. --by-author groups by root-message author (empty author: unknown, --by-dir
-mutually exclusive, --sort updated rejected). scopes --limit N /
---offset N page the listed scopes (with --empty and sort applied; an empty
-page says no scopes on this page); both are rejected with --prune. export keeps the
-fixed path-grouped Markdown order. export prints the same
-compact Markdown the TUI copies with y; without --status it exports open
-comments (not outdated), --include-resolved also includes resolved threads in
-the default set and Markdown body (with --status it only affects rendering,
-the class filter stays); --exclude-outdated drops outdated comments from the
-selection when --status would include them (--include-resolved never includes
-outdated comments; cannot be combined with --status outdated, and needs a
-derived scope like --status);
-with --out FILE it writes the text to that file (--out - streams the same text to stdout without the confirmation line);
---json prints a structured object whose text field matches the Markdown. A
-resolved-only export without --include-resolved has a header and no bodies
-and says so on standard error. --diff prints the raw unified diff of every
-changed file with each comment appended after its anchor line as
-"  >> comment <id> [<status>] <author>: <body>" (comments with no matching
-hunk line are appended after the file diff; same default set as the
-Markdown export; --status/--include-resolved and the other filters apply) and
-cannot be combined with --json, --include-patch or --out; an explicit --scope
-cannot produce the diff (exit 1). --include-patch appends the unified diff hunk
-around each comment's anchor line as a fenced diff code block after its messages
-(truncated to 60 lines, with "... (truncated)" when cut; when the anchor is
-in no hunk, the file's first up to 3 hunks are shown, followed by
-"... (N more hunks)" if any were omitted) and adds a "patch" field to each
---json comment; a comment whose file has no diff in the derived range is
-exported without a block, and an explicit --scope warns that the diff context
-is unavailable.
---jsonl prints one compact JSON object per line: list emits one comment per
-line in the same filtered/sorted order as --json, export emits one selected
-comment object per line in the same order and shape as --json's comments array
-(empty selection prints nothing), summary emits one path
-counts line (path/total/open/resolved/outdated) per path, scopes emits one
-scope object per line in the same order and shape as --json, show emits one
-comment object per id in input order (a single id is still one line), and
-review emits a type "header" line, one type "file" line per changed file and
-(with --check) a trailing type "check" line; sessions emits one session
-object per line; no matches print nothing beyond the review header. --jsonl
-cannot be combined with --json (also for sessions), --markdown nor --count
-for list, with --diff or --out for export, with --prune for scopes, and
-exits 2.
-Every subcommand accepts -h/--help and prints this usage on stdout (exit 0).
-`
+var commentUsage = commentGroupDoc().render()
 
 // commentCLI holds the injectable environment for testing.
 type commentCLI struct {
@@ -325,7 +34,7 @@ type commentCLI struct {
 func runCommentCLI(args []string) int {
 	c := &commentCLI{stdout: os.Stdout, stderr: os.Stderr, stdin: os.Stdin}
 	if len(args) == 0 {
-		fmt.Fprint(c.stderr, usageText(commentUsage))
+		fmt.Fprint(c.stderr, usageTextFor(c.stderr, commentUsage))
 		return 2
 	}
 	return c.run(args)
@@ -717,14 +426,14 @@ func outdatedMap(spec scopeSpec, comments map[string]map[string]comment.Comment)
 
 func (c *commentCLI) run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprint(c.stderr, usageText(commentUsage))
+		fmt.Fprint(c.stderr, usageTextFor(c.stderr, commentUsage))
 		return 2
 	}
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
 	case "help", "-h", "--help":
-		fmt.Fprint(c.stdout, usageText(commentUsage))
+		fmt.Fprint(c.stdout, usageTextFor(c.stdout, commentUsage))
 		return 0
 	case "list":
 		return c.cmdList(rest)
@@ -757,7 +466,7 @@ func (c *commentCLI) run(args []string) int {
 	case "delete":
 		return c.cmdDelete(rest)
 	default:
-		fmt.Fprintf(c.stderr, "diffwalk comment: unknown subcommand %q\n\n%s", sub, usageText(commentUsage))
+		fmt.Fprintf(c.stderr, "diffwalk comment: unknown subcommand %q\n\n%s", sub, usageTextFor(c.stderr, commentUsage))
 		return 2
 	}
 }
@@ -1414,7 +1123,7 @@ func (c *commentCLI) cmdExport(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(commentUsage))
+		fmt.Fprint(c.stdout, commentSubTextFor(c.stdout, "export"))
 		return 0
 	}
 	if pf.bools["jsonl"] {
@@ -2067,7 +1776,7 @@ func (c *commentCLI) cmdList(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(commentUsage))
+		fmt.Fprint(c.stdout, commentSubTextFor(c.stdout, "list"))
 		return 0
 	}
 	if pf.bools["jsonl"] && (pf.bools["json"] || pf.bools["count"]) {
@@ -2370,7 +2079,7 @@ func (c *commentCLI) cmdSummary(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(commentUsage))
+		fmt.Fprint(c.stdout, commentSubTextFor(c.stdout, "summary"))
 		return 0
 	}
 	byDir := pf.bools["by-dir"]
@@ -2800,7 +2509,7 @@ func (c *commentCLI) cmdScopes(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(commentUsage))
+		fmt.Fprint(c.stdout, commentSubTextFor(c.stdout, "scopes"))
 		return 0
 	}
 	if pf.bools["jsonl"] && pf.bools["json"] {
@@ -3066,7 +2775,7 @@ func (c *commentCLI) cmdShow(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(commentUsage))
+		fmt.Fprint(c.stdout, commentSubTextFor(c.stdout, "show"))
 		return 0
 	}
 	if pf.bools["jsonl"] && pf.bools["json"] {
@@ -3271,7 +2980,7 @@ func (c *commentCLI) cmdEdit(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(commentUsage))
+		fmt.Fprint(c.stdout, commentSubTextFor(c.stdout, "edit"))
 		return 0
 	}
 	if pf.bools["stdin"] {
@@ -3984,7 +3693,7 @@ func (c *commentCLI) cmdMove(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(commentUsage))
+		fmt.Fprint(c.stdout, commentSubTextFor(c.stdout, "move"))
 		return 0
 	}
 	if pf.bools["stdin"] {
@@ -4300,7 +4009,7 @@ func (c *commentCLI) cmdAdd(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(commentUsage))
+		fmt.Fprint(c.stdout, commentSubTextFor(c.stdout, "add"))
 		return 0
 	}
 	if len(pf.pos) > 0 {
@@ -4414,7 +4123,7 @@ func (c *commentCLI) cmdReply(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(commentUsage))
+		fmt.Fprint(c.stdout, commentSubTextFor(c.stdout, "reply"))
 		return 0
 	}
 	if pf.bools["stdin"] {
@@ -4990,7 +4699,11 @@ func (c *commentCLI) cmdResolve(args []string, resolved bool) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(commentUsage))
+		subName := "resolve"
+		if !resolved {
+			subName = "reopen"
+		}
+		fmt.Fprint(c.stdout, commentSubTextFor(c.stdout, subName))
 		return 0
 	}
 	if pf.bools["stdin"] {
@@ -5516,7 +5229,7 @@ func (c *commentCLI) cmdDelete(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(commentUsage))
+		fmt.Fprint(c.stdout, commentSubTextFor(c.stdout, "delete"))
 		return 0
 	}
 	if pf.bools["stdin"] {

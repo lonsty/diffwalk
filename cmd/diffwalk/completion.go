@@ -7,7 +7,16 @@ import (
 	"strings"
 )
 
-const completionUsage = `usage:
+var completionSubSummaries = [][2]string{{"bash", "print the bash completion script"}, {"zsh", "print the zsh completion script"}, {"fish", "print the fish completion script"}}
+
+var completionUsage = legacyGroupDoc("diffwalk completion — print a bash, zsh or fish completion script", legacyCompletionUsage, completionSubSummaries)
+
+// CompletionSubDoc is the per-subcommand help document (same text as completion <sub> --help).
+func completionSubDoc(sub string) usageDoc {
+	return legacySubDoc("completion", "diffwalk completion "+sub+" — "+subUsageSummary(completionSubSummaries, sub), legacyCompletionUsage, sub, subNames(completionSubSummaries))
+}
+
+const legacyCompletionUsage = `usage:
   diffwalk completion <bash|zsh|fish>
 
 Prints a shell completion script for diffwalk, built from the same
@@ -30,7 +39,7 @@ after a free-form value option (--path, --base, ...) no flag words are offered.
 func runCompletionCLI(args []string) int {
 	c := &completionCLI{stdout: os.Stdout, stderr: os.Stderr}
 	if len(args) == 0 {
-		fmt.Fprint(c.stderr, usageText(completionUsage))
+		fmt.Fprint(c.stderr, usageTextFor(c.stderr, completionUsage))
 		return 2
 	}
 	return c.run(args)
@@ -43,18 +52,22 @@ type completionCLI struct {
 
 func (c *completionCLI) run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprint(c.stderr, usageText(completionUsage))
+		fmt.Fprint(c.stderr, usageTextFor(c.stderr, completionUsage))
 		return 2
 	}
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
 	case "help", "-h", "--help":
-		fmt.Fprint(c.stdout, usageText(completionUsage))
+		fmt.Fprint(c.stdout, usageTextFor(c.stdout, completionUsage))
 		return 0
 	}
 	if len(rest) > 0 {
-		fmt.Fprintf(c.stderr, "diffwalk completion: unexpected argument %q\n\n%s", rest[0], usageText(completionUsage))
+		if (rest[0] == "-h" || rest[0] == "--help") && (sub == "bash" || sub == "zsh" || sub == "fish") {
+			fmt.Fprint(c.stdout, usageDocTextFor(c.stdout, completionSubDoc(sub)))
+			return 0
+		}
+		fmt.Fprintf(c.stderr, "diffwalk completion: unexpected argument %q\n\n%s", rest[0], usageTextFor(c.stderr, completionUsage))
 		return 2
 	}
 	var script string
@@ -66,7 +79,7 @@ func (c *completionCLI) run(args []string) int {
 	case "fish":
 		script = buildFishCompletion()
 	default:
-		fmt.Fprintf(c.stderr, "diffwalk completion: unknown shell %q (use bash, zsh or fish)\n\n%s", sub, usageText(completionUsage))
+		fmt.Fprintf(c.stderr, "diffwalk completion: unknown shell %q (use bash, zsh or fish)\n\n%s", sub, usageTextFor(c.stderr, completionUsage))
 		return 2
 	}
 	if _, err := io.WriteString(c.stdout, script); err != nil {

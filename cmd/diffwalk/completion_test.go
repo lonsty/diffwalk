@@ -109,13 +109,13 @@ func TestCompletionDoesNotAdvertiseInvalidFlags(t *testing.T) {
 }
 
 func TestCompletionUsageAndErrors(t *testing.T) {
-	if code, _, errs := runCompletion(t); code != 2 || !strings.Contains(errs, "usage:") {
+	if code, _, errs := runCompletion(t); code != 2 || !strings.Contains(errs, "USAGE") {
 		t.Fatalf("no args: code=%d stderr=%q", code, errs)
 	}
-	if code, _, errs := runCompletion(t, "powershell"); code != 2 || !strings.Contains(errs, "usage:") || !strings.Contains(errs, "unknown shell") {
+	if code, _, errs := runCompletion(t, "powershell"); code != 2 || !strings.Contains(errs, "USAGE") || !strings.Contains(errs, "unknown shell") {
 		t.Fatalf("unknown shell: code=%d stderr=%q", code, errs)
 	}
-	if code, out, _ := runCompletion(t, "help"); code != 0 || !strings.Contains(out, "usage:") {
+	if code, out, _ := runCompletion(t, "help"); code != 0 || !strings.Contains(out, "USAGE") {
 		t.Fatalf("help: code=%d out=%q", code, out)
 	}
 	if code, _, errs := runCompletion(t, "bash", "extra"); code != 2 || !strings.Contains(errs, "unexpected argument") {

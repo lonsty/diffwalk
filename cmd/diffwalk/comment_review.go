@@ -117,7 +117,7 @@ func (c *commentCLI) cmdReview(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(commentUsage))
+		fmt.Fprint(c.stdout, commentSubTextFor(c.stdout, "review"))
 		return 0
 	}
 	if pf.bools["json"] && pf.bools["markdown"] {

@@ -22,7 +22,16 @@ type ignoreCLI struct {
 	dir    string    // working directory used for repository discovery / path resolution
 }
 
-const ignoreUsage = `usage:
+var ignoreSubSummaries = [][2]string{{"check", "classify paths as low-attention or not"}, {"rules", "list the active ignore rules"}, {"path", "print the ignore config paths"}, {"init", "write the default ignore config (never overwrites)"}}
+
+var ignoreUsage = legacyGroupDoc("diffwalk ignore — inspect low-attention ignore rules", legacyIgnoreUsage, ignoreSubSummaries)
+
+// IgnoreSubDoc is the per-subcommand help document (same text as ignore <sub> --help).
+func ignoreSubDoc(sub string) usageDoc {
+	return legacySubDoc("ignore", "diffwalk ignore "+sub+" — "+subUsageSummary(ignoreSubSummaries, sub), legacyIgnoreUsage, sub, subNames(ignoreSubSummaries))
+}
+
+const legacyIgnoreUsage = `usage:
   diffwalk ignore check [PATH...] [--stdin] [--null] [--json|--jsonl] [--quiet]
   diffwalk ignore rules [--json|--jsonl|--count [--json]] [--source default|global|repo]...
   diffwalk ignore path [--json|--jsonl]
@@ -65,7 +74,7 @@ Every subcommand accepts -h/--help and prints this usage on stdout (exit 0).
 func runIgnoreCLI(args []string) int {
 	c := &ignoreCLI{stdout: os.Stdout, stderr: os.Stderr, stdin: os.Stdin}
 	if len(args) == 0 {
-		fmt.Fprint(c.stderr, usageText(ignoreUsage))
+		fmt.Fprint(c.stderr, usageTextFor(c.stderr, ignoreUsage))
 		return 2
 	}
 	return c.run(args)
@@ -73,14 +82,14 @@ func runIgnoreCLI(args []string) int {
 
 func (c *ignoreCLI) run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprint(c.stderr, usageText(ignoreUsage))
+		fmt.Fprint(c.stderr, usageTextFor(c.stderr, ignoreUsage))
 		return 2
 	}
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
 	case "help", "-h", "--help":
-		fmt.Fprint(c.stdout, usageText(ignoreUsage))
+		fmt.Fprint(c.stdout, usageTextFor(c.stdout, ignoreUsage))
 		return 0
 	case "check":
 		return c.cmdCheck(rest)
@@ -91,7 +100,7 @@ func (c *ignoreCLI) run(args []string) int {
 	case "init":
 		return c.cmdInit(rest)
 	default:
-		fmt.Fprintf(c.stderr, "diffwalk ignore: unknown subcommand %q\n\n%s", sub, usageText(ignoreUsage))
+		fmt.Fprintf(c.stderr, "diffwalk ignore: unknown subcommand %q\n\n%s", sub, usageTextFor(c.stderr, ignoreUsage))
 		return 2
 	}
 }
@@ -258,7 +267,7 @@ func (c *ignoreCLI) cmdCheck(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(ignoreUsage))
+		fmt.Fprint(c.stdout, usageDocTextFor(c.stdout, ignoreSubDoc("check")))
 		return 0
 	}
 	jsonOut, jsonl := pf.bools["json"], pf.bools["jsonl"]
@@ -468,7 +477,7 @@ func (c *ignoreCLI) cmdRules(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(ignoreUsage))
+		fmt.Fprint(c.stdout, usageDocTextFor(c.stdout, ignoreSubDoc("rules")))
 		return 0
 	}
 	if pf.bools["json"] && pf.bools["jsonl"] {
@@ -627,7 +636,7 @@ func (c *ignoreCLI) cmdPath(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(ignoreUsage))
+		fmt.Fprint(c.stdout, usageDocTextFor(c.stdout, ignoreSubDoc("path")))
 		return 0
 	}
 	if pf.bools["json"] && pf.bools["jsonl"] {
@@ -692,7 +701,7 @@ func (c *ignoreCLI) cmdInit(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(ignoreUsage))
+		fmt.Fprint(c.stdout, usageDocTextFor(c.stdout, ignoreSubDoc("init")))
 		return 0
 	}
 	if len(pf.pos) > 0 {

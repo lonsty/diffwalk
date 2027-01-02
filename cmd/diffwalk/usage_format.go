@@ -77,15 +77,15 @@ func formatUsage(raw string, width int) string {
 			defDescCol = usageDefDescCol(ln, width)
 			continue
 		}
-		if isUsageSynopsis(ln) {
-			out = append(out, wrapUsageSynopsis(ln, width)...)
-			defDescCol = -1
-			continue
-		}
 		if col := usageDefDescCol(ln, width); col > 0 {
 			// Definition line: keep the key column, wrap the description.
 			out = append(out, wrapUsageDefinition(ln, lead, col, width)...)
 			defDescCol = col
+			continue
+		}
+		if isUsageSynopsis(ln) {
+			out = append(out, wrapUsageSynopsis(ln, width)...)
+			defDescCol = -1
 			continue
 		}
 		defDescCol = -1
@@ -121,11 +121,11 @@ func isUsageSynopsis(ln string) bool {
 	return hasUsageOptionGroup(usageSynopsisTokens(ln))
 }
 
-// hasUsageOptionGroup reports whether any token is a top-level "[...]"
-// option group.
+// hasUsageOptionGroup reports whether any token is a top-level "[--flag ...]"
+// option group (a literal "[...]" metavariable in a description is not one).
 func hasUsageOptionGroup(tokens []string) bool {
 	for _, tok := range tokens[1:] {
-		if strings.HasPrefix(tok, "[") {
+		if strings.HasPrefix(tok, "[--") {
 			return true
 		}
 	}

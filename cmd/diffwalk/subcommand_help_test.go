@@ -27,7 +27,7 @@ func TestSubcommandHelpFlag(t *testing.T) {
 		for _, sub := range commentSubs {
 			var out, errb strings.Builder
 			code := (&commentCLI{stdout: &out, stderr: &errb, dir: nonRepo}).run([]string{sub, flag})
-			if code != 0 || errb.Len() != 0 || !strings.HasPrefix(out.String(), "usage:\n") || !strings.Contains(out.String(), "diffwalk comment") {
+			if code != 0 || errb.Len() != 0 || !strings.Contains(out.String(), "USAGE\n  diffwalk comment "+sub) || !strings.Contains(out.String(), "diffwalk comment") {
 				t.Fatalf("comment %s %s: code=%d stderr=%q out=%.80q", sub, flag, code, errb.String(), out.String())
 			}
 		}
@@ -128,15 +128,27 @@ func TestSubcommandHelpPosition(t *testing.T) {
 	}
 }
 
-// TestSubcommandHelpTextMatchesGroup: subcommand help prints the full group
-// usage (the same text `<group> --help` prints).
+// TestSubcommandHelpTextMatchesGroup: a comment subcommand's --help prints that
+// subcommand's own document (not the whole group), and matches the group
+// overview only through its COMMANDS row.
 func TestSubcommandHelpTextMatchesGroup(t *testing.T) {
-	var want, got, errb strings.Builder
-	if code := (&commentCLI{stdout: &want, stderr: &errb}).run([]string{"--help"}); code != 0 {
+	var group, subDoc, errb strings.Builder
+	if code := (&commentCLI{stdout: &group, stderr: &errb}).run([]string{"--help"}); code != 0 {
 		t.Fatalf("comment --help: code=%d", code)
 	}
-	_ = (&commentCLI{stdout: &got, stderr: &errb}).run([]string{"summary", "--help"})
-	if got.String() != want.String() {
-		t.Fatalf("comment summary --help text differs from group usage")
+	if !strings.Contains(group.String(), "COMMANDS") || !strings.Contains(group.String(), "summary") {
+		t.Fatalf("comment group help missing COMMANDS overview:\n%s", group.String())
+	}
+	if code := (&commentCLI{stdout: &subDoc, stderr: &errb}).run([]string{"summary", "--help"}); code != 0 {
+		t.Fatalf("comment summary --help: code=%d", code)
+	}
+	if subDoc.String() == group.String() {
+		t.Fatalf("comment summary --help must print its own document, not the group overview")
+	}
+	if !strings.Contains(subDoc.String(), "USAGE\n  diffwalk comment summary") || !strings.Contains(subDoc.String(), "--by-dir") {
+		t.Fatalf("comment summary --help missing its usage/options:\n%s", subDoc.String())
+	}
+	if strings.Contains(subDoc.String(), "diffwalk comment delete") || strings.Contains(subDoc.String(), "diffwalk comment export") {
+		t.Fatalf("comment summary --help leaked other subcommand synopsis:\n%s", subDoc.String())
 	}
 }

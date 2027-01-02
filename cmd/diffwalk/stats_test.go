@@ -262,7 +262,7 @@ func TestStatsBranchNamedHelpAndNoMainFallback(t *testing.T) {
 		t.Fatalf("no main/master repo: code=%d out=%q errs=%q", code, out, errs)
 	}
 	// --help anywhere is still help.
-	if code, out, _ := runStats(t, trunk, "--help"); code != 0 || !strings.Contains(out, "usage:") {
+	if code, out, _ := runStats(t, trunk, "--help"); code != 0 || !strings.Contains(out, "USAGE") {
 		t.Fatalf("--help: code=%d out=%q", code, out)
 	}
 	// JSON carries usable revs alongside the display labels.
@@ -316,7 +316,7 @@ func TestStatsUsageAndHelp(t *testing.T) {
 	}
 	for _, a := range []string{"help", "-h", "--help"} {
 		code, out, errs := runStats(t, dir, a)
-		if code != 0 || !strings.Contains(out, "usage:") || errs != "" {
+		if code != 0 || !strings.Contains(out, "USAGE") || errs != "" {
 			t.Fatalf("%s: code=%d out=%q errs=%q", a, code, out, errs)
 		}
 	}

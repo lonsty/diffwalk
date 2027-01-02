@@ -167,13 +167,13 @@ func TestDoctorIgnoreConfigAndEnvAndUsage(t *testing.T) {
 		t.Fatalf("env check missing overrides:\n%s", out)
 	}
 	// Usage errors and help.
-	if code, _, errs := runDoctor(t, dir, "extra"); code != 2 || !strings.Contains(errs, "usage:") {
+	if code, _, errs := runDoctor(t, dir, "extra"); code != 2 || !strings.Contains(errs, "USAGE") {
 		t.Fatalf("extra arg: code=%d stderr=%q", code, errs)
 	}
-	if code, out, _ := runDoctor(t, dir, "help"); code != 0 || !strings.Contains(out, "usage:") {
+	if code, out, _ := runDoctor(t, dir, "help"); code != 0 || !strings.Contains(out, "USAGE") {
 		t.Fatalf("help: code=%d out=%q", code, out)
 	}
-	if code, out, _ := runDoctor(t, dir, "--help"); code != 0 || !strings.Contains(out, "usage:") {
+	if code, out, _ := runDoctor(t, dir, "--help"); code != 0 || !strings.Contains(out, "USAGE") {
 		t.Fatalf("--help: code=%d out=%q", code, out)
 	}
 }

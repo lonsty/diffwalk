@@ -638,6 +638,11 @@ func (m model) helpKeymapLines() []string { return m.helpKeymapLinesFor("") }
 // width (100 columns).
 func KeymapUsageText() string { return KeymapUsageTextAt(100) }
 
+// KeymapUsageDescCol returns the display column where KeymapUsageTextAt starts
+// each key description (four-space indent plus the key column), so callers
+// can style the key column of that plain text.
+func KeymapUsageDescCol() int { return 4 + helpKeyWidth() }
+
 // KeymapUsageTextAt renders the keys block for diffwalk --help wrapped to
 // width columns: each entry's description word-wraps with continuation rows
 // aligned to the description column, keeping the full text. The key column

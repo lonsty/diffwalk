@@ -858,6 +858,16 @@ spaces), long descriptions (including `DIFFWALK_*` / `NO_COLOR` and file
 paths) word-wrap with continuation rows aligned to the description column, and
 no text is truncated; the README key tables below stay single-line.
 
+On a colour terminal (not redirected, `NO_COLOR` unset) the help is styled in
+the same two-tone scheme as clap/gh: the title line is bold, the upper-case
+section headings (`USAGE`, `COMMANDS`, `OPTIONS`, `ENVIRONMENT`, `FILES`,
+`EXAMPLES`, `NOTES`, …) and the definition keys (flags, environment/file
+keys, subcommand names) are bold cyan, the command words of a `USAGE` line
+are bold, and descriptions stay in the default colour; `help keys` styles its
+titles and key column the same way and renders indented notes dim. ANSI
+escapes add no display width, so wrapped and aligned text is identical to the
+plain output; pipes, files and `NO_COLOR=1` always get the plain text.
+
 The bottom line of every page is the status bar. Action results that are
 already visible on screen (saving, deleting, resolving or reopening, skipping
 an outdated comment, folding, switching compare mode, leaving the outdated
@@ -1057,9 +1067,17 @@ diffwalk comment delete <id> --seq N --as Claude [--dry-run] [--json]
 diffwalk comment delete --stdin --as Claude [--dry-run] [--json]  # batch JSONL {"id","seq"}
 ```
 
-Every subcommand above accepts `-h` / `--help` anywhere on its command line and
-prints this usage on stdout with exit 0 (without touching a repository, the
-database or the config file).
+`diffwalk comment --help` prints a compact overview (USAGE, a one-line
+COMMANDS table, shared OPTIONS, write and read-only conventions);
+`diffwalk comment <subcommand> --help` prints that subcommand's own USAGE,
+OPTIONS (one definition row per flag) and NOTES, and `diffwalk help comment
+<subcommand>` prints the same text. The other command groups (`mark`, `bookmark`,
+`ignore`, `config`, `completion`) answer `<group> <sub> --help` and
+`diffwalk help <group> <sub>` with that subcommand's usage forms plus its
+notes from the group help, ending with a pointer to `diffwalk <group> --help`.
+Every subcommand above accepts `-h` /
+`--help` anywhere on its command line with exit 0 (without touching a
+repository, the database or the config file).
 
 - `edit --stdin` reads JSONL rows `{"id","seq","message"}` (blank lines
   skipped; `seq` defaults to 1, the root message; `id` required and `message`

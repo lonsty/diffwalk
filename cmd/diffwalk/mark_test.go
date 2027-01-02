@@ -274,10 +274,10 @@ func TestMarkDryRunAndErrors(t *testing.T) {
 	if code, _, errs := runMark(t, r.dir, "bogus"); code != 2 || !strings.Contains(errs, "unknown subcommand") {
 		t.Fatalf("unknown sub: code=%d stderr=%q", code, errs)
 	}
-	if code, _, errs := runMark(t, r.dir); code != 2 || !strings.Contains(errs, "usage:") {
+	if code, _, errs := runMark(t, r.dir); code != 2 || !strings.Contains(errs, "USAGE") {
 		t.Fatalf("no args: code=%d stderr=%q", code, errs)
 	}
-	if code, out, _ := runMark(t, r.dir, "help"); code != 0 || !strings.Contains(out, "usage:") {
+	if code, out, _ := runMark(t, r.dir, "help"); code != 0 || !strings.Contains(out, "USAGE") {
 		t.Fatalf("help: code=%d out=%q", code, out)
 	}
 	// Duplicate paths are deduplicated.

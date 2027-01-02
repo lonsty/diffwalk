@@ -17,7 +17,9 @@ import (
 	"github.com/lonsty/diffwalk/internal/store"
 )
 
-const doctorUsage = `usage:
+var doctorUsage = legacyGroupDoc("diffwalk doctor — check the runtime environment (read-only)", legacyDoctorUsage, nil)
+
+const legacyDoctorUsage = `usage:
   diffwalk doctor [--json|--jsonl]
 
 Checks the runtime environment read-only, in this fixed order: version, git,
@@ -82,15 +84,15 @@ func (c *doctorCLI) run(args []string) int {
 		}
 	}
 	if c.json && c.jsonl {
-		fmt.Fprintf(c.stderr, "diffwalk doctor: --jsonl cannot be combined with --json\n\n%s", usageText(doctorUsage))
+		fmt.Fprintf(c.stderr, "diffwalk doctor: --jsonl cannot be combined with --json\n\n%s", usageTextFor(c.stderr, doctorUsage))
 		return 2
 	}
 	if help {
-		fmt.Fprint(c.stdout, usageText(doctorUsage))
+		fmt.Fprint(c.stdout, usageTextFor(c.stdout, doctorUsage))
 		return 0
 	}
 	if len(rest) > 0 {
-		fmt.Fprintf(c.stderr, "diffwalk doctor: unexpected argument %q\n\n%s", rest[0], usageText(doctorUsage))
+		fmt.Fprintf(c.stderr, "diffwalk doctor: unexpected argument %q\n\n%s", rest[0], usageTextFor(c.stderr, doctorUsage))
 		return 2
 	}
 	rep := c.collect()

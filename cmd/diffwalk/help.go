@@ -9,19 +9,26 @@ import (
 	"github.com/lonsty/diffwalk/internal/ui"
 )
 
-const helpUsage = `usage:
-  diffwalk help [COMMAND...]
-  diffwalk help keys
+// helpDoc is the structured help for the help subcommand itself.
+func helpDoc() usageDoc {
+	return usageDoc{
+		Title: "diffwalk help — show help for a command or the key reference",
+		Usage: []string{
+			"diffwalk help [COMMAND...]",
+			"diffwalk help keys",
+		},
+		Sections: []usageSection{
+			{Heading: "NOTES", Lines: usageNotes(
+				"With no arguments it prints the top-level help (USAGE, COMMANDS, OPTIONS, ENVIRONMENT, FILES, EXAMPLES).",
+				"With a command name (comment, mark, bookmark, ignore, stats, config, doctor, completion) it prints that command's help, the same text as \"diffwalk <command> --help\"; subcommand names are accepted too and resolve to the same group help (comment subcommands print their own document, the same as \"diffwalk comment <subcommand> --help\").",
+				"\"help keys\" prints the full TUI key reference derived from the single keymap table (the same source as the \"?\" overlay and the README key tables).",
+				"Read-only: never touches a repository, the database or the config file.",
+			)},
+		},
+	}
+}
 
-Shows help for diffwalk. With no arguments it prints the top-level help
-(USAGE, COMMANDS, OPTIONS, ENVIRONMENT, FILES, EXAMPLES). With a command
-name (comment, mark, bookmark, ignore, stats, config, doctor, completion) it
-prints that command's help, the same text as "diffwalk <command> --help";
-its subcommand names are accepted too and resolve to the same group help.
-"help keys" prints the full TUI key reference derived from the single keymap
-table (the same source as the "?" overlay and the README key tables).
-Read-only: never touches a repository, the database or the config file.
-`
+var helpUsage = helpDoc().render()
 
 func runHelpCLI(args []string) int {
 	c := &helpCLI{stdout: os.Stdout, stderr: os.Stderr}
@@ -36,18 +43,42 @@ type helpCLI struct {
 // helpGroupUsage maps each command group to its usage text and its known
 // subcommand names (sub names resolve to the same group help; unknown ones
 // are usage errors).
-var helpGroupUsage = map[string]struct {
-	usage string
-	subs  []string
-}{
-	"comment":    {commentUsage, []string{"list", "export", "sessions", "send", "scopes", "summary", "review", "show", "reply", "edit", "add", "move", "resolve", "reopen", "delete", "help"}},
-	"ignore":     {ignoreUsage, []string{"check", "rules", "path", "init", "help"}},
-	"mark":       {markUsage, []string{"list", "add", "remove", "clear", "prune", "help"}},
-	"bookmark":   {bookmarkUsage, []string{"list", "add", "remove", "clear", "checks", "prune", "help"}},
-	"completion": {completionUsage, []string{"bash", "zsh", "fish", "help"}},
-	"doctor":     {doctorUsage, nil},
-	"stats":      {statsUsage, nil},
-	"config":     {configUsage, []string{"path", "show", "init", "set", "unset", "help"}},
+// helpGroups lists each command group's usage text, known subcommands and an
+// optional per-subcommand help resolver (comment has structured per-subcommand
+// help; the other groups answer every subcommand with the group usage).
+type helpGroup struct {
+	usage   string
+	subs    []string
+	subHelp func(sub string) (usageDoc, bool)
+}
+
+// genericSubHelp wraps a per-subcommand usageDoc resolver so unknown
+// subcommand names ("help") fall back to the group overview.
+func genericSubHelp(doc func(string) usageDoc, subs ...string) func(string) (usageDoc, bool) {
+	return func(sub string) (usageDoc, bool) {
+		for _, s := range subs {
+			if s == sub {
+				return doc(sub), true
+			}
+		}
+		return usageDoc{}, false
+	}
+}
+
+var helpGroupUsage = map[string]helpGroup{
+	"comment": {commentUsage, append(append([]string{}, commentSubOrder...), "help"), func(sub string) (usageDoc, bool) {
+		if sub == "help" {
+			return usageDoc{}, false
+		}
+		return commentSubDoc(sub), true
+	}},
+	"ignore":     {ignoreUsage, []string{"check", "rules", "path", "init", "help"}, genericSubHelp(ignoreSubDoc, "check", "rules", "path", "init")},
+	"mark":       {markUsage, []string{"list", "add", "remove", "clear", "prune", "help"}, genericSubHelp(markSubDoc, "list", "add", "remove", "clear", "prune")},
+	"bookmark":   {bookmarkUsage, []string{"list", "add", "remove", "clear", "checks", "prune", "help"}, genericSubHelp(bookmarkSubDoc, "list", "add", "remove", "clear", "checks", "prune")},
+	"completion": {completionUsage, []string{"bash", "zsh", "fish", "help"}, genericSubHelp(completionSubDoc, "bash", "zsh", "fish")},
+	"doctor":     {doctorUsage, nil, nil},
+	"stats":      {statsUsage, nil, nil},
+	"config":     {configUsage, []string{"path", "show", "init", "set", "unset", "help"}, genericSubHelp(configSubDoc, "path", "show", "init", "set", "unset")},
 }
 
 func helpTopicNames() string {
@@ -65,12 +96,12 @@ func (c *helpCLI) run(args []string) int {
 			break
 		}
 		if a == "-h" || a == "--help" {
-			fmt.Fprint(c.stdout, usageText(helpUsage))
+			fmt.Fprint(c.stdout, usageTextFor(c.stdout, helpUsage))
 			return 0
 		}
 	}
 	if len(args) == 0 {
-		fmt.Fprint(c.stdout, usageTopText())
+		fmt.Fprint(c.stdout, usageTopTextFor(c.stdout))
 		return 0
 	}
 	topic := args[0]
@@ -78,21 +109,21 @@ func (c *helpCLI) run(args []string) int {
 	switch topic {
 	case "keys":
 		if len(rest) > 0 {
-			fmt.Fprintf(c.stderr, "diffwalk help: unexpected argument %q\n\n%s", rest[0], usageText(helpUsage))
+			fmt.Fprintf(c.stderr, "diffwalk help: unexpected argument %q\n\n%s", rest[0], usageTextFor(c.stderr, helpUsage))
 			return 2
 		}
-		fmt.Fprint(c.stdout, ui.KeymapUsageTextAt(usageWidth()))
+		fmt.Fprint(c.stdout, usageColorizeKeymap(ui.KeymapUsageTextAt(usageWidth()), ui.KeymapUsageDescCol(), c.stdout))
 		return 0
 	case "help":
 		if len(rest) > 0 {
-			fmt.Fprintf(c.stderr, "diffwalk help: unexpected argument %q\n\n%s", rest[0], usageText(helpUsage))
+			fmt.Fprintf(c.stderr, "diffwalk help: unexpected argument %q\n\n%s", rest[0], usageTextFor(c.stderr, helpUsage))
 			return 2
 		}
-		fmt.Fprint(c.stdout, usageText(helpUsage))
+		fmt.Fprint(c.stdout, usageTextFor(c.stdout, helpUsage))
 		return 0
 	case "version":
 		if len(rest) > 0 {
-			fmt.Fprintf(c.stderr, "diffwalk help: unexpected argument %q\n\n%s", rest[0], usageText(helpUsage))
+			fmt.Fprintf(c.stderr, "diffwalk help: unexpected argument %q\n\n%s", rest[0], usageTextFor(c.stderr, helpUsage))
 			return 2
 		}
 		fmt.Fprintln(c.stdout, "diffwalk "+version)
@@ -100,7 +131,7 @@ func (c *helpCLI) run(args []string) int {
 	}
 	if g, ok := helpGroupUsage[topic]; ok {
 		if len(rest) > 1 {
-			fmt.Fprintf(c.stderr, "diffwalk help %s: unexpected argument %q\n\n%s", topic, rest[1], usageText(helpUsage))
+			fmt.Fprintf(c.stderr, "diffwalk help %s: unexpected argument %q\n\n%s", topic, rest[1], usageTextFor(c.stderr, helpUsage))
 			return 2
 		}
 		if len(rest) == 1 {
@@ -116,13 +147,19 @@ func (c *helpCLI) run(args []string) int {
 				if len(g.subs) > 0 {
 					what = "subcommand"
 				}
-				fmt.Fprintf(c.stderr, "diffwalk help %s: unknown %s %q (try: %s)\n\n%s", topic, what, rest[0], strings.Join(g.subs, ", "), usageText(helpUsage))
+				fmt.Fprintf(c.stderr, "diffwalk help %s: unknown %s %q (try: %s)\n\n%s", topic, what, rest[0], strings.Join(g.subs, ", "), usageTextFor(c.stderr, helpUsage))
 				return 2
 			}
+			if g.subHelp != nil {
+				if doc, ok := g.subHelp(rest[0]); ok {
+					fmt.Fprint(c.stdout, usageDocTextFor(c.stdout, doc))
+					return 0
+				}
+			}
 		}
-		fmt.Fprint(c.stdout, usageText(g.usage))
+		fmt.Fprint(c.stdout, usageTextFor(c.stdout, g.usage))
 		return 0
 	}
-	fmt.Fprintf(c.stderr, "diffwalk help: unknown topic %q (try: %s)\n\n%s", topic, helpTopicNames(), usageText(helpUsage))
+	fmt.Fprintf(c.stderr, "diffwalk help: unknown topic %q (try: %s)\n\n%s", topic, helpTopicNames(), usageTextFor(c.stderr, helpUsage))
 	return 2
 }

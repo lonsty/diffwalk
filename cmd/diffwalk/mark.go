@@ -24,7 +24,16 @@ type markCLI struct {
 	dir    string    // working directory used for repository discovery
 }
 
-const markUsage = `usage:
+var markSubSummaries = [][2]string{{"list", "list changed files with their review state"}, {"add", "mark changed files reviewed"}, {"remove", "unmark changed files"}, {"clear", "drop every stored mark of the scope"}, {"prune", "drop only the scope's stale marks"}}
+
+var markUsage = legacyGroupDoc("diffwalk mark — manage reviewed marks", legacyMarkUsage, markSubSummaries)
+
+// markSubDoc is the per-subcommand help document (same text as mark <sub> --help).
+func markSubDoc(sub string) usageDoc {
+	return legacySubDoc("mark", "diffwalk mark "+sub+" — "+subUsageSummary(markSubSummaries, sub), legacyMarkUsage, sub, subNames(markSubSummaries))
+}
+
+const legacyMarkUsage = `usage:
   diffwalk mark list [--json|--jsonl|--count [--json]] [--reviewed|--unreviewed] [--low-attention] [--path PATTERN]... [--sort KEY] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark list --stale [--json|--jsonl] [--base REF] [--head REF] [--compare MODE]
   diffwalk mark list --scope KEY [--json|--jsonl]
@@ -105,7 +114,7 @@ Every subcommand accepts -h/--help and prints this usage on stdout (exit 0).
 func runMarkCLI(args []string) int {
 	c := &markCLI{stdout: os.Stdout, stderr: os.Stderr, stdin: os.Stdin}
 	if len(args) == 0 {
-		fmt.Fprint(c.stderr, usageText(markUsage))
+		fmt.Fprint(c.stderr, usageTextFor(c.stderr, markUsage))
 		return 2
 	}
 	return c.run(args)
@@ -113,14 +122,14 @@ func runMarkCLI(args []string) int {
 
 func (c *markCLI) run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprint(c.stderr, usageText(markUsage))
+		fmt.Fprint(c.stderr, usageTextFor(c.stderr, markUsage))
 		return 2
 	}
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
 	case "help", "-h", "--help":
-		fmt.Fprint(c.stdout, usageText(markUsage))
+		fmt.Fprint(c.stdout, usageTextFor(c.stdout, markUsage))
 		return 0
 	case "list":
 		return c.cmdList(rest)
@@ -133,7 +142,7 @@ func (c *markCLI) run(args []string) int {
 	case "prune":
 		return c.cmdPrune(rest)
 	default:
-		fmt.Fprintf(c.stderr, "diffwalk mark: unknown subcommand %q\n\n%s", sub, usageText(markUsage))
+		fmt.Fprintf(c.stderr, "diffwalk mark: unknown subcommand %q\n\n%s", sub, usageTextFor(c.stderr, markUsage))
 		return 2
 	}
 }
@@ -304,7 +313,7 @@ func (c *markCLI) resolveMarkStateFor(sub string, pf parsedFlags, repo *git.Repo
 
 func (c *markCLI) cmdList(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, usageText(markUsage))
+		fmt.Fprint(c.stdout, usageDocTextFor(c.stdout, markSubDoc("list")))
 		return 0
 	}
 	// --path patterns are pulled out before flag parsing, matching
@@ -782,7 +791,7 @@ func (c *markCLI) cmdSet(args []string, add bool) int {
 	if hasHelpFlag(args) {
 		// Help wins even with a malformed --path next to it: the user is
 		// asking for usage, not running add/remove.
-		fmt.Fprint(c.stdout, usageText(markUsage))
+		fmt.Fprint(c.stdout, usageDocTextFor(c.stdout, markSubDoc(sub)))
 		return 0
 	}
 	pathPatterns, rest, perr := extractMarkPaths(args)
@@ -796,7 +805,7 @@ func (c *markCLI) cmdSet(args []string, add bool) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(markUsage))
+		fmt.Fprint(c.stdout, usageDocTextFor(c.stdout, markSubDoc(sub)))
 		return 0
 	}
 	useStdin := pf.bools["stdin"]
@@ -960,7 +969,7 @@ func (c *markCLI) cmdClear(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(markUsage))
+		fmt.Fprint(c.stdout, usageDocTextFor(c.stdout, markSubDoc("clear")))
 		return 0
 	}
 	if len(pf.pos) > 0 {
@@ -992,7 +1001,7 @@ func (c *markCLI) cmdPrune(args []string) int {
 		return 2
 	}
 	if pf.bools["help"] {
-		fmt.Fprint(c.stdout, usageText(markUsage))
+		fmt.Fprint(c.stdout, usageDocTextFor(c.stdout, markSubDoc("prune")))
 		return 0
 	}
 	if len(pf.pos) > 0 {

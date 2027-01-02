@@ -175,10 +175,10 @@ func TestIgnoreCheckErrors(t *testing.T) {
 	if code, _, errs := runIgnore(t, dir, "bogus"); code != 2 || !strings.Contains(errs, "unknown subcommand") {
 		t.Fatalf("unknown sub: code=%d stderr=%q", code, errs)
 	}
-	if code, _, errs := runIgnore(t, dir); code != 2 || !strings.Contains(errs, "usage:") {
+	if code, _, errs := runIgnore(t, dir); code != 2 || !strings.Contains(errs, "USAGE") {
 		t.Fatalf("no sub: code=%d stderr=%q", code, errs)
 	}
-	if code, out, _ := runIgnore(t, dir, "help"); code != 0 || !strings.Contains(out, "usage:") {
+	if code, out, _ := runIgnore(t, dir, "help"); code != 0 || !strings.Contains(out, "USAGE") {
 		t.Fatalf("help: code=%d out=%q", code, out)
 	}
 	// Subdirectory relative path resolves against the current directory.

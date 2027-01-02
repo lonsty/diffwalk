@@ -346,9 +346,9 @@ func TestBookmarkArgumentsAndExitCodes(t *testing.T) {
 		code int
 		want string
 	}{
-		{[]string{"help"}, 0, "usage:"},
-		{[]string{"list", "--help"}, 0, "usage:"},
-		{[]string{"add", "-h"}, 0, "usage:"},
+		{[]string{"help"}, 0, "USAGE"},
+		{[]string{"list", "--help"}, 0, "USAGE"},
+		{[]string{"add", "-h"}, 0, "USAGE"},
 		{[]string{"bogus"}, 2, ""},
 		{[]string{"list", "--sort", "bogus"}, 2, "unknown sort"},
 		{[]string{"list", "extra"}, 2, "unexpected argument"},
