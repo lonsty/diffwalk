@@ -208,7 +208,7 @@ func TestCommentScopesSortAndReverse(t *testing.T) {
 
 	// Unknown sort value and empty value fail with exit 2 and list choices.
 	code, _, errs = r.run(t, "", "scopes", "--sort", "nope")
-	if code != 2 || !strings.Contains(errs, "unknown --sort") || !strings.Contains(errs, "updated, comments, key") {
+	if code != 2 || !strings.Contains(errs, "unknown --sort") || !strings.Contains(errs, "updated, comments, bookmarks, key") {
 		t.Fatalf("unknown sort: code=%d stderr=%q", code, errs)
 	}
 	code, _, errs = r.run(t, "", "scopes", "--sort=")
@@ -324,7 +324,7 @@ func TestCommentScopesSortCompletion(t *testing.T) {
 			}
 		}
 	}
-	if got := strings.Join(scopesSortVals, " "); got != "updated comments key" {
+	if got := strings.Join(scopesSortVals, " "); got != "updated comments bookmarks key" {
 		t.Fatalf("scopes --sort values = %q", got)
 	}
 }

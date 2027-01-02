@@ -26,7 +26,7 @@ const commentUsage = `usage:
   diffwalk comment export [--json|--jsonl|--diff] [--include-resolved] [--exclude-outdated] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment sessions [--json|--jsonl] [--match QUERY]
   diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-  diffwalk comment scopes [--json|--jsonl] [--empty] [--match QUERY] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as NAME]
+  diffwalk comment scopes [--json|--jsonl] [--empty] [--match QUERY] [--sort updated|comments|bookmarks|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as NAME]
   diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--stale [--by-dir [--depth N]]] [--sort path|total|open|resolved|outdated|unresolved|author|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved|bookmarks] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
   diffwalk comment show <id>... [--json|--jsonl] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
@@ -159,7 +159,7 @@ target and text without writing or connecting;
 scopes lists stored scope keys for this repository (discover --scope values);
 --jsonl prints one compact scope object per line in the same order and shape
 as --json (nothing when none; cannot be combined with --json or --prune);
---sort updated|comments|key orders by latest update (default), comment count
+--sort updated|comments|bookmarks|key orders by latest update (default), comment count, bookmark count
 descending or scope key ascending, with --reverse flipping the final order
 (both apply to text, --json and --jsonl and are rejected with --prune);
 --match QUERY keeps only scopes whose key, kind or mode contains every
@@ -168,10 +168,10 @@ scopes whose fields contain it (a term of only ! characters stays a literal
 term); with --prune
 it limits the candidates (named keys outside the match are treated as not
 found);
---empty narrows the list to scopes with no comments; --prune (with --as NAME)
+--empty narrows the list to scopes with no comments or bookmarks; --prune (with --as NAME)
 removes empty scopes, optionally only the scope keys named as arguments, and
 --dry-run previews the selection without deleting (a key that still has
-comments rejects the whole batch with exit code 2);
+comments or bookmarks rejects the whole batch with exit code 2);
 summary prints the scope overall counts (total/open/resolved/outdated) and
 per-path counts (optionally narrowed by --status/--path/--author/--text like list;
 --by-dir [--depth N] aggregates the rows by directory using the stats
@@ -391,6 +391,8 @@ type cliScope struct {
 	Kind      string `json:"kind"`
 	Base      string `json:"base"`
 	Comments  int    `json:"comments"`
+	Bookmarks int    `json:"bookmarks"`
+	Marks     int    `json:"marks"`
 	UpdatedAt string `json:"updatedAt"`
 }
 
@@ -2674,18 +2676,47 @@ func (c *commentCLI) cmdSummary(args []string) int {
 }
 
 // cliScopeSortKeys are the accepted --sort values for scopes.
-var cliScopeSortKeys = []string{"updated", "comments", "key"}
+var cliScopeSortKeys = []string{"updated", "comments", "bookmarks", "key"}
+
+// scopeIsEmpty reports whether a scope has neither comments nor bookmarks
+// (review marks alone do not keep a scope: marks are fingerprint-tied and
+// were always considered prunable). --empty and --prune use this so
+// bookmarked scopes are never listed as empty or pruned away.
+func scopeIsEmpty(si store.ScopeInfo) bool {
+	return si.Comments == 0 && si.Bookmarks == 0
+}
+
+// scopeContentSummary names what a non-empty scope still holds, for the
+// --prune refusal message ("still has 1 comment, 2 bookmarks").
+func scopeContentSummary(si store.ScopeInfo) string {
+	parts := make([]string, 0, 3)
+	if si.Comments > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s", si.Comments, pluralize(si.Comments, "comment")))
+	}
+	if si.Bookmarks > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s", si.Bookmarks, pluralize(si.Bookmarks, "bookmark")))
+	}
+	return strings.Join(parts, ", ")
+}
 
 // sortScopes orders the scope list: updated (default) is newest update first
 // with the key ascending as tie-breaker, comments is comment count descending
-// with the key ascending as tie-breaker, and key is scope key ascending;
-// reverse flips the final order (ties included).
+// with the key ascending as tie-breaker, bookmarks is bookmark count
+// descending with the key ascending as tie-breaker, and key is scope key
+// ascending; reverse flips the final order (ties included).
 func sortScopes(scopes []store.ScopeInfo, key string, reverse bool) {
 	switch key {
 	case "comments":
 		sort.SliceStable(scopes, func(i, j int) bool {
 			if scopes[i].Comments != scopes[j].Comments {
 				return scopes[i].Comments > scopes[j].Comments
+			}
+			return scopes[i].Key < scopes[j].Key
+		})
+	case "bookmarks":
+		sort.SliceStable(scopes, func(i, j int) bool {
+			if scopes[i].Bookmarks != scopes[j].Bookmarks {
+				return scopes[i].Bookmarks > scopes[j].Bookmarks
 			}
 			return scopes[i].Key < scopes[j].Key
 		})
@@ -2849,7 +2880,7 @@ func (c *commentCLI) cmdScopes(args []string) int {
 	if pf.bools["empty"] {
 		kept := scopes[:0]
 		for _, si := range scopes {
-			if si.Comments == 0 {
+			if scopeIsEmpty(si) {
 				kept = append(kept, si)
 			}
 		}
@@ -2864,7 +2895,7 @@ func (c *commentCLI) cmdScopes(args []string) int {
 		for _, si := range scopes {
 			out = append(out, cliScope{
 				Key: si.Key, Mode: si.Mode, Kind: si.Kind, Base: si.BaseCommit,
-				Comments: si.Comments, UpdatedAt: timeVal(si.UpdatedAt),
+				Comments: si.Comments, Bookmarks: si.Bookmarks, Marks: si.Marks, UpdatedAt: timeVal(si.UpdatedAt),
 			})
 		}
 		enc := json.NewEncoder(c.stdout)
@@ -2880,7 +2911,7 @@ func (c *commentCLI) cmdScopes(args []string) int {
 		for _, si := range scopes {
 			if err := enc.Encode(cliScope{
 				Key: si.Key, Mode: si.Mode, Kind: si.Kind, Base: si.BaseCommit,
-				Comments: si.Comments, UpdatedAt: timeVal(si.UpdatedAt),
+				Comments: si.Comments, Bookmarks: si.Bookmarks, Marks: si.Marks, UpdatedAt: timeVal(si.UpdatedAt),
 			}); err != nil {
 				fmt.Fprintf(c.stderr, "diffwalk comment scopes: %v\n", err)
 				return 1
@@ -2919,8 +2950,12 @@ func (c *commentCLI) cmdScopes(args []string) int {
 		if si.Comments == 1 {
 			noun = "comment"
 		}
-		fmt.Fprintf(c.stdout, "%s  [%s]  %s  base %s  %d %s  updated %s\n",
-			si.Key, kind, mode, base, si.Comments, noun, updated)
+		books := ""
+		if si.Bookmarks > 0 {
+			books = fmt.Sprintf("  %d %s", si.Bookmarks, pluralize(si.Bookmarks, "bookmark"))
+		}
+		fmt.Fprintf(c.stdout, "%s  [%s]  %s  base %s  %d %s%s  updated %s\n",
+			si.Key, kind, mode, base, si.Comments, noun, books, updated)
 	}
 	return 0
 }
@@ -2953,16 +2988,16 @@ func (c *commentCLI) pruneScopes(pf parsedFlags, db *store.DB, all []store.Scope
 				// Unknown keys are a no-op: nothing to remove.
 				continue
 			}
-			if si.Comments > 0 {
-				fmt.Fprintf(c.stderr, "diffwalk comment scopes: scope %q still has %d %s; --prune only removes empty scopes (nothing deleted)\n",
-					k, si.Comments, pluralize(si.Comments, "comment"))
+			if !scopeIsEmpty(si) {
+				fmt.Fprintf(c.stderr, "diffwalk comment scopes: scope %q still has %s; --prune only removes empty scopes (nothing deleted)\n",
+					k, scopeContentSummary(si))
 				return 2
 			}
 			selected = append(selected, si)
 		}
 	} else {
 		for _, si := range all {
-			if si.Comments == 0 {
+			if scopeIsEmpty(si) {
 				selected = append(selected, si)
 			}
 		}

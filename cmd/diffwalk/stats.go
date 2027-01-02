@@ -15,6 +15,7 @@ import (
 	"github.com/lonsty/diffwalk/internal/config"
 	"github.com/lonsty/diffwalk/internal/diff"
 	"github.com/lonsty/diffwalk/internal/git"
+	"github.com/lonsty/diffwalk/internal/store"
 )
 
 // statsCLI holds the injectable environment for `diffwalk stats`.
@@ -25,7 +26,7 @@ type statsCLI struct {
 }
 
 const statsUsage = `usage:
-  diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status|--by-file] [--path PATTERN]... [--sort path|files|added|deleted|low|avg|attention|status] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
+  diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status|--by-file] [--path PATTERN]... [--sort path|files|added|deleted|low|avg|attention|status|bookmarks] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
 
 Prints a read-only size summary of the current change set: total files and
 low-attention files, added/deleted lines, and the split between normal
@@ -52,7 +53,8 @@ provide defaults); the same ignore rules as the TUI decide low-attention files.
   --sort KEY      order the --by-dir/--by-status/--by-file rows: path
                   (default, name ascending; for --by-file the file path),
                   files, added, deleted, low, avg (average changed lines per
-                  file), attention (non-low-attention files) or status (only
+                  file), attention (non-low-attention files), bookmarks
+                  (bookmark count; needs a --by-* table) or status (only
                   with --by-status/--by-file; status order A, D, M, R, ?,
                   ties by name/path) (counts descending; ties by name)
   --reverse       flip the final row order
@@ -79,7 +81,10 @@ provide defaults); the same ignore rules as the TUI decide low-attention files.
                           exclusive; without either, DIFFWALK_WHITESPACE
                           (ignore/1/true) provides the default
 
-stats is read-only: it never opens or creates the database. Binary and
+stats is read-only: the store is always opened read-only for the scope's
+bookmarks (--json adds bookmarks {total, files} and a per-row bookmarks
+count; text adds a bookmarks summary line and table column only when
+there are bookmarks) and the database is never created. Binary and
 untracked files count as files with zero added/deleted lines. With no changed
 files the text output is "no files" and the exit code is 0.
 
@@ -105,6 +110,7 @@ type statsDirJSON struct {
 	Added        int    `json:"added"`
 	Deleted      int    `json:"deleted"`
 	LowAttention int    `json:"lowAttention"`
+	Bookmarks    int    `json:"bookmarks"`
 }
 
 // statsStatusJSON is one row of the --by-status breakdown.
@@ -114,6 +120,7 @@ type statsStatusJSON struct {
 	Added        int    `json:"added"`
 	Deleted      int    `json:"deleted"`
 	LowAttention int    `json:"lowAttention"`
+	Bookmarks    int    `json:"bookmarks"`
 }
 
 // statsFileRowJSON is one row of the --by-file breakdown (also the --jsonl
@@ -124,9 +131,15 @@ type statsFileRowJSON struct {
 	Added        int    `json:"added"`
 	Deleted      int    `json:"deleted"`
 	LowAttention bool   `json:"lowAttention"`
+	Bookmarks    int    `json:"bookmarks"`
 }
 
 // statsResult is the JSON object of `stats --json`.
+type statsBookmarksJSON struct {
+	Total int `json:"total"`
+	Files int `json:"files"`
+}
+
 type statsResult struct {
 	Base      string              `json:"base"`
 	Head      string              `json:"head"`
@@ -138,6 +151,7 @@ type statsResult struct {
 	Deleted   int                 `json:"deleted"`
 	Attention statsGroupJSON      `json:"attention"`
 	Low       statsGroupJSON      `json:"low"`
+	Bookmarks statsBookmarksJSON  `json:"bookmarks"`
 	Dirs      *[]statsDirJSON     `json:"dirs,omitempty"`
 	ByStatus  bool                `json:"byStatus,omitempty"`
 	Statuses  *[]statsStatusJSON  `json:"statuses,omitempty"`
@@ -241,6 +255,10 @@ func (c *statsCLI) run(args []string) int {
 		fmt.Fprintln(c.stderr, "diffwalk stats: --sort status only applies with --by-status or --by-file")
 		return 2
 	}
+	if sortKey == "bookmarks" && !grouped {
+		fmt.Fprintln(c.stderr, "diffwalk stats: --sort bookmarks only applies with --by-dir, --by-status or --by-file")
+		return 2
+	}
 	if pf.bools["json"] && pf.bools["jsonl"] {
 		fmt.Fprintln(c.stderr, "diffwalk stats: --jsonl cannot be combined with --json")
 		return 2
@@ -277,20 +295,45 @@ func (c *statsCLI) run(args []string) int {
 	files = filterFilesByPatterns(files, pathPatterns)
 	res := buildStatsResult(spec, files, byDir, depth)
 	res.IgnoreWhitespace = ignoreWS
+	// Bookmarks of the scope (read-only store; a missing database means
+	// none and is never created). Counts cover the listed files only, so a
+	// bookmark on a file hidden by --path is not shown in rows.
+	var bookmarks map[string]map[string]bool
+	db, derr := store.OpenReadOnly(repo)
+	if derr != nil {
+		fmt.Fprintf(c.stderr, "diffwalk stats: %v\n", derr)
+		return 1
+	}
+	if db.Available() {
+		bookmarks = db.LoadBookmarks(spec.key)
+	}
+	db.Close()
+	bookmarksByPath := map[string]int{}
+	for path, byAnchor := range bookmarks {
+		if n := len(byAnchor); n > 0 {
+			bookmarksByPath[path] = n
+		}
+	}
+	res.Bookmarks = statsBookmarkCounts(files, bookmarksByPath)
 	if byStatus {
 		statuses := buildStatsStatuses(files)
+		applyStatusBookmarks(statuses, files, bookmarksByPath)
 		sortStatsStatuses(statuses, sortKey, pf.bools["reverse"])
 		paged := pageRows(statuses, offset, limit)
 		res.ByStatus = true
 		res.Statuses = &paged
 	}
 	if res.Dirs != nil {
+		applyDirBookmarks(*res.Dirs, files, bookmarksByPath, depth)
 		sortStatsDirs(*res.Dirs, sortKey, pf.bools["reverse"])
 		paged := pageRows(*res.Dirs, offset, limit)
 		res.Dirs = &paged
 	}
 	if byFile {
 		rows := buildStatsFileRows(files)
+		for i := range rows {
+			rows[i].Bookmarks = bookmarksByPath[rows[i].Path]
+		}
 		sortStatsFileRows(rows, sortKey, pf.bools["reverse"])
 		paged := pageRows(rows, offset, limit)
 		res.ByFile = true
@@ -462,7 +505,7 @@ func buildStatsStatuses(files []diff.FileEntry) []statsStatusJSON {
 }
 
 // statsSortKeys are the accepted --sort values for stats.
-var statsSortKeys = []string{"path", "files", "added", "deleted", "low", "avg", "attention", "status"}
+var statsSortKeys = []string{"path", "files", "added", "deleted", "low", "avg", "attention", "status", "bookmarks"}
 
 // parseStatsDepth validates --depth: a positive integer.
 func parseStatsDepth(raw string) (int, error) {
@@ -494,6 +537,7 @@ type statsGroupRow struct {
 	name                                string
 	status                              string // status letter for --by-file rows
 	files, added, deleted, lowAttention int
+	bookmarks                           int
 	rank                                int // name comparator: status rank for --by-status
 	orig                                int // original slice index, so sort-back never collapses duplicates
 }
@@ -542,6 +586,10 @@ func sortStatsGroupRows(rows []statsGroupRow, key string, reverse bool) {
 				return ra < rb
 			}
 			// Ties fall through to name (path for --by-file rows).
+		case "bookmarks":
+			if a.bookmarks != b.bookmarks {
+				return a.bookmarks > b.bookmarks
+			}
 		}
 		if a.rank != b.rank {
 			return a.rank < b.rank
@@ -560,7 +608,7 @@ func sortStatsDirs(dirs []statsDirJSON, key string, reverse bool) {
 	orig := append([]statsDirJSON(nil), dirs...)
 	rows := make([]statsGroupRow, len(orig))
 	for i, d := range orig {
-		rows[i] = statsGroupRow{name: d.Dir, files: d.Files, added: d.Added, deleted: d.Deleted, lowAttention: d.LowAttention, orig: i}
+		rows[i] = statsGroupRow{name: d.Dir, files: d.Files, added: d.Added, deleted: d.Deleted, lowAttention: d.LowAttention, bookmarks: d.Bookmarks, orig: i}
 	}
 	sortStatsGroupRows(rows, key, reverse)
 	for i, r := range rows {
@@ -573,7 +621,7 @@ func sortStatsStatuses(statuses []statsStatusJSON, key string, reverse bool) {
 	orig := append([]statsStatusJSON(nil), statuses...)
 	rows := make([]statsGroupRow, len(orig))
 	for i, st := range orig {
-		rows[i] = statsGroupRow{name: st.Status, files: st.Files, added: st.Added, deleted: st.Deleted, lowAttention: st.LowAttention, rank: fileStatusRank(st.Status), orig: i}
+		rows[i] = statsGroupRow{name: st.Status, files: st.Files, added: st.Added, deleted: st.Deleted, lowAttention: st.LowAttention, bookmarks: st.Bookmarks, rank: fileStatusRank(st.Status), orig: i}
 	}
 	sortStatsGroupRows(rows, key, reverse)
 	for i, r := range rows {
@@ -601,11 +649,56 @@ func sortStatsFileRows(rows []statsFileRowJSON, key string, reverse bool) {
 	orig := append([]statsFileRowJSON(nil), rows...)
 	gr := make([]statsGroupRow, len(orig))
 	for i, r := range orig {
-		gr[i] = statsGroupRow{name: r.Path, status: r.Status, files: 1, added: r.Added, deleted: r.Deleted, lowAttention: b2i(r.LowAttention), orig: i}
+		gr[i] = statsGroupRow{name: r.Path, status: r.Status, files: 1, added: r.Added, deleted: r.Deleted, lowAttention: b2i(r.LowAttention), bookmarks: r.Bookmarks, orig: i}
 	}
 	sortStatsGroupRows(gr, key, reverse)
 	for i, r := range gr {
 		rows[i] = orig[r.orig]
+	}
+}
+
+// statsBookmarkCounts totals the bookmarks of files (listed rows only) and
+// counts how many of them carry at least one bookmark.
+func statsBookmarkCounts(files []diff.FileEntry, byPath map[string]int) statsBookmarksJSON {
+	var out statsBookmarksJSON
+	for _, f := range files {
+		if n := byPath[f.Path]; n > 0 {
+			out.Total += n
+			out.Files++
+		}
+	}
+	return out
+}
+
+// applyStatusBookmarks fills each --by-status row's bookmark count from the
+// listed files.
+func applyStatusBookmarks(statuses []statsStatusJSON, files []diff.FileEntry, byPath map[string]int) {
+	byKey := map[string]*statsStatusJSON{}
+	for i := range statuses {
+		byKey[statuses[i].Status] = &statuses[i]
+	}
+	for _, f := range files {
+		if n := byPath[f.Path]; n > 0 {
+			if row := byKey[fileStatusKey(f.Status)]; row != nil {
+				row.Bookmarks += n
+			}
+		}
+	}
+}
+
+// applyDirBookmarks fills each --by-dir row's bookmark count from the listed
+// files under its depth-grouped key.
+func applyDirBookmarks(dirs []statsDirJSON, files []diff.FileEntry, byPath map[string]int, depth int) {
+	byKey := map[string]*statsDirJSON{}
+	for i := range dirs {
+		byKey[dirs[i].Dir] = &dirs[i]
+	}
+	for _, f := range files {
+		if n := byPath[f.Path]; n > 0 {
+			if row := byKey[statsDirKeyDepth(f.Path, depth)]; row != nil {
+				row.Bookmarks += n
+			}
+		}
 	}
 }
 
@@ -644,7 +737,14 @@ func deriveStatsScope(repo *git.Repository, baseFlag, headFlag, compareFlag stri
 			return scopeSpec{}, fmt.Errorf("--head %q: %w", headFlag, herr)
 		}
 	}
-	return scopeSpec{mode: mode, baseRef: baseRef, head: head, derived: true}, nil
+	headBranch := repo.HeadBranchName()
+	key, mr := store.ReviewIdentity(repo, mode, baseRef, head, headBranch)
+	kind := "range"
+	if mr {
+		kind = "mr"
+	}
+	baseCommit := store.BaselineCommit(repo, mode, baseRef, head)
+	return scopeSpec{key: key, mode: mode, kind: kind, base: baseCommit, baseRef: baseRef, head: head, derived: true}, nil
 }
 
 // statsChangedFiles lists the changed files of spec with the TUI's ignore
@@ -708,13 +808,21 @@ func renderStatsText(res statsResult, byDir, byStatus, byFile bool) string {
 	fmt.Fprintf(&b, "deleted   : %s\n", minusPrefix(res.Deleted))
 	fmt.Fprintf(&b, "attention : %s  (%s %s)\n", pluralFiles(res.Attention.Files), plusPrefix(res.Attention.Added), minusPrefix(res.Attention.Deleted))
 	fmt.Fprintf(&b, "low       : %s  (%s %s)\n", pluralFiles(res.Low.Files), plusPrefix(res.Low.Added), minusPrefix(res.Low.Deleted))
+	showBooks := res.Bookmarks.Total > 0
+	if showBooks {
+		fmt.Fprintf(&b, "bookmarks : %d (%s)\n", res.Bookmarks.Total, pluralFiles(res.Bookmarks.Files))
+	}
 	if byDir && res.Dirs != nil {
 		b.WriteString("\n")
 		rows := make([][5]string, 0, len(*res.Dirs))
 		for _, d := range *res.Dirs {
 			rows = append(rows, [5]string{d.Dir, fmt.Sprint(d.Files), plusPrefix(d.Added), minusPrefix(d.Deleted), fmt.Sprint(d.LowAttention)})
 		}
-		writeStatsTable(&b, "dir", rows)
+		if showBooks {
+			writeStatsTableBookmarks(&b, "dir", rows, dirBookmarkCells(*res.Dirs))
+		} else {
+			writeStatsTable(&b, "dir", rows)
+		}
 	}
 	if byStatus && res.Statuses != nil {
 		b.WriteString("\n")
@@ -722,7 +830,11 @@ func renderStatsText(res statsResult, byDir, byStatus, byFile bool) string {
 		for _, st := range *res.Statuses {
 			rows = append(rows, [5]string{st.Status, fmt.Sprint(st.Files), plusPrefix(st.Added), minusPrefix(st.Deleted), fmt.Sprint(st.LowAttention)})
 		}
-		writeStatsTable(&b, "status", rows)
+		if showBooks {
+			writeStatsTableBookmarks(&b, "status", rows, statusBookmarkCells(*res.Statuses))
+		} else {
+			writeStatsTable(&b, "status", rows)
+		}
 	}
 	if byFile && res.FileRows != nil {
 		b.WriteString("\n")
@@ -734,7 +846,11 @@ func renderStatsText(res statsResult, byDir, byStatus, byFile bool) string {
 			}
 			rows = append(rows, [5]string{fr.Path, fr.Status, plusPrefix(fr.Added), minusPrefix(fr.Deleted), low})
 		}
-		writeStatsTableHeader(&b, [5]string{"path", "status", "added", "deleted", "low"}, rows)
+		if showBooks {
+			writeStatsTableBookmarksHeader(&b, [5]string{"path", "status", "added", "deleted", "low"}, rows, fileBookmarkCells(*res.FileRows))
+		} else {
+			writeStatsTableHeader(&b, [5]string{"path", "status", "added", "deleted", "low"}, rows)
+		}
 	}
 	return b.String()
 }
@@ -786,5 +902,91 @@ func writeStatsTableHeader(b *strings.Builder, head [5]string, rows [][5]string)
 	writeRow(head)
 	for _, cells := range rows {
 		writeRow(cells)
+	}
+}
+
+// dirBookmarkCells extracts the bookmark counts of --by-dir rows as a
+// trailing column.
+func dirBookmarkCells(dirs []statsDirJSON) []string {
+	out := make([]string, len(dirs))
+	for i, d := range dirs {
+		out[i] = fmt.Sprint(d.Bookmarks)
+	}
+	return out
+}
+
+// statusBookmarkCells extracts the bookmark counts of --by-status rows.
+func statusBookmarkCells(statuses []statsStatusJSON) []string {
+	out := make([]string, len(statuses))
+	for i, st := range statuses {
+		out[i] = fmt.Sprint(st.Bookmarks)
+	}
+	return out
+}
+
+// fileBookmarkCells extracts the bookmark counts of --by-file rows.
+func fileBookmarkCells(rows []statsFileRowJSON) []string {
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = fmt.Sprint(r.Bookmarks)
+	}
+	return out
+}
+
+func writeStatsTableBookmarks(b *strings.Builder, header string, rows [][5]string, books []string) {
+	writeStatsTableBookmarksHeader(b, [5]string{header, "files", "added", "deleted", "low"}, rows, books)
+}
+
+// writeStatsTableBookmarksHeader renders the breakdown table with an extra
+// trailing bookmarks column (only shown when the scope has bookmarks, so the
+// no-bookmark text output stays byte-identical to the old format).
+func writeStatsTableBookmarksHeader(b *strings.Builder, head [5]string, rows [][5]string, books []string) {
+	widths := [6]int{5, 5, 5, 5, 5, 9}
+	head6 := [6]string{head[0], head[1], head[2], head[3], head[4], "bookmarks"}
+	for i, h := range head6 {
+		if w := ansi.StringWidth(h); w > widths[i] {
+			widths[i] = w
+		}
+	}
+	for ri, cells := range rows {
+		for i, c := range cells {
+			if w := ansi.StringWidth(c); w > widths[i] {
+				widths[i] = w
+			}
+		}
+		if ri < len(books) {
+			if w := ansi.StringWidth(books[ri]); w > widths[5] {
+				widths[5] = w
+			}
+		}
+	}
+	writeRow := func(cells [6]string) {
+		var line strings.Builder
+		for i, c := range cells {
+			if i > 0 {
+				line.WriteString("  ")
+			}
+			pad := widths[i] - ansi.StringWidth(c)
+			if pad < 0 {
+				pad = 0
+			}
+			if i > 0 {
+				line.WriteString(strings.Repeat(" ", pad))
+			}
+			line.WriteString(c)
+			if i == 0 {
+				line.WriteString(strings.Repeat(" ", pad))
+			}
+		}
+		b.WriteString(strings.TrimRight(line.String(), " "))
+		b.WriteByte('\n')
+	}
+	writeRow(head6)
+	for ri, cells := range rows {
+		book := ""
+		if ri < len(books) {
+			book = books[ri]
+		}
+		writeRow([6]string{cells[0], cells[1], cells[2], cells[3], cells[4], book})
 	}
 }

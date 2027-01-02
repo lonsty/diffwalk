@@ -736,7 +736,7 @@ func TestCommentCLIScopesListsOrderedScopes(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &raw); err != nil {
 		t.Fatalf("scopes json shape: %v", err)
 	}
-	wantKeys := []string{"key", "mode", "kind", "base", "comments", "updatedAt"}
+	wantKeys := []string{"key", "mode", "kind", "base", "comments", "bookmarks", "marks", "updatedAt"}
 	if len(raw[0]) != len(wantKeys) {
 		t.Fatalf("scopes json keys = %v, want %v", raw[0], wantKeys)
 	}

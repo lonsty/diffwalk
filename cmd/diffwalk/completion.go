@@ -131,7 +131,7 @@ var statsCompletionOpts = []completionOpt{
 	completionValue("--depth"),
 	completionValue("--limit"),
 	completionValue("--offset"),
-	completionEnum("--sort", "path", "files", "added", "deleted", "low", "avg", "attention", "status"),
+	completionEnum("--sort", "path", "files", "added", "deleted", "low", "avg", "attention", "status", "bookmarks"),
 	completionEnum("--compare", "two-dot", "three-dot"),
 	completionBool("help"),
 	completionBool("-h"),
@@ -184,7 +184,7 @@ var completionGroups = []completionGroup{
 			"scopes": {
 				completionBool("--json"), completionBool("--jsonl"), completionBool("--empty"),
 				completionValue("--match"),
-				completionEnum("--sort", "updated", "comments", "key"),
+				completionEnum("--sort", "updated", "comments", "bookmarks", "key"),
 				completionBool("--reverse"), completionValue("--limit"), completionValue("--offset"),
 				completionBool("--prune"), completionBool("--dry-run"), completionValue("--as"),
 			},

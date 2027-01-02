@@ -215,3 +215,72 @@ func TestDeleteBookmarksByKeys(t *testing.T) {
 		t.Fatalf("repeat delete = %+v, %v", again, err)
 	}
 }
+
+// TestListScopesOldSchemaFallback guards ListScopes on a database created
+// before the bookmarks/marks tables existed: read-only listing still returns
+// the scopes with their comment counts instead of an empty list.
+func TestListScopesOldSchemaFallback(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("DIFFWALK_HOME", home)
+	testRepo(t)
+	path := filepath.Join(home, "diffwalk.db")
+	raw, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stmts := []string{
+		"CREATE TABLE repos (repo_key TEXT PRIMARY KEY, name TEXT NOT NULL, root TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)",
+		"CREATE TABLE scopes (repo_key TEXT NOT NULL, scope_key TEXT NOT NULL, mode TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT '', base_commit TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL, PRIMARY KEY (repo_key, scope_key))",
+		"CREATE TABLE comments (repo_key TEXT NOT NULL, scope_key TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL DEFAULT '', resolved INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (repo_key, scope_key, id))",
+	}
+	for _, st := range stmts {
+		if _, err := raw.Exec(st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Discover the repo key the store will use by opening once, then insert a
+	// scope row under that key.
+	repo, _ := testRepo(t)
+	db, err := Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	raw2, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var key string
+	if err := raw2.QueryRow("SELECT repo_key FROM repos LIMIT 1").Scan(&key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw2.Exec("INSERT INTO scopes(repo_key, scope_key, mode, kind, base_commit, updated_at) VALUES(?,?,?,?,?,?)", key, "old...scope", "two-dot", "mr", "abc", 1000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw2.Exec("INSERT INTO comments(repo_key, scope_key, id, path) VALUES(?,?,?,?)", key, "old...scope", "c1", "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	raw2.Close()
+	raw.Close()
+	// Drop the new tables to simulate an old schema.
+	raw3, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw3.Exec("DROP TABLE bookmarks"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw3.Exec("DROP TABLE marks"); err != nil {
+		t.Fatal(err)
+	}
+	raw3.Close()
+	ro, err := OpenReadOnly(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	scopes := ro.ListScopes()
+	if len(scopes) != 1 || scopes[0].Key != "old...scope" || scopes[0].Comments != 1 || scopes[0].Bookmarks != 0 {
+		t.Fatalf("old schema ListScopes = %+v", scopes)
+	}
+}

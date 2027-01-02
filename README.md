@@ -1028,7 +1028,7 @@ diffwalk comment list [--json|--jsonl|--count [--json]] [--sort path|line|create
 diffwalk comment export [--json|--jsonl|--diff] [--include-resolved] [--exclude-outdated] [--include-patch] [--out FILE] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment sessions [--json|--jsonl] [--match QUERY]
 diffwalk comment send --to SESSION [--dry-run] [--json] [--status open]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--scope KEY] [--base REF] [--head REF] [--compare MODE]
-diffwalk comment scopes [--json|--jsonl] [--empty] [--match QUERY] [--sort updated|comments|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as Claude]
+diffwalk comment scopes [--json|--jsonl] [--empty] [--match QUERY] [--sort updated|comments|bookmarks|key] [--reverse] [--limit N] [--offset N] [--prune [KEY]... [--dry-run] --as Claude]
 diffwalk comment summary [--json|--jsonl] [--by-dir [--depth N]|--by-author] [--stale [--by-dir [--depth N]]] [--sort path|total|open|resolved|outdated|unresolved|author|updated] [--reverse] [--limit N] [--offset N] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment review [--json|--jsonl|--markdown [--out FILE]] [--check] [--sort path|size|added|deleted|status|low|reviewed|unreviewed|comments|open|outdated|unresolved|bookmarks] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--status open|resolved|outdated|unresolved]... [--path PATH]... [--author NAME]... [--text SUBSTR]... [--since TIME] [--until TIME] [--base REF] [--head REF] [--compare MODE]
 diffwalk comment show <id>... [--json|--jsonl] [--scope KEY] [--base REF] [--head REF] [--compare MODE]
@@ -1410,21 +1410,23 @@ database or the config file).
   keys are discoverable without leaving the command; `--json` stays `[]`.
 - `scopes` lists the comment scopes stored for this repository, newest
   update first by default, so a script can discover valid `--scope` keys;
-  `--sort updated|comments|key` orders by latest update (default), comment
-  count (descending) or scope key (ascending), with ties broken by key
+  `--sort updated|comments|bookmarks|key` orders by latest update (default), comment
+  count (descending), bookmark count (descending) or scope key (ascending), with ties broken by key
   ascending, and `--reverse` flips the final order (text, `--json` and
   `--jsonl` follow the sort; scopes --prune rejects --sort/--reverse): text output
   prints one line per scope (key, kind, mode, baseline short hash, comment
-  count, update time) and `--json` outputs `key`/`mode`/`kind`/`base`/
-  `comments`/`updatedAt` fields (`[]` when none, text says
+  count, `N bookmarks` when the scope has bookmarks, update time) and `--json` outputs `key`/`mode`/`kind`/`base`/
+  `comments`/`bookmarks`/`marks`/`updatedAt` fields (`[]` when none, text says
   `no stored scopes`); `--jsonl` prints one compact object per scope in the
   same order and shape (nothing when none; cannot be combined with `--json` or
   `--prune`). `updatedAt` follows comment activity (create, reply,
   resolve, reopen, edit, reattach, delete, mark or baseline changes); like the
   other read commands it changes no comment, scope or mark rows (opening the
   shared database may create and register it on first use). `--empty` narrows
-  the list (text, `--json` or `--jsonl`) to scopes with no comments (text says
-  `no empty scopes` when there are none). `--match QUERY` keeps only scopes
+  the list (text, `--json` or `--jsonl`) to scopes with no comments and no
+  bookmarks (text says `no empty scopes` when there are none); `--prune` uses
+  the same rule, so a scope holding only bookmarks is never listed or pruned
+  (passing its key to `--prune` is refused with the content summary). `--match QUERY` keeps only scopes
   whose key, kind or mode contains every space-separated term
   (case-insensitive; a term written `!term` excludes scopes whose key, kind
   or mode contains it, and a term of only `!` characters stays a literal
@@ -1964,7 +1966,7 @@ git command.
 
 ## Stats
 
-`diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status|--by-file] [--path PATTERN]... [--sort path|files|added|deleted|low|avg|attention|status] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]`
+`diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status|--by-file] [--path PATTERN]... [--sort path|files|added|deleted|low|avg|attention|status|bookmarks] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]`
 prints a read-only size summary of the current change set, derived from the
 work tree with the same comparison and ignore rules as the TUI and the
 mark/comment CLIs:
@@ -1975,15 +1977,25 @@ added     : +5
 deleted   : -1
 attention : 3 files  (+4 -1)
 low       : 1 file  (+1 -0)
+bookmarks : 3 (2 files)      # only when the scope has bookmarks
 ```
+
+Bookmarks of the current scope are read through a read-only store (a missing
+database means none and is never created): `--json` always carries
+`bookmarks{total,files}` (files counts listed files with at least one
+bookmark), each `--by-dir`/`--by-status`/`--by-file` row and `--jsonl` line
+carries a `bookmarks` count, and text output adds the `bookmarks` summary
+line and table column only when the scope has bookmarks (otherwise the old
+text output is unchanged).
 
 `--by-dir` appends a table grouped by the first path segment of each changed
 file (root files under `.`). `--depth N` groups by the first N path segments
 instead (directories joined with `/`, e.g. `internal/ui`; a file with fewer
 segments uses its parent; `--depth` without `--by-dir` or a non-positive /
 non-integer value exits 2). Rows are ordered by directory name by default;
-`--sort files|added|deleted|low|avg|attention` orders by that count
-descending (ties by name; `low` is the low-attention file count, `avg` the
+`--sort files|added|deleted|low|avg|attention|bookmarks` orders by that count
+descending (ties by name; `bookmarks` sorts by the scope's bookmark count
+and needs a `--by-*` table; `low` is the low-attention file count, `avg` the
 average changed lines per file `(added+deleted)/files` compared exactly by
 cross-multiplication, `attention` the non-low-attention file count) and
 `--reverse` flips the final order (the same order applies to the text table,

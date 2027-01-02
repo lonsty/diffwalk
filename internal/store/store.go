@@ -1808,6 +1808,8 @@ type ScopeInfo struct {
 	BaseCommit string
 	UpdatedAt  time.Time
 	Comments   int
+	Bookmarks  int
+	Marks      int
 }
 
 // ListScopes returns every scope stored for this repository.
@@ -1817,17 +1819,35 @@ func (d *DB) ListScopes() []ScopeInfo {
 		return out
 	}
 	rows, err := d.sql.Query(`SELECT s.scope_key, s.mode, s.kind, s.base_commit, s.updated_at,
-		(SELECT COUNT(1) FROM comments c WHERE c.repo_key=s.repo_key AND c.scope_key=s.scope_key)
+		(SELECT COUNT(1) FROM comments c WHERE c.repo_key=s.repo_key AND c.scope_key=s.scope_key),
+		(SELECT COUNT(1) FROM bookmarks b WHERE b.repo_key=s.repo_key AND b.scope_key=s.scope_key),
+		(SELECT COUNT(1) FROM marks m WHERE m.repo_key=s.repo_key AND m.scope_key=s.scope_key)
 		FROM scopes s WHERE s.repo_key=? ORDER BY s.updated_at DESC, s.scope_key ASC`, d.repoKey)
 	if err != nil {
-		_ = err
+		// An older database may lack the bookmarks/marks tables; fall back to
+		// the comment-only query so read-only listings still see the scopes.
+		rows, err = d.sql.Query(`SELECT s.scope_key, s.mode, s.kind, s.base_commit, s.updated_at,
+			(SELECT COUNT(1) FROM comments c WHERE c.repo_key=s.repo_key AND c.scope_key=s.scope_key)
+			FROM scopes s WHERE s.repo_key=? ORDER BY s.updated_at DESC, s.scope_key ASC`, d.repoKey)
+		if err != nil {
+			return out
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var si ScopeInfo
+			var at int64
+			if err := rows.Scan(&si.Key, &si.Mode, &si.Kind, &si.BaseCommit, &at, &si.Comments); err == nil {
+				si.UpdatedAt = fromMillis(at)
+				out = append(out, si)
+			}
+		}
 		return out
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var si ScopeInfo
 		var at int64
-		if err := rows.Scan(&si.Key, &si.Mode, &si.Kind, &si.BaseCommit, &at, &si.Comments); err == nil {
+		if err := rows.Scan(&si.Key, &si.Mode, &si.Kind, &si.BaseCommit, &at, &si.Comments, &si.Bookmarks, &si.Marks); err == nil {
 			si.UpdatedAt = fromMillis(at)
 			out = append(out, si)
 		}

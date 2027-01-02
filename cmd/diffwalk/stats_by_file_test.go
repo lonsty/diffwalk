@@ -178,9 +178,9 @@ func TestStatsByFileDocsAndCompletion(t *testing.T) {
 		for _, ln := range strings.Split(out, "\n") {
 			// The dedicated --sort value-hint line (quoted compadd/complete
 			// list), not just the general option fallback line.
-			if strings.Contains(ln, "--sort") && strings.Contains(ln, `"path files added deleted low avg attention status"`) ||
-				strings.Contains(ln, "--sort") && strings.Contains(ln, `-a 'path files added deleted low avg attention status'`) ||
-				strings.Contains(ln, "--sort) compadd -- path files added deleted low avg attention status") {
+			if strings.Contains(ln, "--sort") && strings.Contains(ln, `"path files added deleted low avg attention status bookmarks"`) ||
+				strings.Contains(ln, "--sort") && strings.Contains(ln, `-a 'path files added deleted low avg attention status bookmarks'`) ||
+				strings.Contains(ln, "--sort) compadd -- path files added deleted low avg attention status bookmarks") {
 				foundStatus = true
 				break
 			}
