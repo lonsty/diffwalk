@@ -21,7 +21,7 @@ func helpDoc() usageDoc {
 		Sections: []usageSection{
 			{Heading: "NOTES", Lines: usageNotes(
 				"With no arguments it prints the top-level help (USAGE, COMMANDS, OPTIONS, ENVIRONMENT, FILES, EXAMPLES); \"?\" (or \"diffwalk ?\" / \"diffwalk -?\") prints the same top-level help.",
-				"With a command name (comment, mark, bookmark, ignore, stats, config, doctor, completion) it prints that command's help, the same text as \"diffwalk <command> --help\"; subcommand names are accepted too and resolve to the same group help (comment subcommands print their own document, the same as \"diffwalk comment <subcommand> --help\").",
+				"With a command name (comment, mark, bookmark, ignore, stats, config, doctor, completion) it prints that command's help, the same text as \"diffwalk <command> --help\"; subcommand names are accepted too and resolve to the same group help (comment, ignore and config subcommands print their own document, the same as \"diffwalk <group> <subcommand> --help\").",
 				"\"help keys\" prints the full TUI key reference derived from the single keymap table (the same source as the \"?\" overlay and the README key tables).",
 				"Read-only: never touches a repository, the database or the config file.",
 			)},

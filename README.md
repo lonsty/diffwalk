@@ -1110,8 +1110,10 @@ COMMANDS table, shared OPTIONS, write and read-only conventions);
 OPTIONS (one definition row per flag) and NOTES, and `diffwalk help comment
 <subcommand>` prints the same text. The other command groups (`mark`, `bookmark`,
 `ignore`, `config`, `completion`) answer `<group> <sub> --help` and
-`diffwalk help <group> <sub>` with that subcommand's usage forms plus its
-notes from the group help, ending with a pointer to `diffwalk <group> --help`.
+`diffwalk help <group> <sub>`: `ignore` and `config` print that subcommand's
+own USAGE, OPTIONS and NOTES (like `comment`), while `mark`, `bookmark` and
+`completion` print its usage forms plus its notes from the group help, ending
+with a pointer to `diffwalk <group> --help`.
 Every subcommand above accepts `-h` /
 `--help` anywhere on its command line with exit 0 (without touching a
 repository, the database or the config file).
@@ -2151,8 +2153,9 @@ active.
 `diffwalk config` manages the global configuration file
 `$XDG_CONFIG_HOME/diffwalk/config` (or `~/.config/diffwalk/config`):
 
-Every `diffwalk config` subcommand accepts `-h` / `--help` and prints this
-usage with exit 0.
+Every `diffwalk config` subcommand accepts `-h` / `--help` (and `-?`) and
+prints its own USAGE, OPTIONS and NOTES with exit 0; `diffwalk help config
+<sub>` prints the same text.
 
 ```bash
 diffwalk config path [--json|--jsonl]   # path and whether it exists
@@ -2224,8 +2227,9 @@ unknown shell exits 2.
 `$XDG_CONFIG_HOME/diffwalk/ignore` (plus the repository `.diffwalkignore`)
 config files without starting the TUI:
 
-Every `diffwalk ignore` subcommand accepts `-h` / `--help` and prints this
-usage with exit 0.
+Every `diffwalk ignore` subcommand accepts `-h` / `--help` (and `-?`) and
+prints its own USAGE, OPTIONS and NOTES with exit 0; `diffwalk help ignore
+<sub>` prints the same text.
 
 ```bash
 diffwalk ignore check [PATH...] [--stdin] [--null] [--json|--jsonl] [--quiet]  # is a path low-attention, and why

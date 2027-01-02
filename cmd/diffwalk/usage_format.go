@@ -164,6 +164,21 @@ func isUsageVarKey(rest string) bool {
 // single all-lower-case word like "comment" or a hyphenated name like
 // "by-dir", matching the rows isUsageDefinitionLine styles in colour.
 func isUsageCommandKey(key string) bool {
+	// Setting-table keys are "key VALUE": a command word plus one metavariable
+	// token (base REF, compare two-dot|three-dot, icons BOOL).
+	if sp := strings.IndexByte(key, ' '); sp > 0 && !strings.Contains(key[sp+1:], " ") {
+		val := key[sp+1:]
+		if !isUsageCommandKey(key[:sp]) {
+			return false
+		}
+		for i := 0; i < len(val); i++ {
+			c := val[i]
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '|' || c == '_' || c == '.') {
+				return false
+			}
+		}
+		return true
+	}
 	if key == "(none)" {
 		return true
 	}

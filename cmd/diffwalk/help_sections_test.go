@@ -28,7 +28,7 @@ func TestGroupHelpStructured(t *testing.T) {
 		{"ignore", []string{"diffwalk ignore —", "USAGE", "COMMANDS", "OPTIONS", "NOTES", "check", "rules", "path", "init", "--stdin", "--source", "--repo"}, func(o, e *bytes.Buffer, a ...string) int {
 			return (&ignoreCLI{stdout: o, stderr: e, dir: t.TempDir()}).run(a)
 		}},
-		{"config", []string{"diffwalk config —", "USAGE", "COMMANDS", "path", "show", "init", "set", "unset"}, func(o, e *bytes.Buffer, a ...string) int {
+		{"config", []string{"diffwalk config —", "USAGE", "COMMANDS", "OPTIONS", "NOTES", "path", "show", "init", "set", "unset", "--dry-run"}, func(o, e *bytes.Buffer, a ...string) int {
 			return (&configCLI{stdout: o, stderr: e}).run(a)
 		}},
 		{"stats", []string{"diffwalk stats —", "USAGE", "OPTIONS", "NOTES", "--by-dir", "--sort KEY", "--jsonl"}, func(o, e *bytes.Buffer, a ...string) int {

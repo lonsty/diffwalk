@@ -240,19 +240,14 @@ func isUsageDefinitionLine(ln string) bool {
 		}
 		return strings.TrimSpace(rest[sp:]) != ""
 	}
-	// COMMANDS rows: a lower-case subcommand name followed by two spaces.
+	// COMMANDS/CHECKS rows and setting-table rows ("base REF"): a lower-case
+	// name (optionally followed by one value token) then two spaces.
 	sp := strings.Index(rest, "  ")
 	if sp <= 0 {
 		return false
 	}
 	name := rest[:sp]
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		if !((c >= 'a' && c <= 'z') || c == '-') && name != "(none)" {
-			return false
-		}
-	}
-	return true
+	return isUsageCommandKey(name)
 }
 
 // isUsageKeyWord reports whether rest starts with an environment/file key

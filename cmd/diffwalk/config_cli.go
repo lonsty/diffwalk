@@ -21,46 +21,6 @@ type configCLI struct {
 
 var configSubSummaries = [][2]string{{"path", "print the config file path"}, {"show", "print effective values and their sources"}, {"init", "write a commented config template (never overwrites)"}, {"set", "set a config key"}, {"unset", "remove a config key"}}
 
-var configUsage = legacyGroupDoc("diffwalk config — show, init, set or unset settings", legacyConfigUsage, configSubSummaries)
-
-// ConfigSubDoc is the per-subcommand help document (same text as config <sub> --help).
-func configSubDoc(sub string) usageDoc {
-	return legacySubDoc("config", "diffwalk config "+sub+" — "+subUsageSummary(configSubSummaries, sub), legacyConfigUsage, sub, subNames(configSubSummaries))
-}
-
-const legacyConfigUsage = `usage:
-  diffwalk config path [--json|--jsonl]
-  diffwalk config show [--json|--jsonl]
-  diffwalk config init
-  diffwalk config set [--dry-run] [--json|--jsonl] KEY VALUE
-  diffwalk config unset [--dry-run] [--json|--jsonl] KEY [KEY...]
-
-path prints the global configuration file path
-($XDG_CONFIG_HOME/diffwalk/config, default ~/.config/diffwalk/config) and
-whether it exists (--json: {"path","exists"}; --jsonl: one compact line).
-show prints the six settings (base, compare, layout, theme, icons,
-whitespace) with their effective value and source (env, config or default;
-icons/whitespace are shown as on/off; NO_COLOR reports theme as mono from
-env). --json prints {"path","exists","settings":{key:{"value","source"}}}
-and --jsonl prints one {"key","value","source"} object per setting in that
-order. show reads the config file like the TUI: an unreadable or malformed
-file exits 1 naming the error.
-init writes the commented default config to the global path and never
-overwrites an existing file (exit 1 when one is already there).
-set validates KEY (base, compare, layout, theme, icons, whitespace) and
-VALUE (the same rules the file parser enforces, normalized to lowercase),
-replaces the key's line in place or appends it (a missing file starts from
-the default template), and writes atomically; comments and other keys are
-kept. unset removes the listed keys' assignment lines (a key that is not
-set is a no-op); unknown keys exit 2 before anything is written. Both accept
---dry-run (print what would change, write nothing) and --json/--jsonl
-({path,key,value,changed} / {path,keys,removed,changed}, plus dryRun when
-previewing).
---jsonl cannot be combined with --json (exit 2); unknown flags or
-subcommands exit 2. path and show are read-only; none create the database or
-any directory except init and set creating the config directory.
-`
-
 func runConfigCLI(args []string) int {
 	c := &configCLI{stdout: os.Stdout, stderr: os.Stderr}
 	if len(args) == 0 {
@@ -93,14 +53,12 @@ func (c *configCLI) run(args []string) int {
 	}
 }
 
-// subHelp reports whether args asks for help (-h/--help), printing the usage
-// and returning true so the caller exits 0.
+// subHelp reports whether args asks for help (-h/--help/-? before "--"),
+// printing the subcommand usage and returning true so the caller exits 0.
 func (c *configCLI) subHelp(sub string, args []string) bool {
-	for _, a := range args {
-		if a == "-h" || a == "--help" || a == "-?" || a == "help" {
-			fmt.Fprint(c.stdout, usageDocTextFor(c.stdout, configSubDoc(sub)))
-			return true
-		}
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, usageDocTextFor(c.stdout, configSubDoc(sub)))
+		return true
 	}
 	return false
 }
