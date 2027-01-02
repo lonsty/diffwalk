@@ -25,72 +25,40 @@ type statsCLI struct {
 	dir    string // working directory used for repository discovery
 }
 
-var statsUsage = legacyGroupDoc("diffwalk stats — read-only size summary of the change set", legacyStatsUsage, nil)
+func statsDoc() usageDoc {
+	return usageDoc{
+		Title: "diffwalk stats — read-only size summary of the change set",
+		Usage: []string{
+			"diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status|--by-file] [--path PATTERN]... [--sort path|files|added|deleted|low|avg|attention|status|bookmarks] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]",
+		},
+		Sections: []usageSection{
+			{Heading: "OPTIONS", Lines: []string{
+				usageDef("--by-dir", "append a table grouped by the first path segment of each changed file (root files are grouped under \".\")"),
+				usageDef("--by-status", "append a table grouped by each file's status letter (A/M/D/R/?; copies/typechanges show as A/M); cannot be combined with --by-dir or --by-file"),
+				usageDef("--by-file", "append a table with one row per changed file (path/status/added/deleted/low); mutually exclusive with --by-dir and --by-status"),
+				usageDef("--depth N", "with --by-dir, group by the first N path segments instead (default 1; directories are joined with \"/\", root files stay under \".\"; a file with fewer segments uses its parent)"),
+				usageDef("--path PATTERN", "keep only changed files matching a gitignore-style glob (repeatable; values are whole patterns, no comma split; * and ? within one segment, ** across segments, case-sensitive; union of all patterns); an invalid pattern exits 2; when nothing matches the output is \"no files\""),
+				usageDef("--sort KEY", "order the --by-dir/--by-status/--by-file rows: path (default, name ascending; for --by-file the file path), files, added, deleted, low, avg (average changed lines per file), attention (non-low-attention files), bookmarks (bookmark count; needs a --by-* table) or status (only with --by-status/--by-file; status order A, D, M, R, ?, ties by name/path) (counts descending; ties by name)"),
+				usageDef("--reverse", "flip the final row order"),
+				usageDef("--limit N", "with --by-dir/--by-status/--by-file, keep at most the first N rows of the table (positive integer)"),
+				usageDef("--offset N", "with --by-dir/--by-status/--by-file, skip the first N rows of the table (non-negative integer); the summary still covers every file"),
+				usageDef("--json", "print one JSON object with the same numbers instead of text (base/head are display labels, baseRev/headRev the commit revs); dirs only with --by-dir, byStatus/statuses only with --by-status, and byFile/fileRows only with --by-file"),
+				usageDef("--jsonl", "with --by-dir/--by-status/--by-file, print one compact JSON object per table row (dir, status or path/status/added/deleted/lowAttention) in the sorted, paged order; cannot be combined with --json"),
+				usageDef("--base REF", "base ref (default: derived like the TUI)"),
+				usageDef("--head REF", "head ref (default: the working tree)"),
+				usageDef("--compare MODE", "two-dot (default) or three-dot"),
+				usageDef("--ignore-whitespace", "hide files whose changes are whitespace-only (git diff -w), like the TUI's w toggle"),
+				usageDef("--no-ignore-whitespace", "force the full change set (overrides DIFFWALK_WHITESPACE); the two flags are mutually exclusive; without either, DIFFWALK_WHITESPACE (ignore/1/true) provides the default"),
+			}},
+			{Heading: "NOTES", Lines: usageNotes(
+				"Prints a read-only size summary of the current change set: total files and low-attention files, added/deleted lines, and the split between normal (attention) and low-attention files. The comparison is derived from the work tree like the TUI and the mark/comment CLIs (DIFFWALK_BASE and DIFFWALK_COMPARE provide defaults); the same ignore rules as the TUI decide low-attention files.",
+				"stats is read-only: the store is always opened read-only for the scope's bookmarks (--json adds bookmarks {total, files} and a per-row bookmarks count; text adds a bookmarks summary line and table column only when there are bookmarks) and the database is never created. Binary and untracked files count as files with zero added/deleted lines. With no changed files the text output is \"no files\" and the exit code is 0.",
+			)},
+		},
+	}
+}
 
-const legacyStatsUsage = `usage:
-  diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status|--by-file] [--path PATTERN]... [--sort path|files|added|deleted|low|avg|attention|status|bookmarks] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
-
-Prints a read-only size summary of the current change set: total files and
-low-attention files, added/deleted lines, and the split between normal
-(attention) and low-attention files. The comparison is derived from the work
-tree like the TUI and the mark/comment CLIs (DIFFWALK_BASE and DIFFWALK_COMPARE
-provide defaults); the same ignore rules as the TUI decide low-attention files.
-
-  --by-dir        append a table grouped by the first path segment of each
-                  changed file (root files are grouped under ".")
-  --by-status     append a table grouped by each file's status letter
-                  (A/M/D/R/?; copies/typechanges show as A/M); cannot be
-                  combined with --by-dir or --by-file
-  --by-file       append a table with one row per changed file
-                  (path/status/added/deleted/low); mutually exclusive with
-                  --by-dir and --by-status
-  --depth N       with --by-dir, group by the first N path segments instead
-                  (default 1; directories are joined with "/", root files
-                  stay under "."; a file with fewer segments uses its parent)
-  --path PATTERN  keep only changed files matching a gitignore-style glob
-                  (repeatable; values are whole patterns, no comma split;
-                  * and ? within one segment, ** across segments,
-                  case-sensitive; union of all patterns); an invalid pattern
-                  exits 2; when nothing matches the output is "no files"
-  --sort KEY      order the --by-dir/--by-status/--by-file rows: path
-                  (default, name ascending; for --by-file the file path),
-                  files, added, deleted, low, avg (average changed lines per
-                  file), attention (non-low-attention files), bookmarks
-                  (bookmark count; needs a --by-* table) or status (only
-                  with --by-status/--by-file; status order A, D, M, R, ?,
-                  ties by name/path) (counts descending; ties by name)
-  --reverse       flip the final row order
-  --limit N       with --by-dir/--by-status/--by-file, keep at most the
-                  first N rows of the table (positive integer)
-  --offset N      with --by-dir/--by-status/--by-file, skip the first N rows
-                  of the table (non-negative integer); the summary still
-                  covers every file
-  --json          print one JSON object with the same numbers instead of text
-                  (base/head are display labels, baseRev/headRev the commit
-                  revs); dirs only with --by-dir, byStatus/statuses only with
-                  --by-status, and byFile/fileRows only with --by-file
-  --jsonl         with --by-dir/--by-status/--by-file, print one compact
-                  JSON object per table row (dir, status or
-                  path/status/added/deleted/lowAttention) in the sorted,
-                  paged order; cannot be combined with --json
-  --base REF      base ref (default: derived like the TUI)
-  --head REF      head ref (default: the working tree)
-  --compare MODE  two-dot (default) or three-dot
-  --ignore-whitespace     hide files whose changes are whitespace-only
-                          (git diff -w), like the TUI's w toggle
-  --no-ignore-whitespace  force the full change set (overrides
-                          DIFFWALK_WHITESPACE); the two flags are mutually
-                          exclusive; without either, DIFFWALK_WHITESPACE
-                          (ignore/1/true) provides the default
-
-stats is read-only: the store is always opened read-only for the scope's
-bookmarks (--json adds bookmarks {total, files} and a per-row bookmarks
-count; text adds a bookmarks summary line and table column only when
-there are bookmarks) and the database is never created. Binary and
-untracked files count as files with zero added/deleted lines. With no changed
-files the text output is "no files" and the exit code is 0.
-
-`
+var statsUsage = statsDoc().render()
 
 // statsFilesJSON is the "files" object of `stats --json`.
 type statsFilesJSON struct {

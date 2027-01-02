@@ -182,7 +182,7 @@ func TestUsageTextHonorsColumns(t *testing.T) {
 		t.Fatalf("stats synopsis did not break between option groups:\n%s", out[:400])
 	}
 	// A width that fits the whole synopsis keeps it on one line.
-	wide := formatUsage(legacyStatsUsage, 320)
+	wide := formatUsage("usage:\n  "+statsDoc().Usage[0]+"\n", 320)
 	for _, ln := range strings.Split(wide, "\n") {
 		if strings.Contains(ln, "diffwalk stats") && strings.Contains(ln, "[--compare MODE]") {
 			return
