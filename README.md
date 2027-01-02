@@ -1110,8 +1110,8 @@ COMMANDS table, shared OPTIONS, write and read-only conventions);
 OPTIONS (one definition row per flag) and NOTES, and `diffwalk help comment
 <subcommand>` prints the same text. The other command groups (`mark`, `bookmark`,
 `ignore`, `config`, `completion`) answer `<group> <sub> --help` and
-`diffwalk help <group> <sub>`: `ignore` and `config` print that subcommand's
-own USAGE, OPTIONS and NOTES (like `comment`), while `mark`, `bookmark` and
+`diffwalk help <group> <sub>`: `comment`, `mark`, `ignore` and `config` print
+that subcommand's own USAGE, OPTIONS and NOTES, while `bookmark` and
 `completion` print its usage forms plus its notes from the group help, ending
 with a pointer to `diffwalk <group> --help`.
 Every subcommand above accepts `-h` /
@@ -1795,8 +1795,9 @@ $XDG_CONFIG_HOME/diffwalk/ignore   (fallback: ~/.config/diffwalk/ignore)
 `diffwalk mark` reads and updates review marks (the "reviewed" state shown in
 the file tree) outside the TUI:
 
-Every `diffwalk mark` subcommand accepts `-h` / `--help` anywhere and prints this
-usage with exit 0.
+Every `diffwalk mark` subcommand accepts `-h` / `--help` (and `-?`) and prints its
+own USAGE, OPTIONS and NOTES with exit 0; `diffwalk help mark <sub>` prints the
+same text.
 
 ```bash
 diffwalk mark list [--json|--jsonl|--count [--json]] [--reviewed|--unreviewed] [--low-attention] [--path PATTERN]... [--sort path|size|added|deleted|status|low|reviewed|unreviewed] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
