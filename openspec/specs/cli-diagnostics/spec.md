@@ -56,7 +56,7 @@ JSON 对象 MUST 包含这些键：`repoRoot`（仓库外 `null`）、`compare`�
 
 ### Requirement: diffwalk doctor 环境体检文本输出
 
-`diffwalk doctor [--json]` SHALL 以只读方式按固定顺序（version、git、delta、repo、ignore、store、claude、env）检查运行环境。文本模式每项一行 `<name>  <status>  <detail>`，status 取值 `ok`/`warn`/`fail`；存在 `fail` 项时退出码 1，否则 0；未知标志、位置参数退出码 2，`help`/`-h`/`--help` 打印用法退出 0。`doctor` MUST NOT 创建数据库或目录、不运行写入类 git 命令；`store` 检查存在数据库文件时 MUST 实际打开并执行 SQLite quick_check（损坏/不可读/目录占位记为 `fail`）；`ignore` 无法解析配置路径（HOME 与 XDG_CONFIG_HOME 均未设）时记为 `warn`；仓库 HEAD 为 unborn 分支时 detail 标注 `<branch> (unborn)`。
+`diffwalk doctor [--json]` SHALL 以只读方式按固定顺序（version、git、delta、repo、ignore、store、bookmarks、claude、env、config、history）检查运行环境。文本模式每项一行 `<name>  <status>  <detail>`，status 取值 `ok`/`warn`/`fail`；存在 `fail` 项时退出码 1，否则 0；未知标志、位置参数退出码 2，`help`/`-h`/`--help` 打印用法退出 0。`doctor` MUST NOT 创建数据库或目录、不运行写入类 git 命令；`store` 检查存在数据库文件时 MUST 实际打开并执行 SQLite quick_check（损坏/不可读/目录占位记为 `fail`）；`ignore` 无法解析配置路径（HOME 与 XDG_CONFIG_HOME 均未设）时记为 `warn`；仓库 HEAD 为 unborn 分支时 detail 标注 `<branch> (unborn)`。
 
 #### Scenario: 仓库内健康环境
 - **WHEN** 在 git 仓库内运行 `diffwalk doctor`
@@ -76,7 +76,7 @@ JSON 对象 MUST 包含这些键：`repoRoot`（仓库外 `null`）、`compare`�
 
 #### Scenario: JSON 字段与顺序
 - **WHEN** 用户运行 `diffwalk doctor --json`
-- **THEN** 输出可解析为 JSON，`checks` 依次含 version/git/delta/repo/ignore/store/claude/env，每项含 name/status/detail，`ok` 与退出码一致
+- **THEN** 输出可解析为 JSON，`checks` 依次含 version/git/delta/repo/ignore/store/bookmarks/claude/env/config/history，每项含 name/status/detail，`ok` 与退出码一致
 
 #### Scenario: 只读不建库
 - **WHEN** DIFFWALK_HOME 指向空目录运行 `diffwalk doctor` 与 `--json`
@@ -88,11 +88,22 @@ JSON 对象 MUST 包含这些键：`repoRoot`（仓库外 `null`）、`compare`�
 
 #### Scenario: doctor jsonl 逐行
 - **WHEN** 用户运行 `diffwalk doctor --jsonl`
-- **THEN** 输出行数等于检查项数并依次为 version/git/delta/repo/ignore/store/claude/env，每行可解析且含 name/status/detail，退出码与文本模式一致
+- **THEN** 输出行数等于检查项数并依次为 version/git/delta/repo/ignore/store/bookmarks/claude/env/config/history，每行可解析且含 name/status/detail，退出码与文本模式一致
 
 #### Scenario: doctor jsonl 互斥
 - **WHEN** 用户运行 `diffwalk doctor --json --jsonl`
 - **THEN** 以退出码 2 失败并说明互斥
+
+### Requirement: doctor 报告 store 表完整性与书签规模
+`diffwalk doctor` SHALL 在 `store` 检查中报告必需表的完整性（缺失 `bookmarks`/`marks` 等表时为 `warn` 并在 detail 列出缺失表 `missing: <comma list>`，全部存在时 `ok` 且带 `tables: N/N`），并在 `store` 之后新增 `bookmarks` 检查项：在仓库内且库存在且含 `bookmarks` 表时输出 `<rows> bookmarks in <scopes> scope(s)`（单复数按数量，如 `3 bookmarks in 1 scope`；0 行输出 `no bookmarks`），库不存在输出 `not created yet`，仓库外输出 `no repository`；旧库缺 `bookmarks` 表时 `bookmarks` 为 `warn` 并说明 `missing bookmarks table`；`doctor` MUST 只读、不创建数据库或表。
+
+#### Scenario: 缺书签表的旧库被 warn
+- **WHEN** `$DIFFWALK_HOME/diffwalk.db` 是没有 `bookmarks` 表的旧 schema，运行 `diffwalk doctor --json`
+- **THEN** `store` 检查 status 为 `warn`、detail 含 `missing: bookmarks`，`bookmarks` 检查为 `warn` 且 detail 含 `missing bookmarks table`
+
+#### Scenario: 有书签的仓库报告规模
+- **WHEN** 当前仓库两个 scope 共有 3 个书签，运行 `diffwalk doctor --json`
+- **THEN** `bookmarks` 检查 status 为 `ok`，detail 含 `3 bookmarks in 2 scopes`；只有 1 个 scope 时为 `1 scope`
 
 ### Requirement: doctor 增加 config 与 history 检查
 `diffwalk doctor` SHALL 在 env 之后追加两个只读检查项：`config` 报告全局配置文件路径、

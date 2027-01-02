@@ -736,7 +736,7 @@ the file to read when a terminal refuses OSC 52.
 | `1` / `2` / `3` | copy to the clipboard: 1 the code line (same as C), 2 the anchor path:line, 3 the file path |
 | `H` | copy the raw unified diff of the hunk under the cursor to the clipboard |
 | `D` | copy the current file's full raw diff to the clipboard |
-| `B` | toggle a bookmark on the current line (persisted per review scope; bookmarked rows show a marker) |
+| `B` | toggle a bookmark on the current line (persisted per review scope; bookmarked rows show a marker; the footer B hint shows the file's bookmark count) |
 | `'` | jump to the next bookmark (path, line order, wraps; opens the file when needed) |
 | `c` | switch compare mode and return to the tree (or the comments overview when the diff was opened from it) |
 | `b` / `h` | choose base / head ref and return to the tree |
@@ -1850,6 +1850,13 @@ diffwalk mark prune [--dry-run] [--json] [--base REF] [--head REF] [--compare MO
 `diffwalk bookmark` reads and updates diff page bookmarks (the `B` key in the
 TUI) outside the TUI:
 
+```bash
+diffwalk bookmark list                         # bookmarks of the current range
+diffwalk bookmark add a.txt:42                 # bookmark a new-side line
+diffwalk bookmark checks --json                # ok / stale-file / stale-line
+diffwalk bookmark prune --dry-run              # preview stale bookmarks to drop
+```
+
 Every `diffwalk bookmark` subcommand accepts `-h` / `--help` anywhere and
 prints this usage with exit 0.
 
@@ -1940,7 +1947,15 @@ order, one line per check (`<name>  <status>  <detail>`, status `ok`/`warn`/
   but unreadable, `warn` when the path cannot be resolved at all;
 - `store` — `$DIFFWALK_HOME/diffwalk.db`: `ok` "not created yet" when absent;
   opened read-only and checked with SQLite `quick_check` when present (`fail`
-  when corrupt, unreadable or a directory);
+  when corrupt, unreadable or a directory); a healthy database also reports
+  `tables: N/N` and an older one missing schema tables is `warn` with
+  `missing: bookmarks, ...`;
+- `bookmarks` — the current repository's bookmarks, read-only: `ok` `not
+  created yet` when the database is absent, `ok` `no repository` outside a
+  git work tree, `ok` `no bookmarks` when none are stored, otherwise `ok`
+  `<rows> bookmarks in <scopes> scope(s)` (singular `scope` when one; an
+  old database without the `bookmarks` table is `warn` `missing bookmarks
+  table`);
 - `claude` — the Claude sessions directory used by `comment sessions`/`send`
   (`warn` when missing);
 - `env` — any non-empty `DIFFWALK_*` overrides (including the plugin's

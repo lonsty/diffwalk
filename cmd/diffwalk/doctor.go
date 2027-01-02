@@ -21,8 +21,11 @@ const doctorUsage = `usage:
   diffwalk doctor [--json|--jsonl]
 
 Checks the runtime environment read-only, in this fixed order: version, git,
-delta, repo, ignore, store, claude, env, config, history. Each line is
-"<name>  <status>  <detail>" with status ok, warn or fail. config reports the
+delta, repo, ignore, store, bookmarks, claude, env, config, history. Each line is
+"<name>  <status>  <detail>" with status ok, warn or fail. store also reports
+the schema tables (warn listing missing ones from an older database) and
+bookmarks reports the current repository's bookmark rows and scopes (read
+only, never creates the database). config reports the
 global config file path, whether it exists and parses, and the settings that
 override defaults as "key=value (file|env)"; history reports
 $DIFFWALK_HOME/history.json (absent = ok; corrupt JSON = fail; an unsupported
@@ -133,6 +136,7 @@ func (c *doctorCLI) collect() doctorReport {
 	add(repoCheck)
 	add(c.checkIgnore(repo))
 	add(c.checkStore())
+	add(c.checkBookmarks(repo))
 	add(c.checkClaude())
 	add(c.checkEnv())
 	add(c.checkConfig())
@@ -255,9 +259,54 @@ func (c *doctorCLI) checkStore() doctorCheck {
 			db.Close()
 			return doctorCheck{"store", "fail", fmt.Sprintf("%s: %v", path, qerr)}
 		}
+		missing, merr := db.MissingTables()
 		db.Close()
+		if merr != nil {
+			return doctorCheck{"store", "fail", fmt.Sprintf("%s: %v", path, merr)}
+		}
+		if len(missing) > 0 {
+			return doctorCheck{"store", "warn", fmt.Sprintf("%s; missing: %s", path, strings.Join(missing, ", "))}
+		}
+		return doctorCheck{"store", "ok", fmt.Sprintf("%s; tables: %d/%d", path, len(store.RequiredTables), len(store.RequiredTables))}
 	}
 	return doctorCheck{"store", "ok", path}
+}
+
+// checkBookmarks reports the current repository's bookmark rows and the
+// number of scopes holding them, read-only (a missing database or repository
+// is ok with a zero state and is never created).
+func (c *doctorCLI) checkBookmarks(repo *git.Repository) doctorCheck {
+	if repo == nil {
+		return doctorCheck{"bookmarks", "ok", "no repository"}
+	}
+	path := filepath.Join(store.HomeDir(), "diffwalk.db")
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return doctorCheck{"bookmarks", "ok", "not created yet"}
+		}
+		return doctorCheck{"bookmarks", "fail", fmt.Sprintf("%s: %v", path, err)}
+	}
+	db, err := store.OpenReadOnly(repo)
+	if err != nil {
+		return doctorCheck{"bookmarks", "fail", fmt.Sprintf("%s: %v", path, err)}
+	}
+	if db == nil {
+		return doctorCheck{"bookmarks", "ok", "not created yet"}
+	}
+	defer db.Close()
+	if has, herr := db.HasTable("bookmarks"); herr != nil {
+		return doctorCheck{"bookmarks", "fail", fmt.Sprintf("%s: %v", path, herr)}
+	} else if !has {
+		return doctorCheck{"bookmarks", "warn", "not available (old store schema: missing bookmarks table)"}
+	}
+	rows, scopes, err := db.BookmarkCounts()
+	if err != nil {
+		return doctorCheck{"bookmarks", "fail", fmt.Sprintf("%s: %v", path, err)}
+	}
+	if rows == 0 {
+		return doctorCheck{"bookmarks", "ok", "no bookmarks"}
+	}
+	return doctorCheck{"bookmarks", "ok", fmt.Sprintf("%d %s in %d %s", rows, pluralize(rows, "bookmark"), scopes, pluralize(scopes, "scope"))}
 }
 
 func (c *doctorCLI) checkClaude() doctorCheck {

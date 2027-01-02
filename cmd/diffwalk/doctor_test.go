@@ -2,12 +2,15 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lonsty/diffwalk/internal/store"
 )
 
 func runDoctor(t *testing.T, dir string, args ...string) (int, string, string) {
@@ -52,7 +55,7 @@ func TestDoctorTextAndJSON(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("doctor: code=%d stderr=%q\n%s", code, errs, out)
 	}
-	names := []string{"version", "git", "delta", "repo", "ignore", "store", "claude", "env", "config", "history"}
+	names := []string{"version", "git", "delta", "repo", "ignore", "store", "bookmarks", "claude", "env", "config", "history"}
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	if len(lines) != len(names) {
 		t.Fatalf("lines = %d: %q", len(lines), out)
@@ -67,6 +70,9 @@ func TestDoctorTextAndJSON(t *testing.T) {
 	}
 	if !strings.Contains(lines[5], "not created yet") {
 		t.Fatalf("store line = %q", lines[5])
+	}
+	if !strings.Contains(lines[6], "ok") || !strings.Contains(lines[6], "not created yet") {
+		t.Fatalf("bookmarks line = %q", lines[6])
 	}
 	// Read-only: the fresh home is still empty after doctor.
 	if entries, _ := os.ReadDir(home); len(entries) != 0 {
@@ -228,4 +234,82 @@ func TestDoctorEmptyIgnorePathWarns(t *testing.T) {
 		t.Fatalf("empty ignore path should warn, got:\n%s", out)
 	}
 	_ = code
+}
+
+// TestDoctorStoreTablesAndBookmarks guards the store table completeness
+// warning (old schema) and the bookmarks check's per-repo counts.
+func TestDoctorStoreTablesAndBookmarks(t *testing.T) {
+	dir, home := doctorRepo(t)
+	// Create a store with bookmarks in this repo.
+	t.Setenv("DIFFWALK_HOME", home)
+	repo, err := discoverIn(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := "master...feature/x"
+	if err := db.SetBookmark(scope, "two-dot", "mr", "b", "a.txt", "n:1", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetBookmark(scope, "two-dot", "mr", "b", "a.txt", "n:2", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetBookmark("other...scope", "two-dot", "mr", "b", "b.txt", "n:1", true); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	code, out, errs := runDoctor(t, dir, "--json")
+	if code != 0 {
+		t.Fatalf("doctor with bookmarks: code=%d stderr=%q\n%s", code, errs, out)
+	}
+	var rep doctorReport
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatalf("json: %v\n%s", err, out)
+	}
+	var storeChk, bookChk doctorCheck
+	for _, ch := range rep.Checks {
+		switch ch.Name {
+		case "store":
+			storeChk = ch
+		case "bookmarks":
+			bookChk = ch
+		}
+	}
+	if storeChk.Status != "ok" || !strings.Contains(storeChk.Detail, "tables: 6/6") {
+		t.Fatalf("store check = %+v", storeChk)
+	}
+	if bookChk.Status != "ok" || !strings.Contains(bookChk.Detail, "3 bookmarks in 2 scopes") {
+		t.Fatalf("bookmarks check = %+v", bookChk)
+	}
+	// Old schema missing the bookmarks table warns on store and reports none
+	// for bookmarks without creating anything.
+	raw, err := sql.Open("sqlite", "file:"+filepath.Join(home, "diffwalk.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec("DROP TABLE bookmarks"); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+	code, out, _ = runDoctor(t, dir, "--json")
+	if code != 0 {
+		t.Fatalf("doctor old schema: code=%d\n%s", code, out)
+	}
+	rep = doctorReport{}
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatalf("json: %v", err)
+	}
+	for _, ch := range rep.Checks {
+		if ch.Name == "store" {
+			if ch.Status != "warn" || !strings.Contains(ch.Detail, "missing: bookmarks") {
+				t.Fatalf("old schema store = %+v", ch)
+			}
+		}
+		if ch.Name == "bookmarks" && (ch.Status != "warn" || !strings.Contains(ch.Detail, "missing bookmarks table")) {
+			t.Fatalf("old schema bookmarks = %+v", ch)
+		}
+	}
 }

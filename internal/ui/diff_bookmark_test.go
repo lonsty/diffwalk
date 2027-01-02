@@ -141,3 +141,36 @@ func TestDiffBookmarkPendingClearedOnOtherFile(t *testing.T) {
 		t.Fatalf("stale bookmark notice = %q", m.notice)
 	}
 }
+
+// TestDiffFooterBookmarkCount: the diff footer's bookmark hint shows the
+// number of bookmarks in the current file and drops the count at zero.
+func TestDiffFooterBookmarkCount(t *testing.T) {
+	m := diffModelWithLines(t, unifiedLines())
+	m.width, m.height = 120, 30
+	hint := m.pageSpec().Hint(m)
+	if !strings.Contains(hint, "bookmark") || strings.Contains(hint, "bookmark (") {
+		t.Fatalf("baseline hint = %q", hint)
+	}
+	// Bookmark one line of a.txt: the footer count appears immediately.
+	m.diffCur = 3
+	m = pressDiffKey(m, "B")
+	if h := m.pageSpec().Hint(m); !strings.Contains(h, "bookmark (1)") {
+		t.Fatalf("after one bookmark hint = %q", h)
+	}
+	m.diffCur = 1
+	m = pressDiffKey(m, "B")
+	if h := m.pageSpec().Hint(m); !strings.Contains(h, "bookmark (2)") {
+		t.Fatalf("after two bookmarks hint = %q", h)
+	}
+	// A different file with one bookmark shows its own count.
+	m.bookmarks["b.txt"] = map[string]bool{"n:1": true}
+	m.diffPath = "b.txt"
+	if h := m.pageSpec().Hint(m); !strings.Contains(h, "bookmark (1)") {
+		t.Fatalf("b.txt hint = %q", h)
+	}
+	// Unbookmarking the only line in b.txt restores the bare hint.
+	delete(m.bookmarks, "b.txt")
+	if h := m.pageSpec().Hint(m); strings.Contains(h, "bookmark (") {
+		t.Fatalf("no-bookmark file hint = %q", h)
+	}
+}

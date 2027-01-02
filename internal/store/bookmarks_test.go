@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -282,5 +283,94 @@ func TestListScopesOldSchemaFallback(t *testing.T) {
 	scopes := ro.ListScopes()
 	if len(scopes) != 1 || scopes[0].Key != "old...scope" || scopes[0].Comments != 1 || scopes[0].Bookmarks != 0 {
 		t.Fatalf("old schema ListScopes = %+v", scopes)
+	}
+}
+
+// TestRequiredTablesMatchesSchema guards the doctor table list against schema
+// drift: every CREATE TABLE in schemaSQL is listed in RequiredTables (in schema
+// order) and MissingTables reports exactly a dropped table.
+func TestRequiredTablesMatchesSchema(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	repo, _ := testRepo(t)
+	db, err := Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	present, err := db.tables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var created []string
+	for _, line := range strings.Split(schemaSQL, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "CREATE TABLE") {
+			name := strings.TrimPrefix(line, "CREATE TABLE IF NOT EXISTS ")
+			name = strings.TrimSuffix(name, " (")
+			created = append(created, name)
+		}
+	}
+	if strings.Join(created, ",") != strings.Join(RequiredTables, ",") {
+		t.Fatalf("schema tables %v != RequiredTables %v", created, RequiredTables)
+	}
+	for _, name := range RequiredTables {
+		if !present[name] {
+			t.Fatalf("schema table %q not created", name)
+		}
+	}
+	if missing, err := db.MissingTables(); err != nil || len(missing) != 0 {
+		t.Fatalf("fresh MissingTables = %v, %v", missing, err)
+	}
+	if _, err := db.sql.Exec("DROP TABLE bookmarks"); err != nil {
+		t.Fatal(err)
+	}
+	missing, err := db.MissingTables()
+	if err != nil || len(missing) != 1 || missing[0] != "bookmarks" {
+		t.Fatalf("after drop MissingTables = %v, %v", missing, err)
+	}
+	// A closed handle turns any schema read into an error, never "all
+	// tables missing".
+	db.Close()
+	if _, err := db.MissingTables(); err == nil {
+		t.Fatal("closed handle MissingTables should error")
+	}
+	if _, _, err := db.BookmarkCounts(); err == nil {
+		t.Fatal("closed handle BookmarkCounts should error")
+	}
+}
+
+// TestBookmarkCountsScopeTotals guards rows and distinct scope counts.
+func TestBookmarkCountsScopeTotals(t *testing.T) {
+	t.Setenv("DIFFWALK_HOME", t.TempDir())
+	repo, _ := testRepo(t)
+	db, err := Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if rows, scopes, err := db.BookmarkCounts(); err != nil || rows != 0 || scopes != 0 {
+		t.Fatalf("empty counts = %d, %d, %v", rows, scopes, err)
+	}
+	for _, b := range [][3]string{
+		{"s1", "a.txt", "n:1"}, {"s1", "a.txt", "n:2"}, {"s1", "b.txt", "o:1"},
+		{"s2", "a.txt", "n:1"},
+	} {
+		if err := db.SetBookmark(b[0], "two-dot", "mr", "base1", b[1], b[2], true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, scopes, err := db.BookmarkCounts()
+	if err != nil || rows != 4 || scopes != 2 {
+		t.Fatalf("counts = %d, %d, %v", rows, scopes, err)
+	}
+	// Another repo's bookmarks are not counted.
+	repo2, _ := testRepo(t)
+	db2, err := Open(repo2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db2.Close()
+	if rows, scopes, err := db2.BookmarkCounts(); err != nil || rows != 0 || scopes != 0 {
+		t.Fatalf("other repo counts = %d, %d, %v", rows, scopes, err)
 	}
 }

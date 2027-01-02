@@ -143,7 +143,7 @@ func TestDoctorJSONL(t *testing.T) {
 	if len(lines) != len(nonEmptyLines(tout)) {
 		t.Fatalf("doctor jsonl lines=%d, text lines=%d", len(lines), len(nonEmptyLines(tout)))
 	}
-	names := []string{"version", "git", "delta", "repo", "ignore", "store", "claude", "env", "config", "history"}
+	names := []string{"version", "git", "delta", "repo", "ignore", "store", "bookmarks", "claude", "env", "config", "history"}
 	for i, ln := range lines {
 		var ch doctorCheck
 		if err := json.Unmarshal([]byte(ln), &ch); err != nil {

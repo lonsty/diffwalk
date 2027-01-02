@@ -433,6 +433,10 @@ func init() {
 					hintRawText(fg(m.theme.Dim, "click pre-attach · double-click attach")),
 				)
 			}
+			bookDesc := "bookmark"
+			if n := m.fileBookmarkCount(m.diffPath); n > 0 {
+				bookDesc = "bookmark (" + itoa(n) + ")"
+			}
 			return m.hintGroupItems(
 				hint("diff-move"),
 				hint("diff-comment"),
@@ -443,6 +447,7 @@ func init() {
 				hint("diff-export"),
 				hint("diff-send"),
 				hint("diff-reviewed"),
+				hintWithDesc("diff-bookmark-state", bookDesc),
 				hint("diff-help"),
 			)
 		},

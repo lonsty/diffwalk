@@ -228,6 +228,85 @@ func (d *DB) QuickCheck() error {
 	return rows.Err()
 }
 
+// RequiredTables lists every table the current schema creates, in schema
+// order (used by doctor to report a database created by an older version).
+var RequiredTables = []string{"repos", "scopes", "marks", "bookmarks", "comments", "messages"}
+
+// MissingTables returns the RequiredTables names absent from the database
+// (a table dropped from an old schema), sorted in schema order, and a query
+// error when the schema cannot be read. A nil handle reports every table as
+// missing.
+func (d *DB) MissingTables() ([]string, error) {
+	if d == nil || d.sql == nil {
+		return append([]string(nil), RequiredTables...), nil
+	}
+	present, err := d.tables()
+	if err != nil {
+		return nil, err
+	}
+	var missing []string
+	for _, t := range RequiredTables {
+		if !present[t] {
+			missing = append(missing, t)
+		}
+	}
+	return missing, nil
+}
+
+// tables returns the set of table names in sqlite_master.
+func (d *DB) tables() (map[string]bool, error) {
+	present := map[string]bool{}
+	rows, err := d.sql.Query(`SELECT name FROM sqlite_master WHERE type='table'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		present[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return present, nil
+}
+
+// HasTable reports whether name exists in sqlite_master; a read error is
+// returned rather than treated as absent.
+func (d *DB) HasTable(name string) (bool, error) {
+	if d == nil || d.sql == nil {
+		return false, nil
+	}
+	present, err := d.tables()
+	if err != nil {
+		return false, err
+	}
+	return present[name], nil
+}
+
+// BookmarkCounts returns how many bookmark rows and distinct scopes this
+// repository has (rows, scopes). A missing bookmarks table (old database) or
+// a nil handle yields 0, 0; query errors are returned. The table is checked
+// through sqlite_master first so real query errors are never mistaken for an
+// absent table.
+func (d *DB) BookmarkCounts() (rows, scopes int, err error) {
+	if d == nil || d.sql == nil || d.repoKey == "" {
+		return 0, 0, nil
+	}
+	ok, err := d.HasTable("bookmarks")
+	if err != nil || !ok {
+		return 0, 0, err
+	}
+	qerr := d.sql.QueryRow(`SELECT COUNT(1), COUNT(DISTINCT scope_key) FROM bookmarks WHERE repo_key=?`, d.repoKey).Scan(&rows, &scopes)
+	if qerr != nil {
+		return 0, 0, qerr
+	}
+	return rows, scopes, nil
+}
+
 // Close closes the database handle.
 func (d *DB) Close() error {
 	if d == nil || d.sql == nil {
