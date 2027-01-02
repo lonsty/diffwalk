@@ -149,7 +149,7 @@ func TestCompletionUsageLineInHelp(t *testing.T) {
 	if !strings.Contains(usageHead, "completion    print a bash, zsh or fish completion script") {
 		t.Fatalf("usageHead missing completion line")
 	}
-	if !strings.Contains(usageHead, "help          show help for a command, or the full key list (help keys)") {
+	if !strings.Contains(usageHead, "help          show help for a command, the full key list (help keys) or top-level help (help ?)") {
 		t.Fatalf("usageHead missing help line")
 	}
 }

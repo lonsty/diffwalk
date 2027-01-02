@@ -74,7 +74,7 @@ func (c *configCLI) run(args []string) int {
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
-	case "help", "-h", "--help":
+	case "help", "-h", "--help", "-?":
 		fmt.Fprint(c.stdout, usageTextFor(c.stdout, configUsage))
 		return 0
 	case "path":
@@ -97,7 +97,7 @@ func (c *configCLI) run(args []string) int {
 // and returning true so the caller exits 0.
 func (c *configCLI) subHelp(sub string, args []string) bool {
 	for _, a := range args {
-		if a == "-h" || a == "--help" || a == "help" {
+		if a == "-h" || a == "--help" || a == "-?" || a == "help" {
 			fmt.Fprint(c.stdout, usageDocTextFor(c.stdout, configSubDoc(sub)))
 			return true
 		}

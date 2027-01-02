@@ -40,7 +40,7 @@ COMMANDS
   config        show, init, set or unset configuration keys
   doctor        check the runtime environment (read-only)
   completion    print a bash, zsh or fish completion script
-  help          show help for a command, or the full key list (help keys)
+  help          show help for a command, the full key list (help keys) or top-level help (help ?)
   version       print the version (same as --version)
 
 OPTIONS
@@ -53,7 +53,7 @@ OPTIONS
                    instead of starting the TUI (--json prints one machine-
                    readable object; outside a repo lists the repositories found;
                    errors go to stderr with exit code 1)
-  -h, --help       show this help
+  -h, --help, -?   show this help (a lone "?" as the first argument does the same)
   -v, --version    show the version
 
   Base ref detection (no base-ref argument): origin/main, origin/master,
@@ -170,7 +170,9 @@ func main() {
 			break
 		}
 		switch a {
-		case "-h", "--help":
+		case "-h", "--help", "-?":
+			// "-?" is the GNU-style alias for -h; the TUI's "?" inside the
+			// terminal shows the same help, so accept it at the top level too.
 			fmt.Print(usageTopTextFor(os.Stdout))
 			return
 		case "-v", "--version":
@@ -192,6 +194,13 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "diffwalk:", err)
 		os.Exit(2)
+	}
+	if len(positionals) > 0 && positionals[0] == "?" {
+		// "diffwalk ?" is the question-mark spelling of --help (git/lazygit
+		// style); a lone "?" is not a valid git ref, so it never shadows a
+		// branch.
+		fmt.Print(usageTopTextFor(os.Stdout))
+		return
 	}
 	if compareFlag != "" {
 		mode, err := git.ParseCompareMode(compareFlag)
@@ -380,7 +389,7 @@ func unknownHeadRefMessage(arg string) string {
 
 // topLevelOptionCandidates lists the top-level flags the did-you-mean
 // suggester compares unknown options against, without the leading dashes.
-var topLevelOptionCandidates = []string{"h", "help", "v", "version", "compare", "debug-diff", "json"}
+var topLevelOptionCandidates = []string{"h", "help", "?", "v", "version", "compare", "debug-diff", "json"}
 
 // unknownTopLevelOptionError builds the diffwalk-owned error for an unknown
 // top-level option: the option name plus a did-you-mean suggestion. The
@@ -455,7 +464,7 @@ func parseCompareFlag(args []string) (positionals []string, compare string, err 
 			if compare == "" {
 				return nil, "", fmt.Errorf("--compare needs a mode (two-dot or three-dot)")
 			}
-		case a == "-h" || a == "--help" || a == "-v" || a == "--version" || a == "--debug-diff":
+		case a == "-h" || a == "--help" || a == "-?" || a == "-v" || a == "--version" || a == "--debug-diff":
 			// Handled by main's earlier flag scan; ignore here so both paths
 			// accept the same option set.
 		case a == "--json":

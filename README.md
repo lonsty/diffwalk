@@ -851,7 +851,7 @@ title shows `N keys` or `M/N keys` while filtering, and the search input shows
 a `_` cursor after the query in the footer; help scrolls when the terminal is
 too short for it and closes with `Esc`.
 
-`diffwalk --help` is a compact reference in titled sections (`USAGE`,
+`diffwalk --help` (also `-h`, `-?`, `?` and `help` / `help ?`) is a compact reference in titled sections (`USAGE`,
 `COMMANDS`, `OPTIONS`, `ENVIRONMENT`, `FILES`, `EXAMPLES`) with one line per
 command, modelled on `gh --help` and `bat --help`; it points at
 `diffwalk <command> --help` and does not dump the keymap. The full key

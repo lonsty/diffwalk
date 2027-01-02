@@ -58,12 +58,12 @@ func (c *completionCLI) run(args []string) int {
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
-	case "help", "-h", "--help":
+	case "help", "-h", "--help", "-?":
 		fmt.Fprint(c.stdout, usageTextFor(c.stdout, completionUsage))
 		return 0
 	}
 	if len(rest) > 0 {
-		if (rest[0] == "-h" || rest[0] == "--help") && (sub == "bash" || sub == "zsh" || sub == "fish") {
+		if (rest[0] == "-h" || rest[0] == "--help" || rest[0] == "-?") && (sub == "bash" || sub == "zsh" || sub == "fish") {
 			fmt.Fprint(c.stdout, usageDocTextFor(c.stdout, completionSubDoc(sub)))
 			return 0
 		}
@@ -124,6 +124,7 @@ var completionTopOpts = []completionOpt{
 	completionBool("--json"),
 	completionBool("-h"),
 	completionBool("--help"),
+	completionBool("-?"),
 	completionBool("-v"),
 	completionBool("--version"),
 }
@@ -131,7 +132,7 @@ var completionTopOpts = []completionOpt{
 var completionShellWords = []string{"bash", "zsh", "fish", "help"}
 
 // helpCompletionWords are the topics "diffwalk help" accepts.
-var helpCompletionWords = []string{"comment", "ignore", "mark", "bookmark", "completion", "doctor", "stats", "config", "keys", "version", "help"}
+var helpCompletionWords = []string{"comment", "ignore", "mark", "bookmark", "completion", "doctor", "stats", "config", "keys", "version", "help", "?"}
 
 var statsCompletionOpts = []completionOpt{
 	completionBool("--json"),

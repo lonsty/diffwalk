@@ -73,7 +73,7 @@ func (c *doctorCLI) run(args []string) int {
 	help := false
 	for _, a := range args {
 		switch a {
-		case "help", "-h", "--help":
+		case "help", "-h", "--help", "-?":
 			help = true
 		case "--json":
 			c.json = true

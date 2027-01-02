@@ -432,7 +432,7 @@ func (c *commentCLI) run(args []string) int {
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
-	case "help", "-h", "--help":
+	case "help", "-h", "--help", "-?":
 		fmt.Fprint(c.stdout, usageTextFor(c.stdout, commentUsage))
 		return 0
 	case "list":
@@ -490,7 +490,7 @@ func hasHelpFlag(args []string) bool {
 		if a == "--" {
 			return false
 		}
-		if a == "-h" || a == "--help" {
+		if a == "-h" || a == "--help" || a == "-?" {
 			return true
 		}
 	}

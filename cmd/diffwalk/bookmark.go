@@ -130,7 +130,7 @@ func (c *bookmarkCLI) run(args []string) int {
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
-	case "help", "-h", "--help":
+	case "help", "-h", "--help", "-?":
 		fmt.Fprint(c.stdout, usageTextFor(c.stdout, bookmarkUsage))
 		return 0
 	case "list":

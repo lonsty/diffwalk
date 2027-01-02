@@ -16,10 +16,11 @@ func helpDoc() usageDoc {
 		Usage: []string{
 			"diffwalk help [COMMAND...]",
 			"diffwalk help keys",
+			"diffwalk help ?",
 		},
 		Sections: []usageSection{
 			{Heading: "NOTES", Lines: usageNotes(
-				"With no arguments it prints the top-level help (USAGE, COMMANDS, OPTIONS, ENVIRONMENT, FILES, EXAMPLES).",
+				"With no arguments it prints the top-level help (USAGE, COMMANDS, OPTIONS, ENVIRONMENT, FILES, EXAMPLES); \"?\" (or \"diffwalk ?\" / \"diffwalk -?\") prints the same top-level help.",
 				"With a command name (comment, mark, bookmark, ignore, stats, config, doctor, completion) it prints that command's help, the same text as \"diffwalk <command> --help\"; subcommand names are accepted too and resolve to the same group help (comment subcommands print their own document, the same as \"diffwalk comment <subcommand> --help\").",
 				"\"help keys\" prints the full TUI key reference derived from the single keymap table (the same source as the \"?\" overlay and the README key tables).",
 				"Read-only: never touches a repository, the database or the config file.",
@@ -85,7 +86,7 @@ var helpGroupUsage = map[string]helpGroup{
 // "diffwalk help" (subcommands need the two-word "help <group> <sub>" form,
 // so they are not top-level suggestions).
 func helpTopicCandidates() []string {
-	out := []string{"keys", "version", "help"}
+	out := []string{"keys", "version", "help", "?"}
 	for group := range helpGroupUsage {
 		out = append(out, group)
 	}
@@ -93,7 +94,7 @@ func helpTopicCandidates() []string {
 }
 
 func helpTopicNames() string {
-	return "comment, mark, bookmark, ignore, stats, config, doctor, completion, keys"
+	return "comment, mark, bookmark, ignore, stats, config, doctor, completion, keys, version, help, ?"
 }
 
 // run dispatches "diffwalk help": no arguments prints the top-level help,
@@ -106,7 +107,7 @@ func (c *helpCLI) run(args []string) int {
 			args = append(append([]string{}, args[:i]...), args[i+1:]...)
 			break
 		}
-		if a == "-h" || a == "--help" {
+		if a == "-h" || a == "--help" || a == "-?" {
 			fmt.Fprint(c.stdout, usageTextFor(c.stdout, helpUsage))
 			return 0
 		}
@@ -118,6 +119,13 @@ func (c *helpCLI) run(args []string) int {
 	topic := args[0]
 	rest := args[1:]
 	switch topic {
+	case "?":
+		if len(rest) > 0 {
+			fmt.Fprintf(c.stderr, "diffwalk help: unexpected argument %q\n\n%s", rest[0], usageTextFor(c.stderr, helpUsage))
+			return 2
+		}
+		fmt.Fprint(c.stdout, usageTopTextFor(c.stdout))
+		return 0
 	case "keys":
 		if len(rest) > 0 {
 			fmt.Fprintf(c.stderr, "diffwalk help: unexpected argument %q\n\n%s", rest[0], usageTextFor(c.stderr, helpUsage))
