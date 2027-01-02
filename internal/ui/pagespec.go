@@ -125,9 +125,9 @@ func init() {
 				return m.hintGroupItems(hint("search-type"), hint("search-backspace"), hint("search-keep"), hint("search-clear"))
 			}
 			if m.helpTotalLines() > m.bodyHeight() {
-				return m.hintGroupItems(hint("help-search"), hint("help-scroll"), hint("help-close"))
+				return m.hintGroupItems(hint("help-search"), hint("help-scroll"), hint("help-sections"), hint("help-close"))
 			}
-			return m.hintGroupItems(hint("help-search"), hint("help-close"))
+			return m.hintGroupItems(hint("help-search"), hint("help-sections"), hint("help-close"))
 		},
 		Tail: func(m model) string {
 			lines, bodyH := m.helpTotalLines(), m.bodyHeight()

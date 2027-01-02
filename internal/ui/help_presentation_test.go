@@ -5,30 +5,28 @@ import (
 	"testing"
 )
 
-// TestHelpSectionHeaderStyle guards the section heading renders as a bold
-// accent "── name" label followed by a rule line filling the remaining width,
-// and that narrow terminals drop the rule rather than overflow.
+// TestHelpSectionHeaderStyle guards the section heading renders as a compact
+// bold accent "▸ name" label (no full-width rule), and that narrow terminals
+// clip rather than overflow.
 func TestHelpSectionHeaderStyle(t *testing.T) {
 	m := testModel(0)
 	m.width = 80
 	raw := m.helpSectionHeader(secDiff)
-	if !strings.Contains(raw, sgrBold) || !strings.Contains(raw, fg(m.theme.Accent, "── "+secDiff)) {
+	if !strings.Contains(raw, sgrBold) || !strings.Contains(raw, fg(m.theme.Accent, "▸ "+secDiff)) {
 		t.Fatalf("section header missing bold accent label: %q", raw)
 	}
-	if !strings.Contains(raw, fg(m.theme.Rule, repeatRule(80-vw("── "+secDiff+" ")-1))) {
-		t.Fatalf("section header rule does not fill the row: %q", raw)
+	if strings.Contains(stripANSI(raw), "─") {
+		t.Fatalf("section header should be a compact label, not a rule line: %q", stripANSI(raw))
 	}
-	if vw(stripANSI(raw)) != 80 {
-		t.Fatalf("section header width = %d, want 80: %q", vw(stripANSI(raw)), stripANSI(raw))
+	if vw(stripANSI(raw)) > 80 {
+		t.Fatalf("section header overflows: %q", stripANSI(raw))
 	}
 	m.width = 12
 	narrow := m.helpSectionHeader(secDiff)
 	if vw(stripANSI(narrow)) > m.width {
 		t.Fatalf("narrow header overflows: %q", stripANSI(narrow))
 	}
-	// 12 columns fits the label plus at most a short rule; the label itself
-	// must never be clipped.
-	if !strings.Contains(stripANSI(narrow), "── diff") {
+	if !strings.Contains(stripANSI(narrow), "▸ diff") {
 		t.Fatalf("narrow header clipped the label: %q", stripANSI(narrow))
 	}
 	m.width = 2
@@ -44,7 +42,7 @@ func TestHelpSectionHeaderStyle(t *testing.T) {
 	}
 	blankBeforeHeader := 0
 	for i := 1; i < len(lines); i++ {
-		if stripANSI(lines[i]) == "" && i+1 < len(lines) && strings.HasPrefix(stripANSI(lines[i+1]), " ── ") {
+		if stripANSI(lines[i]) == "" && i+1 < len(lines) && strings.HasPrefix(stripANSI(lines[i+1]), " ▸ ") {
 			blankBeforeHeader++
 		}
 	}
@@ -150,7 +148,7 @@ func TestHelpLegendBlankLineSeparator(t *testing.T) {
 	lines := m.helpLines()
 	legendIdx := -1
 	for i, ln := range lines {
-		if strings.HasPrefix(stripANSI(ln), " ── "+secRepoStat) {
+		if strings.HasPrefix(stripANSI(ln), " ▸ "+secRepoStat) {
 			legendIdx = i
 			break
 		}
@@ -161,7 +159,7 @@ func TestHelpLegendBlankLineSeparator(t *testing.T) {
 	if stripANSI(lines[legendIdx-1]) != "" {
 		t.Fatalf("legend should be preceded by a blank line: %q", stripANSI(lines[legendIdx-1]))
 	}
-	if !strings.Contains(lines[legendIdx], sgrBold) || !strings.Contains(lines[legendIdx], sgrFgOpen(m.theme.Rule)+"─") {
+	if !strings.Contains(lines[legendIdx], sgrBold) || !strings.Contains(lines[legendIdx], fg(m.theme.Accent, "▸ "+secRepoStat)) {
 		t.Fatalf("legend header not styled: %q", lines[legendIdx])
 	}
 }
@@ -252,5 +250,89 @@ func TestHelpTitleSingularCount(t *testing.T) {
 	}
 	if matched != noted+len(repoStatusRows) || total != noted+len(repoStatusRows) {
 		t.Fatalf("helpMatchCounts = %d/%d, want %d", matched, total, noted+len(repoStatusRows))
+	}
+}
+
+// TestHelpSectionGuideAndJump guards the unfiltered help overlay opens with
+// the one-line section guide, and tab / shift+tab jump between section
+// headers (wrapping), keeping the target header inside the viewport.
+func TestHelpSectionGuideAndJump(t *testing.T) {
+	m := testModel(0)
+	m.width, m.height = 100, 20
+	m = pressKey(m, "?")
+	lines := m.helpLines()
+	if !strings.Contains(stripANSI(lines[0]), "sections:") || !strings.Contains(stripANSI(lines[0]), "navigation") {
+		t.Fatalf("help guide line missing at top: %q", stripANSI(lines[0]))
+	}
+	if stripANSI(lines[1]) != "" || !strings.HasPrefix(stripANSI(lines[2]), " ▸ ") {
+		t.Fatalf("one-line guide should be followed by a blank line and the first section header, got %q / %q", stripANSI(lines[1]), stripANSI(lines[2]))
+	}
+	// Tabbing moves to the next section header.
+	m = pressKey(m, "tab")
+	if m.helpOff == 0 {
+		t.Fatalf("tab should scroll to the next section (off=0)")
+	}
+	shown := stripANSI(m.helpLines()[m.helpOff])
+	if !strings.HasPrefix(shown, " ▸ ") {
+		t.Fatalf("tab did not land on a section header: off=%d line=%q", m.helpOff, shown)
+	}
+	firstOff := m.helpOff
+	m = pressKey(m, "tab")
+	if m.helpOff <= firstOff {
+		t.Fatalf("second tab should advance: %d -> %d", firstOff, m.helpOff)
+	}
+	m = pressKey(m, "shift+tab")
+	if m.helpOff != firstOff {
+		t.Fatalf("shift+tab should go back to the previous section: %d (want %d)", m.helpOff, firstOff)
+	}
+	// Search hides the guide line.
+	m.helpQuery = "outdated"
+	if strings.Contains(stripANSI(strings.Join(m.helpLines(), "\n")), "sections:") {
+		t.Fatal("filtered help should not show the section guide")
+	}
+}
+
+// TestHelpTabCyclesThroughAllSections guards tab/shift+tab reach every
+// section (headers past maxOff clamp to the bottom) and wrap around, and
+// that the guide line never overflows tiny widths.
+func TestHelpTabCyclesThroughAllSections(t *testing.T) {
+	m := testModel(0)
+	m.width, m.height = 100, 20
+	m = pressKey(m, "?")
+	maxOff := max(0, m.helpTotalLines()-m.bodyHeight())
+	firstHeader := m.helpSectionOffsets()[0]
+	seen := map[int]bool{}
+	first := -1
+	for i := 0; i < len(helpSections)+2; i++ {
+		m = pressKey(m, "tab")
+		if first < 0 {
+			first = m.helpOff
+		}
+		seen[m.helpOff] = true
+	}
+	if first != firstHeader {
+		t.Fatalf("first tab landed on %d, want first header %d", first, firstHeader)
+	}
+	if !seen[firstHeader] {
+		t.Fatalf("tab cycle did not wrap back to the first header: seen=%v", seen)
+	}
+	if !seen[maxOff] {
+		t.Fatalf("tab cycle never reached the bottom (maxOff=%d): seen=%v", maxOff, seen)
+	}
+	// Shift+Tab from the top wraps to the bottom, not stuck.
+	m.helpOff = 0
+	m = pressKey(m, "shift+tab")
+	if m.helpOff != maxOff {
+		t.Fatalf("shift+tab from top = %d, want bottom %d", m.helpOff, maxOff)
+	}
+	// The guide line clips to the terminal width instead of overflowing.
+	for _, w := range []int{2, 5, 10, 12, 20} {
+		tm := testModel(0)
+		tm.width, tm.height = w, 20
+		tm.showHelp = true
+		guide := tm.helpLines()[0]
+		if vw(stripANSI(guide)) > w {
+			t.Fatalf("width %d guide line overflows (%d): %q", w, vw(stripANSI(guide)), stripANSI(guide))
+		}
 	}
 }

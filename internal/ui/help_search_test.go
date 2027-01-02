@@ -81,10 +81,10 @@ func TestHelpSearchFiltersAndKeepsSections(t *testing.T) {
 		t.Fatalf("filtered help should drop non-matching tree rows:\n%s", lines)
 	}
 	// Section titles without matches are dropped; the diff section stays.
-	if strings.Contains(lines, "── navigation") {
+	if strings.Contains(lines, "▸ navigation") {
 		t.Fatalf("filtered help should drop empty navigation section:\n%s", lines)
 	}
-	if !strings.Contains(lines, "── diff") {
+	if !strings.Contains(lines, "▸ diff") {
 		t.Fatalf("filtered help missing diff section:\n%s", lines)
 	}
 	// Enter keeps the filter and exits the input; the query stays visible.

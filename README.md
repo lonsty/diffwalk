@@ -804,6 +804,7 @@ the file to read when a terminal refuses OSC 52.
 | `/` | search the keymap: space-separated terms all match (AND), !term excludes; type to filter, Enter keeps, Esc clears |
 | `↑` `↓` / `k` `j` / `PgUp` `PgDn` / `g` `G` | scroll the help (PgUp/PgDn half page, g/G first/last) |
 | `Esc` / `q` / `?` | clear a kept search query first, then close help |
+| `Tab` / `Shift+Tab` | jump to the next / previous help section |
 
 **Ref picker**
 
@@ -835,15 +836,18 @@ on); the branch column stays visible and one click or `Tab` away.
 <!-- keymap:end -->
 
 The help screen (`?`) shows the same keymap (plus a `repo status` legend whose
-columns line up with the key columns): section headings are bold accent
-`── name` lines with a rule that fills the row, sections (and the legend) are
-separated by a blank line, keys are bold and indented note rows are dim. Long
-descriptions wrap to the terminal width with continuation lines aligned under
-the description column. `/` filters to matching keys and descriptions (matched
-substrings are highlighted; Enter keeps the filter, Esc clears it without
-closing help), the title shows `N keys` or `M/N keys` while filtering, and the
-search input shows a `_` cursor after the query in the footer; help scrolls
-when the terminal is too short for it and closes with `Esc`.
+columns line up with the key columns): section headings are compact bold accent
+`▸ name` labels (no full-width rule), sections (and the legend) are separated
+by a blank line, and the unfiltered page opens with a one-line `sections:`
+guide listing every section. `Tab` / `Shift+Tab` jump to the next / previous
+section (wrapping); the footer shows `tab sections` alongside `/ search` and
+`esc close`. Keys are bold and indented note rows are dim. Long descriptions
+wrap to the terminal width with continuation lines aligned under the description
+column. `/` filters to matching keys and descriptions (matched substrings are
+highlighted; Enter keeps the filter, Esc clears it without closing help), the
+title shows `N keys` or `M/N keys` while filtering, and the search input shows
+a `_` cursor after the query in the footer; help scrolls when the terminal is
+too short for it and closes with `Esc`.
 
 `diffwalk --help` is a compact reference in titled sections (`USAGE`,
 `COMMANDS`, `OPTIONS`, `ENVIRONMENT`, `FILES`, `EXAMPLES`) with one line per

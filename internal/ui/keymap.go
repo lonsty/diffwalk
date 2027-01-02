@@ -250,6 +250,7 @@ var keymap = []keyEntry{
 	{ID: "help-search", HelpSec: secHelp, ReadmeSec: rmHelp, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "search", Long: "search the keymap: space-separated terms all match (AND), !term excludes; type to filter, Enter keeps, Esc clears", Usage: true},
 	{ID: "help-scroll", HelpSec: secHelp, ReadmeSec: rmHelp, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j` / `PgUp` `PgDn` / `g` `G`", HintKey: "↑↓", Short: "scroll", Long: "scroll the help (PgUp/PgDn half page, g/G first/last)", Usage: true},
 	{ID: "help-close", HelpSec: secHelp, ReadmeSec: rmHelp, Keys: "esc q ?", ReadmeKeys: "`Esc` / `q` / `?`", HintKey: "esc", Short: "close", Long: "clear a kept search query first, then close help", Usage: true},
+	{ID: "help-sections", HelpSec: secHelp, ReadmeSec: rmHelp, Keys: "tab shift+tab", ReadmeKeys: "`Tab` / `Shift+Tab`", HintKey: "tab", Short: "sections", Long: "jump to the next / previous help section"},
 
 	// ---- comment editor ----
 	{ID: "editor-note", HelpSec: secEditor, Keys: "", Long: "  inline below the edited line; replaces its comment card while open"},
@@ -504,18 +505,11 @@ func (m model) helpWrappedRowsStyled(k, text string, w int, descColor, query str
 	return rows
 }
 
-// helpSectionHeader renders one help section heading: a bold accent "── name"
-// followed by a rule line that fills the rest of the terminal width. On narrow
-// terminals the rule is omitted rather than overflowing.
+// helpSectionHeader renders one help section heading as a compact bold
+// accent label (" ▸ name"), modelled on k9s/lazygit help overlays: no
+// full-width rule, so sections read as short, scannable landmarks.
 func (m model) helpSectionHeader(sec string) string {
-	label := "── " + sec + " "
-	lead := " " + sgrBold + fg(m.theme.Accent, strings.TrimRight(label, " ")) + sgrUnbold + " "
-	var out string
-	if rest := m.width - vw(label) - 1; rest > 0 {
-		out = lead + fg(m.theme.Rule, repeatRule(rest))
-	} else {
-		out = strings.TrimRight(lead, " ")
-	}
+	out := " " + sgrBold + fg(m.theme.Accent, "▸ "+sec) + sgrUnbold
 	return trimWidth(out, m.width)
 }
 

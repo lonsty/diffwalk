@@ -44,7 +44,11 @@ func (m model) computeHelpLines(q string) (lines []string, noMatch bool) {
 // echoed in the no-match explanation: matching uses q, display uses raw.
 func (m model) computeHelpLinesDisplay(q, raw string) (lines []string, noMatch bool) {
 	if q == "" {
-		return joinHelpBlocks(m.helpKeymapLinesFor(""), m.repoStatusLegend()), false
+		body := joinHelpBlocks(m.helpKeymapLinesFor(""), m.repoStatusLegend())
+		if len(body) == 0 {
+			return body, false
+		}
+		return append([]string{m.helpSectionGuide(), ""}, body...), false
 	}
 	lines = m.helpKeymapLinesFor(q)
 	legend := m.repoStatusLegendFor(q)
@@ -52,6 +56,87 @@ func (m model) computeHelpLinesDisplay(q, raw string) (lines []string, noMatch b
 		return m.helpNoMatchLines(raw), true
 	}
 	return joinHelpBlocks(lines, legend), false
+}
+
+// helpSectionGuide renders the one-line section index shown at the top of the
+// unfiltered help overlay (k9s/less style): every section name joined with a
+// dim middle dot, so the reader knows what sections exist before scrolling.
+// helpSectionGuide renders the one-line section index shown at the top of the
+// unfiltered help overlay (k9s/less style): every section name (short labels)
+// joined with a dim middle dot and clipped to the terminal width.
+func (m model) helpSectionGuide() string {
+	short := map[string]string{
+		secNav: "navigation", secTree: "tree", secRepo: "repo", secPicker: "refs",
+		secDiff: "diff", secEditor: "editor", secComments: "comments", secClaude: "claude",
+		secHelp: "help", secMouse: "mouse", secRepoStat: "status",
+	}
+	names := make([]string, 0, len(helpSections)+1)
+	for _, sec := range helpSections {
+		names = append(names, short[sec])
+	}
+	names = append(names, short[secRepoStat])
+	line := " " + fg(m.theme.Dim, "sections: ") + fg(m.theme.Body, strings.Join(names, " · "))
+	return trimWidth(line, m.width)
+}
+
+// helpSectionOffsets returns the line index of each section header in the
+// current help lines (nil when no headers exist), used by tab/shift+tab jumps.
+func (m model) helpSectionOffsets() []int {
+	var offs []int
+	for i, ln := range m.helpLines() {
+		if strings.HasPrefix(stripANSI(ln), " ▸ ") {
+			offs = append(offs, i)
+		}
+	}
+	return offs
+}
+
+// jumpHelpSection scrolls the viewport so the next (dir > 0) or previous
+// (dir < 0) section header becomes the first visible line, wrapping around at
+// the ends. Headers past the maximum scroll offset are clamped to it, so the
+// last reachable target is the bottom of the help; a step that would not move
+// the viewport advances to the following header instead of sticking.
+func (m *model) jumpHelpSection(dir int) {
+	offs := m.helpSectionOffsets()
+	if len(offs) == 0 {
+		return
+	}
+	maxOff := max(0, len(m.helpLines())-m.bodyHeight())
+	cur := clamp(m.helpOff, 0, maxOff)
+	targets := make([]int, len(offs))
+	for i, off := range offs {
+		targets[i] = min(off, maxOff)
+	}
+	n := len(targets)
+	// Find the first target strictly after (forward) or before (backward)
+	// the current offset; the bottom-clamped duplicates are skipped because
+	// they equal cur. When none is strictly beyond, wrap to the first header.
+	next := -1
+	if dir > 0 {
+		for i, t := range targets {
+			if t > cur {
+				next = i
+				break
+			}
+		}
+		if next < 0 {
+			next = 0
+		}
+	} else {
+		for i := n - 1; i >= 0; i-- {
+			if targets[i] < cur {
+				next = i
+				break
+			}
+		}
+		if next < 0 {
+			// Wrap to the bottom of the help (the last reachable target).
+			next = n - 1
+		}
+	}
+	if targets[next] != cur {
+		m.helpOff = targets[next]
+	}
 }
 
 // joinHelpBlocks joins the keymap block and the repo status legend with an
@@ -162,6 +247,10 @@ func (m model) updateHelp(k string) (tea.Model, tea.Cmd) {
 	maxOff := max(0, lines-bodyH)
 	base := m.helpQuery
 	switch k {
+	case "tab":
+		m.jumpHelpSection(1)
+	case "shift+tab":
+		m.jumpHelpSection(-1)
 	case "/":
 		m.helpSearching = true
 		m.helpQuery = ""
