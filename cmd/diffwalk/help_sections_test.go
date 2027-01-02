@@ -22,7 +22,7 @@ func TestGroupHelpStructured(t *testing.T) {
 		{"mark", []string{"diffwalk mark —", "USAGE", "COMMANDS", "OPTIONS", "NOTES", "list", "add", "remove", "clear", "prune", "--dry-run"}, func(o, e *bytes.Buffer, a ...string) int {
 			return (&markCLI{stdout: o, stderr: e, dir: t.TempDir()}).run(a)
 		}},
-		{"bookmark", []string{"diffwalk bookmark —", "USAGE", "COMMANDS", "list", "add", "remove", "clear", "checks", "prune"}, func(o, e *bytes.Buffer, a ...string) int {
+		{"bookmark", []string{"diffwalk bookmark —", "USAGE", "COMMANDS", "OPTIONS", "NOTES", "list", "add", "remove", "clear", "checks", "prune", "--dry-run"}, func(o, e *bytes.Buffer, a ...string) int {
 			return (&bookmarkCLI{stdout: o, stderr: e, dir: t.TempDir()}).run(a)
 		}},
 		{"ignore", []string{"diffwalk ignore —", "USAGE", "COMMANDS", "OPTIONS", "NOTES", "check", "rules", "path", "init", "--stdin", "--source", "--repo"}, func(o, e *bytes.Buffer, a ...string) int {

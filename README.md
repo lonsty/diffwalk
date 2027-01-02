@@ -1110,9 +1110,9 @@ COMMANDS table, shared OPTIONS, write and read-only conventions);
 OPTIONS (one definition row per flag) and NOTES, and `diffwalk help comment
 <subcommand>` prints the same text. The other command groups (`mark`, `bookmark`,
 `ignore`, `config`, `completion`) answer `<group> <sub> --help` and
-`diffwalk help <group> <sub>`: `comment`, `mark`, `ignore` and `config` print
-that subcommand's own USAGE, OPTIONS and NOTES, while `bookmark` and
-`completion` print its usage forms plus its notes from the group help, ending
+`diffwalk help <group> <sub>`: `comment`, `mark`, `bookmark`, `ignore` and
+`config` print that subcommand's own USAGE, OPTIONS and NOTES, while
+`completion` prints its usage forms plus its notes from the group help, ending
 with a pointer to `diffwalk <group> --help`.
 Every subcommand above accepts `-h` /
 `--help` anywhere on its command line with exit 0 (without touching a
@@ -1923,8 +1923,9 @@ diffwalk bookmark checks --json                # ok / stale-file / stale-line
 diffwalk bookmark prune --dry-run              # preview stale bookmarks to drop
 ```
 
-Every `diffwalk bookmark` subcommand accepts `-h` / `--help` anywhere and
-prints this usage with exit 0.
+Every `diffwalk bookmark` subcommand accepts `-h` / `--help` (and `-?`) and
+prints its own USAGE, OPTIONS and NOTES with exit 0; `diffwalk help bookmark
+<sub>` prints the same text.
 
 ```bash
 diffwalk bookmark list [--json|--jsonl] [--scope KEY] [--path PATTERN]... [--side new|old] [--sort path|line] [--reverse] [--base REF] [--head REF] [--compare MODE]
@@ -1990,8 +1991,8 @@ diffwalk bookmark prune [--dry-run] [--json] [--base REF] [--head REF] [--compar
 - `prune` removes the current derived scope's stale bookmarks (same rule as
   `checks`): text rows are `<path>:<line>  new N|old M  pruned` (dry-run:
   `would be pruned`), no stale bookmarks prints `no stale bookmarks`,
-  `--json` prints `{action:"pruned",scope,paths,count}` (`dryRun: true` when
-  previewing); `--scope` is rejected (exit 2) and `--dry-run` or an empty
+  `--json` prints `{action:"pruned",scope,paths,count,stale}` (`dryRun: true`
+  when previewing); `--scope` is rejected (exit 2) and `--dry-run` or an empty
   stale set never creates the database.
 - Read-only commands (`list`, `checks`, every `--dry-run`) and a `clear` or
   `prune` with nothing to remove open the store read-only and never create the
