@@ -34,7 +34,7 @@ func TestGroupHelpStructured(t *testing.T) {
 		{"stats", []string{"diffwalk stats —", "USAGE", "OPTIONS", "NOTES", "--by-dir", "--sort KEY", "--jsonl"}, func(o, e *bytes.Buffer, a ...string) int {
 			return (&statsCLI{stdout: o, stderr: e, dir: t.TempDir()}).run(a)
 		}},
-		{"doctor", []string{"diffwalk doctor —", "USAGE", "NOTES"}, func(o, e *bytes.Buffer, a ...string) int {
+		{"doctor", []string{"diffwalk doctor —", "USAGE", "OPTIONS", "CHECKS", "NOTES", "--json", "--jsonl", "version", "history"}, func(o, e *bytes.Buffer, a ...string) int {
 			return (&doctorCLI{stdout: o, stderr: e, dir: t.TempDir()}).run(a)
 		}},
 		{"completion", []string{"diffwalk completion —", "USAGE", "COMMANDS", "bash", "zsh", "fish"}, func(o, e *bytes.Buffer, a ...string) int {

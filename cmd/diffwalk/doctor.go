@@ -17,26 +17,38 @@ import (
 	"github.com/lonsty/diffwalk/internal/store"
 )
 
-var doctorUsage = legacyGroupDoc("diffwalk doctor — check the runtime environment (read-only)", legacyDoctorUsage, nil)
+func doctorDoc() usageDoc {
+	return usageDoc{
+		Title: "diffwalk doctor — check the runtime environment (read-only)",
+		Usage: []string{
+			"diffwalk doctor [--json|--jsonl]",
+		},
+		Sections: []usageSection{
+			{Heading: "OPTIONS", Lines: []string{
+				usageDef("--json", "print {\"checks\":[{name,status,detail}],\"ok\":bool} instead of text"),
+				usageDef("--jsonl", "print one compact {name,status,detail} object per check (no outer ok); cannot be combined with --json"),
+			}},
+			{Heading: "CHECKS", Lines: []string{
+				usageCommand("version", "the diffwalk build version"),
+				usageCommand("git", "git availability and version"),
+				usageCommand("delta", "whether delta (the diff highlighter) is installed"),
+				usageCommand("repo", "repository discovery, the current directory and branch"),
+				usageCommand("ignore", "ignore config paths (global and repository) and whether they exist"),
+				usageCommand("store", "database schema tables (warn lists missing ones from an older database)"),
+				usageCommand("bookmarks", "the current repository's bookmark rows and scopes (read only, never creates the database)"),
+				usageCommand("claude", "Claude Code session discovery"),
+				usageCommand("env", "DIFFWALK_* and NO_COLOR environment settings in effect"),
+				usageCommand("config", "global config path, whether it exists and parses, and the settings that override defaults as \"key=value (file|env)\""),
+				usageCommand("history", "$DIFFWALK_HOME/history.json (absent = ok; corrupt JSON = fail; an unsupported version = warn, never overwritten)"),
+			}},
+			{Heading: "NOTES", Lines: usageNotes(
+				"Checks run read-only in this fixed order: version, git, delta, repo, ignore, store, bookmarks, claude, env, config, history. Each line is \"<name>  <status>  <detail>\" with status ok, warn or fail. Exit code 0 when nothing failed, 1 when any check is fail, 2 on usage errors. --json prints {\"checks\":[{name,status,detail}],\"ok\":bool} instead; --jsonl prints one compact {name,status,detail} object per check (no outer ok) and cannot be combined with --json. doctor never creates the database or any directory and never runs a writing git command.",
+			)},
+		},
+	}
+}
 
-const legacyDoctorUsage = `usage:
-  diffwalk doctor [--json|--jsonl]
-
-Checks the runtime environment read-only, in this fixed order: version, git,
-delta, repo, ignore, store, bookmarks, claude, env, config, history. Each line is
-"<name>  <status>  <detail>" with status ok, warn or fail. store also reports
-the schema tables (warn listing missing ones from an older database) and
-bookmarks reports the current repository's bookmark rows and scopes (read
-only, never creates the database). config reports the
-global config file path, whether it exists and parses, and the settings that
-override defaults as "key=value (file|env)"; history reports
-$DIFFWALK_HOME/history.json (absent = ok; corrupt JSON = fail; an unsupported
-version = warn, never overwritten). Exit code 0 when nothing failed, 1 when any
-check is fail, 2 on usage errors. --json prints {"checks":[{name,status,detail}],"ok":bool}
-instead; --jsonl prints one compact {name,status,detail} object per check (no
-outer ok) and cannot be combined with --json. doctor never creates the
-database or any directory and never runs a writing git command.
-`
+var doctorUsage = doctorDoc().render()
 
 func runDoctorCLI(args []string) int {
 	c := &doctorCLI{stdout: os.Stdout, stderr: os.Stderr}

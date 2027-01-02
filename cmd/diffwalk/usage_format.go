@@ -160,6 +160,25 @@ func isUsageVarKey(rest string) bool {
 	return upper
 }
 
+// isUsageCommandKey reports whether key is a COMMANDS/CHECKS table name: a
+// single all-lower-case word like "comment" or a hyphenated name like
+// "by-dir", matching the rows isUsageDefinitionLine styles in colour.
+func isUsageCommandKey(key string) bool {
+	if key == "(none)" {
+		return true
+	}
+	if len(key) == 0 || key[0] < 'a' || key[0] > 'z' {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		if !((c >= 'a' && c <= 'z') || c == '-') {
+			return false
+		}
+	}
+	return key[len(key)-1] != '-'
+}
+
 // usageDefDescCol reports the 0-based display column where a definition
 // line's description starts: leading spaces, then a key column, then at
 // least two spaces. The key column is a flag list ("--compare MODE",
@@ -185,7 +204,7 @@ func usageDefDescCol(ln string, width int) int {
 		return 0
 	}
 	key := rest[:k]
-	if !strings.HasPrefix(key, "-") && !isUsageVarKey(rest) && !strings.HasPrefix(key, "diffwalk ") && key != "diffwalk" {
+	if !strings.HasPrefix(key, "-") && !isUsageVarKey(rest) && !strings.HasPrefix(key, "diffwalk ") && key != "diffwalk" && !isUsageCommandKey(key) {
 		return 0
 	}
 	j := k
