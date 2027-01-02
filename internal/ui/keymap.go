@@ -287,6 +287,7 @@ var keymap = []keyEntry{
 	{ID: "comments-send", HelpSec: secComments, ReadmeSec: rmComments, Keys: "Y", ReadmeKeys: "`Y`", Long: "send open comments to a running Claude Code session (with a text or state filter: the visible rows)", Usage: true, Ctx: ctxComments, Bindings: []keyBinding{bindKey(model.commentsSend, "Y")}},
 	{ID: "comments-reload", HelpSec: secComments, ReadmeSec: rmComments, Keys: "r", ReadmeKeys: "`r`", HintKey: "r", Short: "reload", Long: "reload the change list and re-read comments and outdated state, keeping the filter, sort and selected comment", Usage: true, Ctx: ctxComments, Bindings: []keyBinding{bindKey(model.commentsReload, "r")}},
 	{ID: "comments-cancel", HelpSec: secComments, ReadmeSec: rmComments, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "esc", Short: "back", Long: "clear a kept filter first, otherwise back to the tree", Usage: true},
+	{ID: "comments-help", Keys: "?", ReadmeKeys: "`?`", HintKey: "?", Short: "help", Long: "show the keymap", Usage: false},
 	{ID: "claude-move", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "↑↓ j k", ReadmeKeys: "`↑` `↓` / `k` `j` / `g` `G`", HintKey: "↑↓", Short: "move", Long: "move between running sessions", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeMove, "up", "k", "down", "j", "home", "g", "end", "G")}},
 	{ID: "claude-half-down", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "ctrl+d pgdown", ReadmeKeys: "`Ctrl+D` / `PgDn`", Long: "half page down", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeHalfPage, "ctrl+d", "pgdown")}},
 	{ID: "claude-half-up", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "ctrl+u pgup", ReadmeKeys: "`Ctrl+U` / `PgUp`", Long: "half page up", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeHalfPage, "ctrl+u", "pgup")}},
@@ -294,6 +295,7 @@ var keymap = []keyEntry{
 	{ID: "claude-filter", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "/", ReadmeKeys: "`/`", HintKey: "/", Short: "filter", Long: "filter sessions by name, path or session id: space-separated terms all match (AND), !term excludes; type to filter, Enter keeps, Esc clears", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeStartFilter, "/")}},
 	{ID: "claude-rescan", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "r", ReadmeKeys: "`r`", HintKey: "r", Short: "rescan", Long: "rescan running sessions", Usage: true, Ctx: ctxClaude, Bindings: []keyBinding{bindKey(model.claudeRescan, "r")}},
 	{ID: "claude-cancel", HelpSec: secClaude, ReadmeSec: rmClaude, Keys: "esc q", ReadmeKeys: "`Esc` / `q`", HintKey: "esc", Short: "cancel", Long: "back to the previous page without sending (clears a kept filter first)", Usage: true},
+	{ID: "claude-help", Keys: "?", ReadmeKeys: "`?`", HintKey: "?", Short: "help", Long: "show the keymap", Usage: false},
 
 	// ---- mouse ----
 	{ID: "mouse-click", HelpSec: secMouse, ReadmeSec: rmMouse, Keys: "click", ReadmeKeys: "Click", Long: "select a row; double-click it to open the diff or fold the directory; in the ref picker, click a branch to load its commits", Usage: true},

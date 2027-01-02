@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lonsty/diffwalk/internal/diff"
@@ -160,10 +161,53 @@ func TestPageHintsByteStable(t *testing.T) {
 		check("repo-filter-mode", func(m *model) { m.cur = pageRepo; m.rps.filterMode = true }, filterHint)
 		check("claude-default", func(m *model) { m.cur = pageClaude }, func(m model) string {
 			return hintGroup(
-				m.hintFor("claude-move"), m.hintFor("claude-filter"), m.hintFor("claude-send"), m.hintFor("claude-rescan"), m.hintFor("claude-cancel"),
+				m.hintFor("claude-move"), m.hintFor("claude-filter"), m.hintFor("claude-send"), m.hintFor("claude-rescan"), m.hintFor("claude-help"), m.hintFor("claude-cancel"),
 			)
 		})
+		commentsDefault := func(m model) string {
+			// commentsSortHint is skipped when the sort is path (the default).
+			return hintGroup(
+				m.hintFor("comments-move"), m.hintFor("comments-open"), m.hintFor("comments-filter"),
+				m.hintFor("comments-help"), m.hintFor("comments-reload"), m.hintFor("comments-resolve"),
+				m.hintFor("comments-delete"), m.hintFor("comments-cancel"),
+			)
+		}
+		claudeDefault := func(m model) string {
+			return hintGroup(
+				m.hintFor("claude-move"), m.hintFor("claude-filter"), m.hintFor("claude-send"),
+				m.hintFor("claude-rescan"), m.hintFor("claude-help"), m.hintFor("claude-cancel"),
+			)
+		}
+		check("comments-default", func(m *model) { m.cur = pageComments }, commentsDefault)
+		check("claude-default", func(m *model) { m.cur = pageClaude }, claudeDefault)
 		check("claude-filter-mode", func(m *model) { m.cur = pageClaude; m.claudePage.filterMode = true }, filterHint)
+		// The page's real Hint output (not the test's expected string) must
+		// carry the ? help keycap on both pages.
+		for _, tc := range []struct {
+			name string
+			cur  page
+		}{{"comments", pageComments}, {"claude", pageClaude}} {
+			m := base
+			m.cur = tc.cur
+			var actual string
+			switch tc.cur {
+			case pageComments:
+				actual = commentsDefault(m)
+			case pageClaude:
+				actual = claudeDefault(m)
+			}
+			// Compare against the page spec's Hint, then require ? help in it.
+			h := m.pageSpec().Hint
+			if h == nil {
+				t.Fatalf("%s: page has no Hint", tc.name)
+			}
+			if got := h(m); got != actual {
+				t.Fatalf("%s: Hint mismatch", tc.name)
+			}
+			if !strings.Contains(stripANSI(actual), "? help") {
+				t.Fatalf("%s default hint missing ? help", tc.name)
+			}
+		}
 		check("help-default", func(m *model) { m.showHelp = true }, func(m model) string {
 			if m.helpTotalLines() > m.bodyHeight() {
 				return hintGroup(m.hintFor("help-search"), m.hintFor("help-scroll"), m.hintFor("help-sections"), m.hintFor("help-close"))

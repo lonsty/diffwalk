@@ -761,7 +761,7 @@ func init() {
 			if m.pendingConfirm == confirmDeleteComment || m.pendingConfirm == confirmDeleteComments {
 				return m.hintGroupItems(hint("confirm-delete"), hint("confirm-cancel"))
 			}
-			return m.hintGroupItems(hint("comments-move"), hint("comments-open"), hint("comments-filter"), commentsSortHint(m), hint("comments-reload"), hint("comments-resolve"), hint("comments-delete"), hint("comments-cancel"))
+			return m.hintGroupItems(hint("comments-move"), hint("comments-open"), hint("comments-filter"), hint("comments-help"), commentsSortHint(m), hint("comments-reload"), hint("comments-resolve"), hint("comments-delete"), hint("comments-cancel"))
 		},
 		Tail: func(m model) string {
 			vis := m.commentsVisibleCached()
@@ -842,6 +842,7 @@ func init() {
 				hint("claude-filter"),
 				hint("claude-send"),
 				hint("claude-rescan"),
+				hint("claude-help"),
 				hint("claude-cancel"),
 			)
 		},
