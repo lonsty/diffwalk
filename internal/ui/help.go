@@ -59,9 +59,6 @@ func (m model) computeHelpLinesDisplay(q, raw string) (lines []string, noMatch b
 }
 
 // helpSectionGuide renders the one-line section index shown at the top of the
-// unfiltered help overlay (k9s/less style): every section name joined with a
-// dim middle dot, so the reader knows what sections exist before scrolling.
-// helpSectionGuide renders the one-line section index shown at the top of the
 // unfiltered help overlay (k9s/less style): every section name (short labels)
 // joined with a dim middle dot and clipped to the terminal width.
 func (m model) helpSectionGuide() string {

@@ -157,10 +157,10 @@ func styleUsageDefinition(ln string) string {
 	return ln[:2] + usageBoldCyan + ln[2:end] + usageReset + ln[end:]
 }
 
-// colorizeKeymapUsage styles the "help keys" reference: its "keys:" title and
-// "  section:" headings bold cyan, the key column bold cyan, descriptions
-// plain and indented notes dim. descCol is the display column where
-// descriptions start (four-space indent plus the key column).
+// colorizeKeymapUsage styles the "help keys" reference: the title line bold,
+// the "KEYS" block heading and "  section:" headings bold cyan, the key column
+// bold cyan, descriptions plain and indented notes dim. descCol is the display
+// column where descriptions start (four-space indent plus the key column).
 func colorizeKeymapUsage(plain string, descCol int) string {
 	lines := strings.Split(plain, "\n")
 	var b strings.Builder
@@ -170,7 +170,9 @@ func colorizeKeymapUsage(plain string, descCol int) string {
 		}
 		lead := usageLeadingSpaces(ln)
 		switch {
-		case ln == "keys:" || (lead == 2 && strings.HasSuffix(ln, ":")):
+		case i == 0 && strings.Contains(ln, " — "):
+			b.WriteString(usageBold + ln + usageReset)
+		case ln == "KEYS" || ln == "keys:" || (lead == 2 && strings.HasSuffix(ln, ":")):
 			b.WriteString(usageBoldCyan + ln + usageReset)
 		case descCol > 0 && lead == 4 && len(ln) > 4:
 			keyEnd := usageColumnOffset(ln, 4, descCol)

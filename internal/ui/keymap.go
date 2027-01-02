@@ -417,6 +417,29 @@ func helpKeyWidth() int {
 	return helpKeyWidthCached
 }
 
+// wrapHeading hard-wraps a long plain line to width columns (word boundaries),
+// keeping every word so the sections index never drops a section name.
+func wrapHeading(s string, width int) string {
+	words := strings.Fields(s)
+	if len(words) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	line := words[0]
+	for _, w := range words[1:] {
+		if vw(line)+1+vw(w) > width {
+			b.WriteString(line)
+			b.WriteString("\n")
+			line = w
+			continue
+		}
+		line += " " + w
+	}
+	b.WriteString(line)
+	b.WriteString("\n")
+	return b.String()
+}
+
 // helpSections is the order the help page lists the keymap sections in.
 var helpSections = []string{secNav, secTree, secRepo, secPicker, secDiff, secEditor, secComments, secClaude, secHelp, secMouse}
 
@@ -652,7 +675,9 @@ func KeymapUsageTextAt(width int) string {
 		wrapW = 8
 	}
 	var b strings.Builder
-	b.WriteString("keys:\n")
+	b.WriteString("diffwalk keys — full TUI key reference\n\n")
+	b.WriteString(wrapHeading("sections: "+strings.Join(helpSections, " · "), width))
+	b.WriteString("\nKEYS\n")
 	first := true
 	for _, sec := range helpSections {
 		entries := make([]keyEntry, 0, len(keymapSectionIdx[sec]))

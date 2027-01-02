@@ -124,8 +124,11 @@ func TestColorizeKeymapUsage(t *testing.T) {
 	if got := stripUsageANSI(styled); got != plain {
 		t.Fatalf("colorizeKeymapUsage changed the visible text")
 	}
-	if !strings.Contains(styled, usageBoldCyan+"keys:"+usageReset) {
-		t.Fatalf("keys: title not styled")
+	if !strings.Contains(styled, usageBold+"diffwalk keys — full TUI key reference"+usageReset) {
+		t.Fatalf("title line not styled")
+	}
+	if !strings.Contains(styled, usageBoldCyan+"KEYS"+usageReset) {
+		t.Fatalf("KEYS heading not styled")
 	}
 	if !strings.Contains(styled, usageBoldCyan+"  navigation:"+usageReset) {
 		t.Fatalf("section heading not styled")

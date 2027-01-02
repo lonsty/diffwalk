@@ -28,7 +28,7 @@ func TestHelpSubcommandTopics(t *testing.T) {
 			t.Fatalf("help missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "keys:") {
+	if strings.HasPrefix(out, "diffwalk keys —") || strings.Contains(out, "\nKEYS\n") || strings.Contains(out, "  navigation:\n") {
 		t.Fatal("top-level help must not dump the keymap")
 	}
 	// Every command group resolves to the same usage its --help prints.
@@ -91,7 +91,8 @@ func TestHelpSubcommandTopics(t *testing.T) {
 	}
 	// help keys: full key reference with the same entries as the keymap usage.
 	code, out, errs = runHelp(t, "keys")
-	if code != 0 || errs != "" || !strings.HasPrefix(out, "keys:\n") || !strings.Contains(out, "  tree:\n") || !strings.Contains(out, "  diff:\n") {
+	flatKeys := strings.Join(strings.Fields(out), " ")
+	if code != 0 || errs != "" || !strings.HasPrefix(out, "diffwalk keys — full TUI key reference\n\nsections: ") || !strings.Contains(flatKeys, "sections: navigation · tree · repo picker · ref picker · diff · comment editor · comments · claude sessions · help · mouse KEYS") || !strings.Contains(out, "  tree:\n") || !strings.Contains(out, "  diff:\n") {
 		t.Fatalf("help keys: code=%d stderr=%q out=%.120q", code, errs, out)
 	}
 	code, out2, _ := runHelp(t, "keys")
@@ -131,7 +132,7 @@ func TestHelpSubcommandErrors(t *testing.T) {
 	// topic after -- is a literal (so "-- keys" still prints the keys, while
 	// "-- --help" is an unknown topic, not the help flag).
 	code, out, errs = runHelp(t, "--", "keys")
-	if code != 0 || errs != "" || !strings.HasPrefix(out, "keys:\n") {
+	if code != 0 || errs != "" || !strings.HasPrefix(out, "diffwalk keys — full TUI key reference\n") {
 		t.Fatalf("-- keys: code=%d errs=%q out=%.60q", code, errs, out)
 	}
 	code, out, errs = runHelp(t, "--", "--help")

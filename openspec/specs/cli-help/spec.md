@@ -21,7 +21,7 @@ diffwalk 顶层层级帮助与 `diffwalk help` 子命令的输出契约：分区
 
 #### Scenario: help 分派到命令组
 - **WHEN** 用户运行 `diffwalk help`、`diffwalk help comment`、`diffwalk help mark list`、`diffwalk help keys`
-- **THEN** 分别输出顶层帮助、`diffwalk comment` 组 usage、`diffwalk mark` 组 usage 与含 `keys:` 及全部 Usage 键位条目的键位块，全部退出 0
+- **THEN** 分别输出顶层帮助、`diffwalk comment` 组 usage、`diffwalk mark` 组 usage 与含标题行、`sections:` 索引、`KEYS` 标题及全部 Usage 键位条目的键位块，全部退出 0
 
 #### Scenario: 未知主题
 - **WHEN** 用户运行 `diffwalk help nosuch`
@@ -51,7 +51,7 @@ diffwalk 顶层层级帮助与 `diffwalk help` 子命令的输出契约：分区
 
 #### Scenario: help keys 配色
 - **WHEN** 在支持颜色的终端运行 `diffwalk help keys`
-- **THEN** `keys:`、`  <section>:` 标题与键列加粗青色，缩进注释行 dim，各行显示宽度与纯文本一致
+- **THEN** 标题行加粗，`KEYS`、`  <section>:` 标题与键列加粗青色，缩进注释行 dim，各行显示宽度与纯文本一致
 
 ### Requirement: 未知子命令与 flag 的拼写建议
 未知子命令、未知 flag、未知 help topic 的 stderr 报错 SHALL 在存在足够接近的候选时追加 `did you mean` 建议（编辑距离阈值：按候选长度：候选 <=4 字符时距离 <=1、否则 <=2，最多 2 个），无近似候选时不追加；建议 MUST 不改变退出码（2）与 usage 输出。

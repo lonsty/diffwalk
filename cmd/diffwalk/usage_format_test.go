@@ -213,7 +213,7 @@ func TestUsageTopTextWrappedKeymap(t *testing.T) {
 			t.Fatalf("top usage missing %q", want)
 		}
 	}
-	if strings.Contains(flat, "keys:") || strings.Contains(flat, "while typing in a filter or search box") {
+	if strings.HasPrefix(flat, "diffwalk keys —") || strings.Contains(flat, "KEYS navigation:") || strings.Contains(flat, "  navigation: ") || strings.Contains(flat, "while typing in a filter or search box") {
 		t.Fatal("top usage must not dump the full keymap (use help keys)")
 	}
 }

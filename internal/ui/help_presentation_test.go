@@ -336,3 +336,42 @@ func TestHelpTabCyclesThroughAllSections(t *testing.T) {
 		}
 	}
 }
+
+// TestKeymapUsageHeader guards the "help keys" page opens with a title line, a
+// sections index in helpSections order and a KEYS heading before the rows.
+func TestKeymapUsageHeader(t *testing.T) {
+	usage := KeymapUsageTextAt(100)
+	lines := strings.Split(usage, "\n")
+	if lines[0] != "diffwalk keys — full TUI key reference" {
+		t.Fatalf("first line = %q", lines[0])
+	}
+	joined := strings.Join(strings.Fields(usage), " ")
+	idx := strings.Index(joined, "sections: ")
+	if idx < 0 {
+		t.Fatalf("missing sections index:\n%s", usage)
+	}
+	rest := joined[idx+len("sections: "):]
+	for _, sec := range helpSections {
+		at := strings.Index(rest, sec)
+		if at < 0 {
+			t.Fatalf("sections index missing %q: %q", sec, rest)
+		}
+		rest = rest[at+len(sec):]
+	}
+	if !strings.Contains(joined, "mouse KEYS") || !strings.Contains(joined, "KEYS navigation:") {
+		t.Fatalf("KEYS heading not between index and rows:\n%s", usage)
+	}
+	// The index wraps without truncation at narrow widths.
+	narrow := KeymapUsageTextAt(50)
+	for _, ln := range strings.Split(strings.TrimRight(narrow, "\n"), "\n") {
+		if vw(ln) > 50 {
+			t.Fatalf("narrow line overflows: %q", ln)
+		}
+	}
+	flat := strings.Join(strings.Fields(narrow), " ")
+	for _, sec := range helpSections {
+		if !strings.Contains(flat, sec) {
+			t.Fatalf("narrow usage lost section %q", sec)
+		}
+	}
+}

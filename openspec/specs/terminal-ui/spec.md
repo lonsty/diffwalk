@@ -2391,11 +2391,11 @@ TUI 的 `?` 帮助 overlay SHALL 以紧凑着色标签显示各分区标题（�
 - **THEN** 滚动位置跳到下一个分区标题处；再按 `shift+tab` 回到上一个分区
 
 ### Requirement: help keys 与 --help 输出稳定
-TUI 帮助 overlay 的改版 MUST NOT 改变 `diffwalk help keys` / `KeymapUsageTextAt` 的文本格式与内容（`--help` 键表与 README 键表继续同步）；新增帮助专用键 `help-sections` MUST 不进入 `--help` 键表（`Usage: false`）。
+TUI 帮助 overlay 的改版 MUST NOT 改变 `diffwalk help keys` / `KeymapUsageTextAt` 的键位条目、顺序与描述（`--help` 键表与 README 键表继续同步）；新增帮助专用键 `help-sections` MUST 不进入 `--help` 键表（`Usage: false`）。
 
-#### Scenario: help keys 不变
+#### Scenario: help keys 头部稳定
 - **WHEN** 运行 `diffwalk help keys`
-- **THEN** 输出仍为 `keys:` 开头的纯文本键表，不含 `tab sections` 行
+- **THEN** 输出以标题行 `diffwalk keys — full TUI key reference`、分区索引行与 `KEYS` 标题开头，其后是纯文本键表，不含 `tab sections` 行
 
 ### Requirement: 空状态层级与配色统一
 系统 SHALL 以统一三层结构展示各页空状态块（标题、原因说明、动作行）：标题 SHALL 粗体并使用 `theme.Accent`（加载失败块保留 `theme.Deleted`），原因说明使用 `theme.Dim`，动作行按 ` · ` 分隔的每个 token 中真实键帽使用粗体 `theme.Body`（`type ...` 输入提示为弱化占位词，不作键帽）、说明使用 `theme.Faint`。普通页（文件树、仓库选择、Claude 会话、diff 空态/错误块）的空状态块 MUST 保持原有行数与居中布局；评论总览空态与无匹配可补齐为三行（标题、原因、动作），其新增原因与动作文案以本需求为准；其余既有纯文本与键位文案 MUST 保持不变。各行 MUST 按终端可见宽度裁剪且不得超过终端宽度；帮助页无匹配说明按宽度换行并保持 ` · ` 分隔；monochrome 主题 MUST 只使用粗体、不输出颜色 SGR。

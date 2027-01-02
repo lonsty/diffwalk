@@ -854,7 +854,9 @@ too short for it and closes with `Esc`.
 command, modelled on `gh --help` and `bat --help`; it points at
 `diffwalk <command> --help` and does not dump the keymap. The full key
 reference lives in `diffwalk help keys` (the same single-source table as the
-`?` overlay and the README key tables below); `diffwalk help <command>`
+`?` overlay and the README key tables below; it opens with a title line and
+a `sections: …` index of the same section order as the `?` guide, then a
+`KEYS` heading and the per-section rows); `diffwalk help <command>`
 prints a command group's usage. Every usage text wraps to the output width:
 `COLUMNS` when set (clamped to 60–120), otherwise 100 columns. Long synopsis
 lines break between `[...]` option groups (continuation rows indented four
