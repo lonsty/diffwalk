@@ -870,7 +870,13 @@ you mean --json or --jsonl?)`; exit code stays 2 and a far-off name suggests
 nothing. The same applies to top-level options: `diffwalk -V` prints
 `unknown option: -V (did you mean -v or --version?)` and `Run "diffwalk --help" for usage.`
 (exit 2) instead of forwarding the flag to git; `--` ends option parsing so a
-ref starting with `-` can still be given.
+ref starting with `-` can still be given. A first positional that is not a
+resolvable base ref (for example the misspelled subcommand `diffwalk commet`)
+fails the same way with `unknown subcommand or ref: "commet" (did you mean
+"comment"?)` and the help hint (exit 2) instead of git's `unknown revision`
+message; a branch, tag or rev expression with that name is still accepted as
+a ref, and after `--` a ref whose name starts with `-` is resolved to its
+commit hash before it reaches git.
 
 On a colour terminal (not redirected, `NO_COLOR` unset) the help is styled in
 the same two-tone scheme as clap/gh: the title line is bold, the upper-case
@@ -897,9 +903,12 @@ hint (`type n  ⏎ apply  Esc cancel`). A confirmation prompt (deleting a commen
 batch, generating the default ignore config, discarding or quitting a modified
 editor) shows a coloured `[confirm]` badge at the left — red for deletions,
 amber for the rest — and the question in the same warning colour followed by
-keycap actions (`d confirm · any other key cancel`). Short-lived operation messages use the
-neutral body colour, disappear on their own after about 3 seconds; errors stay
-until a later successful action clears them. The right-hand position/count
+keycap actions (`d confirm · any other key cancel`). Short-lived notices are colour-coded
+by outcome — failures in red, refusals, no-ops and cancellations in amber,
+successful actions (copied, exported, marked, cleared, bookmarked, sent,
+updated from editor, fetch results, …) in green, and anything else in the neutral body colour; they
+disappear on their own after about 3 seconds, while errors stay until a later
+successful action clears them. The right-hand position/count
 readout stays visible (including the ref picker's focused-column
 `cursor/total` and filter count).
 

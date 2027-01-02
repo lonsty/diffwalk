@@ -297,6 +297,10 @@ func (r *Repository) DiffRange(mode CompareMode, base, head string) ([]string, e
 	if base == "" {
 		return []string{"HEAD"}, nil // no base: working tree vs HEAD
 	}
+	// A ref starting with "-" (e.g. a branch named "-foo" given after "--")
+	// would be parsed by git diff as an option; resolve it to its commit hash.
+	base = r.dashSafeRev(base)
+	head = r.dashSafeRev(head)
 	if mode == CompareTwoDot {
 		if head == "" {
 			return []string{base}, nil // base vs the working tree
@@ -313,10 +317,25 @@ func (r *Repository) DiffRange(mode CompareMode, base, head string) ([]string, e
 	return []string{mb, head}, nil
 }
 
+// dashSafeRev returns rev unchanged unless it starts with "-", in which case
+// it resolves to the full commit hash (or returns rev unchanged when it does
+// not resolve, letting git report the problem).
+func (r *Repository) dashSafeRev(rev string) string {
+	if !strings.HasPrefix(rev, "-") {
+		return rev
+	}
+	if full, ok := r.ResolveAfterDashDash(rev); ok {
+		return full
+	}
+	return rev
+}
+
 // MergeBase resolves the fork point of two refs. `to` empty means HEAD.
 // Without it, comparing against a branch that has moved would also show
 // every commit that branch gained since the fork — not just our changes.
 func (r *Repository) MergeBase(from, to string) (string, error) {
+	from = r.dashSafeRev(from)
+	to = r.dashSafeRev(to)
 	if to == "" {
 		to = "HEAD"
 	}
@@ -329,6 +348,55 @@ func (r *Repository) MergeBase(from, to string) (string, error) {
 		return out, nil
 	}
 	return "", fmt.Errorf("unknown ref %q", from)
+}
+
+// IsRef reports whether name resolves to a commit or a tree-ish: a branch,
+// tag, commit, remote-tracking ref or any revision expression git accepts.
+// Callers use it to tell a misspelled subcommand from a ref that happens to
+// share a name with a subcommand.
+func (r *Repository) IsRef(name string) bool {
+	if name == "" {
+		return false
+	}
+	// A range ("a..b" / "a...b") is two refs git accepts in a diff range: both
+	// sides must resolve (an empty side means HEAD).
+	if strings.Contains(name, "..") {
+		sep := ".."
+		if strings.Contains(name, "...") {
+			sep = "..."
+		}
+		parts := strings.SplitN(name, sep, 2)
+		for _, part := range parts {
+			if part != "" && !r.IsRef(part) {
+				return false
+			}
+		}
+		return true
+	}
+	out, err := r.Out("rev-parse", "--verify", "--quiet", "--end-of-options", name+"^{commit}")
+	if err == nil && out != "" {
+		return true
+	}
+	// Tree-ish / revision expressions such as "master:" or a tree object
+	// resolve without ^{commit}; accept any single object rev-parse verifies.
+	out, err = r.Out("rev-parse", "--verify", "--quiet", "--end-of-options", name)
+	return err == nil && out != ""
+}
+
+// ResolveAfterDashDash resolves name (given after the caller's "--") to a
+// full commit hash. Such a name may start with "-" (a branch like "-foo"),
+// which git diff would otherwise parse as an option; resolving it to the hash
+// keeps every later git call free of the leading dash. ok is false when name
+// is not a revision.
+func (r *Repository) ResolveAfterDashDash(name string) (string, bool) {
+	if name == "" {
+		return "", false
+	}
+	out, err := r.Out("rev-parse", "--verify", "--quiet", "--end-of-options", name+"^{commit}")
+	if err != nil || out == "" {
+		return "", false
+	}
+	return out, true
 }
 
 // AutoBase picks a base when none was given.

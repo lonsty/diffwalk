@@ -54,9 +54,50 @@ func (m model) statusBarText() (text, color string) {
 		}
 	}
 	if m.notice != "" {
-		return m.notice, m.theme.Body
+		return m.notice, m.noticeColor(m.notice)
 	}
 	return "", ""
+}
+
+// noticeColor picks the semantic colour of a transient status-bar notice
+// from its text: failures are red (Deleted), refusals / no-ops / cancellations
+// amber (Modified), successes green (Added), and anything else stays neutral
+// (Body). The mono theme has no colours, so fg degrades to plain text.
+func (m model) noticeColor(text string) string {
+	// A mid-sentence refusal ("this line cannot be commented", "resolved
+	// outdated comment cannot be attached") wins over a success-looking verb,
+	// while a leading "cannot" is a failure (checked below).
+	if strings.Contains(text, " cannot ") {
+		return m.theme.Modified
+	}
+	// Stable leading verbs win over broad Contains checks, so a successful
+	// action whose path or trailing warning mentions "error"/"failed" (e.g.
+	// "exported 2 comments to clipboard; copy failed: ...") keeps its success
+	// colour.
+	for _, prefix := range []string{
+		"copied", "exported", "cleared", "marked", "unmarked", "unreviewed",
+		"bookmarked", "unbookmarked", "reattached", "updated from editor",
+		"ignore rules written", "sent", "deleted", "resolved", "reopened",
+		"replied", "edited", "fetch: refs updated", "fetch: up to date",
+	} {
+		if strings.HasPrefix(text, prefix) {
+			return m.theme.Added
+		}
+	}
+	switch {
+	case strings.Contains(text, "failed") || strings.Contains(text, "error") ||
+		strings.HasPrefix(text, "could not") || strings.HasPrefix(text, "cannot") ||
+		strings.HasPrefix(text, "history:"):
+		return m.theme.Deleted
+	case strings.HasPrefix(text, "no ") || strings.HasPrefix(text, "nothing ") ||
+		strings.HasPrefix(text, "already ") || strings.HasPrefix(text, "not ") ||
+		strings.HasPrefix(text, "cannot ") || strings.HasPrefix(text, "does not ") ||
+		strings.Contains(text, " is not ") || strings.Contains(text, " does not exist") ||
+		strings.Contains(text, " not found") || strings.Contains(text, "already has") ||
+		strings.HasSuffix(text, " cancelled"):
+		return m.theme.Modified
+	}
+	return m.theme.Body
 }
 
 // confirmParts returns the structured confirmation prompt: question, confirm
