@@ -2270,6 +2270,19 @@ repository picker shows the scan root there instead. The footer is a
 btop-style keycap bar with the primary keys for the current page; the full
 keymap is on `?`.
 
+### Empty states share one hierarchy
+
+Every page's empty state — no changes, no files match, no comments, no
+running Claude sessions, no repositories found, help search with no match and
+the diff failure block — uses the same three-line hierarchy: a bold headline
+in the accent colour (the error colour for a failed diff load), a dim line
+explaining why the page is empty, and a faint action row whose keycaps are
+bold body text (`u show all files`, `W show them`, `r retry`, `f switch whole
+file`, `esc clear filter`). The block stays centred in its region, keeps its
+three rows, and each line is clipped to the terminal width so narrow
+terminals never overflow; with `NO_COLOR` the colours drop while the bold
+headline and bold action keycaps remain.
+
 ### Status is letters, icons are file types
 
 Change status is `A` / `M` / `D` / `R` / `?`. Untracked files get their own

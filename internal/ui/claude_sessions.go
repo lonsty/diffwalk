@@ -353,20 +353,19 @@ func (m model) viewClaudePicker() string {
 			if s.filterMode {
 				hint = "type to filter · ⏎ keep · esc clear"
 			}
-			lines = append(lines, centerBlock([]string{
-				fg(m.theme.Body, "no sessions match \""+s.filter+"\""),
-				fg(m.theme.Faint, hint),
-			}, w, bodyH)...)
+			lines = append(lines, centerBlock(m.emptyStateLines(
+				"no sessions match \""+s.filter+"\"",
+				"sessions match by name, path or session id; !term excludes",
+				hint, w), w, bodyH)...)
 		} else {
 			hint := "r rescan · esc back"
 			if m.claudeFilterActive() {
 				hint = "esc clear filter · r rescan"
 			}
-			lines = append(lines, centerBlock([]string{
-				fg(m.theme.Body, "no running Claude sessions"),
-				fg(m.theme.Dim, "only sessions already open in Claude Code can receive comments"),
-				fg(m.theme.Faint, hint),
-			}, w, bodyH)...)
+			lines = append(lines, centerBlock(m.emptyStateLines(
+				"no running Claude sessions",
+				"only sessions already open in Claude Code can receive comments",
+				hint, w), w, bodyH)...)
 		}
 	}
 	for i := start; i < len(visible) && len(lines) < bodyH; i++ {

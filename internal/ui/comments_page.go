@@ -1076,15 +1076,20 @@ func (m model) viewComments() string {
 				hint = "Esc clear state filter"
 			}
 			msg := m.commentsNoMatchText()
-			lines = append(lines, centerBlock([]string{
-				fg(m.theme.Body, msg),
-				fg(m.theme.Faint, hint),
-			}, w, bodyH)...)
+			detail := "comments match path, text and author; !term excludes"
+			if s.filterMode {
+				detail = "filter is active: type to narrow, ⏎ keeps it, esc clears"
+			} else if !m.commentFilterActive() {
+				detail = "the state filter hides every comment in this range"
+			} else if m.commentsStateFiltered() {
+				detail = "the text and state filters together hide every comment; esc clears the text filter first"
+			}
+			lines = append(lines, centerBlock(m.emptyStateLines(msg, detail, hint, w), w, bodyH)...)
 		} else {
-			lines = append(lines, centerBlock([]string{
-				fg(m.theme.Body, "no comments"),
-				fg(m.theme.Dim, "comments made in the diff page show up here"),
-			}, w, bodyH)...)
+			lines = append(lines, centerBlock(m.emptyStateLines(
+				"no comments",
+				"comments made in the diff page show up here",
+				"esc back", w), w, bodyH)...)
 		}
 	}
 	for i := start; i < len(vis) && len(lines) < bodyH; i++ {

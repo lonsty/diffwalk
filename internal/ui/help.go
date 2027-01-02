@@ -159,19 +159,21 @@ func joinHelpBlocks(keymapLines, legend []string) []string {
 // keymap entry or repo-status legend row. Its lines have no leading indent so
 // viewHelp can centre the block in the body like every other empty state.
 func (m model) helpNoMatchLines(q string) []string {
-	msgs := []struct {
-		color string
-		text  string
-	}{
-		{m.theme.Body, "no keys match \"" + q + "\""},
-		{m.theme.Dim, "help search is case-insensitive; space-separated terms must all match, !term excludes"},
-		{m.theme.Faint, "esc clear search · / edit search"},
+	wrapWidth := max(1, m.width-1)
+	head := "no keys match \"" + q + "\""
+	wrap := func(text string) []string {
+		return wrapTextLines(text, wrapWidth)
 	}
-	out := make([]string, 0, 4)
-	for _, msg := range msgs {
-		for _, wl := range wrapTextLines(msg.text, max(1, m.width-1)) {
-			out = append(out, fg(msg.color, wl))
-		}
+	headLines := wrap(head)
+	out := make([]string, 0, len(headLines)+4)
+	for _, wl := range headLines {
+		out = append(out, bold(fg(m.theme.Accent, wl)))
+	}
+	for _, wl := range wrap("help search is case-insensitive; space-separated terms must all match, !term excludes") {
+		out = append(out, fg(m.theme.Dim, wl))
+	}
+	for _, ln := range m.emptyStateWrappedActions("esc clear search · / edit search", wrapWidth) {
+		out = append(out, ln)
 	}
 	return out
 }

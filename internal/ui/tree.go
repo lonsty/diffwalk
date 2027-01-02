@@ -595,12 +595,12 @@ func (m model) emptyRangeSummary() string {
 }
 
 func (m model) emptyTreeLines() []string {
+	w := m.width
 	if treeFilterActive(m) && len(m.rows) == 0 {
-		return []string{
-			fg(m.theme.Body, "no files match \""+m.filter+"\""),
-			fg(m.theme.Dim, "path filter is case-insensitive; space-separated terms must all match, !term excludes"),
-			fg(m.theme.Faint, "esc clear filter · / edit filter"),
-		}
+		return m.emptyStateLines(
+			"no files match \""+m.filter+"\"",
+			"path filter is case-insensitive; space-separated terms must all match, !term excludes",
+			"esc clear filter · / edit filter", w)
 	}
 	hidden := 0
 	visibleIgnoringRev := 0
@@ -622,24 +622,21 @@ func (m model) emptyTreeLines() []string {
 			// The ignore-whitespace view dropped every listed file but the full
 			// change set could not be listed to count them; do not claim the
 			// tree is clean.
-			return []string{
-				fg(m.theme.Body, "no visible changes"),
-				fg(m.theme.Dim, "the ignore-whitespace view is on and hidden files could not be counted"),
-				fg(m.theme.Faint, "W show them · b choose another base · h choose another head · r reload"),
-			}
+			return m.emptyStateLines(
+				"no visible changes",
+				"the ignore-whitespace view is on and hidden files could not be counted",
+				"W show them · b choose another base · h choose another head · r reload", w)
 		}
 		if wsHidden > 0 {
-			return []string{
-				fg(m.theme.Body, fmt.Sprintf("only whitespace-only changes (%d hidden)", wsHidden)),
-				fg(m.theme.Dim, "git diff -w hides whitespace-only files"),
-				fg(m.theme.Faint, "W show them · b choose another base · h choose another head"),
-			}
+			return m.emptyStateLines(
+				fmt.Sprintf("only whitespace-only changes (%d hidden)", wsHidden),
+				"git diff -w hides whitespace-only files",
+				"W show them · b choose another base · h choose another head", w)
 		}
-		return []string{
-			fg(m.theme.Body, "no changes"),
-			fg(m.theme.Dim, m.emptyRangeSummary()),
-			fg(m.theme.Faint, "b choose another base · h choose another head · r reload"),
-		}
+		return m.emptyStateLines(
+			"no changes",
+			m.emptyRangeSummary(),
+			"b choose another base · h choose another head · r reload", w)
 	}
 	// A reviewed filter that hides every otherwise-visible file gets its own
 	// message telling the user how to clear it. When no file survives the
@@ -658,25 +655,18 @@ func (m model) emptyTreeLines() []string {
 		case filterBookmarked:
 			head, dim = "no bookmarked files", "the tree shows only bookmarked files"
 		}
-		return []string{
-			fg(m.theme.Body, head),
-			fg(m.theme.Dim, dim),
-			fg(m.theme.Faint, "u show all files"),
-		}
+		return m.emptyStateLines(head, dim, "u show all files", w)
 	}
 	if wsHidden > 0 {
-		return []string{
-			fg(m.theme.Body, fmt.Sprintf("only low-attention or whitespace-only changes (%d hidden)", hidden+wsHidden)),
-			fg(m.theme.Dim, "low-attention files follow the ignore rules · git diff -w hides whitespace-only files"),
-			fg(m.theme.Faint, "a include low-attention · W show whitespace-only · b choose another base · h choose another head"),
-		}
+		return m.emptyStateLines(
+			fmt.Sprintf("only low-attention or whitespace-only changes (%d hidden)", hidden+wsHidden),
+			"low-attention files follow the ignore rules · git diff -w hides whitespace-only files",
+			"a include low-attention · W show whitespace-only · b choose another base · h choose another head", w)
 	}
-	head := fmt.Sprintf("only low-attention files changed (%d hidden)", hidden)
-	return []string{
-		fg(m.theme.Body, head),
-		fg(m.theme.Dim, "locked, generated and test files are filtered by the ignore rules"),
-		fg(m.theme.Faint, "a include them · I generate default ignore config (press twice) · b choose another base · h choose another head"),
-	}
+	return m.emptyStateLines(
+		fmt.Sprintf("only low-attention files changed (%d hidden)", hidden),
+		"locked, generated and test files are filtered by the ignore rules",
+		"a include them · I generate default ignore config (press twice) · b choose another base · h choose another head", w)
 }
 
 func (m model) counts() (files, reviewed, lowAttention int) {

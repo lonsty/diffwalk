@@ -2036,11 +2036,10 @@ func (m model) viewDiff() string {
 	// page (diffDisplay is empty on an error, so the normal loop draws
 	// nothing).
 	if m.diffErr != "" && !m.diffLoading {
-		view = append(view, centerBlock([]string{
-			fg(m.theme.Deleted, "diff failed: "+m.diffErr),
-			fg(m.theme.Dim, m.diffDetail()+" · "+m.diffMode()),
-			fg(m.theme.Faint, "r retry · Esc back"),
-		}, m.width, diffRows)...)
+		view = append(view, centerBlock(m.emptyStateErrorLines(
+			"diff failed: "+m.diffErr,
+			m.diffDetail()+" · "+m.diffMode(),
+			"r retry · Esc back", m.width), m.width, diffRows)...)
 		for len(view) < bodyH {
 			view = append(view, "")
 		}
@@ -2066,11 +2065,10 @@ func (m model) viewDiff() string {
 		}
 	}
 	if empty {
-		view = append(view, centerBlock([]string{
-			fg(m.theme.Body, "no changes in this file"),
-			fg(m.theme.Dim, m.diffDetail()+" · "+m.diffMode()),
-			fg(m.theme.Faint, "f switch whole file / changed hunks"),
-		}, m.width, diffRows)...)
+		view = append(view, centerBlock(m.emptyStateLines(
+			"no changes in this file",
+			m.diffDetail()+" · "+m.diffMode(),
+			"f switch whole file / changed hunks", m.width), m.width, diffRows)...)
 	} else {
 		var edLay editorBoxLayout
 		edLayDone := false

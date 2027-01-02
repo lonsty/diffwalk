@@ -681,17 +681,15 @@ func (m model) viewRepoPicker() string {
 		// Empty states are centred in the body like every other page.
 		var block []string
 		if q := strings.TrimSpace(p.filter); q != "" && len(p.tree) > 0 {
-			block = []string{
-				fg(m.theme.Body, "no repositories match \""+p.filter+"\""),
-				fg(m.theme.Dim, "repo filter is case-insensitive; space-separated terms must all match, !term excludes"),
-				fg(m.theme.Faint, "esc clear filter · / edit filter"),
-			}
+			block = m.emptyStateLines(
+				"no repositories match \""+p.filter+"\"",
+				"repo filter is case-insensitive; space-separated terms must all match, !term excludes",
+				"esc clear filter · / edit filter", w)
 		} else {
-			block = []string{
-				fg(m.theme.Body, "no repositories found"),
-				fg(m.theme.Dim, "scanned "+shortHome(p.root)+" up to two group levels deep"),
-				fg(m.theme.Faint, "r rescan · q quit"),
-			}
+			block = m.emptyStateLines(
+				"no repositories found",
+				"scanned "+shortHome(p.root)+" up to two group levels deep",
+				"r rescan · q quit", w)
 		}
 		lines = append(lines, centerBlock(block, w, bodyH)...)
 	}
