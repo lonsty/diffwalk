@@ -254,8 +254,9 @@ func TestHelpTitleSingularCount(t *testing.T) {
 }
 
 // TestHelpSectionGuideAndJump guards the unfiltered help overlay opens with
-// the one-line section guide, and tab / shift+tab jump between section
-// headers (wrapping), keeping the target header inside the viewport.
+// the section guide (wrapped to the terminal width), and tab / shift+tab jump
+// between section headers (wrapping), keeping the target header inside the
+// viewport.
 func TestHelpSectionGuideAndJump(t *testing.T) {
 	m := testModel(0)
 	m.width, m.height = 100, 20
@@ -264,8 +265,20 @@ func TestHelpSectionGuideAndJump(t *testing.T) {
 	if !strings.Contains(stripANSI(lines[0]), "sections:") || !strings.Contains(stripANSI(lines[0]), "navigation") {
 		t.Fatalf("help guide line missing at top: %q", stripANSI(lines[0]))
 	}
-	if stripANSI(lines[1]) != "" || !strings.HasPrefix(stripANSI(lines[2]), " ▸ ") {
-		t.Fatalf("one-line guide should be followed by a blank line and the first section header, got %q / %q", stripANSI(lines[1]), stripANSI(lines[2]))
+	// The guide wraps to the terminal width; find the blank line after it and
+	// require the first section header right after.
+	guideEnd := 0
+	for guideEnd < len(lines) && stripANSI(lines[guideEnd]) != "" {
+		guideEnd++
+	}
+	if guideEnd+1 >= len(lines) || !strings.HasPrefix(stripANSI(lines[guideEnd+1]), " ▸ ") {
+		t.Fatalf("guide should be followed by a blank line and the first section header, got %q", stripANSI(lines[guideEnd]))
+	}
+	guideText := strings.Join(strings.Fields(stripANSI(strings.Join(lines[:guideEnd], " "))), " ")
+	for _, label := range []string{"navigation", "tree", "repo", "refs", "diff", "editor", "comments", "claude", "help", "mouse", "status"} {
+		if !strings.Contains(guideText, label) {
+			t.Fatalf("guide missing section %q: %q", label, guideText)
+		}
 	}
 	// Tabbing moves to the next section header.
 	m = pressKey(m, "tab")
@@ -294,7 +307,7 @@ func TestHelpSectionGuideAndJump(t *testing.T) {
 
 // TestHelpTabCyclesThroughAllSections guards tab/shift+tab reach every
 // section (headers past maxOff clamp to the bottom) and wrap around, and
-// that the guide line never overflows tiny widths.
+// that the wrapped guide lines never overflow tiny widths.
 func TestHelpTabCyclesThroughAllSections(t *testing.T) {
 	m := testModel(0)
 	m.width, m.height = 100, 20
@@ -325,14 +338,29 @@ func TestHelpTabCyclesThroughAllSections(t *testing.T) {
 	if m.helpOff != maxOff {
 		t.Fatalf("shift+tab from top = %d, want bottom %d", m.helpOff, maxOff)
 	}
-	// The guide line clips to the terminal width instead of overflowing.
-	for _, w := range []int{2, 5, 10, 12, 20} {
+	// The guide wraps to the terminal width instead of overflowing, and every
+	// section name survives at usable widths.
+	for _, w := range []int{2, 5, 10, 12, 20, 40, 80, 100} {
 		tm := testModel(0)
 		tm.width, tm.height = w, 20
 		tm.showHelp = true
-		guide := tm.helpLines()[0]
-		if vw(stripANSI(guide)) > w {
-			t.Fatalf("width %d guide line overflows (%d): %q", w, vw(stripANSI(guide)), stripANSI(guide))
+		lines := tm.helpLines()
+		guideEnd := 0
+		for guideEnd < len(lines) && stripANSI(lines[guideEnd]) != "" {
+			guideEnd++
+		}
+		for i := 0; i < guideEnd; i++ {
+			if vw(stripANSI(lines[i])) > w {
+				t.Fatalf("width %d guide line overflows (%d): %q", w, vw(stripANSI(lines[i])), stripANSI(lines[i]))
+			}
+		}
+		if w >= 20 {
+			flat := strings.Join(strings.Fields(stripANSI(strings.Join(lines[:guideEnd], " "))), " ")
+			for _, label := range []string{"navigation", "tree", "repo", "refs", "diff", "editor", "comments", "claude", "help", "mouse", "status"} {
+				if !strings.Contains(flat, label) {
+					t.Fatalf("width %d guide lost section %q: %q", w, label, flat)
+				}
+			}
 		}
 	}
 }

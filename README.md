@@ -838,8 +838,10 @@ on); the branch column stays visible and one click or `Tab` away.
 The help screen (`?`) shows the same keymap (plus a `repo status` legend whose
 columns line up with the key columns): section headings are compact bold accent
 `▸ name` labels (no full-width rule), sections (and the legend) are separated
-by a blank line, and the unfiltered page opens with a one-line `sections:`
-guide listing every section. `Tab` / `Shift+Tab` jump to the next / previous
+by a blank line, and the unfiltered page opens with a `sections:` guide
+listing every section (wrapped to the terminal width, never clipped, with
+continuation rows indented under the `sections: ` prefix and a trailing
+` ·` marking each wrap). `Tab` / `Shift+Tab` jump to the next / previous
 section (wrapping); the footer shows `tab sections` alongside `/ search` and
 `esc close`. Keys are bold and indented note rows are dim. Long descriptions
 wrap to the terminal width with continuation lines aligned under the description

@@ -48,7 +48,8 @@ func (m model) computeHelpLinesDisplay(q, raw string) (lines []string, noMatch b
 		if len(body) == 0 {
 			return body, false
 		}
-		return append([]string{m.helpSectionGuide(), ""}, body...), false
+		guide := m.helpSectionGuideLines()
+		return append(append(guide, ""), body...), false
 	}
 	lines = m.helpKeymapLinesFor(q)
 	legend := m.repoStatusLegendFor(q)
@@ -58,10 +59,12 @@ func (m model) computeHelpLinesDisplay(q, raw string) (lines []string, noMatch b
 	return joinHelpBlocks(lines, legend), false
 }
 
-// helpSectionGuide renders the one-line section index shown at the top of the
+// helpSectionGuideLines renders the section index shown at the top of the
 // unfiltered help overlay (k9s/less style): every section name (short labels)
-// joined with a dim middle dot and clipped to the terminal width.
-func (m model) helpSectionGuide() string {
+// joined with a middle dot, wrapped to the terminal width so no section is
+// ever clipped, with continuation rows indented under the "sections: "
+// prefix. Every wrap keeps the " · " separator so rows read as one list.
+func (m model) helpSectionGuideLines() []string {
 	short := map[string]string{
 		secNav: "navigation", secTree: "tree", secRepo: "repo", secPicker: "refs",
 		secDiff: "diff", secEditor: "editor", secComments: "comments", secClaude: "claude",
@@ -72,8 +75,141 @@ func (m model) helpSectionGuide() string {
 		names = append(names, short[sec])
 	}
 	names = append(names, short[secRepoStat])
-	line := " " + fg(m.theme.Dim, "sections: ") + fg(m.theme.Body, strings.Join(names, " · "))
-	return trimWidth(line, m.width)
+	width := max(1, m.width)
+	lead := " "
+	if width <= vw(lead) {
+		// No room for the leading column: render bare rows clipped to width.
+		out := []string{trimWidth(fg(m.theme.Dim, "sections:"), width)}
+		for _, ln := range wrapGuideNames(names, width) {
+			out = append(out, trimWidth(fg(m.theme.Body, ln), width))
+		}
+		return out
+	}
+	prefix := "sections: "
+	indent := lead + strings.Repeat(" ", len(prefix))
+	avail := width - vw(lead) - vw(prefix)
+	maxName := 0
+	for _, n := range names {
+		if vw(n) > maxName {
+			maxName = vw(n)
+		}
+	}
+	if avail < 1 || avail < maxName {
+		// Too narrow to share a row with the prefix: put "sections:" on its
+		// own line (hard-wrapped if needed) and wrap the names over the full
+		// terminal width, so no name is split unless it alone exceeds width.
+		out := hardWrapText(lead, "sections:", width, fg(m.theme.Dim, "sections:"))
+		bodyW := width - vw(lead)
+		if bodyW < 1 {
+			return out
+		}
+		for _, ln := range wrapGuideNames(names, bodyW) {
+			out = append(out, trimWidth(lead+fg(m.theme.Body, ln), width))
+		}
+		return out
+	}
+	rows := wrapGuideNames(names, avail)
+	out := make([]string, 0, len(rows))
+	for i, ln := range rows {
+		line := indent + fg(m.theme.Body, ln)
+		if i == 0 {
+			line = lead + fg(m.theme.Dim, prefix) + fg(m.theme.Body, ln)
+		}
+		out = append(out, trimWidth(line, width))
+	}
+	return out
+}
+
+// hardWrapText wraps a plain label (label is the visible text, styled is its
+// styled form) over rows of at most width columns, prefixing every row with
+// lead. It splits rune by rune only when the label itself exceeds the width.
+func hardWrapText(lead, label string, width int, styled string) []string {
+	if vw(lead)+vw(label) <= width {
+		return []string{trimWidth(lead+styled, width)}
+	}
+	rs := []rune(label)
+	avail := max(1, width-vw(lead))
+	var out []string
+	for len(rs) > 0 {
+		n := 0
+		w := 0
+		for n < len(rs) && w+vw(string(rs[n])) <= avail {
+			w += vw(string(rs[n]))
+			n++
+		}
+		if n == 0 {
+			n = 1
+		}
+		out = append(out, trimWidth(lead+string(rs[:n]), width))
+		rs = rs[n:]
+	}
+	return out
+}
+
+// wrapGuideNames packs the section names into lines of at most width columns,
+// keeping the " · " separator between names intact by breaking before a name
+// that would overflow: a row that is followed by another row ends with " ·"
+// (or starts the next row with "· ") so the list stays visibly joined. A
+// single name wider than width gets its own hard-wrapped rows, never merged
+// with the following name.
+func wrapGuideNames(names []string, width int) []string {
+	if width < 1 {
+		width = 1
+	}
+	var rows []string
+	cur := ""
+	flush := func(next bool) {
+		if cur == "" {
+			return
+		}
+		if next && vw(cur)+2 <= width {
+			rows = append(rows, cur+" ·")
+		} else {
+			rows = append(rows, cur)
+		}
+		cur = ""
+	}
+	for i, name := range names {
+		hasNext := i < len(names)-1
+		add := name
+		if cur != "" {
+			add = " · " + name
+		}
+		if vw(cur)+vw(add) <= width {
+			cur += add
+			continue
+		}
+		if cur != "" {
+			flush(hasNext)
+		}
+		if vw(name) <= width {
+			cur = name
+			continue
+		}
+		// A single name wider than the row: hard-wrap it rune by rune and
+		// emit its fragments as their own rows, never merging with the next
+		// name.
+		rs := []rune(name)
+		for len(rs) > 0 {
+			n := 0
+			w := 0
+			for n < len(rs) && w+vw(string(rs[n])) <= width {
+				w += vw(string(rs[n]))
+				n++
+			}
+			if n == 0 {
+				n = 1
+			}
+			if n < len(rs) {
+				rows = append(rows, string(rs[:n]))
+			} else {
+				cur = string(rs[:n])
+			}
+			rs = rs[n:]
+		}
+	}
+	flush(false)
+	return rows
 }
 
 // helpSectionOffsets returns the line index of each section header in the
