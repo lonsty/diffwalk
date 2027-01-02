@@ -74,8 +74,15 @@ func TestCompletionShellSpecificShapes(t *testing.T) {
 		t.Fatalf("fish script disables file completion globally")
 	}
 	// fish lists `completion` exactly once as a subcommand candidate.
-	if strings.Count(fish, "-a 'completion doctor stats comment ignore mark bookmark config'") != 1 {
+	if strings.Count(fish, "-a 'completion doctor stats help version comment ignore mark bookmark config'") != 1 {
 		t.Fatalf("fish top-level subcommand list wrong")
+	}
+	// help topics are completed after "diffwalk help".
+	if !strings.Contains(fish, "__fish_seen_subcommand_from help") || !strings.Contains(fish, "keys") {
+		t.Fatalf("fish help topic completion missing")
+	}
+	if !strings.Contains(bash, "helpCompletion") && !strings.Contains(bash, "help\" ]]") {
+		t.Fatalf("bash help topic completion missing")
 	}
 }
 
@@ -139,8 +146,11 @@ func TestCompletionReadOnlyOutsideRepo(t *testing.T) {
 
 func TestCompletionUsageLineInHelp(t *testing.T) {
 	// The top-level usage head advertises the completion subcommand.
-	if !strings.Contains(usageHead, "diffwalk completion <bash|zsh|fish>") {
+	if !strings.Contains(usageHead, "completion    print a bash, zsh or fish completion script") {
 		t.Fatalf("usageHead missing completion line")
+	}
+	if !strings.Contains(usageHead, "help          show help for a command, or the full key list (help keys)") {
+		t.Fatalf("usageHead missing help line")
 	}
 }
 

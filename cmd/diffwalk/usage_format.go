@@ -132,48 +132,67 @@ func hasUsageOptionGroup(tokens []string) bool {
 	return false
 }
 
+// isUsageVarKey reports whether rest starts with an environment-variable or
+// file-path style key token (DIFFWALK_HOME, NO_COLOR, $DIFFWALK_HOME/diffwalk.db),
+// which is the key column of ENVIRONMENT and FILES definition rows.
+func isUsageVarKey(rest string) bool {
+	i := 0
+	for i < len(rest) && rest[i] != ' ' {
+		i++
+	}
+	if i == 0 || i >= len(rest) {
+		return false
+	}
+	tok := rest[:i]
+	upper := false
+	for j := 0; j < len(tok); j++ {
+		c := tok[j]
+		switch {
+		case c >= 'A' && c <= 'Z':
+			upper = true
+		case c >= 'a' && c <= 'z':
+		case c >= '0' && c <= '9':
+		case c == '_' || c == '$' || c == '.' || c == '/' || c == '-':
+		default:
+			return false
+		}
+	}
+	return upper
+}
+
 // usageDefDescCol reports the 0-based display column where a definition
-// line's description starts: leading spaces, then a key token, then at least
-// two spaces. The key token is a long flag "--name", optionally followed by a
-// single-space metavar ("--depth N", "--path PATTERN"). It returns 0 when the
-// line is not a definition line or its key column would leave fewer than 8
-// columns for the description.
+// line's description starts: leading spaces, then a key column, then at
+// least two spaces. The key column is a flag list ("--compare MODE",
+// "-h, --help"), an environment/file key ("DIFFWALK_HOME",
+// "$DIFFWALK_HOME/diffwalk.db") or a command example ("diffwalk origin/master").
+// It returns 0 when the line is not a definition line or its key column
+// would leave fewer than 8 columns for the description.
 func usageDefDescCol(ln string, width int) int {
 	lead := usageLeadingSpaces(ln)
 	if lead < 2 || lead >= len(ln) {
 		return 0
 	}
 	rest := ln[lead:]
-	if !strings.HasPrefix(rest, "--") {
+	// Find the first run of two or more spaces separating key and description.
+	k := -1
+	for i := 0; i+1 < len(rest); i++ {
+		if rest[i] == ' ' && rest[i+1] == ' ' {
+			k = i
+			break
+		}
+	}
+	if k <= 0 {
 		return 0
 	}
-	i := 0
-	for i < len(rest) && rest[i] != ' ' {
-		i++
-	}
-	if i == 0 || i >= len(rest) {
+	key := rest[:k]
+	if !strings.HasPrefix(key, "-") && !isUsageVarKey(rest) && !strings.HasPrefix(key, "diffwalk ") && key != "diffwalk" {
 		return 0
 	}
-	// A single space followed by a metavar word belongs to the key: only
-	// consume it when two or more spaces follow the metavar.
-	if rest[i] == ' ' && i+1 < len(rest) && rest[i+1] != ' ' {
-		m := i + 1
-		for m < len(rest) && rest[m] != ' ' {
-			m++
-		}
-		sp := m
-		for sp < len(rest) && rest[sp] == ' ' {
-			sp++
-		}
-		if sp-m >= 2 && sp < len(rest) {
-			i = m
-		}
-	}
-	j := i
+	j := k
 	for j < len(rest) && rest[j] == ' ' {
 		j++
 	}
-	if j-i < 2 || j >= len(rest) {
+	if j >= len(rest) {
 		return 0
 	}
 	col := lead + j

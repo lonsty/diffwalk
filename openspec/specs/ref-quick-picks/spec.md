@@ -141,14 +141,14 @@
 - **THEN** base chip 前显示 `b` 键帽、head chip 前显示 `h` 键帽，点击键帽打开对应端 picker，与点击 chip 等效
 
 ### Requirement: 快捷栏文档与帮助
-系统 SHALL 在帮助页、`--help` 输出与 README 中说明共享顶部快捷栏、上标数字键 `1`–`2`、`²` 的 `n` 输入方式（含编辑态覆盖输入与双击直接应用）。
+系统 SHALL 在帮助页、`diffwalk help keys` 输出与 README 中说明共享顶部快捷栏、上标数字键 `1`–`2`、`²` 的 `n` 输入方式（含编辑态覆盖输入与双击直接应用）。
 
 #### Scenario: 帮助页列出快捷键
 - **WHEN** 用户打开帮助页查看 tree 键位
 - **THEN** 帮助内容说明 `¹ ²` header 快捷按钮及 `²` 的 n 输入、双击
 
 #### Scenario: 命令行帮助与 README 一致
-- **WHEN** 用户运行 `diffwalk --help` 或阅读 README 的键位表
+- **WHEN** 用户运行 `diffwalk help keys` 或阅读 README 的键位表
 - **THEN** 文档包含共享快捷栏、两个数字键及 `n` 输入/双击的说明
 
 ### Requirement: 快捷项刷新避免重复解析 ref

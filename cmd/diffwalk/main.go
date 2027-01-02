@@ -25,75 +25,93 @@ var version = "dev"
 
 const usageHead = `diffwalk — review a change set file by file in the terminal
 
-usage:
+USAGE
   diffwalk [options] [base-ref] [head-ref]
-  diffwalk comment <list|export|scopes|summary|show|add|move|reply|edit|resolve|reopen|delete> [options]
-  diffwalk ignore <check|rules|path|init> [options]
-  diffwalk mark <list|add|remove|clear|prune> [options]
-  diffwalk bookmark <list|add|remove|clear|checks|prune> [options]
-  diffwalk completion <bash|zsh|fish>
-  diffwalk doctor [--json|--jsonl]
-  diffwalk stats [--json|--jsonl] [--by-dir [--depth N]|--by-status|--by-file] [--path PATTERN]... [--sort path|files|added|deleted|low|avg|attention|status|bookmarks] [--reverse] [--limit N] [--offset N] [--ignore-whitespace|--no-ignore-whitespace] [--base REF] [--head REF] [--compare MODE]
-  diffwalk config <path|show|init> [--json|--jsonl] [options]
+  diffwalk <command> [subcommand] [options]
+  diffwalk help [<command>...|keys]
 
-  With no argument the base ref is detected:
-  origin/main, origin/master, origin/HEAD, the upstream branch,
-  then a local main or master. The head is the working tree.
+COMMANDS
+  (none)        start the TUI: review the current repository, or pick one outside a repo
+  comment       add, list, edit, resolve and export review comments
+  mark          manage reviewed marks for changed files
+  bookmark      manage line bookmarks for the current range
+  ignore        inspect and init low-attention ignore rules
+  stats         print a read-only size summary of the change set
+  config        show, init, set or unset configuration keys
+  doctor        check the runtime environment (read-only)
+  completion    print a bash, zsh or fish completion script
+  help          show help for a command, or the full key list (help keys)
+  version       print the version (same as --version)
 
-  Outside a git work tree diffwalk opens a repository picker that scans
-  the current directory up to two group levels deep (group/subgroup/repo).
+OPTIONS
+  --compare MODE   comparison mode: two-dot (default), compare base and head
+                   directly like an IDE's branch compare; or three-dot, compare
+                   from the merge-base to head so only head's own changes since
+                   the fork are listed
+  --debug-diff [--json] [--compare MODE] [base] [head]
+                   print the resolved refs, files, scope and comment summary
+                   instead of starting the TUI (--json prints one machine-
+                   readable object; outside a repo lists the repositories found;
+                   errors go to stderr with exit code 1)
+  -h, --help       show this help
+  -v, --version    show the version
 
-options:
-  --compare MODE   two-dot (default): compare base and head directly,
-                   like an IDE's branch compare
-                   three-dot: compare from the merge-base to head, so
-                   only head's own changes since the fork are listed
-  -h, --help       this text
-  -v, --version    version
+  Base ref detection (no base-ref argument): origin/main, origin/master,
+  origin/HEAD, the upstream branch, then a local main or master. The head is
+  the working tree. Outside a git work tree diffwalk opens a repository picker
+  that scans the current directory up to two group levels deep
+  (group/subgroup/repo).
 
 `
 
-const usageTail = `comments live in a global SQLite database at $DIFFWALK_HOME/diffwalk.db
-(default ~/.diffwalk/diffwalk.db); run "diffwalk comment --help" for the
-comment CLI subcommands.
-
-low-attention files (lock files, generated code, tests) follow the rules in
-$XDG_CONFIG_HOME/diffwalk/ignore (~/.config/diffwalk/ignore), using
-gitignore-style syntax; without that file the built-in defaults apply. A
-.diffwalkignore file at the repository root is layered on top of them (its
-rules are appended, so !pattern can clear a default or global rule).
-
-config file ($XDG_CONFIG_HOME/diffwalk/config, default ~/.config/diffwalk/config):
-  "key = value" lines for base, compare, layout, theme, icons and whitespace;
-  flags override DIFFWALK_* environment variables, which override the file.
-
-environment:
-  DIFFWALK_HOME     data directory for diffwalk.db (default ~/.diffwalk)
-  DIFFWALK_BASE     initial base ref
-  DIFFWALK_COMPARE  two-dot (default) or three-dot
-  DIFFWALK_LAYOUT   auto (default, side-by-side at 150+ cols), unified or split
+const usageTail = `ENVIRONMENT
+  DIFFWALK_HOME        data directory for diffwalk.db and history.json (default ~/.diffwalk)
+  DIFFWALK_BASE        initial base ref
+  DIFFWALK_COMPARE     two-dot (default) or three-dot
+  DIFFWALK_LAYOUT      auto (default, side-by-side at 150+ cols), unified or split
   DIFFWALK_WHITESPACE  ignore, 1 or true hides whitespace-only changes in the
-                      TUI and the read-only CLIs stats, mark list and
-                      comment review (default off)
-  DIFFWALK_THEME    auto (default, detect terminal background), dark or light
-  DIFFWALK_ICONS    0 turns off Nerd Font icons
-  NO_COLOR          non-empty disables colour output (takes precedence over DIFFWALK_THEME)
+                       TUI and the read-only CLIs stats, mark list and
+                       comment review (default off)
+  DIFFWALK_THEME       auto (default, detect terminal background), dark or light
+  DIFFWALK_ICONS       0 turns off Nerd Font icons
+  NO_COLOR             non-empty disables colour output (takes precedence over DIFFWALK_THEME)
 
-diagnostics:
-  --debug-diff [--json] [--compare MODE] [base] [head]
-                                   print the resolved refs, files, scope and
-                                   comment summary, no TUI (--json prints one
-                                   machine-readable JSON object instead)
-                                   (outside a repo: list the repositories found;
-                                   errors go to stderr with exit code 1)
+FILES
+  $DIFFWALK_HOME/diffwalk.db        SQLite store: marks, bookmarks, comments
+  $DIFFWALK_HOME/history.json       query history across restarts
+  $XDG_CONFIG_HOME/diffwalk/config  optional settings file (see config show)
+  $XDG_CONFIG_HOME/diffwalk/ignore  low-attention rules, gitignore-style
+                                    (built-in defaults when absent; the repo's
+                                    .diffwalkignore is appended on top, so
+                                    !pattern can clear a default or global rule)
+
+  Precedence: flags > DIFFWALK_* env > config file > defaults.
+
+EXAMPLES
+  diffwalk
+      review the working tree against the detected base ref
+  diffwalk origin/master
+      review against an explicit base ref
+  diffwalk --compare three-dot main feature/x
+      review head's own commits since the fork
+  diffwalk comment list --json
+      list review comments as JSON
+  diffwalk doctor --json
+      check the runtime environment as JSON
+  diffwalk help keys
+      full TUI key reference
+
+Run "diffwalk <command> --help" for a command's options; "diffwalk help keys"
+(or "?" inside the TUI) lists every key binding.
 `
 
 // usageTopText renders the top-level diffwalk --help text at the current
-// output width: the head and tail wrapped with formatUsage and the keymap
-// block wrapped with continuation rows aligned to its description column.
+// output width: the head (USAGE/COMMANDS/OPTIONS) and tail
+// (ENVIRONMENT/FILES/EXAMPLES) wrapped with formatUsage. The full key list
+// lives in "diffwalk help keys" and the TUI "?" overlay.
 func usageTopText() string {
 	w := usageWidth()
-	return formatUsage(usageHead, w) + ui.KeymapUsageTextAt(w) + "\n" + formatUsage(usageTail, w)
+	return formatUsage(usageHead, w) + formatUsage(usageTail, w)
 }
 
 func main() {
@@ -122,6 +140,17 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "config" {
 		os.Exit(runConfigCLI(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "help" {
+		os.Exit(runHelpCLI(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "version" {
+		if len(os.Args) > 2 {
+			fmt.Fprintf(os.Stderr, "diffwalk version: unexpected argument %q\n", os.Args[2])
+			os.Exit(2)
+		}
+		fmt.Println("diffwalk " + version)
+		return
 	}
 	debugArgs := make([]string, 0, len(os.Args))
 	for _, a := range os.Args[1:] {

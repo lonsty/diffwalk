@@ -338,7 +338,7 @@
 - **THEN** 显示 `h ‹feature/x› 󰉋`（无检出分支时 `h ‹detached› 󰉋`；`DIFFWALK_ICONS=0` 时图标为 `wt`）
 
 ### Requirement: 评论与导出键位
-系统 SHALL 在 diff 页提供打开/编辑当前行评论的快捷键（`i`）、回复当前评论线程的快捷键（`a`）、导出全部评论的快捷键（`y`）与发送到运行中 Claude 会话的快捷键（`Y`），并在文件树页提供 `y` 与 `Y`。打开评论编辑器时，编辑器 MUST 内联显示在目标代码行下方且所有可打印字符、Enter、空格、方向键等输入 MUST 交给编辑器而不是触发页面快捷键，`Enter` 保存（`Shift+Enter` 换行，`Ctrl+S`/`Ctrl+J` 为回退）、`Esc` 取消（有未保存修改时需二次确认）、`Ctrl+C` 保持退出语义；`a` 仅在光标行存在 active 评论时打开回复编辑器，无评论时 MUST 提示且不打开编辑器；双击无评论的 diff 代码行 MUST 打开该行评论编辑器，`z` MUST 折叠/展开当前文件的全部评论，双击带评论的代码行或评论卡片 MUST 只折叠/展开该条评论。帮助页与 `--help` MUST 列出评论（`i`）、回复（`a`）、评论导航（`}`/`{`）、导出、发送与编辑器键位；diff 页页脚 MUST 提示 `i` 评论、`a` 回复、`y` 导出与 `Y` 发送，并在有评论时显示评论数量；导出成功、发送成功、没有可导出/发送评论或失败时 MUST 给出可见提示。
+系统 SHALL 在 diff 页提供打开/编辑当前行评论的快捷键（`i`）、回复当前评论线程的快捷键（`a`）、导出全部评论的快捷键（`y`）与发送到运行中 Claude 会话的快捷键（`Y`），并在文件树页提供 `y` 与 `Y`。打开评论编辑器时，编辑器 MUST 内联显示在目标代码行下方且所有可打印字符、Enter、空格、方向键等输入 MUST 交给编辑器而不是触发页面快捷键，`Enter` 保存（`Shift+Enter` 换行，`Ctrl+S`/`Ctrl+J` 为回退）、`Esc` 取消（有未保存修改时需二次确认）、`Ctrl+C` 保持退出语义；`a` 仅在光标行存在 active 评论时打开回复编辑器，无评论时 MUST 提示且不打开编辑器；双击无评论的 diff 代码行 MUST 打开该行评论编辑器，`z` MUST 折叠/展开当前文件的全部评论，双击带评论的代码行或评论卡片 MUST 只折叠/展开该条评论。帮助页与 `diffwalk help keys` MUST 列出评论（`i`）、回复（`a`）、评论导航（`}`/`{`）、导出、发送与编辑器键位；diff 页页脚 MUST 提示 `i` 评论、`a` 回复、`y` 导出与 `Y` 发送，并在有评论时显示评论数量；导出成功、发送成功、没有可导出/发送评论或失败时 MUST 给出可见提示。
 
 #### Scenario: 打开评论编辑器
 - **WHEN** 用户在 diff 页把光标移到可评论行并按 `i`
@@ -442,7 +442,7 @@
 - **THEN** 有会话时正文第一行即第一个会话行，不重复标题文字；无会话时无会话说明在正文区域内居中显示，不重复标题文字
 
 ### Requirement: 键帽式键位提示
-系统 SHALL 在状态栏无反馈时显示该页面的键位提示，采用键帽样式（键名加粗主体色、说明为暗色），只列约 4–7 个主按键，其余键位由 `?` 帮助页完整列出；各页提示（空闲与上下文模式）MUST 是声明提供的已格式化文本，框架不再统一套用暗色。存在上下文输入态、模式或确认态时，页脚 MUST 显示该状态的键帽式上下文提示（如 `type n  ⏎ apply  Esc cancel`、`⏎ attach  } skip  x resolve  d delete  Esc cancel`）。上下文模式的标签（如 `outdated c1 1/2`、搜索、输入态）MUST 作为状态栏左侧的模式徽章呈现，MUST NOT 拼在键帽提示文本中。diff 页空闲提示中 `m` 的说明 MUST 为 `outdated`（处理 outdated 评论），帮助页与 `--help` MUST 使用一致的 outdated 模式称谓。
+系统 SHALL 在状态栏无反馈时显示该页面的键位提示，采用键帽样式（键名加粗主体色、说明为暗色），只列约 4–7 个主按键，其余键位由 `?` 帮助页完整列出；各页提示（空闲与上下文模式）MUST 是声明提供的已格式化文本，框架不再统一套用暗色。存在上下文输入态、模式或确认态时，页脚 MUST 显示该状态的键帽式上下文提示（如 `type n  ⏎ apply  Esc cancel`、`⏎ attach  } skip  x resolve  d delete  Esc cancel`）。上下文模式的标签（如 `outdated c1 1/2`、搜索、输入态）MUST 作为状态栏左侧的模式徽章呈现，MUST NOT 拼在键帽提示文本中。diff 页空闲提示中 `m` 的说明 MUST 为 `outdated`（处理 outdated 评论），帮助页与 `diffwalk help keys` MUST 使用一致的 outdated 模式称谓。
 
 #### Scenario: 键帽式提示与输入态提示
 - **WHEN** 页面空闲、header 的 `n` 输入态打开、确认态或 outdated 模式打开
@@ -457,8 +457,8 @@
 - **THEN** 模式标签作为左侧徽章显示，主区的键帽提示不包含该标签文字，右侧位置读数保持可见
 
 #### Scenario: m 键称谓一致
-- **WHEN** 用户查看 diff 页空闲页脚、帮助页或 `--help`
-- **THEN** `m` 在页脚标为 `outdated`，帮助与 `--help` 说明其为 outdated 评论处理模式，不再混用 reattach 称呼
+- **WHEN** 用户查看 diff 页空闲页脚、帮助页或 `diffwalk help keys`
+- **THEN** `m` 在页脚标为 `outdated`，帮助与 `diffwalk help keys` 说明其为 outdated 评论处理模式，不再混用 reattach 称呼
 
 ### Requirement: 文件树改动量条与状态区裁剪
 系统 SHALL 在文件树文件行最右端的固定列宽列槽中显示按比例绘制的改动量条（`+`/`-` 字符，左对齐），并规定状态区 token 顺序与超出时的裁剪优先级。
@@ -544,7 +544,7 @@
 - **THEN** 状态区不显示 `!` 警告标记
 
 ### Requirement: diff 页重新挂载与刷新键位
-系统 SHALL 在 diff 页提供 `m` outdated 评论处理、`r` 刷新当前文件与 `b`/`h` 打开 base/head ref picker 的快捷键。`m` 进入模式后 MUST 只响应光标移动、`}`/`{`、`Enter`、`x`、`d`、`Esc`/`q` 与模式内鼠标；`r` MUST 重新加载并重新渲染当前文件并重新判定评论状态；`b`/`h` 打开 ref picker 后确认或取消均返回文件树。帮助页与 `--help` MUST 列出 `m`、`r`、`b`/`h`；diff 页页脚 MUST 显示当前文件的三类型评论计数，存在 outdated 时显示 `K outdated`。
+系统 SHALL 在 diff 页提供 `m` outdated 评论处理、`r` 刷新当前文件与 `b`/`h` 打开 base/head ref picker 的快捷键。`m` 进入模式后 MUST 只响应光标移动、`}`/`{`、`Enter`、`x`、`d`、`Esc`/`q` 与模式内鼠标；`r` MUST 重新加载并重新渲染当前文件并重新判定评论状态；`b`/`h` 打开 ref picker 后确认或取消均返回文件树。帮助页与 `diffwalk help keys` MUST 列出 `m`、`r`、`b`/`h`；diff 页页脚 MUST 显示当前文件的三类型评论计数，存在 outdated 时显示 `K outdated`。
 #### Scenario: 重新挂载键与模式隔离
 - **WHEN** 当前文件存在 outdated 评论，用户在 diff 页按 `m` 后按 `i` 或 `z`
 - **THEN** 进入模式，`i` 与 `z` 不打开编辑器也不切换折叠；按 `Esc` 或 `q` 退出模式且不改变状态
@@ -680,14 +680,14 @@ diff 页的显示、加载、光标、搜索与点击状态 MUST 归属于对应
 - **THEN** 所有界面输出与交互结果与重构前一致
 
 ### Requirement: 键位文案单一来源
-系统 SHALL 维护一张统一的键位表作为键位文案的唯一数据源，每条键位包含唯一 ID、键名、页脚短说明、帮助长说明与所属分区。页脚空闲与上下文键帽提示、`?` 帮助页以及 `--help` 的键位段落 MUST 由该表派生，键位表与页脚/帮助/`--help` 三处的键名与短称谓 MUST 保持一致；`m` 键在所有文案中的称谓 MUST 统一为 `outdated`，MUST NOT 混用 `reattach` 称呼。新增或修改键位时 MUST 只改键位表一处。键位表中 MUST 存在统一的返回键条目（`Esc` / `q` 逐级返回），且帮助页与 `--help` MUST 说明其逐级返回语义；不得再列出已移除的 `h`/`←` 返回别名。任何被页脚 hint 使用的键位条目 MUST 有非空短说明，MUST NOT 出现只显示键帽而无说明的提示。
+系统 SHALL 维护一张统一的键位表作为键位文案的唯一数据源，每条键位包含唯一 ID、键名、页脚短说明、帮助长说明与所属分区。页脚空闲与上下文键帽提示、`?` 帮助页以及 `diffwalk help keys` 的键位段落 MUST 由该表派生，键位表与页脚/帮助/`diffwalk help keys` 三处的键名与短称谓 MUST 保持一致；`m` 键在所有文案中的称谓 MUST 统一为 `outdated`，MUST NOT 混用 `reattach` 称呼。新增或修改键位时 MUST 只改键位表一处。键位表中 MUST 存在统一的返回键条目（`Esc` / `q` 逐级返回），且帮助页与 `diffwalk help keys` MUST 说明其逐级返回语义；不得再列出已移除的 `h`/`←` 返回别名。任何被页脚 hint 使用的键位条目 MUST 有非空短说明，MUST NOT 出现只显示键帽而无说明的提示。
 
 #### Scenario: 页脚提示来自键位表
 - **WHEN** 任一页面渲染空闲页脚或上下文键帽提示
 - **THEN** 其键帽与说明文字取自键位表中对应条目的短说明，测试可逐条核对
 
-#### Scenario: 帮助页与 --help 与键位表一致
-- **WHEN** 用户打开 `?` 帮助页或运行 `diffwalk --help`
+#### Scenario: 帮助页与 help keys 与键位表一致
+- **WHEN** 用户打开 `?` 帮助页或运行 `diffwalk help keys`
 - **THEN** 两处列出的 diff 页 `m` 键说明都称其为 outdated 评论处理模式，不出现 `reattach` 称谓；两处都包含所有已声明键位的说明
 
 #### Scenario: 键位 ID 唯一
@@ -820,10 +820,10 @@ diff 页的显示、加载、光标、搜索与点击状态 MUST 归属于对应
 - **THEN** 点击不关闭帮助，滚轮滚动帮助内容
 
 ### Requirement: 评论编辑器键位说明准确
-帮助页与 `--help` 中评论编辑器的按键说明 MUST 准确描述按键语义：`Enter` 保存，`Shift+Enter` 换行，`Ctrl+J` MUST 被说明为终端无法上报 `Shift+Enter` 时的换行回退，`Ctrl+S` MUST 被说明为与 `Enter` 等价的保存键；说明 MUST NOT 将 `Ctrl+S` 描述为 `Shift+Enter` 的回退或把终端兼容性原因归于 `Ctrl+S`。`Ctrl+C` MUST 被说明为退出 diffwalk 且在编辑器文本已修改时需二次确认。
+帮助页与 `diffwalk help keys` 中评论编辑器的按键说明 MUST 准确描述按键语义：`Enter` 保存，`Shift+Enter` 换行，`Ctrl+J` MUST 被说明为终端无法上报 `Shift+Enter` 时的换行回退，`Ctrl+S` MUST 被说明为与 `Enter` 等价的保存键；说明 MUST NOT 将 `Ctrl+S` 描述为 `Shift+Enter` 的回退或把终端兼容性原因归于 `Ctrl+S`。`Ctrl+C` MUST 被说明为退出 diffwalk 且在编辑器文本已修改时需二次确认。
 
 #### Scenario: 键位说明准确
-- **WHEN** 用户查看帮助页或 `--help` 的评论编辑器键位说明
+- **WHEN** 用户查看帮助页或 `diffwalk help keys` 的评论编辑器键位说明
 - **THEN** `Ctrl+J` 被说明为终端无法上报 `Shift+Enter` 时的换行回退，`Ctrl+S` 被说明为与 `Enter` 等价的保存键，不再声称 `Ctrl+S` 是 `Shift+Enter` 的回退，`Ctrl+C` 说明包含编辑修改时需二次确认
 
 #### Scenario: 编辑器 Ctrl+C 二次确认
@@ -839,7 +839,7 @@ diff 页的显示、加载、光标、搜索与点击状态 MUST 归属于对应
 - **THEN** 立即退出 diffwalk，不显示确认提示
 
 ### Requirement: 帮助页键位搜索与对齐
-帮助页 MUST 支持以 `/` 进入键位搜索：按查询不区分大小写子串匹配键位表键名与说明（含备注）及 repo status 图例，只显示命中条目并保留分区标题；查询为空时显示完整键位表；过滤为空时显示说明而非空白。所有分区的键名与说明 MUST 按键位表最宽键位文本（不小于 15 列）统一列宽对齐，键名与说明间至少一个空格；说明与备注超出说明列可用宽度时 MUST 按词软换行（无空格长词硬断），续行对齐说明列起始列，不得被截断。`--help` 键位块 MUST 使用同一列宽并按输出宽度（`COLUMNS`，缺省 100，60–120）换行，续行对齐说明起始列且保留完整文本；README 键位表 MUST 保持单行。帮助页行数统计与滚动范围 MUST 按换行后的显示行计算，搜索按原始说明匹配；终端缩放后滚动位置夹紧；无匹配说明同样按终端宽度换行。
+帮助页 MUST 支持以 `/` 进入键位搜索：按查询不区分大小写子串匹配键位表键名与说明（含备注）及 repo status 图例，只显示命中条目并保留分区标题；查询为空时显示完整键位表；过滤为空时显示说明而非空白。所有分区的键名与说明 MUST 按键位表最宽键位文本（不小于 15 列）统一列宽对齐，键名与说明间至少一个空格；说明与备注超出说明列可用宽度时 MUST 按词软换行（无空格长词硬断），续行对齐说明列起始列，不得被截断。`diffwalk help keys` 键位块 MUST 使用同一列宽并按输出宽度（`COLUMNS`，缺省 100，60–120）换行，续行对齐说明起始列且保留完整文本；README 键位表 MUST 保持单行。帮助页行数统计与滚动范围 MUST 按换行后的显示行计算，搜索按原始说明匹配；终端缩放后滚动位置夹紧；无匹配说明同样按终端宽度换行。
 
 #### Scenario: 帮助搜索过滤条目
 - **WHEN** 用户在帮助页按 `/` 并输入 `outdated`
@@ -858,7 +858,7 @@ diff 页的显示、加载、光标、搜索与点击状态 MUST 归属于对应
 - **THEN** 该块每一行的说明文字从同一列开始，与帮助页键位表分区的说明列起点一致
 
 #### Scenario: 键位列对齐
-- **WHEN** 用户打开帮助页或运行 `diffwalk --help`
+- **WHEN** 用户打开帮助页或运行 `diffwalk help keys`
 - **THEN** 所有键位行的内容起始列一致，最宽键位行（`shift+↓ shift+↑`）与说明之间至少有一个空格
 
 #### Scenario: 窄终端长说明按词换行
@@ -866,8 +866,8 @@ diff 页的显示、加载、光标、搜索与点击状态 MUST 归属于对应
 - **THEN** 该说明在说明列可用宽度内于最后一个可容纳的空格处断行，续行从说明列起始列开始，不出现内容在终端右边缘被截断；无空格超长词按宽度硬断
 
 #### Scenario: --help 与 README 保持单行说明
-- **WHEN** 生成 `diffwalk --help` 键位块与 README 键位表
-- **THEN** README 每条说明保持单行完整文本，不随终端宽度折行；`--help` 在 `COLUMNS=80` 下超宽说明按词换行且续行对齐说明起始列、完整文本不丢失
+- **WHEN** 生成 `diffwalk help keys` 键位块与 README 键位表
+- **THEN** README 每条说明保持单行完整文本，不随终端宽度折行；`diffwalk help keys` 在 `COLUMNS=80` 下超宽说明按词换行且续行对齐说明起始列、完整文本不丢失
 
 ### Requirement: 键帽式键位提示（帮助页搜索上下文）
 帮助页在空闲、滚动模式与搜索输入态 MUST 通过页面声明提供对应的页脚徽章与键帽提示：搜索输入态左侧显示 `search` 徽章，主区显示 `type`/`⌫ delete`/`⏎ keep`/`Esc clear` 键帽提示；空闲时提示列出 `/` 搜索、滚动与关闭键位；仍按统一状态栏优先级显示临时提示而不挤占徽章与右侧读数。
@@ -1789,7 +1789,7 @@ Claude 会话选择器（`Y` 打开）MUST 接受 `/` 进入过滤输入：键�
 - **THEN** 默认页脚不含 `sort:` 且仍显示 `? help`；`changes` 页脚含 `o sort: changes`
 
 ### Requirement: 列表页半页翻页
-文件树、仓库选择、Claude 会话选择与 ref picker 页 SHALL 支持半页移动：`PgDn` 或 `Ctrl+D` 向下、`PgUp` 或 `Ctrl+U` 向上，每次移动 `max(1, 当前可见列表行数/2)` 行并把光标夹紧在列表首尾之间，视口跟随光标。ref picker 分支列翻页 MUST 走与逐行移动相同的提交重载路径，提交列翻页 MUST 在接近已加载末尾时触发已有的分页加载。半页移动 MUST NOT 改变审阅标记、过滤条件或选中值。键位单一来源表 MUST 为各列表页新增对应 `*-half-down` / `*-half-up` 条目并同步到帮助页、`--help` 与 README。
+文件树、仓库选择、Claude 会话选择与 ref picker 页 SHALL 支持半页移动：`PgDn` 或 `Ctrl+D` 向下、`PgUp` 或 `Ctrl+U` 向上，每次移动 `max(1, 当前可见列表行数/2)` 行并把光标夹紧在列表首尾之间，视口跟随光标。ref picker 分支列翻页 MUST 走与逐行移动相同的提交重载路径，提交列翻页 MUST 在接近已加载末尾时触发已有的分页加载。半页移动 MUST NOT 改变审阅标记、过滤条件或选中值。键位单一来源表 MUST 为各列表页新增对应 `*-half-down` / `*-half-up` 条目并同步到帮助页、`diffwalk help keys` 与 README。
 
 #### Scenario: 文件树半页移动与边界
 - **WHEN** 文件树有 60 行、可见 10 行，光标在第 0 行时按 `PgDn`
@@ -1804,7 +1804,7 @@ Claude 会话选择器（`Y` 打开）MUST 接受 `/` 进入过滤输入：键�
 - **THEN** 分支列光标下移半个可见页并按新分支重载提交；提交列光标下移半个可见页
 
 ### Requirement: 文件树 V 键整批切换审阅标记
-文件树页 SHALL 接受 `V` 键整批切换当前变更集的审阅标记：存在未审阅文件时 MUST 把变更集内全部文件标记为已审阅，否则 MUST 清空全部已审阅标记；仅对实际变化的路径刷新指纹并持久化，目录计数 MUST 同步更新，非“全部文件”过滤视图 MUST 重建并夹紧光标。状态栏 MUST 提示受影响的文件数量（标记为 `marked N files reviewed`，清空为 `cleared N reviewed marks`，单复数正确）；空变更集或没有标记变化时 MUST 为 no-op。键位单一来源表 MUST 新增 `tree-review-all` 条目并同步到帮助页、`--help` 与 README。
+文件树页 SHALL 接受 `V` 键整批切换当前变更集的审阅标记：存在未审阅文件时 MUST 把变更集内全部文件标记为已审阅，否则 MUST 清空全部已审阅标记；仅对实际变化的路径刷新指纹并持久化，目录计数 MUST 同步更新，非“全部文件”过滤视图 MUST 重建并夹紧光标。状态栏 MUST 提示受影响的文件数量（标记为 `marked N files reviewed`，清空为 `cleared N reviewed marks`，单复数正确）；空变更集或没有标记变化时 MUST 为 no-op。键位单一来源表 MUST 新增 `tree-review-all` 条目并同步到帮助页、`diffwalk help keys` 与 README。
 
 #### Scenario: 一键全部已审阅与清空
 - **WHEN** 变更集有 3 个文件且都未审阅，用户按 `V`
@@ -1830,14 +1830,14 @@ Claude 会话选择器（`Y` 打开）MUST 接受 `/` 进入过滤输入：键�
 - **THEN** `Enter` 保留查询文本并退出输入态；`Esc` 清空查询、退出输入态并恢复该页原有清除行为
 
 ### Requirement: 文本输入编辑键文档化
-键位单一来源表 MUST 新增一条输入编辑说明条目（`input-edit`），列出移动、删除与保留/清除键，并 MUST 同步出现在帮助页、`--help` 与 README 键位块；该条目 MUST NOT 占用页面空闲页脚宽度。
+键位单一来源表 MUST 新增一条输入编辑说明条目（`input-edit`），列出移动、删除与保留/清除键，并 MUST 同步出现在帮助页、`diffwalk help keys` 与 README 键位块；该条目 MUST NOT 占用页面空闲页脚宽度。
 
 #### Scenario: 文档生成同步
-- **WHEN** 运行键位文档一致性测试并查看帮助页与 `--help`
-- **THEN** 帮助页、`--help` 与 README 均包含输入编辑键说明行，页面默认页脚字节不变
+- **WHEN** 运行键位文档一致性测试并查看帮助页与 `diffwalk help keys`
+- **THEN** 帮助页、`diffwalk help keys` 与 README 均包含输入编辑键说明行，页面默认页脚字节不变
 
 ### Requirement: diff 行号输入态状态栏与帮助文档
-diff 页行号输入激活时，页脚左侧 MUST 显示 `line <输入>` 徽标（空输入为 `line`），页脚提示 MUST 显示 `type line number`、`⌫ delete`、`⏎ jump`、`esc cancel`；行号输入 MUST 作为文本输入模态优先于 diff 搜索与页面快捷键。帮助页、`--help` 与 README 键位块 MUST 经单一来源表包含 `:` 行号跳转条目，README Limitations MUST 不再声称不能按行号跳转（仅保留不支持符号跳转）。
+diff 页行号输入激活时，页脚左侧 MUST 显示 `line <输入>` 徽标（空输入为 `line`），页脚提示 MUST 显示 `type line number`、`⌫ delete`、`⏎ jump`、`esc cancel`；行号输入 MUST 作为文本输入模态优先于 diff 搜索与页面快捷键。帮助页、`diffwalk help keys` 与 README 键位块 MUST 经单一来源表包含 `:` 行号跳转条目，README Limitations MUST 不再声称不能按行号跳转（仅保留不支持符号跳转）。
 
 #### Scenario: 行号输入页脚
 - **WHEN** diff 页按 `:` 键入 `12`
@@ -1845,7 +1845,7 @@ diff 页行号输入激活时，页脚左侧 MUST 显示 `line <输入>` 徽标�
 
 #### Scenario: 文档同步
 - **WHEN** 运行键位文档一致性测试并查看 README
-- **THEN** 帮助页、`--help` 与 README 均列出 `:` 行号跳转，Limitations 说明不跳转符号
+- **THEN** 帮助页、`diffwalk help keys` 与 README 均列出 `:` 行号跳转，Limitations 说明不跳转符号
 
 ### Requirement: diff 页脚显示水平列偏移
 diff 页的水平偏移大于 0 时，页脚尾部 MUST 在行进度信息之前显示 `col N`（N 为当前偏移列数）；偏移为 0 时 MUST NOT 显示该指示，默认页脚字节不变。该指示 MUST NOT 挤占页脚键帽提示区域（仅显示在已有 tail 区域）。
@@ -1870,7 +1870,7 @@ diff 页的水平偏移大于 0 时，页脚尾部 MUST 在行进度信息之前
 - **THEN** 行渲染与引入高亮前的输出逐字节一致，无强调色加粗残留
 
 ### Requirement: 文件树按 outdated 评论过滤
-文件树评审状态过滤 SHALL 在 `u`/`U` 循环中包含 outdated 档位：all → unreviewed → reviewed → commented → outdated → bookmarked → all（`U` 反向），标签为 `outdated`。该档位 MUST 只显示存在 至少一个 outdated 评论的文件（依据已加载的 outdated 快照，不修改任何标记或评论），标题统计、可见行与评论改动（解决/删除/重新锚定）后的重建 MUST 保持一致；无可见文件时 MUST 居中显示 `no outdated files` 与 `u show all files` 清除提示。键位单一来源表 MUST 更新 `tree-review-filter` 描述并同步帮助页、`--help` 与 README。
+文件树评审状态过滤 SHALL 在 `u`/`U` 循环中包含 outdated 档位：all → unreviewed → reviewed → commented → outdated → bookmarked → all（`U` 反向），标签为 `outdated`。该档位 MUST 只显示存在 至少一个 outdated 评论的文件（依据已加载的 outdated 快照，不修改任何标记或评论），标题统计、可见行与评论改动（解决/删除/重新锚定）后的重建 MUST 保持一致；无可见文件时 MUST 居中显示 `no outdated files` 与 `u show all files` 清除提示。键位单一来源表 MUST 更新 `tree-review-filter` 描述并同步帮助页、`diffwalk help keys` 与 README。
 
 #### Scenario: u 循环到 outdated 只留过期评论文件
 - **WHEN** 仓库有 A（outdated 评论）、B（open 评论）、C（无评论）三个改动文件，用户连续按 `u` 到过滤档位为 outdated
@@ -1934,7 +1934,7 @@ diff 页的水平偏移大于 0 时，页脚尾部 MUST 在行进度信息之前
 
 ### Requirement: 评论总览页状态过滤循环
 
-评论总览页 MUST 提供 `s`/`S` 键（keymap 条目 `comments-state-filter`，`ctxComments`，帮助页 comments 段、--help 与 README 同步）在评论状态过滤间循环：all / open / resolved / outdated / unresolved（`S` 反向循环）；`unresolved` MUST 匹配 open 与 outdated 两类（`comment review --check` 的待处理口径）；状态过滤 MUST 基于每行当前状态（outdated 优先于 resolved）并与 `/` 文本过滤同时生效（AND）；状态过滤 MUST NOT 修改任何评论或存储。状态过滤非 all 时标题 MUST 追加 ` · <label> only`，徽标 MUST 显示 `state: <label>`（与 `/` 过滤并存时以 ` · ` 连接）；无匹配时居中提示 MUST 标明当前状态条件。`Esc` MUST 先清 `/` 查询，再清状态过滤，再返回树页。
+评论总览页 MUST 提供 `s`/`S` 键（keymap 条目 `comments-state-filter`，`ctxComments`，帮助页 comments 段、help keys 与 README 同步）在评论状态过滤间循环：all / open / resolved / outdated / unresolved（`S` 反向循环）；`unresolved` MUST 匹配 open 与 outdated 两类（`comment review --check` 的待处理口径）；状态过滤 MUST 基于每行当前状态（outdated 优先于 resolved）并与 `/` 文本过滤同时生效（AND）；状态过滤 MUST NOT 修改任何评论或存储。状态过滤非 all 时标题 MUST 追加 ` · <label> only`，徽标 MUST 显示 `state: <label>`（与 `/` 过滤并存时以 ` · ` 连接）；无匹配时居中提示 MUST 标明当前状态条件。`Esc` MUST 先清 `/` 查询，再清状态过滤，再返回树页。
 
 #### Scenario: 循环与反向
 - **WHEN** 总览页按 `s` 一次、再按 `S` 一步
@@ -1950,7 +1950,7 @@ diff 页的水平偏移大于 0 时，页脚尾部 MUST 在行进度信息之前
 
 ### Requirement: 评论总览页排序循环
 
-评论总览页 MUST 提供 `o`/`O` 键（keymap 条目 `comments-sort`，`ctxComments`，帮助页 comments 段、--help 与 README 同步）在排序模式间循环：path（默认：path → 行号 → 创建时间 → id）/ status（open < outdated < resolved，再按 path → 行号 → 创建时间 → id）/ updated（UpdatedAt 降序，零时间视为最旧，再按 path/行号/创建时间/id），`O` 反向循环。排序模式 MUST 在跳转 diff 并返回后保留。切换排序后光标 MUST 仍定位到原先选中的评论（按 path 与 id 找回）；非默认排序时页脚在 `comments-filter` 之后显示 `o sort: <label>`，默认排序不显示；排序 MUST 只改变显示顺序，不影响状态过滤与 `/` 过滤的结果集合。非默认排序时页脚 MUST 显示 `o sort: <label>` 提示（默认排序不占用页脚宽度）。
+评论总览页 MUST 提供 `o`/`O` 键（keymap 条目 `comments-sort`，`ctxComments`，帮助页 comments 段、help keys 与 README 同步）在排序模式间循环：path（默认：path → 行号 → 创建时间 → id）/ status（open < outdated < resolved，再按 path → 行号 → 创建时间 → id）/ updated（UpdatedAt 降序，零时间视为最旧，再按 path/行号/创建时间/id），`O` 反向循环。排序模式 MUST 在跳转 diff 并返回后保留。切换排序后光标 MUST 仍定位到原先选中的评论（按 path 与 id 找回）；非默认排序时页脚在 `comments-filter` 之后显示 `o sort: <label>`，默认排序不显示；排序 MUST 只改变显示顺序，不影响状态过滤与 `/` 过滤的结果集合。非默认排序时页脚 MUST 显示 `o sort: <label>` 提示（默认排序不占用页脚宽度）。
 
 #### Scenario: 循环与反向
 - **WHEN** 总览页按 `o` 两次、再按 `O` 一次
@@ -2073,11 +2073,11 @@ diff 页的水平偏移大于 0 时，页脚尾部 MUST 在行进度信息之前
 
 ### Requirement: diff 页键位表新增 diff-copy-line
 
-键位单一来源表 MUST 新增 `diff-copy-line`（`C`，diff 上下文），帮助页、`--help` 与 README 键位块 MUST 经同一来源生成并包含该条目；diff 页底部 idle 提示行 MUST 保持既有键位集合不变（100 列宽下 `Y send` 与 `? help` 仍完整可见），`C` 通过帮助页与 README 发现；原 `c`（切换 compare 模式）保持不变。
+键位单一来源表 MUST 新增 `diff-copy-line`（`C`，diff 上下文），帮助页、`diffwalk help keys` 与 README 键位块 MUST 经同一来源生成并包含该条目；diff 页底部 idle 提示行 MUST 保持既有键位集合不变（100 列宽下 `Y send` 与 `? help` 仍完整可见），`C` 通过帮助页与 README 发现；原 `c`（切换 compare 模式）保持不变。
 
 #### Scenario: 帮助与 README 含复制行键位
 
-- **WHEN** 查看帮助页、`diffwalk --help` 与 README 键位表
+- **WHEN** 查看帮助页、`diffwalk help keys` 与 README 键位表
 - **THEN** 均包含 `C` 复制当前代码行的条目
 
 ### Requirement: 评论概览导出与发送遵循过滤条件
@@ -2346,7 +2346,7 @@ diff 页 SHALL 支持 `H` 复制光标所在 hunk 的原始 unified diff（光�
 - **THEN** 说明中的 `diff` 高亮，排除词 `outdated` 不高亮，不匹配条目被过滤
 
 ### Requirement: diff 页 hunk 位置显示与边界提示
-diff 页标题 MUST 在光标位于某个 hunk 内时显示当前 hunk 序号与总数（`hunk K/N`，K 为 1-based），光标位于首个 hunk 之前或无 hunk 时不显示该段；该段作为普通详情段，窄终端下 MUST 可被标题裁剪丢弃且不得溢出。按 `[`/`]` 在边界处无可跳转目标时 MUST 在状态栏给出提示（`already at first hunk` / `already at last hunk`），文件没有 hunk 时 MUST 提示 `no hunks in this file`；成功跳转不留下旧提示。键位表 `diff-hunk` 条目的帮助说明 MUST 描述这些边界与无 hunk 行为，并同步到帮助页、`--help` 与 README。
+diff 页标题 MUST 在光标位于某个 hunk 内时显示当前 hunk 序号与总数（`hunk K/N`，K 为 1-based），光标位于首个 hunk 之前或无 hunk 时不显示该段；该段作为普通详情段，窄终端下 MUST 可被标题裁剪丢弃且不得溢出。按 `[`/`]` 在边界处无可跳转目标时 MUST 在状态栏给出提示（`already at first hunk` / `already at last hunk`），文件没有 hunk 时 MUST 提示 `no hunks in this file`；成功跳转不留下旧提示。键位表 `diff-hunk` 条目的帮助说明 MUST 描述这些边界与无 hunk 行为，并同步到帮助页、`diffwalk help keys` 与 README。
 
 #### Scenario: 标题显示 hunk 编号
 - **WHEN** 打开含 3 个 hunk 的 diff 文件并把光标移到第二个 hunk 的任意行

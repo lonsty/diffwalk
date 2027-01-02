@@ -244,7 +244,7 @@ diff 页标题 MUST 显示当前布局 badge（`[auto]`、`[unified]`、`[split]
 - **THEN** `OptionsFromEnv().Layout` 分别为 `split`、`unified`、`auto`、`auto`、`auto`
 
 #### Scenario: 文档与帮助一致
-- **WHEN** 运行 `diffwalk --help` 或查看 README
+- **WHEN** 运行 `diffwalk help keys` 或查看 README
 - **THEN** 帮助环境变量说明含 `DIFFWALK_LAYOUT`，README 配置表含 `DIFFWALK_LAYOUT`，README 键位块含 `s` 布局行
 
 ### Requirement: diff 页 w 键切换忽略空白视图
@@ -266,11 +266,11 @@ diff 页 SHALL 接受 `w` 键切换忽略空白视图，切换后 MUST 通过既
 - **THEN** `OptionsFromEnv().IgnoreWhitespace` 分别为 true、true、true、false、false
 
 #### Scenario: 文档与帮助一致
-- **WHEN** 运行 `diffwalk --help` 或查看 README
+- **WHEN** 运行 `diffwalk help keys` 或查看 README
 - **THEN** 帮助环境变量说明含 `DIFFWALK_WHITESPACE`，README 配置表含该行，README 键位块含 `w` 忽略空白行
 
 ### Requirement: diff 页按行号跳转
-diff 页 SHALL 接受 `:` 打开行号输入，键入文件行号后按 `Enter` 把行光标跳到 diff 中对应的代码行：先匹配 new 侧行号，未命中再匹配 old 侧行号，折行续行 MUST 归一化到其逻辑行组首行并保持光标可见；命中后关闭输入并清除状态栏提示。输入只接受数字（最多 6 位），非数字键 MUST 被输入框消费而 MUST NOT 触发页面快捷键；`Esc` 取消并保持原光标；空输入按 `Enter` 视为取消。输入态中页脚 MUST 显示 `line <输入>` 徽标与输入提示；关闭 diff、重新加载、打开搜索或进入编辑器/切换页面 MUST 关闭并清空行号输入。未命中任何行号时 MUST 关闭输入并提示 `line N is not in this diff`，不移动光标。键位单一来源表 MUST 新增 `diff-goto-line`（`:`）条目并同步到帮助页、`--help` 与 README。
+diff 页 SHALL 接受 `:` 打开行号输入，键入文件行号后按 `Enter` 把行光标跳到 diff 中对应的代码行：先匹配 new 侧行号，未命中再匹配 old 侧行号，折行续行 MUST 归一化到其逻辑行组首行并保持光标可见；命中后关闭输入并清除状态栏提示。输入只接受数字（最多 6 位），非数字键 MUST 被输入框消费而 MUST NOT 触发页面快捷键；`Esc` 取消并保持原光标；空输入按 `Enter` 视为取消。输入态中页脚 MUST 显示 `line <输入>` 徽标与输入提示；关闭 diff、重新加载、打开搜索或进入编辑器/切换页面 MUST 关闭并清空行号输入。未命中任何行号时 MUST 关闭输入并提示 `line N is not in this diff`，不移动光标。键位单一来源表 MUST 新增 `diff-goto-line`（`:`）条目并同步到帮助页、`diffwalk help keys` 与 README。
 
 #### Scenario: 按行号跳转到 new 侧行
 - **WHEN** diff 页按 `:`，键入 `3`，按 `Enter`
@@ -285,7 +285,7 @@ diff 页 SHALL 接受 `:` 打开行号输入，键入文件行号后按 `Enter` 
 - **THEN** `Esc` 关闭输入并保持光标与文本不变；字母被忽略，数字被保留用于跳转
 
 ### Requirement: diff 页长行水平滚动
-diff 页 SHALL 支持对超出视口宽度的代码行水平滚动：`Shift+→` 向右滚动 8 列、`Shift+←` 向左滚动 8 列，偏移 MUST 夹紧在 `[0, max(0, 最长可见行宽 - 视口宽)]`；滚动只作用于代码行，注释卡片、行内编辑器与预挂载卡片 MUST 保持完整显示不被左截。加载或重新渲染文件（`applyDiffLoaded`）、打开另一个文件、整文件/换行视图切换、切换布局、切换忽略空白、重新加载与关闭 diff MUST 把偏移归零，同一文件内移动光标 MUST 保留偏移。当前文件所有可见行都不超过视口宽度时按 `Shift+→` MUST 为 no-op 并在状态栏提示 `no long lines to scroll`。偏移大于 0 时 diff 页脚 MUST 显示当前列偏移（`col N`）。键位单一来源表 MUST 新增 `diff-scroll-left` / `diff-scroll-right` 条目并同步到帮助页、`--help` 与 README。
+diff 页 SHALL 支持对超出视口宽度的代码行水平滚动：`Shift+→` 向右滚动 8 列、`Shift+←` 向左滚动 8 列，偏移 MUST 夹紧在 `[0, max(0, 最长可见行宽 - 视口宽)]`；滚动只作用于代码行，注释卡片、行内编辑器与预挂载卡片 MUST 保持完整显示不被左截。加载或重新渲染文件（`applyDiffLoaded`）、打开另一个文件、整文件/换行视图切换、切换布局、切换忽略空白、重新加载与关闭 diff MUST 把偏移归零，同一文件内移动光标 MUST 保留偏移。当前文件所有可见行都不超过视口宽度时按 `Shift+→` MUST 为 no-op 并在状态栏提示 `no long lines to scroll`。偏移大于 0 时 diff 页脚 MUST 显示当前列偏移（`col N`）。键位单一来源表 MUST 新增 `diff-scroll-left` / `diff-scroll-right` 条目并同步到帮助页、`diffwalk help keys` 与 README。
 
 #### Scenario: 长行滚动看到后半段
 - **WHEN** 当前文件有一行宽于终端宽度，用户在 diff 页按 `Shift+→`
@@ -300,7 +300,7 @@ diff 页 SHALL 支持对超出视口宽度的代码行水平滚动：`Shift+→`
 - **THEN** 卡片与编辑器的文本从行首完整显示，不被左侧裁掉
 
 ### Requirement: diff 水平滚动状态重置与文档同步
-切换文件、重新加载、切换整文件/hunk、布局或忽略空白时水平偏移 MUST 归零；帮助页、`--help` 与 README 键位块 MUST 经单一来源表包含 `Shift+←`/`Shift+→` 水平滚动条目，README diff 说明段落 MUST 描述水平滚动行为。
+切换文件、重新加载、切换整文件/hunk、布局或忽略空白时水平偏移 MUST 归零；帮助页、`diffwalk help keys` 与 README 键位块 MUST 经单一来源表包含 `Shift+←`/`Shift+→` 水平滚动条目，README diff 说明段落 MUST 描述水平滚动行为。
 
 #### Scenario: 切换文件后偏移归零
 - **WHEN** 在文件 A 中向右滚动后按 `J` 切换到文件 B 或按 `r` 重新加载

@@ -89,7 +89,9 @@ diffwalk                  # auto-pick the base ref, head is the working tree
 diffwalk origin/master    # explicit base ref
 diffwalk HEAD~5           # a commit works too
 diffwalk --compare three-dot main feature/x   # compare from the merge-base to head
-diffwalk --help           # usage and the environment variables
+diffwalk --help           # sections: usage, commands, options, environment, files, examples
+diffwalk help keys        # full TUI key reference (same source as "?" in the TUI)
+diffwalk help comment     # same as diffwalk comment --help
 diffwalk --debug-diff     # non-interactive diagnostics: refs, files, scope, comments
 diffwalk --debug-diff --json   # the same diagnostics as one JSON object
 diffwalk --version
@@ -843,12 +845,18 @@ closing help), the title shows `N keys` or `M/N keys` while filtering, and the
 search input shows a `_` cursor after the query in the footer; help scrolls
 when the terminal is too short for it and closes with `Esc`.
 
-`diffwalk --help` wraps usage text and the keymap block to the output width:
+`diffwalk --help` is a compact reference in titled sections (`USAGE`,
+`COMMANDS`, `OPTIONS`, `ENVIRONMENT`, `FILES`, `EXAMPLES`) with one line per
+command, modelled on `gh --help` and `bat --help`; it points at
+`diffwalk <command> --help` and does not dump the keymap. The full key
+reference lives in `diffwalk help keys` (the same single-source table as the
+`?` overlay and the README key tables below); `diffwalk help <command>`
+prints a command group's usage. Every usage text wraps to the output width:
 `COLUMNS` when set (clamped to 60–120), otherwise 100 columns. Long synopsis
 lines break between `[...]` option groups (continuation rows indented four
-spaces), long descriptions word-wrap with continuation rows aligned to the
-description column, and no text is truncated; the README key tables below stay
-single-line.
+spaces), long descriptions (including `DIFFWALK_*` / `NO_COLOR` and file
+paths) word-wrap with continuation rows aligned to the description column, and
+no text is truncated; the README key tables below stay single-line.
 
 The bottom line of every page is the status bar. Action results that are
 already visible on screen (saving, deleting, resolving or reopening, skipping

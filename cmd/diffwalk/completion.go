@@ -20,7 +20,8 @@ The zsh script registers itself with compdef, so eval "$(diffwalk completion zsh
 also works in the current shell.
 
 The scripts complete the top-level options and subcommands (comment, ignore,
-mark, bookmark, completion, doctor, stats, config), each subcommand's sub-subcommands and
+mark, bookmark, completion, doctor, stats, config, help, version), each
+subcommand's sub-subcommands and
 flags, and the fixed values of value-taking options (--compare, --status,
 --sort, --source): after such an option only its values are offered, and
 after a free-form value option (--path, --base, ...) no flag words are offered.
@@ -115,6 +116,9 @@ var completionTopOpts = []completionOpt{
 }
 
 var completionShellWords = []string{"bash", "zsh", "fish", "help"}
+
+// helpCompletionWords are the topics "diffwalk help" accepts.
+var helpCompletionWords = []string{"comment", "ignore", "mark", "bookmark", "completion", "doctor", "stats", "config", "keys", "version", "help"}
 
 var statsCompletionOpts = []completionOpt{
 	completionBool("--json"),
@@ -444,7 +448,7 @@ func topCompareValues() []string {
 }
 
 func completionTopWords() []string {
-	words := []string{"comment", "ignore", "mark", "bookmark", "completion", "doctor", "stats", "config"}
+	words := []string{"comment", "ignore", "mark", "bookmark", "completion", "doctor", "stats", "config", "help", "version"}
 	return append(words, optNames(completionTopOpts)...)
 }
 
@@ -535,6 +539,7 @@ func buildBashCompletion() string {
 	fmt.Fprintf(&b, "  if [[ ${COMP_CWORD} -eq 2 && \"${COMP_WORDS[1]}\" == \"--compare\" ]]; then COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); return 0; fi\n", strings.Join(topCompareValues(), " "))
 	b.WriteString("  cmd=\"${COMP_WORDS[1]}\"\n")
 	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"completion\" ]]; then if [[ ${COMP_CWORD} -eq 2 ]]; then COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); fi; return 0; fi\n", strings.Join(completionShellWords, " "))
+	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"help\" ]]; then if [[ ${COMP_CWORD} -ge 3 ]]; then COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); fi; return 0; fi\n", strings.Join(helpCompletionWords, " "))
 	// doctor, stats: flags all come after the command word.
 	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"doctor\" ]]; then COMPREPLY=( $(compgen -W %q -- \"${cur}\") ); return 0; fi\n", strings.Join(optNames(doctorCompletionOpts), " "))
 	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"stats\" ]]; then\n")
@@ -602,6 +607,7 @@ func buildZshCompletion() string {
 	fmt.Fprintf(&b, "  if [[ \"${words[2]}\" == \"--compare\" ]] && (( CURRENT == 3 )); then compadd -- %s; return; fi\n", strings.Join(topCompareValues(), " "))
 	b.WriteString("  local cmd=\"${words[2]}\" sub=\"${words[3]}\"\n")
 	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"completion\" ]]; then if (( CURRENT == 3 )); then compadd -- %s; fi; return; fi\n", strings.Join(completionShellWords, " "))
+	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"help\" ]]; then if (( CURRENT >= 4 )); then compadd -- %s; fi; return; fi\n", strings.Join(helpCompletionWords, " "))
 	fmt.Fprintf(&b, "  if [[ \"${cmd}\" == \"doctor\" ]]; then compadd -- %s; return; fi\n", strings.Join(optNames(doctorCompletionOpts), " "))
 	b.WriteString("  if [[ \"${cmd}\" == \"stats\" ]]; then\n")
 	writeZshOptCase(&b, statsCompletionOpts, "    ")
@@ -661,8 +667,9 @@ func buildFishCompletion() string {
 	b.WriteString("# fish completion for diffwalk\n")
 	// config joins the flat top-level commands (its subcommands are listed by
 	// the group loop below).
-	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_use_subcommand' -a '%s'\n", strings.Join(append([]string{"completion", "doctor", "stats"}, completionSubWordsOfAll()...), " "))
+	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_use_subcommand' -a '%s'\n", strings.Join(append([]string{"completion", "doctor", "stats", "help", "version"}, completionSubWordsOfAll()...), " "))
 	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from completion' -a '%s'\n", strings.Join(completionShellWords, " "))
+	fmt.Fprintf(&b, "complete -c diffwalk -n '__fish_seen_subcommand_from help; and not __fish_seen_subcommand_from %s' -a '%s'\n", strings.Join(helpCompletionWords, " "), strings.Join(helpCompletionWords, " "))
 	writeFishOptRules(&b, "__fish_seen_subcommand_from doctor", doctorCompletionOpts)
 	writeFishOptRules(&b, "__fish_seen_subcommand_from stats", statsCompletionOpts)
 	// Top-level options: flags only while the previous argument is not the

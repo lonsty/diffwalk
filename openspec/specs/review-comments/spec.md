@@ -435,10 +435,10 @@ outdated 评论处理模式的循环列表 MUST 包含当前文件所有 outdate
 - **THEN** 使用 `open`、`resolved`、`outdated` 三种类型词，不出现 `unresolved` 或 `active` 计数词
 
 ### Requirement: 评论编辑器按键说明
-系统 SHALL 在帮助页与 `--help` 中准确说明评论与回复编辑器按键：`Enter` 保存，`Shift+Enter` 换行，`Ctrl+J` 为终端无法上报 `Shift+Enter` 时的换行回退，`Ctrl+S` 与 `Enter` 等价；新建/编辑评论编辑器的内容保存根消息（空内容删除评论），回复编辑器保存后追加消息而不替换根消息、空回复 MUST 不追加并关闭编辑器。
+系统 SHALL 在帮助页与 `diffwalk help keys` 中准确说明评论与回复编辑器按键：`Enter` 保存，`Shift+Enter` 换行，`Ctrl+J` 为终端无法上报 `Shift+Enter` 时的换行回退，`Ctrl+S` 与 `Enter` 等价；新建/编辑评论编辑器的内容保存根消息（空内容删除评论），回复编辑器保存后追加消息而不替换根消息、空回复 MUST 不追加并关闭编辑器。
 
 #### Scenario: 键位说明准确
-- **WHEN** 查看帮助页或 `--help`
+- **WHEN** 查看帮助页或 `diffwalk help keys`
 - **THEN** 列出回复键与编辑器键位，回复编辑器空内容不追加消息的说明与实际行为一致
 
 ### Requirement: 审阅（MR）身份
@@ -518,7 +518,7 @@ outdated 评论处理模式的循环列表 MUST 包含当前文件所有 outdate
 - **THEN** 立即退出 diffwalk
 
 ### Requirement: 评论编辑器撤销与重做
-评论编辑器 SHALL 支持撤销（`Ctrl+Z`）与重做（`Ctrl+Shift+Z`，由键解码合成 `KeyCtrlZ`+Alt）：每次修改（键入/粘贴、换行、Backspace/Delete、词删除、行 kill、yank）前记录快照（文本行与光标），连续键入合并为一步，遇到光标移动、换行、删除、撤销/重做等边界时结束分组；撤销恢复上一快照并把当前状态压入重做栈，重做反向恢复；新修改 MUST 清空重做栈；撤销栈 MUST 有上限（200 步，超出丢最旧）。空栈的撤销/重做 MUST 为 no-op。撤销后文本与打开时一致时 `dirty()` MUST 为 false（Esc 不再要求丢弃确认）。键位单一来源表 MUST 新增 `editor-undo` 与 `editor-redo` 条目并同步到帮助页、`--help` 与 README。
+评论编辑器 SHALL 支持撤销（`Ctrl+Z`）与重做（`Ctrl+Shift+Z`，由键解码合成 `KeyCtrlZ`+Alt）：每次修改（键入/粘贴、换行、Backspace/Delete、词删除、行 kill、yank）前记录快照（文本行与光标），连续键入合并为一步，遇到光标移动、换行、删除、撤销/重做等边界时结束分组；撤销恢复上一快照并把当前状态压入重做栈，重做反向恢复；新修改 MUST 清空重做栈；撤销栈 MUST 有上限（200 步，超出丢最旧）。空栈的撤销/重做 MUST 为 no-op。撤销后文本与打开时一致时 `dirty()` MUST 为 false（Esc 不再要求丢弃确认）。键位单一来源表 MUST 新增 `editor-undo` 与 `editor-redo` 条目并同步到帮助页、`diffwalk help keys` 与 README。
 
 #### Scenario: 连续键入一次撤销
 - **WHEN** 编辑器内连续键入三个字符后按 `Ctrl+Z`
@@ -533,7 +533,7 @@ outdated 评论处理模式的循环列表 MUST 包含当前文件所有 outdate
 - **THEN** 每次撤销只回退最近一步（删除 → 换行 → 键入），光标随快照恢复
 
 ### Requirement: 评论编辑器支持 Ctrl+O 外部编辑器
-根评论与回复内联编辑器 SHALL 在输入 `Ctrl+O` 时把当前缓冲文本写入 0600 权限临时文件并按 `$VISUAL` 优先于 `$EDITOR` 的命令（shell 风格引号切分，首 token 为程序，其余为参数）追加文件路径后通过释放终端的方式运行外部编辑器；外部编辑器退出后 MUST 重新发送增强键盘启用序列以恢复 Shift+Enter/Ctrl+Shift+Z 报告。外部编辑器退出后 MUST 读回文件、规范化换行并去控制字符：文本与当前缓冲不同时 MUST 作为一次可撤销编辑写入缓冲（`Ctrl+Z` 一次整体回退，撤销栈保留、重做栈清空），光标置于末尾并提示 `updated from editor`；文本未变时 MUST 提示 `no changes from editor` 且不新增撤销步；启动或读回失败时 MUST 提示 `editor failed: <err>` 并保留原文本；外部编辑结束后临时文件 MUST 删除。`$VISUAL` 与 `$EDITOR` 均为空时 MUST 不创建临时文件并在状态栏提示 `set VISUAL or EDITOR to open an external editor`。外部编辑器运行期间与返回后编辑器 MUST 保持打开及原模式（含回复历史与标题信息），运行期间到达的按键 MUST 被丢弃，确认态（discard/quit）下 `Ctrl+O` MUST 被消费且保持确认提示；键位单一来源表 MUST 新增 `editor-external`（`Ctrl+O`）并同步帮助页、`--help` 与 README。
+根评论与回复内联编辑器 SHALL 在输入 `Ctrl+O` 时把当前缓冲文本写入 0600 权限临时文件并按 `$VISUAL` 优先于 `$EDITOR` 的命令（shell 风格引号切分，首 token 为程序，其余为参数）追加文件路径后通过释放终端的方式运行外部编辑器；外部编辑器退出后 MUST 重新发送增强键盘启用序列以恢复 Shift+Enter/Ctrl+Shift+Z 报告。外部编辑器退出后 MUST 读回文件、规范化换行并去控制字符：文本与当前缓冲不同时 MUST 作为一次可撤销编辑写入缓冲（`Ctrl+Z` 一次整体回退，撤销栈保留、重做栈清空），光标置于末尾并提示 `updated from editor`；文本未变时 MUST 提示 `no changes from editor` 且不新增撤销步；启动或读回失败时 MUST 提示 `editor failed: <err>` 并保留原文本；外部编辑结束后临时文件 MUST 删除。`$VISUAL` 与 `$EDITOR` 均为空时 MUST 不创建临时文件并在状态栏提示 `set VISUAL or EDITOR to open an external editor`。外部编辑器运行期间与返回后编辑器 MUST 保持打开及原模式（含回复历史与标题信息），运行期间到达的按键 MUST 被丢弃，确认态（discard/quit）下 `Ctrl+O` MUST 被消费且保持确认提示；键位单一来源表 MUST 新增 `editor-external`（`Ctrl+O`）并同步帮助页、`diffwalk help keys` 与 README。
 
 #### Scenario: 外部编辑后回填且可撤销
 - **WHEN** 用户在内联编辑器输入草稿后按 `Ctrl+O`，`$EDITOR` 把临时文件改写为 `longer body` 并正常退出

@@ -201,13 +201,20 @@ func TestUsageTopTextWrappedKeymap(t *testing.T) {
 			t.Fatalf("top usage line overflows 80: %q", ln)
 		}
 	}
-	// Every keymap description still appears (whitespace-normalized).
+	// The top-level help lists every section and points at help keys; the
+	// full key table is no longer dumped into --help.
 	flat := strings.Join(strings.Fields(out), " ")
-	if !strings.Contains(flat, "while typing in a filter or search box: move inside the text") {
-		t.Fatal("top usage lost the input-edit keymap entry")
+	for _, want := range []string{
+		"USAGE", "COMMANDS", "OPTIONS", "ENVIRONMENT", "FILES", "EXAMPLES",
+		"DIFFWALK_HOME", "NO_COLOR", "DIFFWALK_LAYOUT", "DIFFWALK_WHITESPACE",
+		"diffwalk <command> --help", "diffwalk help keys",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Fatalf("top usage missing %q", want)
+		}
 	}
-	if !strings.Contains(flat, "comments live in a global SQLite database") {
-		t.Fatal("top usage lost the tail")
+	if strings.Contains(flat, "keys:") || strings.Contains(flat, "while typing in a filter or search box") {
+		t.Fatal("top usage must not dump the full keymap (use help keys)")
 	}
 }
 
@@ -247,11 +254,22 @@ func TestFormatUsageDefinitionAtNarrowWidth(t *testing.T) {
 	}
 }
 
+// topOptionsBlock is the OPTIONS block of the top-level help, the part that
+// carries the --debug-diff synopsis the wrapping test exercises.
+func topOptionsBlock(help string) string {
+	start := strings.Index(help, "OPTIONS\n")
+	end := strings.Index(help, "\nENVIRONMENT\n")
+	if start < 0 || end < 0 || end < start {
+		return help
+	}
+	return help[start:end]
+}
+
 // TestFormatUsageDebugDiffSynopsisBreaksBetweenGroups guards the --debug-diff
 // synopsis line (not prefixed with "diffwalk") also breaks between option
 // groups instead of splitting a group mid-token.
 func TestFormatUsageDebugDiffSynopsisBreaksBetweenGroups(t *testing.T) {
-	out := formatUsage(usageTail, 60)
+	out := formatUsage(topOptionsBlock(usageHead), 60)
 	for _, ln := range strings.Split(out, "\n") {
 		if vwUsage(ln) > 60 {
 			t.Fatalf("line overflows 60: %q", ln)
@@ -265,13 +283,56 @@ func TestFormatUsageDebugDiffSynopsisBreaksBetweenGroups(t *testing.T) {
 	}
 	// Every continuation row of the synopsis starts at the four-space indent
 	// with a whole bracket group.
-	for _, ln := range strings.Split(out, "\n") {
-		if strings.HasPrefix(ln, "    [") || ln == "" {
-			continue
-		}
-	}
 	flat := strings.Join(strings.Fields(out), " ")
 	if !strings.Contains(flat, "--debug-diff [--json] [--compare MODE] [base] [head]") {
 		t.Fatalf("debug-diff synopsis text changed:\n%s", out)
+	}
+}
+
+// TestTopHelpDefinitionsAlign guards environment and file definition rows
+// align their continuation lines to the description column, including file
+// paths with lowercase suffixes, short-option rows and command examples.
+func TestTopHelpDefinitionsAlign(t *testing.T) {
+	t.Setenv("COLUMNS", "60")
+	out := usageTopText()
+	for _, ln := range strings.Split(out, "\n") {
+		if vwUsage(ln) > 60 {
+			t.Fatalf("line overflows 60: %q", ln)
+		}
+	}
+	for _, key := range []string{"DIFFWALK_WHITESPACE", "$DIFFWALK_HOME/diffwalk.db", "$XDG_CONFIG_HOME/diffwalk/config", "-h, --help"} {
+		col := -1
+		for _, ln := range strings.Split(usageHead+usageTail, "\n") {
+			if strings.HasPrefix(strings.TrimLeft(ln, " "), key) {
+				rest := strings.TrimLeft(ln, " ")
+				idx := strings.Index(rest[len(key):], "  ")
+				if idx < 0 {
+					continue
+				}
+				// description column = lead + len(key) + runs of spaces
+				sp := len(key) + idx
+				for sp < len(rest) && rest[sp] == ' ' {
+					sp++
+				}
+				col = usageLeadingSpaces(ln) + sp
+				break
+			}
+		}
+		if col < 0 {
+			t.Fatalf("key %q not found in top help", key)
+		}
+		foundCont := false
+		for _, ln := range strings.Split(out, "\n") {
+			plain := ln
+			if strings.TrimSpace(plain) == "" || strings.HasPrefix(strings.TrimLeft(plain, " "), key) {
+				continue
+			}
+			if usageLeadingSpaces(plain) == col {
+				foundCont = true
+			}
+		}
+		if !foundCont {
+			t.Fatalf("no continuation row aligned at col %d for %q:\n%s", col, key, out)
+		}
 	}
 }
